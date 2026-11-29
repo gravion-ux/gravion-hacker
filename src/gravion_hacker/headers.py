@@ -57,13 +57,21 @@ def audit_headers(text: str) -> list[Finding]:
     hsts = headers.get("strict-transport-security", "")
     if hsts:
         max_age = None
+        include_subdomains = False
         for directive in hsts.replace(",", ";").split(";"):
             directive = directive.strip().lower()
-            if directive.startswith("max-age="):
+            # Directive names and values may be spaced
+            # ("max-age = 31536000"); normalise the spacing
+            # around "=" so a valid long max-age is not
+            # reported as missing.
+            name, sep, value = directive.partition("=")
+            if sep and name.strip() == "max-age":
                 try:
-                    max_age = int(directive.removeprefix("max-age=").strip().strip('"'))
+                    max_age = int(value.strip().strip('"'))
                 except ValueError:
                     max_age = None
+            elif directive == "includesubdomains":
+                include_subdomains = True
         if max_age is None or max_age < 31_536_000:
             findings.append(
                 Finding(
@@ -72,6 +80,16 @@ def audit_headers(text: str) -> list[Finding]:
                     "medium",
                     f"Strict-Transport-Security: {hsts}",
                     "Set Strict-Transport-Security with max-age of at least 31536000 and includeSubDomains.",
+                )
+            )
+        if not include_subdomains:
+            findings.append(
+                Finding(
+                    "headers",
+                    "HSTS includeSubDomains is missing",
+                    "low",
+                    f"Strict-Transport-Security: {hsts}",
+                    "Add includeSubDomains so subdomains are covered by HSTS.",
                 )
             )
     xcto = headers.get("x-content-type-options", "")
@@ -108,6 +126,31 @@ def audit_headers(text: str) -> list[Finding]:
                 "medium",
                 "Content-Security-Policy contains unsafe-eval",
                 "Remove unsafe-eval and refactor eval-like code.",
+            )
+        )
+    # A bare "*" source token allows content from any origin,
+    # which removes most of the policy's protection. Tokenise
+    # on directive separators so a host pattern such as
+    # "*.example.com" is not mistaken for the wildcard.
+    if "*" in csp_lower.replace(";", " ").split():
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows any origin",
+                "medium",
+                "Content-Security-Policy contains a bare * source",
+                "Replace * with 'self' and the exact origins the page needs.",
+            )
+        )
+    referrer = headers.get("referrer-policy", "")
+    if "unsafe-url" in referrer.lower().replace(",", " ").split():
+        findings.append(
+            Finding(
+                "headers",
+                "Referrer-Policy leaks full URLs",
+                "low",
+                f"Referrer-Policy: {referrer}",
+                "Use strict-origin-when-cross-origin or no-referrer instead of unsafe-url.",
             )
         )
     if "x-frame-options" not in headers and "frame-ancestors" not in csp_lower:

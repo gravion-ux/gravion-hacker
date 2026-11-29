@@ -62,6 +62,21 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("HSTS max-age is missing or under one year", strong)
         self.assertNotIn("X-Content-Type-Options is not nosniff", strong)
 
+    def test_hsts_spaced_max_age_and_include_subdomains(self):
+        # A spaced "max-age = 31536000" is a valid long
+        # max-age, not a missing one; a long max-age without
+        # includeSubDomains still leaves subdomains uncovered.
+        spaced = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age = 31536000; includeSubDomains"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", spaced)
+        self.assertNotIn("HSTS includeSubDomains is missing", spaced)
+        no_sub = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=63072000"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", no_sub)
+        self.assertIn("HSTS includeSubDomains is missing", no_sub)
+
     def test_csp_keywords_are_case_insensitive(self):
         titles = [f.title for f in audit_headers(
             "Content-Security-Policy: Script-Src 'Unsafe-Inline' 'UNSAFE-EVAL'; Frame-Ancestors 'none'"
@@ -69,6 +84,25 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-inline", titles)
         self.assertIn("CSP allows unsafe-eval", titles)
         self.assertNotIn("Missing clickjacking protection", titles)
+
+    def test_csp_wildcard_and_unsafe_referrer_flagged(self):
+        # A bare * source allows any origin; a host pattern
+        # such as *.example.com is a scoped allowance, not
+        # the wildcard. Referrer-Policy: unsafe-url sends
+        # full URLs, including paths, to other origins.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src *; frame-ancestors 'none'\n"
+            "Referrer-Policy: unsafe-url"
+        )]
+        self.assertIn("CSP allows any origin", titles)
+        self.assertIn("Referrer-Policy leaks full URLs", titles)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self' https://*.example.com; "
+            "frame-ancestors 'none'\n"
+            "Referrer-Policy: strict-origin-when-cross-origin"
+        )]
+        self.assertNotIn("CSP allows any origin", scoped)
+        self.assertNotIn("Referrer-Policy leaks full URLs", scoped)
 
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
