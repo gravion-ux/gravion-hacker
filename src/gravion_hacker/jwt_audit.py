@@ -53,7 +53,18 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Provide a valid three-segment JWT for offline review.",
             )
         ]
-    alg = str(header.get("alg", "")).strip().lower()
+    raw_alg = header.get("alg", "")
+    if "alg" in header and not isinstance(raw_alg, str):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT alg header is not a string",
+                "medium",
+                f"alg={raw_alg!r}",
+                "Require alg to be a single string naming a strong signing algorithm; reject malformed headers.",
+            )
+        )
+    alg = str(raw_alg).strip().lower()
     if alg in ("none", ""):
         findings.append(
             Finding(
@@ -107,6 +118,16 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
             )
         )
     nbf = _numeric_date(payload.get("nbf"))
+    if "nbf" in payload and nbf is None:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT nbf claim is not a numeric date",
+                "medium",
+                f"nbf={payload.get('nbf')!r}",
+                "Set nbf as a NumericDate (seconds since the epoch) and enforce it server-side.",
+            )
+        )
     if nbf is not None and nbf > current:
         findings.append(
             Finding(
@@ -118,6 +139,16 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
             )
         )
     iat = _numeric_date(payload.get("iat"))
+    if "iat" in payload and iat is None:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT iat claim is not a numeric date",
+                "medium",
+                f"iat={payload.get('iat')!r}",
+                "Set iat as a NumericDate (seconds since the epoch) and validate it server-side.",
+            )
+        )
     if iat is not None and iat > current:
         findings.append(
             Finding(
