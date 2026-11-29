@@ -2,6 +2,8 @@
 
 # ⚔️ Gravion Hacker
 
+[![CI](https://github.com/gravion-ux/gravion-hacker/actions/workflows/ci.yml/badge.svg)](https://github.com/gravion-ux/gravion-hacker/actions/workflows/ci.yml) [![CodeQL](https://github.com/gravion-ux/gravion-hacker/actions/workflows/codeql.yml/badge.svg)](https://github.com/gravion-ux/gravion-hacker/actions/workflows/codeql.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/gravion-ux/gravion-hacker)](https://github.com/gravion-ux/gravion-hacker/releases)
+
 **A–Z authorized security assessment suite — offline-first, evidence-driven, report-ready.**
 
 By **Priyanshu Kumar Thakur**.
@@ -151,3 +153,46 @@ examples/                 Synthetic lab samples
 ## License
 
 MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Priyanshu Kumar Thakur.
+
+## Case study
+
+**Problem.** Authorised assessments produce evidence in fragments:
+header checks in one tool, JWT notes in another, scanner output in a
+third. Reassembling that into a prioritised, reproducible report is
+slow, and duplicate findings from overlapping tools inflate the count.
+
+**Design decisions.**
+
+- **Offline-first analysis.** Modules analyse local evidence (headers,
+  cookies, CORS, TLS, DNS, JWTs, redacted secrets, manifests, source
+  patterns, password policy) with no network dependency, so the suite
+  works in labs and restricted environments.
+- **Importers parse, never execute.** Nuclei, ffuf, Gobuster, Nikto,
+  and sqlmap outputs are parsed into findings; the tools themselves
+  are never run by this suite.
+- **Smart correlation.** Duplicate findings merge, corroboration raises
+  confidence, and priority combines severity, confidence,
+  exploitability context, and remediation effort — reports stay short
+  and honest.
+- **Deterministic ordering and caching.** Parallel analysis with
+  content-hash incremental caching keeps reruns fast and stable;
+  reports carry the scope/authorisation record.
+
+**Threat model and scope.** Built for systems you own, your local lab,
+and in-scope programmes where you hold explicit permission. The suite
+contains no payloads, bypasses, or brute force by design; importing
+live-target outputs requires an explicit authorisation confirmation.
+
+**Test strategy.** 51 Python tests plus 10 web tests cover modules,
+importers, correlation, presets, and report rendering; CI also runs
+Ruff and CodeQL on every push.
+
+**Measured outcomes.** Synthetic local benchmark: 52 correlated
+findings from the bundled examples, first run under 6 ms, cached runs
+under 5 ms. Release v1.1.0 is published.
+
+**One-command setup.**
+
+```bash
+python -m unittest discover -s tests && python -m gravion_hacker --help
+```
