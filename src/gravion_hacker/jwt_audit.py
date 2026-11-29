@@ -181,6 +181,52 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "Never fetch verification keys from a token-supplied URL; pin keys server-side and reject jku/x5u headers.",
                 )
             )
+    if "jwk" in header:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT jwk header embeds a verification key",
+                "critical",
+                "jwk header present",
+                "Never trust a key embedded in the token itself; verify only against server-pinned keys and reject jwk headers.",
+            )
+        )
+    if "x5c" in header:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT x5c header embeds a certificate chain",
+                "high",
+                "x5c header present",
+                "Never trust a certificate chain embedded in the token itself; pin trusted certificates server-side and reject x5c headers.",
+            )
+        )
+    if "crit" in header:
+        crit = header.get("crit")
+        if (
+            not isinstance(crit, list)
+            or not crit
+            or any(not isinstance(name, str) or not name.strip() for name in crit)
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    "JWT crit header is malformed",
+                    "medium",
+                    f"crit={crit!r}",
+                    "crit must be a non-empty list of extension names; reject tokens whose crit header is malformed.",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    "jwt",
+                    "JWT crit header declares critical extensions",
+                    "medium",
+                    f"crit extensions: {', '.join(crit)}",
+                    "Reject tokens with crit extensions the verifier does not understand and enforce.",
+                )
+            )
     kid = header.get("kid")
     if "kid" in header and not isinstance(kid, str):
         findings.append(

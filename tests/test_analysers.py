@@ -300,6 +300,30 @@ class JwtSecretsTests(unittest.TestCase):
         clean_titles = [f.title for f in audit_jwt(clean, now=200)]
         self.assertNotIn("JWT kid header is not a string", clean_titles)
 
+    def test_jwt_embedded_key_and_crit_headers(self):
+        token = make_jwt(
+            {"alg": "RS256", "jwk": {"kty": "RSA"}, "x5c": ["cert"],
+             "crit": ["exp"]},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT jwk header embeds a verification key", titles)
+        self.assertIn("JWT x5c header embeds a certificate chain", titles)
+        self.assertIn("JWT crit header declares critical extensions", titles)
+        malformed = make_jwt(
+            {"alg": "RS256", "crit": []},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        malformed_titles = [f.title for f in audit_jwt(malformed, now=200)]
+        self.assertIn("JWT crit header is malformed", malformed_titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-2026-01"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=200)]
+        self.assertNotIn("JWT jwk header embeds a verification key", clean_titles)
+        self.assertNotIn("JWT crit header is malformed", clean_titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
