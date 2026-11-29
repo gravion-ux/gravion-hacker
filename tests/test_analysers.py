@@ -77,6 +77,25 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("HSTS max-age is missing or under one year", no_sub)
         self.assertIn("HSTS includeSubDomains is missing", no_sub)
 
+    def test_hsts_first_max_age_wins(self):
+        # Browsers process only the first max-age directive, so a
+        # leading max-age=0 (which removes HSTS) must not be
+        # masked by a later long value, and a leading long value
+        # must not be undone by a later max-age=0.
+        removed = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=0; max-age=63072000; includeSubDomains"
+        )]
+        self.assertIn("HSTS max-age is missing or under one year", removed)
+        kept = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=63072000; max-age=0; includeSubDomains"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", kept)
+        repeated = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=0\n"
+            "Strict-Transport-Security: max-age=63072000; includeSubDomains"
+        )]
+        self.assertIn("HSTS max-age is missing or under one year", repeated)
+
     def test_x_frame_options_value_must_restrict_framing(self):
         # Browsers ignore X-Frame-Options values other than DENY
         # or SAMEORIGIN, so ALLOWALL leaves the page frameable
@@ -315,6 +334,25 @@ class TlsDnsScoringTests(unittest.TestCase):
         titles = [f.title for f in findings]
         self.assertTrue(any("Weak protocol" in t for t in titles))
         self.assertIn("Self-signed certificate", titles)
+
+    def test_tls_san_matching_is_whole_name(self):
+        # SAN coverage is a whole-name match: a wildcard covers
+        # exactly one label, letter case does not matter, and a
+        # hostname that merely appears as a substring of a SAN
+        # (ample.com inside example.com) is not covered.
+        def flagged(hostname, sans):
+            titles = [f.title for f in audit_tls_snapshot(
+                json.dumps({"hostname": hostname, "sans": sans})
+            )]
+            return "Hostname not covered by certificate SANs" in titles
+
+        self.assertFalse(flagged("app.example.com", "*.example.com"))
+        self.assertFalse(flagged("EXAMPLE.com", "example.com"))
+        self.assertFalse(flagged("app.example.com", ["*.example.com", "example.com"]))
+        self.assertTrue(flagged("ample.com", "example.com"))
+        self.assertTrue(flagged("a.b.example.com", "*.example.com"))
+        self.assertTrue(flagged("example.com", "*.example.com"))
+        self.assertTrue(flagged("other.test", "example.com, www.example.com"))
 
     def test_dns_missing_records(self):
         titles = [f.title for f in audit_dns_snapshot("example.test A 192.0.2.10")]

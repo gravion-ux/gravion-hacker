@@ -3,9 +3,49 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 from .findings import Finding
+
+
+def _san_names(raw: object) -> list[str]:
+    """Return certificate SAN entries as normalised names.
+
+    SANs arrive either as a JSON list or as comma/space separated
+    text, sometimes with "DNS:" prefixes; each entry is one name,
+    never a substring of another.
+    """
+    if isinstance(raw, list):
+        items = [str(item) for item in raw]
+    else:
+        items = re.split(r"[,\s]+", str(raw or ""))
+    names = []
+    for item in items:
+        name = item.strip().strip("[]'\"").lower()
+        if name.startswith("dns:"):
+            name = name[4:]
+        name = name.rstrip(".")
+        if name:
+            names.append(name)
+    return names
+
+
+def _hostname_covered(hostname: str, sans: list[str]) -> bool:
+    """Check whole-name SAN coverage, with single-label wildcards."""
+    host = hostname.strip().lower().rstrip(".")
+    if ":" in host:
+        host = host.split(":", 1)[0]
+    for san in sans:
+        if san == host:
+            return True
+        if san.startswith("*."):
+            suffix = san[1:]
+            if host.endswith(suffix):
+                label = host[: -len(suffix)]
+                if label and "." not in label:
+                    return True
+    return False
 
 
 def audit_tls_snapshot(text: str) -> list[Finding]:
@@ -72,8 +112,8 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 )
             )
     hostname = str(data.get("hostname", ""))
-    sans = str(data.get("sans", "") or data.get("subject_alt_names", ""))
-    if hostname and sans and hostname not in sans:
+    sans = _san_names(data.get("sans") or data.get("subject_alt_names"))
+    if hostname and sans and not _hostname_covered(hostname, sans):
         findings.append(
             Finding(
                 "tls",

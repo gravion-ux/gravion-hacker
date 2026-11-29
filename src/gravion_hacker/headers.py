@@ -57,19 +57,26 @@ def audit_headers(text: str) -> list[Finding]:
     hsts = headers.get("strict-transport-security", "")
     if hsts:
         max_age = None
+        max_age_seen = False
         include_subdomains = False
         for directive in hsts.replace(",", ";").split(";"):
             directive = directive.strip().lower()
             # Directive names and values may be spaced
             # ("max-age = 31536000"); normalise the spacing
             # around "=" so a valid long max-age is not
-            # reported as missing.
+            # reported as missing. Only the first max-age
+            # directive is processed by browsers, so a leading
+            # max-age=0 (which removes HSTS) must not be masked
+            # by a later long value, nor a leading long value
+            # undone by a later max-age=0.
             name, sep, value = directive.partition("=")
             if sep and name.strip() == "max-age":
-                try:
-                    max_age = int(value.strip().strip('"'))
-                except ValueError:
-                    max_age = None
+                if not max_age_seen:
+                    max_age_seen = True
+                    try:
+                        max_age = int(value.strip().strip('"'))
+                    except ValueError:
+                        max_age = None
             elif directive == "includesubdomains":
                 include_subdomains = True
         if max_age is None or max_age < 31_536_000:
