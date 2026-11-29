@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import time
 
 from .findings import Finding
@@ -25,6 +26,8 @@ def _numeric_date(value: object) -> int | None:
     crafted ``"exp": true`` cannot pass as a valid expiry.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     return int(value)
 
@@ -93,7 +96,7 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Set exp as a NumericDate (seconds since the epoch) and enforce it server-side.",
             )
         )
-    elif exp < current:
+    elif exp <= current:
         findings.append(
             Finding(
                 "jwt",

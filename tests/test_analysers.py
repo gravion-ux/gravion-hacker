@@ -94,6 +94,20 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         findings = audit_cors("Access-Control-Allow-Origin: *\nAccess-Control-Allow-Credentials: true")
         self.assertEqual(findings[0].severity, "high")
 
+    def test_cors_vary_must_name_origin(self):
+        # A Vary header that names other fields does not make a
+        # specific-origin CORS response cache-safe.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Vary: Accept-Encoding"
+        )]
+        self.assertIn("CORS response missing Vary: Origin", titles)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Vary: Accept-Encoding, Origin"
+        )]
+        self.assertNotIn("CORS response missing Vary: Origin", safe)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
@@ -105,6 +119,25 @@ class JwtSecretsTests(unittest.TestCase):
         token = make_jwt({"alg": "RS256"}, {"sub": "u", "iss": "lab", "aud": "lab", "exp": 100})
         titles = [f.title for f in audit_jwt(token, now=200)]
         self.assertIn("JWT is expired", titles)
+
+    def test_jwt_expires_at_exp_instant_and_rejects_non_finite_dates(self):
+        at_expiry = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 200},
+        )
+        titles = [f.title for f in audit_jwt(at_expiry, now=200)]
+        self.assertIn("JWT is expired", titles)
+
+        def enc_raw(text: str) -> str:
+            return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+        non_finite = (
+            f"{enc_raw(json.dumps({'alg': 'RS256'}))}."
+            f"{enc_raw('{\"sub\":\"u\",\"iss\":\"lab\",\"aud\":\"lab\",\"exp\":NaN}')}"
+            ".syntheticsignature"
+        )
+        titles = [f.title for f in audit_jwt(non_finite, now=200)]
+        self.assertIn("JWT exp claim is not a numeric date", titles)
 
     def test_jwt_future_nbf_iat_and_bad_exp(self):
         token = make_jwt(

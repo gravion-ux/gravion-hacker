@@ -31,13 +31,18 @@ def audit_cors(text: str) -> list[Finding]:
                 "Restrict CORS to trusted origins if the API returns sensitive data.",
             )
         )
-    if origin and origin != "*" and "access-control-allow-origin" in headers and "vary" not in headers:
+    vary_tokens = {
+        token.strip().lower()
+        for token in headers.get("vary", "").split(",")
+        if token.strip()
+    }
+    if origin and origin != "*" and not ({"origin", "*"} & vary_tokens):
         findings.append(
             Finding(
                 "cors",
                 "CORS response missing Vary: Origin",
                 "low",
-                "Specific CORS origin without Vary header",
+                "Specific CORS origin without Vary: Origin",
                 "Add Vary: Origin to prevent cache confusion.",
             )
         )
