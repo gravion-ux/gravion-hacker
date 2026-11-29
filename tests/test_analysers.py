@@ -283,6 +283,23 @@ class JwtSecretsTests(unittest.TestCase):
         spaced_titles = [f.title for f in audit_jwt(spaced, now=200)]
         self.assertIn("JWT uses alg=none or missing alg", spaced_titles)
 
+    def test_jwt_remote_key_url_and_non_string_kid(self):
+        token = make_jwt(
+            {"alg": "RS256", "jku": "https://keys.example.invalid/jwks.json",
+             "x5u": "https://keys.example.invalid/cert.pem", "kid": ["k1"]},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT jku header points at a remote key URL", titles)
+        self.assertIn("JWT x5u header points at a remote key URL", titles)
+        self.assertIn("JWT kid header is not a string", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-2026-01"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=200)]
+        self.assertNotIn("JWT kid header is not a string", clean_titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")

@@ -170,7 +170,28 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"Include and validate the {claim} claim.",
                 )
             )
+    for url_header in ("jku", "x5u"):
+        if url_header in header:
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {url_header} header points at a remote key URL",
+                    "high",
+                    f"{url_header}={header.get(url_header)!r}",
+                    "Never fetch verification keys from a token-supplied URL; pin keys server-side and reject jku/x5u headers.",
+                )
+            )
     kid = header.get("kid")
+    if "kid" in header and not isinstance(kid, str):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT kid header is not a string",
+                "medium",
+                f"kid={kid!r}",
+                "Require kid to be a single opaque string from an allowlist; reject malformed headers.",
+            )
+        )
     if isinstance(kid, str) and any(
         marker in kid for marker in ("..", "/", "\\", "'", '"', ";", "\x00")
     ):
