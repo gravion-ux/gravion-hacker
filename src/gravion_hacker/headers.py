@@ -163,6 +163,20 @@ def audit_headers(text: str) -> list[Finding]:
                 "Set X-Frame-Options or CSP frame-ancestors.",
             )
         )
+    # A present X-Frame-Options only protects when its value is
+    # DENY or SAMEORIGIN: values such as ALLOWALL are ignored by
+    # browsers, so the page stays frameable despite the header.
+    xfo = headers.get("x-frame-options", "")
+    if xfo and xfo.strip().lower() not in ("deny", "sameorigin"):
+        findings.append(
+            Finding(
+                "headers",
+                "X-Frame-Options value does not restrict framing",
+                "medium",
+                f"X-Frame-Options: {xfo}",
+                "Set X-Frame-Options to DENY or SAMEORIGIN.",
+            )
+        )
     server = headers.get("server", "")
     if any(ch.isdigit() for ch in server):
         findings.append(

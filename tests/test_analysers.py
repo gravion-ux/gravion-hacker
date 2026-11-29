@@ -77,6 +77,15 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("HSTS max-age is missing or under one year", no_sub)
         self.assertIn("HSTS includeSubDomains is missing", no_sub)
 
+    def test_x_frame_options_value_must_restrict_framing(self):
+        # Browsers ignore X-Frame-Options values other than DENY
+        # or SAMEORIGIN, so ALLOWALL leaves the page frameable
+        # even though the header is present.
+        titles = [f.title for f in audit_headers("X-Frame-Options: ALLOWALL")]
+        self.assertIn("X-Frame-Options value does not restrict framing", titles)
+        titles = [f.title for f in audit_headers("X-Frame-Options: SAMEORIGIN")]
+        self.assertNotIn("X-Frame-Options value does not restrict framing", titles)
+
     def test_csp_keywords_are_case_insensitive(self):
         titles = [f.title for f in audit_headers(
             "Content-Security-Policy: Script-Src 'Unsafe-Inline' 'UNSAFE-EVAL'; Frame-Ancestors 'none'"
