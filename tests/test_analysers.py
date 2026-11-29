@@ -324,6 +324,24 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT jwk header embeds a verification key", clean_titles)
         self.assertNotIn("JWT crit header is malformed", clean_titles)
 
+    def test_jwt_malformed_typ_and_empty_identity_claims(self):
+        token = make_jwt(
+            {"alg": "RS256", "typ": 7},
+            {"sub": "", "iss": "  ", "aud": [], "exp": 9_999_999_999},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT typ header is not a non-empty string", titles)
+        self.assertIn("JWT sub claim is empty or not a string", titles)
+        self.assertIn("JWT iss claim is empty or not a string", titles)
+        self.assertIn("JWT aud claim is empty or not a string list", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "typ": "JWT"},
+            {"sub": "u", "iss": "lab", "aud": ["lab", "api"], "exp": 9_999_999_999},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=200)]
+        self.assertNotIn("JWT typ header is not a non-empty string", clean_titles)
+        self.assertNotIn("JWT aud claim is empty or not a string list", clean_titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")

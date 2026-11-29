@@ -170,6 +170,46 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"Include and validate the {claim} claim.",
                 )
             )
+    if "typ" in header and (
+        not isinstance(header.get("typ"), str) or not header["typ"].strip()
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT typ header is not a non-empty string",
+                "medium",
+                f"typ={header.get('typ')!r}",
+                "Require typ, when present, to be a single non-empty string; reject malformed headers.",
+            )
+        )
+    for claim in ("iss", "sub"):
+        if claim in payload and (
+            not isinstance(payload.get(claim), str) or not payload[claim].strip()
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {claim} claim is empty or not a string",
+                    "medium",
+                    f"{claim}={payload.get(claim)!r}",
+                    f"Set {claim} to a non-empty string and validate it server-side; an empty claim must not pass as present.",
+                )
+            )
+    if "aud" in payload:
+        aud = payload.get("aud")
+        aud_values = aud if isinstance(aud, list) else [aud]
+        if not aud_values or any(
+            not isinstance(value, str) or not value.strip() for value in aud_values
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    "JWT aud claim is empty or not a string list",
+                    "medium",
+                    f"aud={aud!r}",
+                    "Set aud to a non-empty string or list of audience strings and validate it server-side; an empty audience must not pass as present.",
+                )
+            )
     for url_header in ("jku", "x5u"):
         if url_header in header:
             findings.append(
