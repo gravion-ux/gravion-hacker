@@ -63,17 +63,39 @@ class AnalysisCache:
         return {"hits": self.hits, "misses": self.misses, "entries": len(self._store)}
 
 
+def _safe_float(value: object, default: float) -> float:
+    # A hand-edited or older cache file can hold non-numeric
+    # scores; one bad row must not crash the whole lookup.
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number if number == number and number not in (float("inf"), float("-inf")) else default
+
+
+def _safe_str_list(value: object) -> list[str]:
+    # A bare string is one reference, not a list of its
+    # characters, and non-string entries are dropped.
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, str)]
+    return []
+
+
 def _finding_from_dict(row: dict) -> Finding:
+    if not isinstance(row, dict):
+        row = {}
     return Finding(
         module=str(row.get("module", "cache")),
         title=str(row.get("title", "Cached finding")),
         severity=str(row.get("severity", "info")),
         evidence=str(row.get("evidence", "")),
         remediation=str(row.get("remediation", "")),
-        score=float(row.get("score", 0.0) or 0.0),
-        references=list(row.get("references", [])),
-        confidence=float(row.get("confidence", 0.6) or 0.6),
-        sources=list(row.get("sources", [])),
-        priority=float(row.get("priority", 0.0) or 0.0),
+        score=_safe_float(row.get("score", 0.0), 0.0),
+        references=_safe_str_list(row.get("references", [])),
+        confidence=_safe_float(row.get("confidence", 0.6), 0.6),
+        sources=_safe_str_list(row.get("sources", [])),
+        priority=_safe_float(row.get("priority", 0.0), 0.0),
         remediation_effort=str(row.get("remediation_effort", "medium")),
     )

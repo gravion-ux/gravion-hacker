@@ -113,6 +113,23 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CSP allows any origin", scoped)
         self.assertNotIn("Referrer-Policy leaks full URLs", scoped)
 
+    def test_csp_keywords_match_whole_tokens(self):
+        # A host whose name contains a keyword substring is a
+        # scoped allowance, not the keyword, and the text
+        # frame-ancestors inside another directive's value is
+        # not the frame-ancestors directive.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src https://unsafe-inline.example.com; "
+            "report-uri https://example.com/frame-ancestors"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+        self.assertIn("Missing clickjacking protection", titles)
+        keyword = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", keyword)
+        self.assertNotIn("Missing clickjacking protection", keyword)
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]
@@ -133,9 +150,49 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertEqual(hardened, [])
 
+    def test_cookie_prefix_rules(self):
+        # The __Host- and __Secure- prefixes are browser
+        # enforced contracts, not decoration: a prefixed name
+        # that breaks its rules is rejected by the browser.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: __Host-session=abc; Path=/app; Domain=example.com; HttpOnly; SameSite=Lax"
+        )]
+        self.assertIn("Cookie __Host-session breaks the __Host- prefix rules", titles)
+        secure_titles = [f.title for f in audit_cookies(
+            "Set-Cookie: __Secure-session=abc; Path=/; HttpOnly; SameSite=Lax"
+        )]
+        self.assertIn("Cookie __Secure-session breaks the __Secure- prefix rules", secure_titles)
+        compliant = [f.title for f in audit_cookies(
+            "Set-Cookie: __Host-session=abc; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertEqual(compliant, [])
+
     def test_cors_wildcard_credentials(self):
         findings = audit_cors("Access-Control-Allow-Origin: *\nAccess-Control-Allow-Credentials: true")
         self.assertEqual(findings[0].severity, "high")
+
+    def test_cors_null_origin_and_method_tokens(self):
+        # Sandboxed contexts send "Origin: null"; allowing it
+        # with credentials exposes responses to any such
+        # context. Method names match whole tokens, so a
+        # custom DELETEX method is not DELETE, and a repeated
+        # allow-origin header still exposes its wildcard.
+        findings = audit_cors(
+            "Access-Control-Allow-Origin: null\nAccess-Control-Allow-Credentials: true"
+        )
+        titles = [f.title for f in findings]
+        self.assertIn("CORS allows null origin", titles)
+        self.assertEqual(findings[0].severity, "high")
+        custom = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: *\nAccess-Control-Allow-Methods: GET, DELETEX"
+        )]
+        self.assertNotIn("Wildcard CORS allows DELETE", custom)
+        repeated = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://example.com\n"
+            "Access-Control-Allow-Origin: *\n"
+            "Access-Control-Allow-Credentials: true"
+        )]
+        self.assertIn("Wildcard CORS with credentials", repeated)
 
     def test_cors_vary_must_name_origin(self):
         # A Vary header that names other fields does not make a

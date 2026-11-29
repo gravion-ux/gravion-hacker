@@ -79,4 +79,39 @@ def audit_cookies(text: str) -> list[Finding]:
                     "SameSite=None cookies must also be Secure.",
                 )
             )
+        # The __Secure- and __Host- name prefixes carry browser
+        # enforced rules: a cookie whose name claims the prefix
+        # but breaks the rules is rejected outright, so the
+        # prefix alone must not read as hardened. __Secure-
+        # requires Secure; __Host- additionally requires
+        # Path=/ and no Domain attribute.
+        lowered_name = name.lower()
+        if lowered_name.startswith("__secure-") and "secure" not in attributes:
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} breaks the __Secure- prefix rules",
+                    "high",
+                    f"{name} uses the __Secure- prefix without Secure",
+                    "__Secure- cookies must set Secure.",
+                )
+            )
+        if lowered_name.startswith("__host-"):
+            host_problems = []
+            if "secure" not in attributes:
+                host_problems.append("no Secure attribute")
+            if attributes.get("path") != "/":
+                host_problems.append("Path is not /")
+            if "domain" in attributes:
+                host_problems.append("a Domain attribute is present")
+            if host_problems:
+                findings.append(
+                    Finding(
+                        "cookies",
+                        f"Cookie {name} breaks the __Host- prefix rules",
+                        "high",
+                        f"{name} uses the __Host- prefix with " + ", ".join(host_problems),
+                        "__Host- cookies must set Secure and Path=/ and must not set Domain.",
+                    )
+                )
     return findings

@@ -75,6 +75,30 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual([f.title for f in first.findings], [f.title for f in second.findings])
         self.assertGreaterEqual(cache.stats()["hits"], 1)
 
+    def test_cache_tolerates_malformed_rows(self):
+        # A hand-edited cache file can hold non-numeric scores
+        # and bare-string reference lists; one bad row must
+        # degrade to defaults instead of crashing the lookup.
+        cache = AnalysisCache()
+        cache._store["2:headers:deadbeef"] = [
+            {"module": "headers", "title": "Odd row", "severity": "low",
+             "evidence": "e", "remediation": "r", "score": "high",
+             "references": "https://example.com/ref", "confidence": None,
+             "sources": ["lab", 7], "priority": "soon"},
+            "not-a-dict",
+        ]
+        from gravion_hacker.cache import content_key
+        cache._store[content_key("headers", "Server: Demo/1.0")] = cache._store.pop("2:headers:deadbeef")
+        findings = cache.get("headers", "Server: Demo/1.0")
+        self.assertIsNotNone(findings)
+        # The non-numeric score falls back to 0.0, which the
+        # Finding then replaces with its severity base score.
+        self.assertEqual(findings[0].score, 3.0)
+        self.assertEqual(findings[0].priority, 1.8)
+        self.assertEqual(findings[0].references, ["https://example.com/ref"])
+        self.assertEqual(findings[0].sources, ["lab"])
+        self.assertEqual(findings[1].title, "Cached finding")
+
     def test_presets_and_deterministic_order(self):
         self.assertIn("quick", PRESETS)
         engine = LocalAnalysisEngine(workers=4)

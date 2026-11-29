@@ -105,10 +105,20 @@ def audit_headers(text: str) -> list[Finding]:
         )
     csp = headers.get("content-security-policy", "")
     # CSP directive names and keyword sources are case-insensitive,
-    # so the keyword checks run on a lowercased copy: a policy
-    # written as "Script-Src 'Unsafe-Inline'" must not slip past.
+    # so the checks run on a lowercased copy: a policy written
+    # as "Script-Src 'Unsafe-Inline'" must not slip past. The
+    # keyword checks match whole source tokens, so a host such
+    # as unsafe-inline.example.com is not mistaken for the
+    # keyword, and frame-ancestors counts only as a directive
+    # name, not as text inside another directive's value.
     csp_lower = csp.lower()
-    if "unsafe-inline" in csp_lower:
+    csp_directives: dict[str, list[str]] = {}
+    for segment in csp_lower.split(";"):
+        tokens = segment.split()
+        if tokens:
+            csp_directives.setdefault(tokens[0], []).extend(tokens[1:])
+    csp_sources = [token for tokens in csp_directives.values() for token in tokens]
+    if "'unsafe-inline'" in csp_sources or "unsafe-inline" in csp_sources:
         findings.append(
             Finding(
                 "headers",
@@ -118,7 +128,7 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove unsafe-inline; use nonces or hashes.",
             )
         )
-    if "unsafe-eval" in csp_lower:
+    if "'unsafe-eval'" in csp_sources or "unsafe-eval" in csp_sources:
         findings.append(
             Finding(
                 "headers",
@@ -153,7 +163,7 @@ def audit_headers(text: str) -> list[Finding]:
                 "Use strict-origin-when-cross-origin or no-referrer instead of unsafe-url.",
             )
         )
-    if "x-frame-options" not in headers and "frame-ancestors" not in csp_lower:
+    if "x-frame-options" not in headers and "frame-ancestors" not in csp_directives:
         findings.append(
             Finding(
                 "headers",
