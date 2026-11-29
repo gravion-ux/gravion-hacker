@@ -16,12 +16,30 @@ def _cookie_lines(text: str) -> list[str]:
     return lines
 
 
+def _cookie_attributes(cookie: str) -> dict[str, str]:
+    """Parse Set-Cookie attributes into a lowercase name-to-value map.
+
+    Attributes are the ``;``-separated parts after the cookie pair.
+    Matching whole attribute names (instead of searching the raw
+    text) keeps a value such as ``session=insecurevalue`` from
+    passing the Secure check on the strength of a substring, and
+    tolerates spacing such as ``SameSite = None``.
+    """
+    attributes: dict[str, str] = {}
+    for part in cookie.split(";")[1:]:
+        attr_name, _, attr_value = part.partition("=")
+        attr_name = attr_name.strip().lower()
+        if attr_name:
+            attributes[attr_name] = attr_value.strip().lower()
+    return attributes
+
+
 def audit_cookies(text: str) -> list[Finding]:
     findings: list[Finding] = []
     for cookie in _cookie_lines(text):
         name = cookie.split("=", 1)[0].strip() or "cookie"
-        lower = cookie.lower()
-        if "secure" not in lower:
+        attributes = _cookie_attributes(cookie)
+        if "secure" not in attributes:
             findings.append(
                 Finding(
                     "cookies",
@@ -31,7 +49,7 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Add Secure so the cookie is sent only over HTTPS.",
                 )
             )
-        if "httponly" not in lower:
+        if "httponly" not in attributes:
             findings.append(
                 Finding(
                     "cookies",
@@ -41,7 +59,7 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Add HttpOnly for session/auth cookies.",
                 )
             )
-        if "samesite" not in lower:
+        if "samesite" not in attributes:
             findings.append(
                 Finding(
                     "cookies",
@@ -51,7 +69,7 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set SameSite=Lax or Strict as appropriate.",
                 )
             )
-        if "samesite=none" in lower and "secure" not in lower:
+        if attributes.get("samesite") == "none" and "secure" not in attributes:
             findings.append(
                 Finding(
                     "cookies",

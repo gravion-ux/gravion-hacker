@@ -86,7 +86,11 @@ def audit_headers(text: str) -> list[Finding]:
             )
         )
     csp = headers.get("content-security-policy", "")
-    if "unsafe-inline" in csp:
+    # CSP directive names and keyword sources are case-insensitive,
+    # so the keyword checks run on a lowercased copy: a policy
+    # written as "Script-Src 'Unsafe-Inline'" must not slip past.
+    csp_lower = csp.lower()
+    if "unsafe-inline" in csp_lower:
         findings.append(
             Finding(
                 "headers",
@@ -96,7 +100,7 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove unsafe-inline; use nonces or hashes.",
             )
         )
-    if "unsafe-eval" in csp:
+    if "unsafe-eval" in csp_lower:
         findings.append(
             Finding(
                 "headers",
@@ -106,7 +110,7 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove unsafe-eval and refactor eval-like code.",
             )
         )
-    if "x-frame-options" not in headers and "frame-ancestors" not in csp:
+    if "x-frame-options" not in headers and "frame-ancestors" not in csp_lower:
         findings.append(
             Finding(
                 "headers",

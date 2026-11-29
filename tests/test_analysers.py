@@ -62,11 +62,33 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("HSTS max-age is missing or under one year", strong)
         self.assertNotIn("X-Content-Type-Options is not nosniff", strong)
 
+    def test_csp_keywords_are_case_insensitive(self):
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: Script-Src 'Unsafe-Inline' 'UNSAFE-EVAL'; Frame-Ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", titles)
+        self.assertIn("CSP allows unsafe-eval", titles)
+        self.assertNotIn("Missing clickjacking protection", titles)
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]
         self.assertIn("Cookie session missing Secure", titles)
         self.assertIn("Cookie session missing HttpOnly", titles)
+
+    def test_cookie_attribute_names_must_match_whole(self):
+        # A value containing the substring "secure" is not the
+        # Secure attribute, and spacing around SameSite=None
+        # still states the cross-site setting.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=insecurevalue; Path=/; SameSite = None"
+        )]
+        self.assertIn("Cookie session missing Secure", titles)
+        self.assertIn("Cookie session uses SameSite=None without Secure", titles)
+        hardened = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertEqual(hardened, [])
 
     def test_cors_wildcard_credentials(self):
         findings = audit_cors("Access-Control-Allow-Origin: *\nAccess-Control-Allow-Credentials: true")
