@@ -149,7 +149,7 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT kid header carries injection-shaped characters",
                 "high",
                 f"kid={kid!r}",
-                "Treat kid as an opaque key identifier from an allowlist; never use it as a file path or query fragment.",
+                "Treat kid as an opaque allowlisted key identifier; never use it as a path or query fragment.",
             )
         )
     sensitive_words = {"password", "secret", "token", "ssn", "card", "passwd", "pwd"}
