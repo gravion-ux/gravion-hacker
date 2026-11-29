@@ -34,6 +34,34 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("Missing strict-transport-security header", titles)
         self.assertIn("Missing clickjacking protection", titles)
 
+    def test_parse_headers_keeps_repeated_values(self):
+        headers = parse_headers(
+            "Content-Security-Policy: default-src 'self'\n"
+            "Content-Security-Policy: script-src 'unsafe-inline'\n"
+            "X-Test: one\n"
+            " two"
+        )
+        self.assertIn("unsafe-inline", headers["content-security-policy"])
+        self.assertEqual(headers["x-test"], "one two")
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'\n"
+            "Content-Security-Policy: script-src 'unsafe-inline'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", titles)
+
+    def test_weak_hsts_and_xcto_flagged(self):
+        titles = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=300\nX-Content-Type-Options: sniff"
+        )]
+        self.assertIn("HSTS max-age is missing or under one year", titles)
+        self.assertIn("X-Content-Type-Options is not nosniff", titles)
+        strong = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=63072000; includeSubDomains\n"
+            "X-Content-Type-Options: nosniff"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", strong)
+        self.assertNotIn("X-Content-Type-Options is not nosniff", strong)
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]
@@ -55,6 +83,24 @@ class JwtSecretsTests(unittest.TestCase):
         token = make_jwt({"alg": "RS256"}, {"sub": "u", "iss": "lab", "aud": "lab", "exp": 100})
         titles = [f.title for f in audit_jwt(token, now=200)]
         self.assertIn("JWT is expired", titles)
+
+    def test_jwt_future_nbf_iat_and_bad_exp(self):
+        token = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": True, "nbf": 300, "iat": 400},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT exp claim is not a numeric date", titles)
+        self.assertIn("JWT is not yet valid", titles)
+        self.assertIn("JWT issued-at time is in the future", titles)
+
+    def test_jwt_non_object_payload_rejected(self):
+        def enc_raw(text: str) -> str:
+            return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+        token = f"{enc_raw(json.dumps({'alg': 'RS256'}))}.{enc_raw('[1, 2]')}.syntheticsignature"
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT could not be decoded", titles)
 
     def test_secret_redaction(self):
         findings = scan_secrets("api_key = 'synthetic-secret-value-123'")

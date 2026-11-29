@@ -12,7 +12,21 @@ from .findings import Finding
 def _b64url_decode(segment: str) -> dict:
     padding = "=" * (-len(segment) % 4)
     raw = base64.urlsafe_b64decode(segment + padding)
-    return json.loads(raw.decode("utf-8"))
+    decoded = json.loads(raw.decode("utf-8"))
+    if not isinstance(decoded, dict):
+        raise ValueError("JWT header and payload must be JSON objects")
+    return decoded
+
+
+def _numeric_date(value: object) -> int | None:
+    """Return a JWT NumericDate as int seconds, or None if not numeric.
+
+    Booleans are rejected even though bool is an int subclass, so a
+    crafted ``"exp": true`` cannot pass as a valid expiry.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
 
 
 def decode_jwt(token: str) -> tuple[dict, dict]:
@@ -58,8 +72,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
             )
         )
     current = int(time.time()) if now is None else now
-    exp = payload.get("exp")
-    if exp is None:
+    exp = _numeric_date(payload.get("exp"))
+    if "exp" not in payload:
         findings.append(
             Finding(
                 "jwt",
@@ -69,14 +83,46 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Set a short exp claim and enforce it server-side.",
             )
         )
-    elif isinstance(exp, (int, float)) and exp < current:
+    elif exp is None:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT exp claim is not a numeric date",
+                "medium",
+                f"exp={payload.get('exp')!r}",
+                "Set exp as a NumericDate (seconds since the epoch) and enforce it server-side.",
+            )
+        )
+    elif exp < current:
         findings.append(
             Finding(
                 "jwt",
                 "JWT is expired",
                 "info",
-                f"exp={int(exp)}",
+                f"exp={exp}",
                 "Expired tokens must be rejected; issue a fresh token after re-authentication.",
+            )
+        )
+    nbf = _numeric_date(payload.get("nbf"))
+    if nbf is not None and nbf > current:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT is not yet valid",
+                "info",
+                f"nbf={nbf}",
+                "Tokens must be rejected before their nbf time; check issuer and verifier clocks.",
+            )
+        )
+    iat = _numeric_date(payload.get("iat"))
+    if iat is not None and iat > current:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT issued-at time is in the future",
+                "low",
+                f"iat={iat}",
+                "Investigate clock skew or a forged iat claim; validate iat server-side.",
             )
         )
     for claim in ("iss", "aud", "sub"):
