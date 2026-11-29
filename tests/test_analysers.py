@@ -250,6 +250,27 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertIn("JWT is not yet valid", titles)
         self.assertIn("JWT issued-at time is in the future", titles)
 
+    def test_jwt_kid_injection_and_sensitive_claim_variants(self):
+        token = make_jwt(
+            {"alg": "RS256", "kid": "../../etc/passwd"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999,
+             "user_password": "x", "credit_card": "y"},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT kid header carries injection-shaped characters", titles)
+        self.assertIn("JWT payload contains sensitive-looking claims", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-2026-01"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999,
+             "cardinality": 3},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=200)]
+        self.assertNotIn("JWT kid header carries injection-shaped characters", clean_titles)
+        self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
+        spaced = make_jwt({"alg": " none "}, {"sub": "u"})
+        spaced_titles = [f.title for f in audit_jwt(spaced, now=200)]
+        self.assertIn("JWT uses alg=none or missing alg", spaced_titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")

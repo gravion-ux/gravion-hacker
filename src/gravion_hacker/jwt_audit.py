@@ -53,7 +53,7 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Provide a valid three-segment JWT for offline review.",
             )
         ]
-    alg = str(header.get("alg", "")).lower()
+    alg = str(header.get("alg", "")).strip().lower()
     if alg in ("none", ""):
         findings.append(
             Finding(
@@ -139,7 +139,29 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"Include and validate the {claim} claim.",
                 )
             )
-    sensitive = [key for key in payload if key.lower() in ("password", "secret", "token", "ssn", "card")]
+    kid = header.get("kid")
+    if isinstance(kid, str) and any(
+        marker in kid for marker in ("..", "/", "\\", "'", '"', ";", "\x00")
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT kid header carries injection-shaped characters",
+                "high",
+                f"kid={kid!r}",
+                "Treat kid as an opaque key identifier from an allowlist; never use it as a file path or query fragment.",
+            )
+        )
+    sensitive_words = {"password", "secret", "token", "ssn", "card", "passwd", "pwd"}
+    sensitive = [
+        key
+        for key in payload
+        if sensitive_words.intersection(
+            part for part in "".join(
+                char if char.isalnum() else " " for char in key.lower()
+            ).split()
+        )
+    ]
     if sensitive:
         findings.append(
             Finding(
