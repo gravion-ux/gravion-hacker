@@ -131,9 +131,10 @@ class JwtSecretsTests(unittest.TestCase):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
 
+        payload = '{"sub":"u","iss":"lab","aud":"lab","exp":NaN}'
         non_finite = (
             f"{enc_raw(json.dumps({'alg': 'RS256'}))}."
-            f"{enc_raw('{\"sub\":\"u\",\"iss\":\"lab\",\"aud\":\"lab\",\"exp\":NaN}')}"
+            f"{enc_raw(payload)}"
             ".syntheticsignature"
         )
         titles = [f.title for f in audit_jwt(non_finite, now=200)]
