@@ -196,3 +196,21 @@ under 5 ms. Release v1.1.0 is published.
 ```bash
 python -m unittest discover -s tests && python -m gravion_hacker --help
 ```
+
+## FAQ and troubleshooting
+
+**How do I verify my install?** Run the test suite: `python -m unittest discover -s tests`.
+Every push runs the same suite in CI plus CodeQL and a lint gate.
+
+**A check fails locally but passes in CI (or the reverse).** Confirm
+you are on a supported runtime version, reinstall dependencies from a
+clean environment, and re-run. If it still differs, open a bug report
+with the exact command and output.
+
+**What scope is this tool for?** Authorised testing and research on
+systems you own or have written permission to test. The case study
+above states the exact scope boundary; nothing outside it is
+supported.
+
+**Where do I report a problem?** Use the issue templates in this
+repository. Security issues follow `SECURITY.md`.
