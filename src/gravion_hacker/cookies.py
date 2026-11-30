@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from email.utils import parsedate_to_datetime
+
 from .findings import Finding
 
 
@@ -161,6 +163,26 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set Max-Age to a non-negative number of seconds; other values are ignored.",
                 )
             )
+        # An Expires value that is not a parseable HTTP date
+        # is ignored by browsers, so the cookie silently
+        # becomes a session cookie; the attribute name alone
+        # must not read as a persistent lifetime.
+        expires = attributes.get("expires")
+        if expires is not None:
+            try:
+                parsed = parsedate_to_datetime(expires)
+            except (TypeError, ValueError):
+                parsed = None
+            if parsed is None:
+                findings.append(
+                    Finding(
+                        "cookies",
+                        f"Cookie {name} has an invalid Expires",
+                        "medium",
+                        f"{name} sets Expires={expires or '(empty)'}",
+                        "Set Expires to a valid HTTP date; unparseable values are ignored.",
+                    )
+                )
         # The __Secure- and __Host- name prefixes carry browser
         # enforced rules: a cookie whose name claims the prefix
         # but breaks the rules is rejected outright, so the

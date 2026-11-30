@@ -838,6 +838,24 @@ class CookieAttributeValueTests(unittest.TestCase):
         ]
         self.assertNotIn("Cookie session has an invalid Max-Age", titles)
 
+    def test_invalid_expires_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Expires=next-week"
+            )
+        ]
+        self.assertIn("Cookie session has an invalid Expires", titles)
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Expires=Wed, 21 Oct 2015 07:28:00 GMT"
+            )
+        ]
+        self.assertNotIn("Cookie session has an invalid Expires", titles)
+
 
 if __name__ == "__main__":
     unittest.main()
