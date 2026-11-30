@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 from .findings import Finding
@@ -300,6 +301,23 @@ def audit_cookies(text: str) -> list[Finding]:
                         "Set Expires to a valid HTTP date; unparseable values are ignored.",
                     )
                 )
+            else:
+                # An Expires date in the past deletes the
+                # cookie on arrival, so a cookie meant to
+                # persist never takes effect; the attribute
+                # alone must not read as a stored lifetime.
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                if parsed <= datetime.now(timezone.utc):
+                    findings.append(
+                        Finding(
+                            "cookies",
+                            f"Cookie {name} Expires is in the past",
+                            "medium",
+                            f"{name} sets Expires={expires}",
+                            "Set Expires to a future date; a past date deletes the cookie immediately.",
+                        )
+                    )
         # A Priority value outside Low/Medium/High is
         # ignored by browsers, so the cookie keeps the
         # default priority; the attribute name alone must

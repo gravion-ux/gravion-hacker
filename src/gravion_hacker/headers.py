@@ -193,6 +193,32 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add object-src 'none' (or default-src) so object sources are restricted.",
             )
         )
+    # base-uri and form-action do not fall back to
+    # default-src: a policy without base-uri lets injected
+    # markup rebase every relative URL with a <base> tag,
+    # and without form-action a form may submit to any
+    # origin, so the header alone must not read as
+    # covering either.
+    if csp and "base-uri" not in csp_directives:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP does not restrict base URI",
+                "low",
+                "Content-Security-Policy has no base-uri directive",
+                "Add base-uri 'self' (or 'none') so injected markup cannot rebase relative URLs.",
+            )
+        )
+    if csp and "form-action" not in csp_directives:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP does not restrict form targets",
+                "low",
+                "Content-Security-Policy has no form-action directive",
+                "Add form-action 'self' so forms cannot submit to other origins.",
+            )
+        )
     script_sources = csp_directives.get(
         "script-src", csp_directives.get("default-src", [])
     )

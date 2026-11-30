@@ -211,6 +211,37 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertEqual(valid, [])
 
+    def test_cookie_expires_in_the_past_flagged(self):
+        # A past Expires date deletes the cookie on
+        # arrival, so a cookie meant to persist never
+        # takes effect.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        )]
+        self.assertIn("Cookie session Expires is in the past", titles)
+        future = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Fri, 01 Jan 2100 00:00:00 GMT"
+        )]
+        self.assertEqual(future, [])
+
+    def test_csp_without_base_uri_or_form_action_flagged(self):
+        # base-uri and form-action do not fall back to
+        # default-src, so a policy without them leaves
+        # <base> rebasing and form targets unrestricted.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP does not restrict base URI", titles)
+        self.assertIn("CSP does not restrict form targets", titles)
+        restricted = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; base-uri 'self'; "
+            "form-action 'self'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP does not restrict base URI", restricted)
+        self.assertNotIn("CSP does not restrict form targets", restricted)
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]
