@@ -281,6 +281,22 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "Set aud to a non-empty string or list of audience strings and validate it server-side; an empty audience must not pass as present.",
                 )
             )
+    # Token id (30 Nov 2026 cycle): jti is the replay
+    # handle verifiers remember, so an empty or
+    # non-string jti gives replay tracking nothing
+    # stable to remember and must not pass as present.
+    if "jti" in payload and (
+        not isinstance(payload.get("jti"), str) or not payload["jti"].strip()
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT jti claim is empty or not a string",
+                "medium",
+                f"jti={payload.get('jti')!r}",
+                "Set jti to a unique non-empty string and track it server-side; an empty token id defeats replay detection.",
+            )
+        )
     for url_header in ("jku", "x5u"):
         if url_header in header:
             findings.append(
@@ -399,6 +415,25 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "critical",
                 f"alg={header.get('alg')}",
                 "Reject tokens with an empty signature segment; a signing alg without a signature proves nothing.",
+            )
+        )
+    # Signature encoding (30 Nov 2026 cycle): the
+    # signature segment must be base64url text; a
+    # segment carrying other characters was never
+    # produced by a real signer and marks a hand-built
+    # or corrupted token.
+    if signature_segment.strip() and any(
+        char
+        not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_="
+        for char in signature_segment.strip()
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT signature segment is not base64url text",
+                "medium",
+                f"signature segment length={len(signature_segment.strip())}",
+                "Reject tokens whose signature segment is not base64url text; verify signatures only over well-formed segments.",
             )
         )
     if isinstance(kid, str) and any(

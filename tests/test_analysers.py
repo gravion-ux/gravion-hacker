@@ -437,6 +437,35 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT cty header is not a non-empty string", titles)
         self.assertNotIn("JWT x5t header is not a non-empty string", titles)
 
+    def test_jwt_bad_jti_and_signature_encoding_flagged(self):
+        # jti and signature encoding (30 Nov 2026 cycle):
+        # jti is the replay handle, so empty or non-string
+        # values defeat replay tracking; a signature
+        # segment outside the base64url alphabet was never
+        # produced by a real signer.
+        bad_jti = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300, "jti": 42},
+        )
+        titles = [f.title for f in audit_jwt(bad_jti, now=120)]
+        self.assertIn("JWT jti claim is empty or not a string", titles)
+        empty_jti = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300, "jti": "  "},
+        )
+        titles = [f.title for f in audit_jwt(empty_jti, now=120)]
+        self.assertIn("JWT jti claim is empty or not a string", titles)
+        good = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300, "jti": "tok-1"},
+        )
+        titles = [f.title for f in audit_jwt(good, now=120)]
+        self.assertNotIn("JWT jti claim is empty or not a string", titles)
+        self.assertNotIn("JWT signature segment is not base64url text", titles)
+        bad_sig = good.rsplit(".", 1)[0] + ".not!base64url"
+        titles = [f.title for f in audit_jwt(bad_sig, now=120)]
+        self.assertIn("JWT signature segment is not base64url text", titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
