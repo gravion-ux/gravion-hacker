@@ -183,6 +183,20 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Issue tokens with exp after nbf and reject inverted lifetimes server-side.",
             )
         )
+    # Excessive lifetime (30 Nov 2026 cycle): a token
+    # valid for months stays usable long after a leak,
+    # so lifetimes beyond thirty days are flagged even
+    # when every individual claim looks well formed.
+    if exp is not None and iat is not None and exp - iat > 30 * 86400:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT lifetime is excessively long",
+                "medium",
+                f"exp={exp} iat={iat} lifetime_days={(exp - iat) // 86400}",
+                "Issue short-lived tokens and use refresh rotation; reject lifetimes beyond the service policy server-side.",
+            )
+        )
     for claim in ("iss", "aud", "sub"):
         if claim not in payload:
             findings.append(
@@ -206,6 +220,39 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Require typ, when present, to be a single non-empty string; reject malformed headers.",
             )
         )
+    # Content type (30 Nov 2026 cycle): cty is typ's
+    # sibling header, so a non-string or empty cty is
+    # the same malformed-header signal as a bad typ.
+    if "cty" in header and (
+        not isinstance(header.get("cty"), str) or not header["cty"].strip()
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT cty header is not a non-empty string",
+                "medium",
+                f"cty={header.get('cty')!r}",
+                "Require cty, when present, to be a single non-empty string; reject malformed headers.",
+            )
+        )
+    # Certificate thumbprints (30 Nov 2026 cycle): x5t
+    # and x5t#S256 name the verification certificate by
+    # thumbprint, so a non-string or empty value names
+    # no certificate and must not pass as present.
+    for thumbprint_header in ("x5t", "x5t#S256"):
+        if thumbprint_header in header and (
+            not isinstance(header.get(thumbprint_header), str)
+            or not header[thumbprint_header].strip()
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {thumbprint_header} header is not a non-empty string",
+                    "medium",
+                    f"{thumbprint_header}={header.get(thumbprint_header)!r}",
+                    "Require certificate thumbprints, when present, to be non-empty strings matching a pinned certificate; reject malformed headers.",
+                )
+            )
     for claim in ("iss", "sub"):
         if claim in payload and (
             not isinstance(payload.get(claim), str) or not payload[claim].strip()
@@ -291,6 +338,30 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "Reject tokens with crit extensions the verifier does not understand and enforce.",
                 )
             )
+            # crit names must name extension parameters
+            # actually present in the header, and must
+            # not name standard parameters; a crit entry
+            # pointing nowhere is malformed even when the
+            # list itself is well formed.
+            standard_names = {
+                "alg", "jku", "jwk", "kid", "x5u", "x5c",
+                "x5t", "x5t#S256", "typ", "cty", "crit",
+            }
+            dangling = [
+                name
+                for name in crit
+                if name in standard_names or name not in header
+            ]
+            if dangling:
+                findings.append(
+                    Finding(
+                        "jwt",
+                        "JWT crit header names missing or standard parameters",
+                        "medium",
+                        f"crit entries: {', '.join(dangling)}",
+                        "crit must name non-standard extension parameters present in the header; reject tokens whose crit entries point nowhere.",
+                    )
+                )
     kid = header.get("kid")
     if "kid" in header and not isinstance(kid, str):
         findings.append(
@@ -300,6 +371,34 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "medium",
                 f"kid={kid!r}",
                 "Require kid to be a single opaque string from an allowlist; reject malformed headers.",
+            )
+        )
+    # Empty kid (30 Nov 2026 cycle): a blank key id names
+    # no key at all, so a verifier that falls back to a
+    # default key would accept a token that never named
+    # its key.
+    if isinstance(kid, str) and not kid.strip():
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT kid header is empty",
+                "medium",
+                f"kid={kid!r}",
+                "Require kid to name an allowlisted key; reject empty key ids instead of falling back to a default key.",
+            )
+        )
+    # Unsigned token (30 Nov 2026 cycle): a signing alg
+    # with an empty signature segment carries no proof
+    # of issuance, whatever the header claims.
+    signature_segment = token.strip().split(".")[2] if token.strip().count(".") == 2 else ""
+    if alg not in ("none", "") and not signature_segment.strip():
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT signature segment is empty",
+                "critical",
+                f"alg={header.get('alg')}",
+                "Reject tokens with an empty signature segment; a signing alg without a signature proves nothing.",
             )
         )
     if isinstance(kid, str) and any(

@@ -361,6 +361,82 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT expiry is at or before its issued-at time", titles)
         self.assertNotIn("JWT expiry is at or before its not-before time", titles)
 
+    def test_jwt_empty_kid_and_empty_signature_flagged(self):
+        # Empty kid and empty signature (30 Nov 2026 cycle):
+        # a blank key id names no key, and a signing alg
+        # with no signature segment proves nothing.
+        blank_kid = make_jwt(
+            {"alg": "RS256", "kid": "  "},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(blank_kid, now=120)]
+        self.assertIn("JWT kid header is empty", titles)
+        unsigned = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        ).rsplit(".", 1)[0] + "."
+        titles = [f.title for f in audit_jwt(unsigned, now=120)]
+        self.assertIn("JWT signature segment is empty", titles)
+        healthy = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(healthy, now=120)]
+        self.assertNotIn("JWT kid header is empty", titles)
+        self.assertNotIn("JWT signature segment is empty", titles)
+
+    def test_jwt_excessive_lifetime_and_dangling_crit_flagged(self):
+        # Excessive lifetime and dangling crit (30 Nov
+        # 2026 cycle): a token valid for months stays
+        # usable after a leak, and crit entries must
+        # name non-standard parameters present in the
+        # header.
+        long_lived = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "iat": 100, "exp": 100 + 90 * 86400},
+        )
+        titles = [f.title for f in audit_jwt(long_lived, now=120)]
+        self.assertIn("JWT lifetime is excessively long", titles)
+        dangling = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "crit": ["exp", "missing-ext"]},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(dangling, now=120)]
+        self.assertIn("JWT crit header names missing or standard parameters", titles)
+        well_formed = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "crit": ["lab-ext"], "lab-ext": True},
+            {"sub": "u", "iss": "lab", "aud": "lab", "iat": 100, "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(well_formed, now=120)]
+        self.assertNotIn("JWT lifetime is excessively long", titles)
+        self.assertNotIn("JWT crit header names missing or standard parameters", titles)
+
+    def test_jwt_malformed_cty_and_thumbprint_headers_flagged(self):
+        # cty and thumbprint headers (30 Nov 2026 cycle):
+        # cty is typ's sibling header, and x5t/x5t#S256
+        # name the verification certificate, so empty or
+        # non-string values are malformed headers.
+        bad_cty = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "cty": 7},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(bad_cty, now=120)]
+        self.assertIn("JWT cty header is not a non-empty string", titles)
+        bad_thumbprints = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "x5t": "", "x5t#S256": 42},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(bad_thumbprints, now=120)]
+        self.assertIn("JWT x5t header is not a non-empty string", titles)
+        self.assertIn("JWT x5t#S256 header is not a non-empty string", titles)
+        well_formed = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "cty": "JWT", "x5t": "abc123"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(well_formed, now=120)]
+        self.assertNotIn("JWT cty header is not a non-empty string", titles)
+        self.assertNotIn("JWT x5t header is not a non-empty string", titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
