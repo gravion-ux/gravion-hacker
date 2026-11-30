@@ -342,6 +342,25 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT typ header is not a non-empty string", clean_titles)
         self.assertNotIn("JWT aud claim is empty or not a string list", clean_titles)
 
+    def test_jwt_inverted_lifetime_flagged(self):
+        # Inverted lifetime (30 Nov 2026 cycle): expiry at
+        # or before issued-at / not-before can never be
+        # valid and must be flagged.
+        token = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 150, "iat": 200, "nbf": 180},
+        )
+        titles = [f.title for f in audit_jwt(token, now=120)]
+        self.assertIn("JWT expiry is at or before its issued-at time", titles)
+        self.assertIn("JWT expiry is at or before its not-before time", titles)
+        healthy = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300, "iat": 100, "nbf": 100},
+        )
+        titles = [f.title for f in audit_jwt(healthy, now=120)]
+        self.assertNotIn("JWT expiry is at or before its issued-at time", titles)
+        self.assertNotIn("JWT expiry is at or before its not-before time", titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")

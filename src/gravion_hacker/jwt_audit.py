@@ -159,6 +159,30 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Investigate clock skew or a forged iat claim; validate iat server-side.",
             )
         )
+    # Inverted lifetime (30 Nov 2026 cycle): a token whose
+    # expiry is at or before its issued-at or not-before
+    # time can never be valid, which points at a broken
+    # issuer clock or a hand-built token.
+    if exp is not None and iat is not None and exp <= iat:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT expiry is at or before its issued-at time",
+                "medium",
+                f"exp={exp} iat={iat}",
+                "Issue tokens with exp after iat and reject inverted lifetimes server-side.",
+            )
+        )
+    if exp is not None and nbf is not None and exp <= nbf:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT expiry is at or before its not-before time",
+                "medium",
+                f"exp={exp} nbf={nbf}",
+                "Issue tokens with exp after nbf and reject inverted lifetimes server-side.",
+            )
+        )
     for claim in ("iss", "aud", "sub"):
         if claim not in payload:
             findings.append(
