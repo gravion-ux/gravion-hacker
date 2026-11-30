@@ -10,12 +10,34 @@ import time
 from .findings import Finding
 
 
-def _b64url_decode(segment: str) -> dict:
+def _b64url_decode_pairs(segment: str) -> tuple[dict, list[str]]:
+    """Decode one segment, also naming any duplicate JSON keys.
+
+    A plain dict decode silently keeps only the last value of a
+    repeated key, so a token carrying ``"alg"`` twice can read
+    one way here and another way in a verifier whose parser
+    keeps the first. The duplicates are reported, not hidden.
+    """
+    duplicates: list[str] = []
+
+    def _hook(pairs: list) -> dict:
+        seen: dict = {}
+        for key, value in pairs:
+            if key in seen and key not in duplicates:
+                duplicates.append(key)
+            seen[key] = value
+        return seen
+
     padding = "=" * (-len(segment) % 4)
     raw = base64.urlsafe_b64decode(segment + padding)
-    decoded = json.loads(raw.decode("utf-8"))
+    decoded = json.loads(raw.decode("utf-8"), object_pairs_hook=_hook)
     if not isinstance(decoded, dict):
         raise ValueError("JWT header and payload must be JSON objects")
+    return decoded, duplicates
+
+
+def _b64url_decode(segment: str) -> dict:
+    decoded, _duplicates = _b64url_decode_pairs(segment)
     return decoded
 
 
@@ -32,17 +54,30 @@ def _numeric_date(value: object) -> int | None:
     return int(value)
 
 
-def decode_jwt(token: str) -> tuple[dict, dict]:
+def _decode_jwt_with_duplicates(
+    token: str,
+) -> tuple[dict, dict, list[str], list[str]]:
     parts = token.strip().split(".")
     if len(parts) != 3:
         raise ValueError("JWT must have three segments")
-    return _b64url_decode(parts[0]), _b64url_decode(parts[1])
+    header, header_duplicates = _b64url_decode_pairs(parts[0])
+    payload, payload_duplicates = _b64url_decode_pairs(parts[1])
+    return header, payload, header_duplicates, payload_duplicates
+
+
+def decode_jwt(token: str) -> tuple[dict, dict]:
+    header, payload, _header_duplicates, _payload_duplicates = (
+        _decode_jwt_with_duplicates(token)
+    )
+    return header, payload
 
 
 def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
     findings: list[Finding] = []
     try:
-        header, payload = decode_jwt(token)
+        header, payload, header_duplicates, payload_duplicates = (
+            _decode_jwt_with_duplicates(token)
+        )
     except Exception as exc:  # noqa: BLE001 - report parse failure as finding
         return [
             Finding(
@@ -53,6 +88,33 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Provide a valid three-segment JWT for offline review.",
             )
         ]
+    # Duplicate keys (30 Nov 2026 cycle): a repeated JSON
+    # key reads one way in a last-value-wins parser and
+    # another way in a first-value-wins parser, so a
+    # token carrying "alg" or "sub" twice is ambiguous
+    # by construction and must not pass as well formed.
+    if header_duplicates:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT header contains duplicate keys",
+                "medium",
+                f"keys: {', '.join(sorted(header_duplicates))}",
+                "Reject tokens whose header repeats a JSON key; "
+                "parsers disagree on which value wins.",
+            )
+        )
+    if payload_duplicates:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT payload contains duplicate keys",
+                "medium",
+                f"keys: {', '.join(sorted(payload_duplicates))}",
+                "Reject tokens whose payload repeats a JSON key; "
+                "parsers disagree on which value wins.",
+            )
+        )
     raw_alg = header.get("alg", "")
     if "alg" in header and not isinstance(raw_alg, str):
         findings.append(
@@ -83,6 +145,34 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "low",
                 f"alg={header.get('alg')}",
                 "Ensure the HMAC secret is long, random and rotated; prefer asymmetric signing.",
+            )
+        )
+    # Unrecognized algorithm (30 Nov 2026 cycle): JWA
+    # algorithm names are a fixed, case-sensitive set,
+    # so a value outside it (an invented name, or a
+    # lowercase "rs256") names no real signing method
+    # and only passes a verifier that guesses.
+    known_algs = {
+        "HS256", "HS384", "HS512",
+        "RS256", "RS384", "RS512",
+        "ES256", "ES384", "ES512", "ES256K",
+        "PS256", "PS384", "PS512",
+        "EdDSA",
+    }
+    if (
+        isinstance(raw_alg, str)
+        and raw_alg.strip()
+        and raw_alg.strip().lower() != "none"
+        and raw_alg.strip() not in known_algs
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT alg header names an unrecognized algorithm",
+                "medium",
+                f"alg={raw_alg!r}",
+                "Require alg to name a recognized signing algorithm exactly; "
+                "reject invented or mis-cased algorithm names.",
             )
         )
     current = int(time.time()) if now is None else now

@@ -496,6 +496,59 @@ class JwtSecretsTests(unittest.TestCase):
         titles = [f.title for f in audit_jwt(near, now=120)]
         self.assertNotIn("JWT expiry is excessively far in the future", titles)
 
+    def test_jwt_unrecognized_alg_flagged(self):
+        # Unrecognized algorithm (30 Nov 2026 cycle): JWA
+        # names are a fixed case-sensitive set, so an
+        # invented name or a lowercase "rs256" names no
+        # real signing method.
+        invented = make_jwt(
+            {"alg": "RS999", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(invented, now=120)]
+        self.assertIn("JWT alg header names an unrecognized algorithm", titles)
+        lowercased = make_jwt(
+            {"alg": "rs256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(lowercased, now=120)]
+        self.assertIn("JWT alg header names an unrecognized algorithm", titles)
+        recognized = make_jwt(
+            {"alg": "ES384", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(recognized, now=120)]
+        self.assertNotIn("JWT alg header names an unrecognized algorithm", titles)
+        hmac = make_jwt(
+            {"alg": "HS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(hmac, now=120)]
+        self.assertNotIn("JWT alg header names an unrecognized algorithm", titles)
+        self.assertIn("JWT uses HMAC signing", titles)
+
+    def test_jwt_duplicate_keys_flagged(self):
+        # Duplicate keys (30 Nov 2026 cycle): a repeated
+        # JSON key reads differently in first-value-wins
+        # and last-value-wins parsers, so the token is
+        # ambiguous by construction.
+        def enc_raw(text: str) -> str:
+            return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+        header = '{"alg":"RS256","alg":"none","kid":"key-1"}'
+        payload = '{"sub":"u","sub":"admin","iss":"lab","aud":"lab","exp":300}'
+        token = f"{enc_raw(header)}.{enc_raw(payload)}.syntheticsignature"
+        titles = [f.title for f in audit_jwt(token, now=120)]
+        self.assertIn("JWT header contains duplicate keys", titles)
+        self.assertIn("JWT payload contains duplicate keys", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(clean, now=120)]
+        self.assertNotIn("JWT header contains duplicate keys", titles)
+        self.assertNotIn("JWT payload contains duplicate keys", titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
