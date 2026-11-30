@@ -484,6 +484,62 @@ class JwtSecretsTests(unittest.TestCase):
         titles = [f.title for f in audit_jwt(bad_sig, now=120)]
         self.assertIn("JWT signature segment is not base64url text", titles)
 
+    def test_jwt_noncanonical_base64url_segments_flagged(self):
+        # Canonical encoding (30 Nov 2026 cycle): JWS
+        # compact segments are unpadded base64url, so a
+        # padded segment, padding mid-segment, or a
+        # segment length no encoder can produce marks a
+        # hand-built token a strict verifier rejects
+        # while a lenient decoder reads it fine.
+        good = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(good, now=120)]
+        self.assertNotIn("JWT header segment is not canonical base64url", titles)
+        self.assertNotIn("JWT payload segment is not canonical base64url", titles)
+        self.assertNotIn("JWT signature segment is not canonical base64url", titles)
+        head, body, _sig = good.split(".")
+        padded_head = head + "=" * (-len(head) % 4)
+        self.assertNotEqual(padded_head, head)
+        titles = [f.title for f in audit_jwt(f"{padded_head}.{body}.syntheticsignature", now=120)]
+        self.assertIn("JWT header segment is not canonical base64url", titles)
+        padded_body = body + "=" * (-len(body) % 4)
+        self.assertNotEqual(padded_body, body)
+        titles = [f.title for f in audit_jwt(f"{head}.{padded_body}.syntheticsignature", now=120)]
+        self.assertIn("JWT payload segment is not canonical base64url", titles)
+        for bad_sig in ("AAAAA", "AB=CD"):
+            titles = [f.title for f in audit_jwt(f"{head}.{body}.{bad_sig}", now=120)]
+            self.assertIn("JWT signature segment is not canonical base64url", titles)
+
+    def test_jwt_nested_sensitive_claims_flagged(self):
+        # Nested sensitive claims (30 Nov 2026 cycle):
+        # a secret buried in a nested object or list is
+        # just as readable as a top-level claim, since
+        # the payload is only encoded, never encrypted.
+        token = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300,
+             "profile": {"password": "x"},
+             "data": [{"api_token": "y"}]},
+        )
+        findings = audit_jwt(token, now=120)
+        titles = [f.title for f in findings]
+        self.assertIn("JWT payload contains sensitive-looking claims", titles)
+        evidence = " ".join(
+            f.evidence for f in findings
+            if f.title == "JWT payload contains sensitive-looking claims"
+        )
+        self.assertIn("profile.password", evidence)
+        self.assertIn("data.api_token", evidence)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300,
+             "profile": {"display_name": "lab user", "cardinality": 3}},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=120)]
+        self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
+
     def test_jwt_unexpected_typ_and_distant_expiry_flagged(self):
         # Token type and distant expiry (30 Nov 2026
         # cycle): an unexpected typ invites cross-use,

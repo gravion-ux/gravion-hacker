@@ -36,11 +36,6 @@ def _b64url_decode_pairs(segment: str) -> tuple[dict, list[str]]:
     return decoded, duplicates
 
 
-def _b64url_decode(segment: str) -> dict:
-    decoded, _duplicates = _b64url_decode_pairs(segment)
-    return decoded
-
-
 def _numeric_date(value: object) -> int | None:
     """Return a JWT NumericDate as int seconds, or None if not numeric.
 
@@ -586,6 +581,44 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "verify signatures only over well-formed segments.",
             )
         )
+    # Canonical encoding (30 Nov 2026 cycle): JWS
+    # compact segments are unpadded base64url, but a
+    # lenient decoder also reads padded segments,
+    # standard-alphabet characters and lengths no
+    # encoder can produce. A token only a lenient
+    # decoder accepts reads differently across
+    # verifiers, so non-canonical segments are named
+    # instead of passing as well formed.
+    _b64url_alphabet = (
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    )
+    for segment_name, segment in zip(
+        ("header", "payload", "signature"),
+        token.strip().split("."),
+        strict=True,
+    ):
+        if segment_name == "signature" and not segment.strip():
+            continue
+        noncanonical = (
+            len(segment) % 4 == 1
+            or any(char not in _b64url_alphabet for char in segment)
+        )
+        if segment_name == "signature":
+            # Characters outside the wider alphabet are
+            # already named above; here only padding
+            # and impossible lengths are new signal.
+            noncanonical = len(segment) % 4 == 1 or "=" in segment
+        if noncanonical:
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {segment_name} segment is not canonical base64url",
+                    "medium",
+                    f"{segment_name} segment length={len(segment)}",
+                    "Reject tokens whose segments are not unpadded base64url; "
+                    "verify only the canonical compact form.",
+                )
+            )
     if isinstance(kid, str) and any(
         marker in kid for marker in ("..", "/", "\\", "'", '"', ";", "\x00")
     ):
@@ -599,15 +632,30 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
             )
         )
     sensitive_words = {"password", "secret", "token", "ssn", "card", "passwd", "pwd"}
-    sensitive = [
-        key
-        for key in payload
-        if sensitive_words.intersection(
-            part for part in "".join(
-                char if char.isalnum() else " " for char in key.lower()
-            ).split()
-        )
-    ]
+
+    def _sensitive_paths(value: object, prefix: str = "") -> list[str]:
+        # Nested sensitive claims (30 Nov 2026 cycle):
+        # the payload is only encoded, never encrypted,
+        # so a secret buried in a nested object or list
+        # is just as readable as a top-level claim and
+        # the scan must walk the whole payload.
+        paths: list[str] = []
+        if isinstance(value, dict):
+            for key, child in value.items():
+                path = f"{prefix}.{key}" if prefix else str(key)
+                if sensitive_words.intersection(
+                    part for part in "".join(
+                        char if char.isalnum() else " " for char in str(key).lower()
+                    ).split()
+                ):
+                    paths.append(path)
+                paths.extend(_sensitive_paths(child, path))
+        elif isinstance(value, list):
+            for child in value:
+                paths.extend(_sensitive_paths(child, prefix))
+        return paths
+
+    sensitive = _sensitive_paths(payload)
     if sensitive:
         findings.append(
             Finding(
