@@ -890,6 +890,33 @@ class CookieAttributeValueTests(unittest.TestCase):
         ]
         self.assertNotIn("Cookie session-id has an invalid name", titles)
 
+    def test_bare_cookie_pair_without_attributes_audited(self):
+        titles = [f.title for f in audit_cookies("session=abc")]
+        self.assertIn("Cookie session missing Secure", titles)
+        self.assertIn("Cookie session missing HttpOnly", titles)
+        # Prose carrying "=" is not a cookie pair.
+        self.assertEqual(audit_cookies("note: total = 5 items"), [])
+
+    def test_invalid_domain_flagged(self):
+        for domain in ("example.com:8080", "example.com/path", "", "-bad.com"):
+            titles = [
+                f.title
+                for f in audit_cookies(
+                    "Set-Cookie: session=abc; Secure; HttpOnly; "
+                    f"SameSite=Lax; Domain={domain}"
+                )
+            ]
+            self.assertIn("Cookie session has an invalid Domain", titles)
+        for domain in ("example.com", ".example.com", "sub.example.co.in"):
+            titles = [
+                f.title
+                for f in audit_cookies(
+                    "Set-Cookie: session=abc; Secure; HttpOnly; "
+                    f"SameSite=Lax; Domain={domain}"
+                )
+            ]
+            self.assertNotIn("Cookie session has an invalid Domain", titles)
+
 
 if __name__ == "__main__":
     unittest.main()

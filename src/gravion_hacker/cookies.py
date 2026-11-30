@@ -15,6 +15,15 @@ def _cookie_lines(text: str) -> list[str]:
             lines.append(stripped.split(":", 1)[1].strip())
         elif "=" in stripped and ";" in stripped:
             lines.append(stripped)
+        elif "=" in stripped and _valid_cookie_name(
+            stripped.split("=", 1)[0].strip()
+        ):
+            # A bare cookie pair with no attributes at all
+            # ("session=abc") is still a cookie: requiring a
+            # ";" would let the least-hardened cookies evade
+            # the audit entirely. The token-name check keeps
+            # prose lines carrying "=" out.
+            lines.append(stripped)
     return lines
 
 
@@ -103,6 +112,38 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set Path to a value starting with /; other values are ignored.",
                 )
             )
+        # A Domain value that is not a plain host name (a
+        # port, a path, whitespace, an empty label) is
+        # ignored by browsers, which fall back to a
+        # host-only cookie; the attribute alone must not
+        # read as the intended domain scoping. One leading
+        # dot is allowed and ignored by browsers.
+        domain = attributes.get("domain")
+        if domain is not None:
+            host = domain[1:] if domain.startswith(".") else domain
+            labels = host.split(".")
+            if (
+                not host
+                or any(not label for label in labels)
+                or any(
+                    char not in "abcdefghijklmnopqrstuvwxyz0123456789-"
+                    for label in labels
+                    for char in label
+                )
+                or any(
+                    label.startswith("-") or label.endswith("-")
+                    for label in labels
+                )
+            ):
+                findings.append(
+                    Finding(
+                        "cookies",
+                        f"Cookie {name} has an invalid Domain",
+                        "medium",
+                        f"{name} sets Domain={domain or '(empty)'}",
+                        "Set Domain to a plain host name; other values are ignored.",
+                    )
+                )
         if "secure" not in attributes:
             findings.append(
                 Finding(
