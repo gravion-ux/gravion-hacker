@@ -656,6 +656,29 @@ class JwtSecretsTests(unittest.TestCase):
         titles = [f.title for f in audit_jwt(token, now=200)]
         self.assertIn("JWT could not be decoded", titles)
 
+    def test_jwt_padded_alg_and_compound_sensitive_claims(self):
+        token = make_jwt(
+            {"alg": " RS256 "},
+            {
+                "sub": "u",
+                "iss": "lab",
+                "aud": "lab",
+                "exp": 1_700_000_100,
+                "api_key": "synthetic",
+                "nested": {"session_id": "synthetic"},
+            },
+        )
+        titles = [f.title for f in audit_jwt(token, now=1_700_000_000)]
+        self.assertIn("JWT alg header is padded with whitespace", titles)
+        self.assertIn("JWT payload contains sensitive-looking claims", titles)
+        clean = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 1_700_000_100},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=1_700_000_000)]
+        self.assertNotIn("JWT alg header is padded with whitespace", clean_titles)
+        self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
+
     def test_secret_redaction(self):
         findings = scan_secrets("api_key = 'synthetic-secret-value-123'")
         self.assertTrue(findings)

@@ -121,6 +121,22 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Require alg to be a single string naming a strong signing algorithm; reject malformed headers.",
             )
         )
+    # Padded alg (30 Nov 2026 cycle): an alg wrapped in
+    # whitespace names one algorithm to a verifier that
+    # trims and no algorithm to one that compares
+    # exactly, so the padded form must not pass as the
+    # bare algorithm name.
+    if isinstance(raw_alg, str) and raw_alg.strip() and raw_alg != raw_alg.strip():
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT alg header is padded with whitespace",
+                "medium",
+                f"alg={raw_alg!r}",
+                "Require alg to match a recognized algorithm name exactly; "
+                "reject whitespace-padded algorithm names.",
+            )
+        )
     alg = str(raw_alg).strip().lower()
     if alg in ("none", ""):
         findings.append(
@@ -663,6 +679,19 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
             )
         )
     sensitive_words = {"password", "secret", "token", "ssn", "card", "passwd", "pwd"}
+    # Compound sensitive keys (30 Nov 2026 cycle): a
+    # claim named "api_key" splits into parts that match
+    # no single sensitive word, yet it carries the same
+    # readable secret as a "secret" claim, so joined
+    # compound names are matched as whole names too.
+    sensitive_compounds = {
+        "apikey",
+        "privatekey",
+        "secretkey",
+        "accesskey",
+        "sessionid",
+        "sessiontoken",
+    }
 
     def _sensitive_paths(value: object, prefix: str = "") -> list[str]:
         # Nested sensitive claims (30 Nov 2026 cycle):
@@ -674,11 +703,14 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
         if isinstance(value, dict):
             for key, child in value.items():
                 path = f"{prefix}.{key}" if prefix else str(key)
+                joined = "".join(
+                    char for char in str(key).lower() if char.isalnum()
+                )
                 if sensitive_words.intersection(
                     part for part in "".join(
                         char if char.isalnum() else " " for char in str(key).lower()
                     ).split()
-                ):
+                ) or joined in sensitive_compounds:
                     paths.append(path)
                 paths.extend(_sensitive_paths(child, path))
         elif isinstance(value, list):
