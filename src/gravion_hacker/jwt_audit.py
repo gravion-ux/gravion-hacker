@@ -338,6 +338,28 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Require typ, when present, to be a single non-empty string; reject malformed headers.",
             )
         )
+    # Padded typ/cty (30 Nov 2026 cycle): a typ or cty
+    # wrapped in whitespace names one token type to a
+    # verifier that trims and no type to one that
+    # compares exactly, so the padded form must not
+    # pass as the bare type name, as with alg and kid.
+    for type_header in ("typ", "cty"):
+        type_value = header.get(type_header)
+        if (
+            isinstance(type_value, str)
+            and type_value.strip()
+            and type_value != type_value.strip()
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {type_header} header is padded with whitespace",
+                    "medium",
+                    f"{type_header}={type_value!r}",
+                    f"Require {type_header} to match the expected token type exactly; "
+                    "reject whitespace-padded type names.",
+                )
+            )
     # Unexpected token type (30 Nov 2026 cycle): typ
     # separates access tokens from other JWT uses, so a
     # well-formed but unexpected typ invites cross-use
@@ -452,6 +474,46 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "an empty token id defeats replay detection.",
             )
         )
+    # Padded identity claims (30 Nov 2026 cycle): an
+    # iss, sub, jti or aud value wrapped in whitespace
+    # names one identity to a verifier that trims and
+    # another (or none) to one that compares exactly,
+    # so padded claim values must not pass as the bare
+    # values, as with padded alg and kid headers.
+    for claim in ("iss", "sub", "jti"):
+        claim_value = payload.get(claim)
+        if (
+            isinstance(claim_value, str)
+            and claim_value.strip()
+            and claim_value != claim_value.strip()
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {claim} claim is padded with whitespace",
+                    "medium",
+                    f"{claim}={claim_value!r}",
+                    f"Require {claim} to match the expected value exactly; "
+                    "reject whitespace-padded claim values.",
+                )
+            )
+    if "aud" in payload:
+        aud_claim = payload.get("aud")
+        aud_entries = aud_claim if isinstance(aud_claim, list) else [aud_claim]
+        if any(
+            isinstance(value, str) and value.strip() and value != value.strip()
+            for value in aud_entries
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    "JWT aud claim is padded with whitespace",
+                    "medium",
+                    f"aud={aud_claim!r}",
+                    "Require aud values to match expected audiences exactly; "
+                    "reject whitespace-padded audience values.",
+                )
+            )
     for url_header in ("jku", "x5u"):
         if url_header in header:
             findings.append(

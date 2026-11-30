@@ -679,6 +679,43 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT alg header is padded with whitespace", clean_titles)
         self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
 
+    def test_jwt_padded_typ_cty_and_identity_claims(self):
+        # Padded typ/cty headers and padded iss/sub/jti/aud
+        # values (30 Nov 2026 cycle): whitespace-wrapped
+        # names read differently across verifiers, so they
+        # must not pass as the bare values.
+        token = make_jwt(
+            {"alg": "RS256", "typ": " JWT ", "cty": " JWT "},
+            {
+                "sub": " u ",
+                "iss": " lab ",
+                "aud": [" lab "],
+                "jti": " token-1 ",
+                "exp": 1_700_000_100,
+            },
+        )
+        titles = [f.title for f in audit_jwt(token, now=1_700_000_000)]
+        self.assertIn("JWT typ header is padded with whitespace", titles)
+        self.assertIn("JWT cty header is padded with whitespace", titles)
+        self.assertIn("JWT iss claim is padded with whitespace", titles)
+        self.assertIn("JWT sub claim is padded with whitespace", titles)
+        self.assertIn("JWT jti claim is padded with whitespace", titles)
+        self.assertIn("JWT aud claim is padded with whitespace", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "typ": "JWT"},
+            {
+                "sub": "u",
+                "iss": "lab",
+                "aud": "lab",
+                "jti": "token-1",
+                "exp": 1_700_000_100,
+            },
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=1_700_000_000)]
+        self.assertNotIn("JWT typ header is padded with whitespace", clean_titles)
+        self.assertNotIn("JWT iss claim is padded with whitespace", clean_titles)
+        self.assertNotIn("JWT aud claim is padded with whitespace", clean_titles)
+
     def test_secret_redaction(self):
         findings = scan_secrets("api_key = 'synthetic-secret-value-123'")
         self.assertTrue(findings)
