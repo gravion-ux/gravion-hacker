@@ -505,6 +505,22 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "alg", "jku", "jwk", "kid", "x5u", "x5c",
                 "x5t", "x5t#S256", "typ", "cty", "crit",
             }
+            # Duplicate crit entries (30 Nov 2026 cycle):
+            # crit values must be unique, so a repeated
+            # extension name is malformed even when the
+            # named parameter is present.
+            repeated = sorted({name for name in crit if crit.count(name) > 1})
+            if repeated:
+                findings.append(
+                    Finding(
+                        "jwt",
+                        "JWT crit header repeats extension names",
+                        "medium",
+                        f"crit entries: {', '.join(repeated)}",
+                        "crit must list each extension name once; "
+                        "reject tokens whose crit header repeats a name.",
+                    )
+                )
             dangling = [
                 name
                 for name in crit
@@ -536,6 +552,21 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
     # no key at all, so a verifier that falls back to a
     # default key would accept a token that never named
     # its key.
+    # Padded kid (30 Nov 2026 cycle): a kid wrapped in
+    # whitespace names one key to a verifier that trims
+    # and another (or none) to one that does not, so
+    # the padded form must not pass as the bare id.
+    if isinstance(kid, str) and kid.strip() and kid != kid.strip():
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT kid header is padded with whitespace",
+                "medium",
+                f"kid={kid!r}",
+                "Require kid to match an allowlisted key id exactly; "
+                "reject whitespace-padded key ids.",
+            )
+        )
     if isinstance(kid, str) and not kid.strip():
         findings.append(
             Finding(

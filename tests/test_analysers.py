@@ -429,6 +429,31 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT lifetime is excessively long", titles)
         self.assertNotIn("JWT crit header names missing or standard parameters", titles)
 
+    def test_jwt_repeated_crit_and_padded_kid_flagged(self):
+        # Repeated crit entries and padded kid (30 Nov
+        # 2026 cycle): crit values must be unique, and a
+        # whitespace-padded kid reads differently across
+        # verifiers that trim and verifiers that do not.
+        repeated = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "crit": ["lab-ext", "lab-ext"], "lab-ext": True},
+            {"sub": "u", "iss": "lab", "aud": "lab", "iat": 100, "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(repeated, now=120)]
+        self.assertIn("JWT crit header repeats extension names", titles)
+        padded = make_jwt(
+            {"alg": "RS256", "kid": " key-1 "},
+            {"sub": "u", "iss": "lab", "aud": "lab", "iat": 100, "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(padded, now=120)]
+        self.assertIn("JWT kid header is padded with whitespace", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "crit": ["lab-ext"], "lab-ext": True},
+            {"sub": "u", "iss": "lab", "aud": "lab", "iat": 100, "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(clean, now=120)]
+        self.assertNotIn("JWT crit header repeats extension names", titles)
+        self.assertNotIn("JWT kid header is padded with whitespace", titles)
+
     def test_jwt_malformed_cty_and_thumbprint_headers_flagged(self):
         # cty and thumbprint headers (30 Nov 2026 cycle):
         # cty is typ's sibling header, and x5t/x5t#S256
