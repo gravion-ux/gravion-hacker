@@ -56,11 +56,53 @@ def _duplicate_attributes(cookie: str) -> list[str]:
     return duplicates
 
 
+# RFC 7230 token characters: a cookie name carrying any
+# other character (a space, a separator, a control) is not
+# a token, and browsers reject the whole cookie, so its
+# Secure/HttpOnly flags never take effect.
+_TOKEN_CHARS = frozenset(
+    "!#$%&'*+-.^_`|~"
+    "0123456789"
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+
+
+def _valid_cookie_name(name: str) -> bool:
+    return bool(name) and all(char in _TOKEN_CHARS for char in name)
+
+
 def audit_cookies(text: str) -> list[Finding]:
     findings: list[Finding] = []
     for cookie in _cookie_lines(text):
-        name = cookie.split("=", 1)[0].strip() or "cookie"
+        raw_name = cookie.split("=", 1)[0].strip()
+        name = raw_name or "cookie"
         attributes = _cookie_attributes(cookie)
+        if not _valid_cookie_name(raw_name):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an invalid name",
+                    "medium",
+                    f"{name} is not a valid cookie name token",
+                    "Use a cookie name made only of token characters; browsers reject other names.",
+                )
+            )
+        # A Path value that does not start with "/" is
+        # ignored by browsers, which fall back to the
+        # default path; the attribute alone must not read
+        # as the intended scoping.
+        path = attributes.get("path")
+        if path is not None and not path.startswith("/"):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an invalid Path",
+                    "medium",
+                    f"{name} sets Path={path or '(empty)'}",
+                    "Set Path to a value starting with /; other values are ignored.",
+                )
+            )
         if "secure" not in attributes:
             findings.append(
                 Finding(

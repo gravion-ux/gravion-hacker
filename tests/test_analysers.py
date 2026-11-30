@@ -856,6 +856,40 @@ class CookieAttributeValueTests(unittest.TestCase):
         ]
         self.assertNotIn("Cookie session has an invalid Expires", titles)
 
+    def test_invalid_path_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Path=account"
+            )
+        ]
+        self.assertIn("Cookie session has an invalid Path", titles)
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Path=/account"
+            )
+        ]
+        self.assertNotIn("Cookie session has an invalid Path", titles)
+
+    def test_invalid_cookie_name_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: sess ion=abc; Secure; HttpOnly; SameSite=Lax"
+            )
+        ]
+        self.assertIn("Cookie sess ion has an invalid name", titles)
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session-id=abc; Secure; HttpOnly; SameSite=Lax"
+            )
+        ]
+        self.assertNotIn("Cookie session-id has an invalid name", titles)
+
 
 if __name__ == "__main__":
     unittest.main()
