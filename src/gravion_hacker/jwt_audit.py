@@ -235,7 +235,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT typ header names an unexpected token type",
                 "low",
                 f"typ={header.get('typ')!r}",
-                "Require typ to name the expected token type for this verifier; reject tokens minted for another purpose.",
+                "Require typ to name the expected token type for this verifier; "
+                "reject tokens minted for another purpose.",
             )
         )
     # Distant expiry without issued-at (30 Nov 2026
@@ -249,7 +250,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT expiry is excessively far in the future",
                 "medium",
                 f"exp={exp} remaining_days={(exp - current) // 86400}",
-                "Issue short-lived tokens with iat and exp together; reject distant expiries beyond the service policy server-side.",
+                "Issue short-lived tokens with iat and exp together; reject "
+                "distant expiries beyond the service policy server-side.",
             )
         )
     # Content type (30 Nov 2026 cycle): cty is typ's
