@@ -782,5 +782,27 @@ class JwtPaddedHeaderTests(unittest.TestCase):
         self.assertIn("JWT crit header names are padded with whitespace", titles)
 
 
+class CookieAttributeValueTests(unittest.TestCase):
+    def test_unrecognized_samesite_value_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; SameSite=Banana"
+            )
+        ]
+        self.assertIn("Cookie session has an unrecognized SameSite value", titles)
+        self.assertNotIn("Cookie session missing SameSite", titles)
+
+    def test_repeated_attributes_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; SameSite=None"
+            )
+        ]
+        self.assertIn("Cookie session repeats attributes", titles)
+
+
 if __name__ == "__main__":
     unittest.main()

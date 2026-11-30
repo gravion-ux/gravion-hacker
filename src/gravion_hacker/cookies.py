@@ -34,6 +34,26 @@ def _cookie_attributes(cookie: str) -> dict[str, str]:
     return attributes
 
 
+def _duplicate_attributes(cookie: str) -> list[str]:
+    """Return attribute names set more than once on one cookie.
+
+    A repeated attribute reads one way in a last-value-wins
+    parser and another in a first-value-wins parser, so
+    ``SameSite=Lax; SameSite=None`` is ambiguous by
+    construction and must not pass as either value.
+    """
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for part in cookie.split(";")[1:]:
+        attr_name = part.partition("=")[0].strip().lower()
+        if not attr_name:
+            continue
+        if attr_name in seen and attr_name not in duplicates:
+            duplicates.append(attr_name)
+        seen.add(attr_name)
+    return duplicates
+
+
 def audit_cookies(text: str) -> list[Finding]:
     findings: list[Finding] = []
     for cookie in _cookie_lines(text):
@@ -67,6 +87,32 @@ def audit_cookies(text: str) -> list[Finding]:
                     "low",
                     f"{name} has no SameSite attribute",
                     "Set SameSite=Lax or Strict as appropriate.",
+                )
+            )
+        # An unrecognized SameSite value is ignored by
+        # browsers, so the cookie behaves as if SameSite
+        # were absent; the attribute name alone must not
+        # read as CSRF protection.
+        samesite = attributes.get("samesite")
+        if samesite is not None and samesite not in ("lax", "strict", "none"):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an unrecognized SameSite value",
+                    "medium",
+                    f"{name} sets SameSite={samesite or '(empty)'}",
+                    "Set SameSite to Lax, Strict or None; other values are ignored.",
+                )
+            )
+        duplicates = _duplicate_attributes(cookie)
+        if duplicates:
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} repeats attributes",
+                    "medium",
+                    f"{name} repeats: {', '.join(sorted(duplicates))}",
+                    "Set each cookie attribute once; parsers disagree on which repeated value wins.",
                 )
             )
         if attributes.get("samesite") == "none" and "secure" not in attributes:
