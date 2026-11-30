@@ -764,5 +764,23 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertEqual(counts["low"], 1)
 
 
+class JwtPaddedHeaderTests(unittest.TestCase):
+    def test_padded_thumbprint_flagged(self):
+        token = make_jwt(
+            {"alg": "RS256", "x5t": " abc123 "},
+            {"exp": 9999999999, "iss": "a", "aud": "b", "sub": "c"},
+        )
+        titles = [f.title for f in audit_jwt(token, now=1000)]
+        self.assertIn("JWT x5t header is padded with whitespace", titles)
+
+    def test_padded_crit_name_flagged(self):
+        token = make_jwt(
+            {"alg": "RS256", "crit": [" ext "], "ext": True},
+            {"exp": 9999999999, "iss": "a", "aud": "b", "sub": "c"},
+        )
+        titles = [f.title for f in audit_jwt(token, now=1000)]
+        self.assertIn("JWT crit header names are padded with whitespace", titles)
+
+
 if __name__ == "__main__":
     unittest.main()

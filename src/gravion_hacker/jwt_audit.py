@@ -427,6 +427,29 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "strings matching a pinned certificate; reject malformed headers.",
                 )
             )
+    # Padded thumbprints (30 Nov 2026 cycle): a
+    # thumbprint wrapped in whitespace names one
+    # certificate to a verifier that trims and no
+    # certificate to one that compares exactly, so
+    # the padded form must not pass as the bare
+    # thumbprint, as with padded alg and kid.
+    for thumbprint_header in ("x5t", "x5t#S256"):
+        thumbprint_value = header.get(thumbprint_header)
+        if (
+            isinstance(thumbprint_value, str)
+            and thumbprint_value.strip()
+            and thumbprint_value != thumbprint_value.strip()
+        ):
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {thumbprint_header} header is padded with whitespace",
+                    "medium",
+                    f"{thumbprint_header}={thumbprint_value!r}",
+                    "Require certificate thumbprints to match a pinned "
+                    "certificate exactly; reject whitespace-padded thumbprints.",
+                )
+            )
     for claim in ("iss", "sub"):
         if claim in payload and (
             not isinstance(payload.get(claim), str) or not payload[claim].strip()
@@ -583,6 +606,26 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "alg", "jku", "jwk", "kid", "x5u", "x5c",
                 "x5t", "x5t#S256", "typ", "cty", "crit",
             }
+            # Padded crit entries (30 Nov 2026 cycle):
+            # a crit name wrapped in whitespace names
+            # one extension to a verifier that trims
+            # and no extension to one that compares
+            # exactly, so the padded form must not
+            # pass as the bare extension name.
+            padded = sorted(
+                {name for name in crit if name != name.strip()}
+            )
+            if padded:
+                findings.append(
+                    Finding(
+                        "jwt",
+                        "JWT crit header names are padded with whitespace",
+                        "medium",
+                        f"crit entries: {', '.join(padded)}",
+                        "crit must name extension parameters exactly; "
+                        "reject tokens whose crit names are padded.",
+                    )
+                )
             # Duplicate crit entries (30 Nov 2026 cycle):
             # crit values must be unique, so a repeated
             # extension name is malformed even when the
