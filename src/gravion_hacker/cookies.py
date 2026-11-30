@@ -266,6 +266,21 @@ def audit_cookies(text: str) -> list[Finding]:
                         "Set Expires to a valid HTTP date; unparseable values are ignored.",
                     )
                 )
+        # A Priority value outside Low/Medium/High is
+        # ignored by browsers, so the cookie keeps the
+        # default priority; the attribute name alone must
+        # not read as the intended eviction order.
+        priority = attributes.get("priority")
+        if priority is not None and priority not in ("low", "medium", "high"):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an unrecognized Priority value",
+                    "low",
+                    f"{name} sets Priority={priority or '(empty)'}",
+                    "Set Priority to Low, Medium or High; other values are ignored.",
+                )
+            )
         # The __Secure- and __Host- name prefixes carry browser
         # enforced rules: a cookie whose name claims the prefix
         # but breaks the rules is rejected outright, so the

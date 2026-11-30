@@ -159,6 +159,24 @@ def audit_headers(text: str) -> list[Finding]:
                 "Replace * with 'self' and the exact origins the page needs.",
             )
         )
+    # A data: or blob: source in script-src (or in the
+    # default-src it falls back to) lets injected markup
+    # run script from an inline payload, which removes
+    # most of the policy's script protection. The same
+    # schemes in img-src are ordinary and stay unflagged.
+    script_sources = csp_directives.get(
+        "script-src", csp_directives.get("default-src", [])
+    )
+    if "data:" in script_sources or "blob:" in script_sources:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows inline script schemes",
+                "medium",
+                "Content-Security-Policy allows data: or blob: scripts",
+                "Remove data: and blob: from script sources; serve scripts from 'self' or exact origins.",
+            )
+        )
     referrer = headers.get("referrer-policy", "")
     if "unsafe-url" in referrer.lower().replace(",", " ").split():
         findings.append(

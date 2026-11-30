@@ -130,6 +130,36 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-inline", keyword)
         self.assertNotIn("Missing clickjacking protection", keyword)
 
+    def test_csp_inline_script_schemes_flagged(self):
+        # data: in script-src lets injected markup run an
+        # inline payload; data: in img-src is ordinary.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self' data:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows inline script schemes", titles)
+        fallback = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self' blob:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows inline script schemes", fallback)
+        images = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows inline script schemes", images)
+
+    def test_cookie_priority_value_must_be_recognized(self):
+        # Priority only takes Low, Medium or High; other
+        # values are ignored and the cookie keeps the
+        # default eviction order.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Priority=Urgent"
+        )]
+        self.assertIn("Cookie session has an unrecognized Priority value", titles)
+        valid = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Priority=High"
+        )]
+        self.assertEqual(valid, [])
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]
