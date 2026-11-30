@@ -221,6 +221,37 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "Require typ, when present, to be a single non-empty string; reject malformed headers.",
             )
         )
+    # Unexpected token type (30 Nov 2026 cycle): typ
+    # separates access tokens from other JWT uses, so a
+    # well-formed but unexpected typ invites cross-use
+    # of a token minted for another purpose.
+    if isinstance(header.get("typ"), str) and header["typ"].strip().lower() not in (
+        "jwt",
+        "at+jwt",
+    ):
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT typ header names an unexpected token type",
+                "low",
+                f"typ={header.get('typ')!r}",
+                "Require typ to name the expected token type for this verifier; reject tokens minted for another purpose.",
+            )
+        )
+    # Distant expiry without issued-at (30 Nov 2026
+    # cycle): without iat the lifetime check has no
+    # start point, so an expiry far in the future is
+    # flagged on remaining validity alone.
+    if exp is not None and iat is None and exp - current > 30 * 86400:
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT expiry is excessively far in the future",
+                "medium",
+                f"exp={exp} remaining_days={(exp - current) // 86400}",
+                "Issue short-lived tokens with iat and exp together; reject distant expiries beyond the service policy server-side.",
+            )
+        )
     # Content type (30 Nov 2026 cycle): cty is typ's
     # sibling header, so a non-string or empty cty is
     # the same malformed-header signal as a bad typ.

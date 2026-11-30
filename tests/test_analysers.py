@@ -466,6 +466,36 @@ class JwtSecretsTests(unittest.TestCase):
         titles = [f.title for f in audit_jwt(bad_sig, now=120)]
         self.assertIn("JWT signature segment is not base64url text", titles)
 
+    def test_jwt_unexpected_typ_and_distant_expiry_flagged(self):
+        # Token type and distant expiry (30 Nov 2026
+        # cycle): an unexpected typ invites cross-use,
+        # and an expiry far ahead without iat leaves the
+        # lifetime check no start point.
+        odd_typ = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "typ": "refresh"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(odd_typ, now=120)]
+        self.assertIn("JWT typ header names an unexpected token type", titles)
+        good_typ = make_jwt(
+            {"alg": "RS256", "kid": "key-1", "typ": "JWT"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(good_typ, now=120)]
+        self.assertNotIn("JWT typ header names an unexpected token type", titles)
+        distant = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 120 + 40 * 86400},
+        )
+        titles = [f.title for f in audit_jwt(distant, now=120)]
+        self.assertIn("JWT expiry is excessively far in the future", titles)
+        near = make_jwt(
+            {"alg": "RS256", "kid": "key-1"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+        )
+        titles = [f.title for f in audit_jwt(near, now=120)]
+        self.assertNotIn("JWT expiry is excessively far in the future", titles)
+
     def test_jwt_non_object_payload_rejected(self):
         def enc_raw(text: str) -> str:
             return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
