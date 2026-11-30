@@ -164,6 +164,35 @@ def audit_headers(text: str) -> list[Finding]:
     # run script from an inline payload, which removes
     # most of the policy's script protection. The same
     # schemes in img-src are ordinary and stay unflagged.
+    # A policy with neither script-src nor default-src
+    # places no restriction on scripts at all: script-src
+    # falls back to default-src, and with both absent any
+    # origin may serve script, so the header alone must
+    # not read as script protection.
+    if csp and "script-src" not in csp_directives and "default-src" not in csp_directives:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP does not restrict scripts",
+                "medium",
+                "Content-Security-Policy has no script-src or default-src directive",
+                "Add script-src (or default-src) so script sources are restricted.",
+            )
+        )
+    # object-src falls back to default-src the same way:
+    # a policy with neither lets any origin serve plugin
+    # and object content, so the header alone must not
+    # read as object protection.
+    if csp and "object-src" not in csp_directives and "default-src" not in csp_directives:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP does not restrict objects",
+                "low",
+                "Content-Security-Policy has no object-src or default-src directive",
+                "Add object-src 'none' (or default-src) so object sources are restricted.",
+            )
+        )
     script_sources = csp_directives.get(
         "script-src", csp_directives.get("default-src", [])
     )

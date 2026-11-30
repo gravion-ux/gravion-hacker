@@ -83,6 +83,27 @@ def _valid_cookie_name(name: str) -> bool:
 
 def audit_cookies(text: str) -> list[Finding]:
     findings: list[Finding] = []
+    # The same cookie name set more than once in one
+    # header block shadows itself: browsers keep the
+    # last value, so an earlier hardened cookie must
+    # not read as the one in force.
+    seen_names: set[str] = set()
+    repeated_names: list[str] = []
+    for cookie in _cookie_lines(text):
+        cookie_name = cookie.split("=", 1)[0].strip()
+        if cookie_name in seen_names and cookie_name not in repeated_names:
+            repeated_names.append(cookie_name)
+        seen_names.add(cookie_name)
+    for cookie_name in repeated_names:
+        findings.append(
+            Finding(
+                "cookies",
+                f"Cookie {cookie_name} is set more than once",
+                "medium",
+                f"{cookie_name} appears in more than one Set-Cookie line",
+                "Set each cookie once; browsers keep only the last value.",
+            )
+        )
     for cookie in _cookie_lines(text):
         raw_name = cookie.split("=", 1)[0].strip()
         name = raw_name or "cookie"
@@ -244,6 +265,19 @@ def audit_cookies(text: str) -> list[Finding]:
                     "medium",
                     f"{name} sets Max-Age={max_age or '(empty)'}",
                     "Set Max-Age to a non-negative number of seconds; other values are ignored.",
+                )
+            )
+        # Browsers cap cookie lifetimes at 400 days: a
+        # longer Max-Age is silently shortened, so the
+        # stated lifetime must not read as the one kept.
+        if max_age is not None and max_age.isdigit() and int(max_age) > 34_560_000:
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} lifetime exceeds 400 days",
+                    "low",
+                    f"{name} sets Max-Age={max_age}",
+                    "Set Max-Age to at most 34560000 seconds (400 days); longer values are capped.",
                 )
             )
         # An Expires value that is not a parseable HTTP date

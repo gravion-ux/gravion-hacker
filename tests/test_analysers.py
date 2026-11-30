@@ -147,6 +147,57 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CSP allows inline script schemes", images)
 
+    def test_csp_without_script_directive_flagged(self):
+        # script-src falls back to default-src; a policy
+        # with neither restricts no script source at all.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: img-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP does not restrict scripts", titles)
+        restricted = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP does not restrict scripts", restricted)
+
+    def test_cookie_set_more_than_once_flagged(self):
+        # A repeated cookie name shadows itself: browsers
+        # keep the last value, so the earlier hardened
+        # cookie is not the one in force.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertIn("Cookie session is set more than once", titles)
+        distinct = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: theme=dark; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertEqual(distinct, [])
+
+    def test_csp_without_object_directive_flagged(self):
+        # object-src falls back to default-src; a policy
+        # with neither restricts no object source at all.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP does not restrict objects", titles)
+        restricted = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP does not restrict objects", restricted)
+
+    def test_cookie_lifetime_over_400_days_flagged(self):
+        # Browsers cap cookie lifetimes at 400 days, so a
+        # longer Max-Age is silently shortened.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=99999999"
+        )]
+        self.assertIn("Cookie session lifetime exceeds 400 days", titles)
+        capped = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000"
+        )]
+        self.assertEqual(capped, [])
+
     def test_cookie_priority_value_must_be_recognized(self):
         # Priority only takes Low, Medium or High; other
         # values are ignored and the cookie keeps the
