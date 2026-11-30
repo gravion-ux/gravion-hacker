@@ -194,7 +194,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT lifetime is excessively long",
                 "medium",
                 f"exp={exp} iat={iat} lifetime_days={(exp - iat) // 86400}",
-                "Issue short-lived tokens and use refresh rotation; reject lifetimes beyond the service policy server-side.",
+                "Issue short-lived tokens and use refresh rotation; "
+                "reject lifetimes beyond the service policy server-side.",
             )
         )
     for claim in ("iss", "aud", "sub"):
@@ -250,7 +251,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"JWT {thumbprint_header} header is not a non-empty string",
                     "medium",
                     f"{thumbprint_header}={header.get(thumbprint_header)!r}",
-                    "Require certificate thumbprints, when present, to be non-empty strings matching a pinned certificate; reject malformed headers.",
+                    "Require certificate thumbprints, when present, to be non-empty "
+                    "strings matching a pinned certificate; reject malformed headers.",
                 )
             )
     for claim in ("iss", "sub"):
@@ -263,7 +265,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"JWT {claim} claim is empty or not a string",
                     "medium",
                     f"{claim}={payload.get(claim)!r}",
-                    f"Set {claim} to a non-empty string and validate it server-side; an empty claim must not pass as present.",
+                    f"Set {claim} to a non-empty string and validate it server-side; "
+                    "an empty claim must not pass as present.",
                 )
             )
     if "aud" in payload:
@@ -278,7 +281,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "JWT aud claim is empty or not a string list",
                     "medium",
                     f"aud={aud!r}",
-                    "Set aud to a non-empty string or list of audience strings and validate it server-side; an empty audience must not pass as present.",
+                    "Set aud to a non-empty string or list of audience strings and validate it server-side; "
+                    "an empty audience must not pass as present.",
                 )
             )
     # Token id (30 Nov 2026 cycle): jti is the replay
@@ -294,7 +298,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT jti claim is empty or not a string",
                 "medium",
                 f"jti={payload.get('jti')!r}",
-                "Set jti to a unique non-empty string and track it server-side; an empty token id defeats replay detection.",
+                "Set jti to a unique non-empty string and track it server-side; "
+                "an empty token id defeats replay detection.",
             )
         )
     for url_header in ("jku", "x5u"):
@@ -305,7 +310,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     f"JWT {url_header} header points at a remote key URL",
                     "high",
                     f"{url_header}={header.get(url_header)!r}",
-                    "Never fetch verification keys from a token-supplied URL; pin keys server-side and reject jku/x5u headers.",
+                    "Never fetch verification keys from a token-supplied URL; "
+                    "pin keys server-side and reject jku/x5u headers.",
                 )
             )
     if "jwk" in header:
@@ -315,7 +321,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT jwk header embeds a verification key",
                 "critical",
                 "jwk header present",
-                "Never trust a key embedded in the token itself; verify only against server-pinned keys and reject jwk headers.",
+                "Never trust a key embedded in the token itself; "
+                "verify only against server-pinned keys and reject jwk headers.",
             )
         )
     if "x5c" in header:
@@ -325,7 +332,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT x5c header embeds a certificate chain",
                 "high",
                 "x5c header present",
-                "Never trust a certificate chain embedded in the token itself; pin trusted certificates server-side and reject x5c headers.",
+                "Never trust a certificate chain embedded in the token itself; "
+                "pin trusted certificates server-side and reject x5c headers.",
             )
         )
     if "crit" in header:
@@ -375,7 +383,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                         "JWT crit header names missing or standard parameters",
                         "medium",
                         f"crit entries: {', '.join(dangling)}",
-                        "crit must name non-standard extension parameters present in the header; reject tokens whose crit entries point nowhere.",
+                        "crit must name non-standard extension parameters present in the header; "
+                        "reject tokens whose crit entries point nowhere.",
                     )
                 )
     kid = header.get("kid")
@@ -400,7 +409,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT kid header is empty",
                 "medium",
                 f"kid={kid!r}",
-                "Require kid to name an allowlisted key; reject empty key ids instead of falling back to a default key.",
+                "Require kid to name an allowlisted key; "
+                "reject empty key ids instead of falling back to a default key.",
             )
         )
     # Unsigned token (30 Nov 2026 cycle): a signing alg
@@ -433,7 +443,8 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "JWT signature segment is not base64url text",
                 "medium",
                 f"signature segment length={len(signature_segment.strip())}",
-                "Reject tokens whose signature segment is not base64url text; verify signatures only over well-formed segments.",
+                "Reject tokens whose signature segment is not base64url text; "
+                "verify signatures only over well-formed segments.",
             )
         )
     if isinstance(kid, str) and any(
