@@ -125,6 +125,42 @@ def audit_cookies(text: str) -> list[Finding]:
                     "SameSite=None cookies must also be Secure.",
                 )
             )
+        # Partitioned cookies (CHIPS) are only accepted by
+        # browsers when they also carry Secure and
+        # SameSite=None; a Partitioned cookie missing either
+        # is rejected outright, so the attribute alone must
+        # not read as working cross-site state.
+        if "partitioned" in attributes:
+            partitioned_problems = []
+            if "secure" not in attributes:
+                partitioned_problems.append("no Secure attribute")
+            if attributes.get("samesite") != "none":
+                partitioned_problems.append("SameSite is not None")
+            if partitioned_problems:
+                findings.append(
+                    Finding(
+                        "cookies",
+                        f"Cookie {name} breaks the Partitioned rules",
+                        "high",
+                        f"{name} sets Partitioned with " + ", ".join(partitioned_problems),
+                        "Partitioned cookies must set Secure and SameSite=None.",
+                    )
+                )
+        # A Max-Age that is not a non-negative integer is
+        # ignored by browsers, so the cookie silently falls
+        # back to Expires or session lifetime; the attribute
+        # name alone must not read as a bounded lifetime.
+        max_age = attributes.get("max-age")
+        if max_age is not None and not (max_age.isdigit()):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an invalid Max-Age",
+                    "medium",
+                    f"{name} sets Max-Age={max_age or '(empty)'}",
+                    "Set Max-Age to a non-negative number of seconds; other values are ignored.",
+                )
+            )
         # The __Secure- and __Host- name prefixes carry browser
         # enforced rules: a cookie whose name claims the prefix
         # but breaks the rules is rejected outright, so the

@@ -803,6 +803,41 @@ class CookieAttributeValueTests(unittest.TestCase):
         ]
         self.assertIn("Cookie session repeats attributes", titles)
 
+    def test_partitioned_cookie_rules_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; HttpOnly; SameSite=Lax; Partitioned"
+            )
+        ]
+        self.assertIn("Cookie session breaks the Partitioned rules", titles)
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=None; Partitioned"
+            )
+        ]
+        self.assertNotIn("Cookie session breaks the Partitioned rules", titles)
+
+    def test_invalid_max_age_flagged(self):
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Max-Age=tomorrow"
+            )
+        ]
+        self.assertIn("Cookie session has an invalid Max-Age", titles)
+        titles = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Lax; Max-Age=3600"
+            )
+        ]
+        self.assertNotIn("Cookie session has an invalid Max-Age", titles)
+
 
 if __name__ == "__main__":
     unittest.main()
