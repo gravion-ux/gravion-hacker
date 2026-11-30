@@ -177,6 +177,22 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
         )
     current = int(time.time()) if now is None else now
     exp = _numeric_date(payload.get("exp"))
+    # Negative NumericDate (30 Nov 2026 cycle): a date
+    # before the epoch is never a real issue or expiry
+    # time, so negative exp/nbf/iat values are named as
+    # malformed instead of passing as ordinary dates.
+    for _claim in ("exp", "nbf", "iat"):
+        _value = _numeric_date(payload.get(_claim))
+        if _value is not None and _value < 0:
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {_claim} claim is a negative numeric date",
+                    "medium",
+                    f"{_claim}={_value}",
+                    f"Set {_claim} as a NumericDate at or after the epoch and reject negative dates server-side.",
+                )
+            )
     if "exp" not in payload:
         findings.append(
             Finding(

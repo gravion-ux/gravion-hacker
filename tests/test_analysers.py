@@ -361,6 +361,24 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT expiry is at or before its issued-at time", titles)
         self.assertNotIn("JWT expiry is at or before its not-before time", titles)
 
+    def test_jwt_negative_numeric_dates_flagged(self):
+        # Negative NumericDate (30 Nov 2026 cycle): dates
+        # before the epoch are malformed, not ordinary.
+        token = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": -5, "iat": -10, "nbf": -1},
+        )
+        titles = [f.title for f in audit_jwt(token, now=120)]
+        self.assertIn("JWT exp claim is a negative numeric date", titles)
+        self.assertIn("JWT iat claim is a negative numeric date", titles)
+        self.assertIn("JWT nbf claim is a negative numeric date", titles)
+        healthy = make_jwt(
+            {"alg": "RS256"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300, "iat": 100, "nbf": 100},
+        )
+        titles = [f.title for f in audit_jwt(healthy, now=120)]
+        self.assertNotIn("JWT exp claim is a negative numeric date", titles)
+
     def test_jwt_empty_kid_and_empty_signature_flagged(self):
         # Empty kid and empty signature (30 Nov 2026 cycle):
         # a blank key id names no key, and a signing alg
