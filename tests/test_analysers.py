@@ -94,6 +94,22 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-eval", titles)
         self.assertNotIn("Missing clickjacking protection", titles)
 
+    def test_csp_unsafe_eval_scoped_to_script_sources(self):
+        # 'unsafe-eval' grants eval-like execution only
+        # in script sources: in style-src it is inert
+        # and must not flag, while in default-src it
+        # reaches scripts through the fallback.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: style-src 'unsafe-eval'; "
+            "script-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-eval", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'unsafe-eval'; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-eval", titles)
+
     def test_csp_wildcard_and_unsafe_referrer_flagged(self):
         # A bare * source allows any origin; a host pattern
         # such as *.example.com is a scoped allowance, not

@@ -124,7 +124,6 @@ def audit_headers(text: str) -> list[Finding]:
         tokens = segment.split()
         if tokens:
             csp_directives.setdefault(tokens[0], []).extend(tokens[1:])
-    csp_sources = [token for tokens in csp_directives.values() for token in tokens]
     # Browsers ignore 'unsafe-inline' in a directive
     # whose source list also carries a nonce or hash
     # source, so that directive no longer allows
@@ -150,7 +149,15 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove unsafe-inline; use nonces or hashes.",
             )
         )
-    if "'unsafe-eval'" in csp_sources or "unsafe-eval" in csp_sources:
+    # 'unsafe-eval' only enables eval-like script
+    # execution in script-src (or the default-src it
+    # falls back to); the same token in another
+    # directive such as style-src grants no script
+    # execution, so flag it only in script sources.
+    script_sources = csp_directives.get(
+        "script-src", csp_directives.get("default-src", [])
+    )
+    if "'unsafe-eval'" in script_sources or "unsafe-eval" in script_sources:
         findings.append(
             Finding(
                 "headers",
@@ -234,9 +241,6 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add form-action 'self' so forms cannot submit to other origins.",
             )
         )
-    script_sources = csp_directives.get(
-        "script-src", csp_directives.get("default-src", [])
-    )
     if "data:" in script_sources or "blob:" in script_sources:
         findings.append(
             Finding(
