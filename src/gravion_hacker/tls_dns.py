@@ -61,19 +61,39 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
             if ":" in line:
                 key, value = line.split(":", 1)
                 data[key.strip().lower()] = value.strip()
-    protocols = str(data.get("protocols", "")).lower()
-    for weak in ("sslv3", "tls1.0", "tls 1.0", "tls1.1", "tls 1.1"):
-        if weak in protocols:
-            findings.append(
-                Finding(
-                    "tls",
-                    f"Weak protocol enabled: {weak}",
-                    "medium",
-                    f"protocols include {weak}",
-                    "Disable SSLv3/TLS 1.0/TLS 1.1; require TLS 1.2+.",
-                )
-            )
+    # Protocol names arrive in many spellings ("TLSv1.0",
+    # "TLS 1.0", "tls1_1", a JSON list), so judge squashed
+    # name-and-version tokens instead of substrings: a
+    # substring list misses every spelling it does not
+    # name, and SSLv2 must not pass as modern either.
+    raw_protocols = data.get("protocols", "")
+    if isinstance(raw_protocols, list):
+        protocols_text = ",".join(str(item) for item in raw_protocols)
+    else:
+        protocols_text = str(raw_protocols)
+    weak_protocol = None
+    for segment in re.split(r"[,;]", protocols_text):
+        squashed = re.sub(r"[^a-z0-9]", "", segment.lower())
+        for match in re.finditer(r"(ssl|tls)v?(\d)(\d)?", squashed):
+            family, major, minor = match.groups()
+            if family == "ssl":
+                weak_protocol = f"sslv{major}"
+            elif major == "1" and minor in ("0", "1"):
+                weak_protocol = f"tls 1.{minor}"
+            if weak_protocol:
+                break
+        if weak_protocol:
             break
+    if weak_protocol:
+        findings.append(
+            Finding(
+                "tls",
+                f"Weak protocol enabled: {weak_protocol}",
+                "medium",
+                f"protocols include {weak_protocol}",
+                "Disable SSLv2/SSLv3/TLS 1.0/TLS 1.1; require TLS 1.2+.",
+            )
+        )
     expiry = data.get("not_after") or data.get("expiry") or data.get("expires")
     if expiry:
         try:
@@ -176,25 +196,58 @@ def _spf_permissive_finding(line: str) -> Finding | None:
 
 
 def _dmarc_none_finding(line: str) -> Finding | None:
-    """Flag a DMARC record whose p tag only monitors.
+    """Flag a DMARC record that enforces nothing.
 
     Tags are judged by whole tag name, so sp=none beside
-    p=reject is not read as the domain policy.
+    p=reject is not read as the domain policy. The p tag
+    is required: a record without one, or with a value
+    outside none/quarantine/reject, is ignored by
+    receivers, and pct=0 applies even a reject policy
+    to no mail at all, so each must not read as enforced.
     """
     match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
+    tags: dict[str, str] = {}
     for tag in record.split(";"):
         name, separator, value = tag.partition("=")
-        if separator and name.strip().lower() == "p" and value.strip().lower() == "none":
-            return Finding(
-                "dns",
-                "DMARC policy is none (monitoring only)",
-                "medium",
-                record,
-                "Move DMARC from p=none to quarantine or reject once reports look clean.",
-            )
+        if separator:
+            tags.setdefault(name.strip().lower(), value.strip().lower())
+    policy = tags.get("p")
+    if policy is None:
+        return Finding(
+            "dns",
+            "DMARC record has no policy tag",
+            "medium",
+            record,
+            "Add a p tag (quarantine or reject); a DMARC record without one is ignored.",
+        )
+    if policy not in ("none", "quarantine", "reject"):
+        return Finding(
+            "dns",
+            "DMARC policy value is not recognised",
+            "medium",
+            record,
+            "Set p to quarantine or reject; other values make receivers ignore the record.",
+        )
+    if policy == "none":
+        return Finding(
+            "dns",
+            "DMARC policy is none (monitoring only)",
+            "medium",
+            record,
+            "Move DMARC from p=none to quarantine or reject once reports look clean.",
+        )
+    pct = tags.get("pct", "")
+    if pct and all(char in "0123456789" for char in pct) and not pct.lstrip("0"):
+        return Finding(
+            "dns",
+            "DMARC policy applies to no mail (pct=0)",
+            "medium",
+            record,
+            "Raise pct to 100; pct=0 applies the policy to no mail.",
+        )
     return None
 
 

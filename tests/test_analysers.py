@@ -1290,6 +1290,33 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertTrue(any("Weak protocol" in t for t in titles))
         self.assertIn("Self-signed certificate", titles)
 
+    def test_tls_weak_protocol_spellings_flagged(self):
+        # Scanner output spells the same protocol many ways
+        # ("TLSv1.0", "tls1_1", a JSON list); each spelling
+        # must flag, while modern-only lists must not.
+        for protocols in ("TLSv1.0", "TLSv1.1, TLSv1.3", "tls1_0", "SSLv2", ["TLSv1.0", "TLSv1.2"]):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": protocols}))]
+            self.assertTrue(any("Weak protocol" in t for t in titles), protocols)
+        modern = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": "TLSv1.2, TLSv1.3"}))]
+        self.assertFalse(any("Weak protocol" in t for t in modern))
+
+    def test_dmarc_unenforced_records_flagged(self):
+        # A record with no p tag, an unrecognised p value,
+        # or pct=0 enforces nothing despite looking set;
+        # an enforced record must not be flagged.
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        no_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; rua=mailto:dmarc@example.test\n{base}")
+        self.assertIn("DMARC record has no policy tag", [f.title for f in no_policy])
+        bad_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=rejectt\n{base}")
+        self.assertIn("DMARC policy value is not recognised", [f.title for f in bad_policy])
+        zero_pct = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; pct=0\n{base}")
+        self.assertIn("DMARC policy applies to no mail (pct=0)", [f.title for f in zero_pct])
+        enforced = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; pct=100\n{base}")
+        enforced_titles = [f.title for f in enforced]
+        self.assertNotIn("DMARC record has no policy tag", enforced_titles)
+        self.assertNotIn("DMARC policy value is not recognised", enforced_titles)
+        self.assertNotIn("DMARC policy applies to no mail (pct=0)", enforced_titles)
+
     def test_dns_missing_records(self):
         titles = [f.title for f in audit_dns_snapshot("example.test A 192.0.2.10")]
         self.assertIn("No SPF record found in snapshot", titles)
