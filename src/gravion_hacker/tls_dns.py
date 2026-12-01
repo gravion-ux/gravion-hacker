@@ -317,6 +317,39 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
                 "Enable DKIM signing for outbound mail.",
             )
         )
+    # A domain publishes exactly one SPF record and one
+    # DMARC record: receivers treat several SPF records
+    # as a permanent error and ignore a DMARC policy
+    # published more than once, so duplicated records
+    # protect nothing even when each copy looks strict.
+    # DKIM is exempt, since each selector legitimately
+    # publishes its own record.
+    spf_records = sum(
+        1 for line in text.splitlines() if re.search(r"v=spf1\b", line, re.IGNORECASE)
+    )
+    if spf_records > 1:
+        findings.append(
+            Finding(
+                "dns",
+                "Multiple SPF records in snapshot",
+                "medium",
+                f"{spf_records} SPF records found",
+                "Publish exactly one SPF record; receivers treat several as a permanent error.",
+            )
+        )
+    dmarc_records = sum(
+        1 for line in text.splitlines() if re.search(r"v=dmarc1\b", line, re.IGNORECASE)
+    )
+    if dmarc_records > 1:
+        findings.append(
+            Finding(
+                "dns",
+                "Multiple DMARC records in snapshot",
+                "medium",
+                f"{dmarc_records} DMARC records found",
+                "Publish exactly one DMARC record; receivers ignore a policy published more than once.",
+            )
+        )
     for line in text.splitlines():
         spf_finding = _spf_permissive_finding(line)
         if spf_finding:

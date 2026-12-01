@@ -10,6 +10,19 @@ from .headers import parse_headers
 _SERIALIZED_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^\s/]+$")
 
 
+def _is_loopback_origin(origin: str) -> bool:
+    """Return True for loopback http origins browsers trust locally."""
+    host = origin.split("://", 1)[1] if "://" in origin else origin
+    if host.startswith("["):
+        host = host.split("]", 1)[0] + "]"
+    else:
+        host = host.split(":", 1)[0]
+    return (
+        host in ("localhost", "127.0.0.1", "[::1]")
+        or host.endswith(".localhost")
+    )
+
+
 def audit_cors(text: str) -> list[Finding]:
     headers = parse_headers(text)
     findings: list[Finding] = []
@@ -50,6 +63,27 @@ def audit_cors(text: str) -> list[Finding]:
                 "low",
                 "Access-Control-Allow-Origin is not a serialized origin",
                 "Use a serialized origin such as https://app.example with no path.",
+            )
+        )
+    insecure_origins = {
+        token
+        for token in origin_tokens
+        if token.startswith("http://") and not _is_loopback_origin(token)
+    }
+    if insecure_origins:
+        # An http origin is served over plaintext, so a
+        # network attacker who can rewrite that page can
+        # make it read this response; with credentials the
+        # response carries the victim's session data. Only
+        # loopback origins stay exempt, since browsers
+        # treat them as trustworthy local development.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS allows insecure http origin",
+                "high" if credentials == "true" else "medium",
+                f"Access-Control-Allow-Origin: {sorted(insecure_origins)[0]}",
+                "Allow only https origins; never let a plaintext origin read responses.",
             )
         )
     if "null" in origin_tokens:

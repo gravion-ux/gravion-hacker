@@ -836,6 +836,36 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CORS allows multiple origins", single)
         self.assertNotIn("CORS origin is malformed", single)
 
+    def test_cors_insecure_http_origin_flagged(self):
+        # An http origin is served over plaintext, so a
+        # network attacker who rewrites that page can make
+        # it read the response; with credentials the
+        # response carries session data. Https origins and
+        # loopback development origins stay unflagged.
+        credentialed = audit_cors(
+            "Access-Control-Allow-Origin: http://app.example\n"
+            "Access-Control-Allow-Credentials: true\nVary: Origin"
+        )
+        self.assertIn("CORS allows insecure http origin", [f.title for f in credentialed])
+        self.assertEqual(
+            [f.severity for f in credentialed if f.title == "CORS allows insecure http origin"],
+            ["high"],
+        )
+        plain = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: http://app.example:8080\nVary: Origin"
+        )]
+        self.assertIn("CORS allows insecure http origin", plain)
+        secure = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Credentials: true\nVary: Origin"
+        )]
+        self.assertNotIn("CORS allows insecure http origin", secure)
+        for local in ("http://localhost:3000", "http://127.0.0.1:8000", "http://[::1]:5173"):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {local}\nVary: Origin"
+            )]
+            self.assertNotIn("CORS allows insecure http origin", titles, local)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
@@ -1512,6 +1542,35 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in inherited])
         enforced_sub = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; sp=quarantine\n{base}")
         self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in enforced_sub])
+
+    def test_dns_duplicate_spf_and_dmarc_records_flagged(self):
+        # A domain publishes exactly one SPF record and
+        # one DMARC record: receivers treat several SPF
+        # records as a permanent error and ignore a DMARC
+        # policy published more than once, so duplicated
+        # records protect nothing even when each copy is
+        # strict. Single records and several DKIM
+        # selectors stay unflagged.
+        duplicated = audit_dns_snapshot(
+            "example.test TXT v=spf1 -all\n"
+            "example.test TXT v=spf1 -all\n"
+            "example.test TXT v=DMARC1; p=reject\n"
+            "example.test TXT v=DMARC1; p=reject\n"
+            "s1._domainkey.example.test TXT v=DKIM1; p=synthetic\n"
+            "s2._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        )
+        titles = [f.title for f in duplicated]
+        self.assertIn("Multiple SPF records in snapshot", titles)
+        self.assertIn("Multiple DMARC records in snapshot", titles)
+        single = audit_dns_snapshot(
+            "example.test TXT v=spf1 -all\n"
+            "example.test TXT v=DMARC1; p=reject\n"
+            "s1._domainkey.example.test TXT v=DKIM1; p=synthetic\n"
+            "s2._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        )
+        single_titles = [f.title for f in single]
+        self.assertNotIn("Multiple SPF records in snapshot", single_titles)
+        self.assertNotIn("Multiple DMARC records in snapshot", single_titles)
 
     def test_scoring_bounds(self):
         self.assertLessEqual(cvss_style_score("critical", network_reachable=True, data_impact=True), 10.0)
