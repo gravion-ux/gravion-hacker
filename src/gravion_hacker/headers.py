@@ -218,6 +218,20 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove unsafe-eval and refactor eval-like code.",
             )
         )
+    # 'unsafe-hashes' lets hash sources allow inline
+    # event handlers and javascript: URLs, so hashed
+    # inline code still runs; it only has that effect
+    # in script sources, like 'unsafe-eval'.
+    if "'unsafe-hashes'" in script_sources or "unsafe-hashes" in script_sources:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows unsafe-hashes",
+                "medium",
+                "Content-Security-Policy contains unsafe-hashes",
+                "Remove unsafe-hashes; move inline handlers to external scripts.",
+            )
+        )
     # A bare "*" source token allows content from any origin,
     # which removes most of the policy's protection. Tokenise
     # on directive separators so a host pattern such as
@@ -513,6 +527,34 @@ def audit_headers(text: str) -> list[Finding]:
                 "low",
                 f"Cross-Origin-Embedder-Policy: {coep}",
                 "Set a recognised Cross-Origin-Embedder-Policy such as require-corp.",
+            )
+        )
+    # Cross-Origin-Resource-Policy: cross-origin lets
+    # any origin embed the resource without CORS, so
+    # the header reads as an embedding control while
+    # granting the widest access. same-site and
+    # same-origin are the restricting values; an
+    # unrecognised value is ignored by browsers.
+    corp = headers.get("cross-origin-resource-policy", "")
+    corp_value = corp.strip().lower()
+    if corp_value == "cross-origin":
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Resource-Policy allows any origin",
+                "low",
+                f"Cross-Origin-Resource-Policy: {corp}",
+                "Set Cross-Origin-Resource-Policy to same-origin or same-site unless public embedding is intended.",
+            )
+        )
+    elif corp_value and corp_value not in ("same-site", "same-origin"):
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Resource-Policy value is not recognised",
+                "low",
+                f"Cross-Origin-Resource-Policy: {corp}",
+                "Set a recognised Cross-Origin-Resource-Policy such as same-origin.",
             )
         )
     # The legacy X-XSS-Protection auditor was removed

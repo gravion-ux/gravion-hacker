@@ -110,6 +110,35 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertIn("CSP allows unsafe-eval", titles)
 
+    def test_csp_unsafe_hashes_and_corp_flagged(self):
+        # 'unsafe-hashes' lets hashed inline handlers run
+        # only in script sources; in style-src it is inert.
+        # CORP cross-origin grants embedding to any origin,
+        # and an unrecognised CORP value is ignored.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'unsafe-hashes' 'sha256-abc'; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-hashes", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: style-src 'unsafe-hashes'; "
+            "script-src 'self'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-hashes", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Resource-Policy: cross-origin"
+        )]
+        self.assertIn("Cross-Origin-Resource-Policy allows any origin", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Resource-Policy: allow-all"
+        )]
+        self.assertIn("Cross-Origin-Resource-Policy value is not recognised", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Resource-Policy: same-origin"
+        )]
+        self.assertNotIn("Cross-Origin-Resource-Policy allows any origin", titles)
+        self.assertNotIn("Cross-Origin-Resource-Policy value is not recognised", titles)
+
     def test_csp_unsafe_inline_scoped_to_script_and_style_sources(self):
         # 'unsafe-inline' is inert outside script and
         # style sources: in img-src it must not flag,
