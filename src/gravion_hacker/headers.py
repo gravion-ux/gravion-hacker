@@ -501,7 +501,8 @@ def audit_headers(text: str) -> list[Finding]:
                 "Cross-Origin-Embedder-Policy does not isolate",
                 "low",
                 f"Cross-Origin-Embedder-Policy: {coep}",
-                "Set Cross-Origin-Embedder-Policy to require-corp or credentialless so cross-origin embeds need opt-in.",
+                "Set Cross-Origin-Embedder-Policy to require-corp or credentialless "
+                "so cross-origin embeds need opt-in.",
             )
         )
     elif coep_value and coep_value not in ("require-corp", "credentialless"):
