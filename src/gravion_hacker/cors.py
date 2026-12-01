@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 from .findings import Finding
 from .headers import parse_headers
+
+_SERIALIZED_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^\s/]+$")
 
 
 def audit_cors(text: str) -> list[Finding]:
@@ -16,6 +20,38 @@ def audit_cors(text: str) -> list[Finding]:
     # instead of one exact string: a wildcard hiding beside
     # another origin must not slip past the checks below.
     origin_tokens = {token.strip().lower() for token in origin.split(",") if token.strip()}
+    if len(origin_tokens) > 1:
+        # The allow-origin value must be one serialized
+        # origin, "*" or "null"; several distinct origins
+        # make browsers reject the response outright, so
+        # the policy never works as written.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS allows multiple origins",
+                "medium",
+                "Access-Control-Allow-Origin lists several origins",
+                "Send one exact origin per response, chosen from an allow-list.",
+            )
+        )
+    malformed = {
+        token
+        for token in origin_tokens
+        if token not in {"*", "null"} and not _SERIALIZED_ORIGIN.match(token)
+    }
+    if malformed:
+        # A value that is not a serialized origin (scheme
+        # plus host, no path) never matches a real Origin
+        # header, so the intended allowance silently fails.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS origin is malformed",
+                "low",
+                "Access-Control-Allow-Origin is not a serialized origin",
+                "Use a serialized origin such as https://app.example with no path.",
+            )
+        )
     if "null" in origin_tokens:
         # Sandboxed frames and file pages send "Origin: null";
         # allowing that origin lets any such context read the

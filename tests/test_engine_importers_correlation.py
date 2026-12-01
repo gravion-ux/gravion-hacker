@@ -120,6 +120,23 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual(findings[0].sources, ["lab"])
         self.assertEqual(findings[1].title, "Cached finding")
 
+    def test_cache_folds_unknown_severities(self):
+        # Finding rejects unknown severities, so a cache row
+        # with an upper-case or invented severity must fold
+        # to a known value instead of crashing the lookup.
+        cache = AnalysisCache()
+        from gravion_hacker.cache import content_key
+        cache._store[content_key("headers", "Server: Demo/2.0")] = [
+            {"module": "headers", "title": "Shouty row", "severity": "HIGH",
+             "evidence": "e", "remediation": "r"},
+            {"module": "headers", "title": "Invented row", "severity": "severe",
+             "evidence": "e", "remediation": "r"},
+        ]
+        findings = cache.get("headers", "Server: Demo/2.0")
+        self.assertIsNotNone(findings)
+        self.assertEqual(findings[0].severity, "high")
+        self.assertEqual(findings[1].severity, "info")
+
     def test_presets_and_deterministic_order(self):
         self.assertIn("quick", PRESETS)
         engine = LocalAnalysisEngine(workers=4)

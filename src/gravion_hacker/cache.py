@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .findings import Finding
+from .findings import SEVERITIES, Finding
 
 CACHE_VERSION = "2"
 
@@ -83,13 +83,21 @@ def _safe_str_list(value: object) -> list[str]:
     return []
 
 
+def _safe_severity(value: object) -> str:
+    # Finding rejects unknown severities, so a hand-edited
+    # or older cache row must be folded to a known value
+    # instead of crashing the whole lookup.
+    severity = str(value).strip().lower()
+    return severity if severity in SEVERITIES else "info"
+
+
 def _finding_from_dict(row: dict) -> Finding:
     if not isinstance(row, dict):
         row = {}
     return Finding(
         module=str(row.get("module", "cache")),
         title=str(row.get("title", "Cached finding")),
-        severity=str(row.get("severity", "info")),
+        severity=_safe_severity(row.get("severity", "info")),
         evidence=str(row.get("evidence", "")),
         remediation=str(row.get("remediation", "")),
         score=_safe_float(row.get("score", 0.0), 0.0),

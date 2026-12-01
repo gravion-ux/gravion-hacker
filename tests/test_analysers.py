@@ -720,6 +720,31 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CORS response missing Vary: Origin", safe)
 
+    def test_cors_multiple_and_malformed_origins(self):
+        # Several distinct origins in one allow-origin value
+        # make browsers reject the response, and a value
+        # that is not a serialized origin never matches a
+        # real Origin header.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://a.example, https://b.example\n"
+            "Vary: Origin"
+        )]
+        self.assertIn("CORS allows multiple origins", titles)
+        self.assertNotIn("CORS origin is malformed", titles)
+        malformed = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: app.example\nVary: Origin"
+        )]
+        self.assertIn("CORS origin is malformed", malformed)
+        path_origin = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example/login\nVary: Origin"
+        )]
+        self.assertIn("CORS origin is malformed", path_origin)
+        single = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\nVary: Origin"
+        )]
+        self.assertNotIn("CORS allows multiple origins", single)
+        self.assertNotIn("CORS origin is malformed", single)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
