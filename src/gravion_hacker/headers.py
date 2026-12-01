@@ -125,7 +125,22 @@ def audit_headers(text: str) -> list[Finding]:
         if tokens:
             csp_directives.setdefault(tokens[0], []).extend(tokens[1:])
     csp_sources = [token for tokens in csp_directives.values() for token in tokens]
-    if "'unsafe-inline'" in csp_sources or "unsafe-inline" in csp_sources:
+    # Browsers ignore 'unsafe-inline' in a directive
+    # whose source list also carries a nonce or hash
+    # source, so that directive no longer allows
+    # arbitrary inline content. Flag only a directive
+    # holding unsafe-inline without such a source.
+    def _has_nonce_or_hash(sources: list[str]) -> bool:
+        return any(
+            token.strip("'").startswith(("nonce-", "sha256-", "sha384-", "sha512-"))
+            for token in sources
+        )
+
+    if any(
+        ("'unsafe-inline'" in sources or "unsafe-inline" in sources)
+        and not _has_nonce_or_hash(sources)
+        for sources in csp_directives.values()
+    ):
         findings.append(
             Finding(
                 "headers",
@@ -233,7 +248,26 @@ def audit_headers(text: str) -> list[Finding]:
             )
         )
     referrer = headers.get("referrer-policy", "")
-    if "unsafe-url" in referrer.lower().replace(",", " ").split():
+    # A Referrer-Policy list is a fallback list: the
+    # browser uses the last recognised token, so an
+    # early unsafe-url followed by a safe token does
+    # not leak, while a trailing unsafe-url does.
+    _referrer_recognised = {
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    }
+    _referrer_tokens = referrer.lower().replace(",", " ").split()
+    _effective_referrer = next(
+        (token for token in reversed(_referrer_tokens) if token in _referrer_recognised),
+        None,
+    )
+    if _effective_referrer == "unsafe-url":
         findings.append(
             Finding(
                 "headers",

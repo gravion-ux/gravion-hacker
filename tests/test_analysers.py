@@ -167,6 +167,26 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-inline", keyword)
         self.assertNotIn("Missing clickjacking protection", keyword)
 
+    def test_csp_unsafe_inline_ignored_with_nonce_and_referrer_fallback(self):
+        # Browsers ignore 'unsafe-inline' beside a nonce
+        # or hash source in the same directive, and a
+        # Referrer-Policy fallback list uses its last
+        # recognised token.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'unsafe-inline' 'nonce-abc123'; "
+            "frame-ancestors 'none'\n"
+            "Referrer-Policy: unsafe-url, strict-origin-when-cross-origin"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+        self.assertNotIn("Referrer-Policy leaks full URLs", titles)
+        exposed = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'unsafe-inline' 'nonce-abc123'; "
+            "style-src 'unsafe-inline'; frame-ancestors 'none'\n"
+            "Referrer-Policy: strict-origin-when-cross-origin, unsafe-url"
+        )]
+        self.assertIn("CSP allows unsafe-inline", exposed)
+        self.assertIn("Referrer-Policy leaks full URLs", exposed)
+
     def test_csp_inline_script_schemes_flagged(self):
         # data: in script-src lets injected markup run an
         # inline payload; data: in img-src is ordinary.
