@@ -267,6 +267,54 @@ def audit_headers(text: str) -> list[Finding]:
                 "Set X-Frame-Options to DENY or SAMEORIGIN.",
             )
         )
+    # A Referrer-Policy whose tokens are none of the
+    # recognised values is ignored by browsers, so the
+    # page falls back to the default policy despite the
+    # header looking set. Recognised tokens are matched
+    # whole, comma-separated, case-insensitively.
+    _REFERRER_VALUES = {
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    }
+    if referrer:
+        tokens = [t.strip() for t in referrer.lower().split(",") if t.strip()]
+        if tokens and not any(t in _REFERRER_VALUES for t in tokens):
+            findings.append(
+                Finding(
+                    "headers",
+                    "Referrer-Policy value is not recognised",
+                    "low",
+                    f"Referrer-Policy: {referrer}",
+                    "Set a recognised Referrer-Policy such as strict-origin-when-cross-origin.",
+                )
+            )
+    # A Permissions-Policy that grants a powerful feature
+    # to every origin ("camera=*") hands the feature to
+    # any embedded frame; the header then reads as a
+    # restriction while granting the widest access.
+    permissions = headers.get("permissions-policy", "")
+    if permissions:
+        granted: list[str] = []
+        for directive in permissions.split(","):
+            name, sep, value = directive.partition("=")
+            if sep and value.strip() in ("*", "(*)"):
+                granted.append(name.strip().lower())
+        if granted:
+            findings.append(
+                Finding(
+                    "headers",
+                    "Permissions-Policy grants features to any origin",
+                    "medium",
+                    f"Permissions-Policy grants {', '.join(granted)} to *",
+                    "Restrict each Permissions-Policy feature to 'self' or disable it with ().",
+                )
+            )
     server = headers.get("server", "")
     if any(ch.isdigit() for ch in server):
         findings.append(

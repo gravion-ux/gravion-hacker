@@ -113,6 +113,23 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CSP allows any origin", scoped)
         self.assertNotIn("Referrer-Policy leaks full URLs", scoped)
 
+    def test_unrecognised_referrer_and_wildcard_permissions_flagged(self):
+        # A Referrer-Policy with no recognised token is
+        # ignored by browsers, and a Permissions-Policy
+        # granting a feature to * hands it to any frame.
+        titles = [f.title for f in audit_headers(
+            "Referrer-Policy: sometimes\n"
+            "Permissions-Policy: camera=*, microphone=(self)"
+        )]
+        self.assertIn("Referrer-Policy value is not recognised", titles)
+        self.assertIn("Permissions-Policy grants features to any origin", titles)
+        scoped = [f.title for f in audit_headers(
+            "Referrer-Policy: strict-origin-when-cross-origin\n"
+            "Permissions-Policy: camera=(), microphone=(self)"
+        )]
+        self.assertNotIn("Referrer-Policy value is not recognised", scoped)
+        self.assertNotIn("Permissions-Policy grants features to any origin", scoped)
+
     def test_csp_keywords_match_whole_tokens(self):
         # A host whose name contains a keyword substring is a
         # scoped allowance, not the keyword, and the text
