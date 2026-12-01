@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 import time
 
 from .findings import Finding
@@ -808,14 +809,26 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
         if isinstance(value, dict):
             for key, child in value.items():
                 path = f"{prefix}.{key}" if prefix else str(key)
+                key_text = str(key)
                 joined = "".join(
-                    char for char in str(key).lower() if char.isalnum()
+                    char for char in key_text.lower() if char.isalnum()
                 )
-                if sensitive_words.intersection(
-                    part for part in "".join(
-                        char if char.isalnum() else " " for char in str(key).lower()
-                    ).split()
-                ) or joined in sensitive_compounds:
+                # Camel-case claim names split at case
+                # boundaries, so userPassword, passwordHash
+                # and SSNValue match whole sensitive words
+                # while passwordless and cardinality stay
+                # single parts.
+                spaced = re.sub(
+                    r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])",
+                    " ",
+                    key_text,
+                )
+                parts = [
+                    part.lower()
+                    for part in re.split(r"[^A-Za-z0-9]+", spaced)
+                    if part
+                ]
+                if sensitive_words.intersection(parts) or joined in sensitive_compounds:
                     paths.append(path)
                 paths.extend(_sensitive_paths(child, path))
         elif isinstance(value, list):

@@ -34,6 +34,38 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("Missing strict-transport-security header", titles)
         self.assertIn("Missing clickjacking protection", titles)
 
+    def test_empty_security_header_values_flagged(self):
+        # A required header sent with an empty value is
+        # ignored by browsers, so the header name alone
+        # must not read as protection; an empty
+        # X-Frame-Options value likewise restricts
+        # nothing.
+        strong = (
+            "Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'self'; form-action 'self'\n"
+            "X-Content-Type-Options: nosniff\n"
+            "Referrer-Policy: strict-origin-when-cross-origin\n"
+            "Permissions-Policy: camera=()\n"
+        )
+        self.assertEqual([f.title for f in audit_headers(strong)], [])
+        empty_hsts = [f.title for f in audit_headers(
+            strong.replace("max-age=31536000; includeSubDomains", "")
+        )]
+        self.assertIn("Missing strict-transport-security header", empty_hsts)
+        empty_csp = [f.title for f in audit_headers(
+            strong.replace(
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+                "",
+            )
+            + "X-Frame-Options: DENY\n"
+        )]
+        self.assertIn("Missing content-security-policy header", empty_csp)
+        empty_xfo = [f.title for f in audit_headers(
+            strong.replace("frame-ancestors 'none'; ", "") + "X-Frame-Options:\n"
+        )]
+        self.assertIn("Missing clickjacking protection", empty_xfo)
+
     def test_parse_headers_keeps_repeated_values(self):
         headers = parse_headers(
             "Content-Security-Policy: default-src 'self'\n"
@@ -48,6 +80,27 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Content-Security-Policy: script-src 'unsafe-inline'"
         )]
         self.assertIn("CSP allows unsafe-inline", titles)
+
+    def test_parse_headers_empty_first_value_does_not_corrupt_repeat(self):
+        # An empty first header line followed by a real
+        # repeated value must parse as the real value,
+        # not as ", <value>": the stray comma would
+        # hide the CSP directives from the audit.
+        headers = parse_headers(
+            "Content-Security-Policy:\n"
+            "Content-Security-Policy: default-src 'self'"
+        )
+        self.assertEqual(headers["content-security-policy"], "default-src 'self'")
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy:\n"
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'self'; form-action 'self'\n"
+            "Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+            "X-Content-Type-Options: nosniff\n"
+            "Referrer-Policy: strict-origin-when-cross-origin\n"
+            "Permissions-Policy: camera=()\n"
+        )]
+        self.assertEqual(titles, [])
 
     def test_weak_hsts_and_xcto_flagged(self):
         titles = [f.title for f in audit_headers(
@@ -1214,6 +1267,48 @@ class JwtSecretsTests(unittest.TestCase):
         )
         clean_titles = [f.title for f in audit_jwt(clean, now=1_700_000_000)]
         self.assertNotIn("JWT alg header is padded with whitespace", clean_titles)
+        self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
+
+    def test_jwt_camel_case_sensitive_claims_flagged(self):
+        # Camel-case claim names split at case
+        # boundaries, so userPassword, passwordHash and
+        # SSNValue carry the same readable secrets as
+        # their snake-case forms; passwordless and
+        # cardinality remain single non-sensitive parts.
+        token = make_jwt(
+            {"alg": "RS256"},
+            {
+                "sub": "u",
+                "iss": "lab",
+                "aud": "lab",
+                "exp": 1_700_000_100,
+                "userPassword": "synthetic",
+                "passwordHash": "synthetic",
+                "SSNValue": "synthetic",
+            },
+        )
+        findings = audit_jwt(token, now=1_700_000_000)
+        titles = [f.title for f in findings]
+        self.assertIn("JWT payload contains sensitive-looking claims", titles)
+        evidence = " ".join(
+            f.evidence for f in findings
+            if f.title == "JWT payload contains sensitive-looking claims"
+        )
+        self.assertIn("userPassword", evidence)
+        self.assertIn("passwordHash", evidence)
+        self.assertIn("SSNValue", evidence)
+        clean = make_jwt(
+            {"alg": "RS256"},
+            {
+                "sub": "u",
+                "iss": "lab",
+                "aud": "lab",
+                "exp": 1_700_000_100,
+                "passwordless": True,
+                "cardinality": 3,
+            },
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=1_700_000_000)]
         self.assertNotIn("JWT payload contains sensitive-looking claims", clean_titles)
 
     def test_jwt_padded_typ_cty_and_identity_claims(self):

@@ -41,7 +41,12 @@ def parse_headers(text: str) -> dict[str, str]:
             continue
         value = value.strip()
         if name in headers:
-            headers[name] = f"{headers[name]}, {value}" if value else headers[name]
+            # An empty first value must not leave a
+            # leading ", " when a later line carries
+            # the real value: the stray comma would
+            # corrupt directive parsing downstream.
+            if value:
+                headers[name] = f"{headers[name]}, {value}" if headers[name] else value
         else:
             headers[name] = value
         current = name
@@ -72,9 +77,14 @@ def _hsts_max_age_seconds(value: str) -> int | None:
 def audit_headers(text: str) -> list[Finding]:
     headers = parse_headers(text)
     findings: list[Finding] = []
+    # A required header sent with an empty value is
+    # ignored by browsers, so the header name alone
+    # must not read as protection.
     for name, (severity, fix) in _REQUIRED.items():
-        if name not in headers:
-            findings.append(Finding("headers", f"Missing {name} header", severity, f"{name} not present", fix))
+        if not headers.get(name, "").strip():
+            findings.append(
+                Finding("headers", f"Missing {name} header", severity, f"{name} not present or empty", fix)
+            )
     hsts = headers.get("strict-transport-security", "")
     if hsts:
         max_age = None
@@ -432,7 +442,9 @@ def audit_headers(text: str) -> list[Finding]:
     frame_restricted = frame_ancestors is not None and not (
         {"*", "https:", "http:"} & set(frame_ancestors)
     )
-    if "x-frame-options" not in headers and not frame_restricted:
+    # An empty X-Frame-Options value restricts
+    # nothing, so it counts as absent here.
+    if not headers.get("x-frame-options", "").strip() and not frame_restricted:
         findings.append(
             Finding(
                 "headers",
