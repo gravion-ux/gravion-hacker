@@ -284,9 +284,16 @@ def audit_cookies(text: str) -> list[Finding]:
         # An Expires value that is not a parseable HTTP date
         # is ignored by browsers, so the cookie silently
         # becomes a session cookie; the attribute name alone
-        # must not read as a persistent lifetime.
+        # must not read as a persistent lifetime. A valid
+        # Max-Age takes precedence over Expires, though:
+        # browsers ignore Expires entirely beside one, so a
+        # past or unparseable Expires next to a valid
+        # Max-Age neither deletes nor unbounds the cookie
+        # and must not flag. An invalid Max-Age is itself
+        # ignored, so Expires is judged again beside one.
         expires = attributes.get("expires")
-        if expires is not None:
+        valid_max_age = max_age is not None and max_age.isdigit()
+        if expires is not None and not valid_max_age:
             try:
                 parsed = parsedate_to_datetime(expires)
             except (TypeError, ValueError):

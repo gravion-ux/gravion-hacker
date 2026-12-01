@@ -352,6 +352,26 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CSP allows inline script schemes", images)
 
+    def test_csp_script_scheme_sources_flagged(self):
+        # A bare https: or http: scheme source allows
+        # script from every origin using that scheme, so
+        # it must not read as a scoped allowlist; a host
+        # source naming one origin, and a scheme source
+        # in img-src, stay unflagged.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src https:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows scripts from any origin", titles)
+        fallback = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src http:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows scripts from any origin", fallback)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self' https://cdn.example.com; "
+            "img-src https:; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows scripts from any origin", scoped)
+
     def test_csp_without_script_directive_flagged(self):
         # script-src falls back to default-src; a policy
         # with neither restricts no script source at all.
@@ -430,6 +450,28 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Expires=Fri, 01 Jan 2100 00:00:00 GMT"
         )]
         self.assertEqual(future, [])
+
+    def test_cookie_expires_ignored_beside_valid_max_age(self):
+        # A valid Max-Age takes precedence over Expires:
+        # browsers ignore Expires beside one, so a past
+        # or unparseable Expires must not flag next to a
+        # valid Max-Age. An invalid Max-Age is itself
+        # ignored, so the past Expires governs again.
+        overridden = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=3600"
+        )]
+        self.assertEqual(overridden, [])
+        unparseable = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=not-a-date; Max-Age=3600"
+        )]
+        self.assertEqual(unparseable, [])
+        fallback = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=soon"
+        )]
+        self.assertIn("Cookie session Expires is in the past", fallback)
 
     def test_csp_without_base_uri_or_form_action_flagged(self):
         # base-uri and form-action do not fall back to

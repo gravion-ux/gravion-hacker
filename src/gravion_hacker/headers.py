@@ -316,6 +316,23 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove data: and blob: from script sources; serve scripts from 'self' or exact origins.",
             )
         )
+    # A bare scheme source (https: or http:) in script
+    # sources allows script from every origin using that
+    # scheme, which removes the allowlist just as surely
+    # as a bare "*" while looking scoped. A host source
+    # such as https://cdn.example.com names one origin
+    # and stays unflagged, as does a scheme source in a
+    # non-script directive such as img-src.
+    if "https:" in script_sources or "http:" in script_sources:
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows scripts from any origin",
+                "medium",
+                "Content-Security-Policy allows https: or http: scripts",
+                "Replace scheme sources with 'self' and the exact script origins the page needs.",
+            )
+        )
     referrer = headers.get("referrer-policy", "")
     # A Referrer-Policy list is a fallback list: the
     # browser uses the last recognised token, so an
