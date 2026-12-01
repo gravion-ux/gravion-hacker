@@ -433,6 +433,44 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-inline", exposed)
         self.assertIn("Referrer-Policy leaks full URLs", exposed)
 
+    def test_csp_invalid_nonce_or_hash_does_not_clear_unsafe_inline(self):
+        # A nonce or hash source with no valid base64
+        # payload is an invalid source expression that
+        # browsers ignore, so it must not clear a
+        # directive that still allows inline content.
+        for source in ("'nonce-'", "'nonce-!!!'", "'sha256-abc'"):
+            titles = [f.title for f in audit_headers(
+                f"Content-Security-Policy: script-src 'unsafe-inline' {source}; "
+                "frame-ancestors 'none'"
+            )]
+            self.assertIn("CSP allows unsafe-inline", titles, source)
+        # A hash of the right digest length still
+        # clears the directive.
+        valid_hash = "'sha256-" + "A" * 43 + "='"
+        titles = [f.title for f in audit_headers(
+            f"Content-Security-Policy: script-src 'unsafe-inline' {valid_hash}; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+
+    def test_csp_base_uri_and_form_action_wildcards_flagged(self):
+        # A base-uri or form-action granting * or a
+        # bare scheme allows any origin, so the
+        # directive's presence is not a restriction.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; "
+            "base-uri *; form-action https:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP base-uri allows any origin", titles)
+        self.assertIn("CSP form-action allows any origin", titles)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; "
+            "base-uri 'self'; form-action https://partner.example.com; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP base-uri allows any origin", scoped)
+        self.assertNotIn("CSP form-action allows any origin", scoped)
+
     def test_csp_duplicate_directive_first_occurrence_wins(self):
         # Browsers ignore a repeated CSP directive after
         # its first occurrence, so sources merged from a

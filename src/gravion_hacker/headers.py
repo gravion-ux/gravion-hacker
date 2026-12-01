@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+
 from .findings import Finding
 
 _REQUIRED = {
@@ -202,11 +205,42 @@ def audit_headers(text: str) -> list[Finding]:
     # default-src it reaches scripts and styles through
     # the fallback. The elem/attr variants fall back
     # through script-src/style-src to default-src.
+    # A nonce or hash source only counts when its
+    # value is a real base64 payload: a bare
+    # 'nonce-' or a hash of the wrong length is an
+    # invalid source expression browsers ignore, so
+    # it must not clear a directive that still
+    # allows inline content.
+    def _valid_nonce_or_hash(token: str) -> bool:
+        text = token.strip("'")
+        for prefix, digest_bytes in (
+            ("nonce-", None),
+            ("sha256-", 32),
+            ("sha384-", 48),
+            ("sha512-", 64),
+        ):
+            if not text.startswith(prefix):
+                continue
+            value = text[len(prefix) :]
+            if not value or any(
+                char
+                not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-"
+                for char in value
+            ):
+                return False
+            if digest_bytes is None:
+                return True
+            padded = value.rstrip("=")
+            padded += "=" * (-len(padded) % 4)
+            try:
+                decoded = base64.b64decode(padded, validate=True)
+            except (ValueError, binascii.Error):
+                return False
+            return len(decoded) == digest_bytes
+        return False
+
     def _has_nonce_or_hash(sources: list[str]) -> bool:
-        return any(
-            token.strip("'").startswith(("nonce-", "sha256-", "sha384-", "sha512-"))
-            for token in sources
-        )
+        return any(_valid_nonce_or_hash(token) for token in sources)
 
     def _effective_sources(*names: str) -> list[str]:
         for name in names:
@@ -350,6 +384,40 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add form-action 'self' so forms cannot submit to other origins.",
             )
         )
+    # A base-uri or form-action directive whose source
+    # list holds the bare "*" token or a bare scheme
+    # source (https: or http:) grants the widest
+    # access instead of restricting it: injected
+    # markup may rebase relative URLs or submit forms
+    # to any origin using that scheme, so the
+    # directive's presence alone must not read as a
+    # restriction. A host source such as
+    # https://partner.example.com names one origin
+    # and stays unflagged.
+    for directive_name, title, detail in (
+        (
+            "base-uri",
+            "CSP base-uri allows any origin",
+            "Content-Security-Policy allows * or scheme base URIs",
+        ),
+        (
+            "form-action",
+            "CSP form-action allows any origin",
+            "Content-Security-Policy allows * or scheme form targets",
+        ),
+    ):
+        sources = csp_directives.get(directive_name)
+        if sources is not None and {"*", "https:", "http:"} & set(sources):
+            findings.append(
+                Finding(
+                    "headers",
+                    title,
+                    "medium",
+                    detail,
+                    "Replace * and scheme sources with 'self' or 'none' "
+                    "so only trusted origins are allowed.",
+                )
+            )
     if any(
         scheme in sources
         for sources in (script_sources, element_sources)
