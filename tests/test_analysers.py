@@ -298,6 +298,29 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("Missing clickjacking protection", scoped)
         self.assertNotIn("Permissions-Policy grants features to any origin", scoped)
 
+    def test_frame_ancestors_bare_scheme_flagged(self):
+        # A bare scheme source in frame-ancestors lets any
+        # origin using that scheme frame the page, and
+        # frame-ancestors overrides X-Frame-Options where
+        # supported, so even DENY does not restore the
+        # protection the header appears to give.
+        titles = [f.title for f in audit_headers(
+            "X-Frame-Options: DENY\n"
+            "Content-Security-Policy: default-src 'self'; frame-ancestors https:"
+        )]
+        self.assertIn("CSP frame-ancestors allows any origin", titles)
+        no_xfo = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'self' http:"
+        )]
+        self.assertIn("CSP frame-ancestors allows any origin", no_xfo)
+        self.assertIn("Missing clickjacking protection", no_xfo)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; "
+            "frame-ancestors 'self' https://partner.example.com"
+        )]
+        self.assertNotIn("CSP frame-ancestors allows any origin", scoped)
+        self.assertNotIn("Missing clickjacking protection", scoped)
+
     def test_csp_keywords_match_whole_tokens(self):
         # A host whose name contains a keyword substring is a
         # scoped allowance, not the keyword, and the text
@@ -472,6 +495,28 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=soon"
         )]
         self.assertIn("Cookie session Expires is in the past", fallback)
+
+    def test_cookie_max_age_zero_or_negative_deletes_cookie(self):
+        # Max-Age=0 (or a negative Max-Age) puts the expiry
+        # in the past, so the browser deletes the cookie on
+        # arrival instead of storing it. A negative Max-Age
+        # is a valid deleting value, not an ignored one, so
+        # it also takes precedence over Expires.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+        )]
+        self.assertIn("Cookie session Max-Age deletes the cookie", titles)
+        negative = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Max-Age=-5; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        )]
+        self.assertIn("Cookie session Max-Age deletes the cookie", negative)
+        self.assertNotIn("Cookie session has an invalid Max-Age", negative)
+        self.assertNotIn("Cookie session Expires is in the past", negative)
+        stored = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600"
+        )]
+        self.assertEqual(stored, [])
 
     def test_csp_without_base_uri_or_form_action_flagged(self):
         # base-uri and form-action do not fall back to

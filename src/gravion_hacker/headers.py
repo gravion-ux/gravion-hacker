@@ -367,9 +367,29 @@ def audit_headers(text: str) -> list[Finding]:
     # the bare "*" token lets any origin frame the page:
     # the directive is present, but it grants the widest
     # access instead of restricting it, so it must not
-    # count as clickjacking protection.
+    # count as clickjacking protection. A bare scheme
+    # source (https: or http:) does the same for every
+    # origin using that scheme, and frame-ancestors
+    # overrides X-Frame-Options where supported, so even
+    # DENY does not restore protection beside one. A host
+    # source such as https://partner.example.com names
+    # one origin and stays unflagged.
     frame_ancestors = csp_directives.get("frame-ancestors")
-    frame_restricted = frame_ancestors is not None and "*" not in frame_ancestors
+    if frame_ancestors is not None and (
+        "https:" in frame_ancestors or "http:" in frame_ancestors
+    ):
+        findings.append(
+            Finding(
+                "headers",
+                "CSP frame-ancestors allows any origin",
+                "medium",
+                "Content-Security-Policy allows https: or http: frame ancestors",
+                "Replace scheme sources with 'self' or 'none' so only trusted origins may frame the page.",
+            )
+        )
+    frame_restricted = frame_ancestors is not None and not (
+        {"*", "https:", "http:"} & set(frame_ancestors)
+    )
     if "x-frame-options" not in headers and not frame_restricted:
         findings.append(
             Finding(
@@ -399,19 +419,9 @@ def audit_headers(text: str) -> list[Finding]:
     # page falls back to the default policy despite the
     # header looking set. Recognised tokens are matched
     # whole, comma-separated, case-insensitively.
-    _REFERRER_VALUES = {
-        "no-referrer",
-        "no-referrer-when-downgrade",
-        "origin",
-        "origin-when-cross-origin",
-        "same-origin",
-        "strict-origin",
-        "strict-origin-when-cross-origin",
-        "unsafe-url",
-    }
     if referrer:
         tokens = [t.strip() for t in referrer.lower().split(",") if t.strip()]
-        if tokens and not any(t in _REFERRER_VALUES for t in tokens):
+        if tokens and not any(t in _referrer_recognised for t in tokens):
             findings.append(
                 Finding(
                     "headers",

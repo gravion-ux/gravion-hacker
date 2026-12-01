@@ -253,12 +253,21 @@ def audit_cookies(text: str) -> list[Finding]:
                         "Partitioned cookies must set Secure and SameSite=None.",
                     )
                 )
-        # A Max-Age that is not a non-negative integer is
-        # ignored by browsers, so the cookie silently falls
-        # back to Expires or session lifetime; the attribute
-        # name alone must not read as a bounded lifetime.
+        # A Max-Age that is not an integer is ignored by
+        # browsers, so the cookie silently falls back to
+        # Expires or session lifetime; the attribute name
+        # alone must not read as a bounded lifetime. A
+        # negative Max-Age is a valid integer, though: it
+        # puts the expiry in the past, so the browser
+        # deletes the cookie on arrival instead of storing
+        # it, exactly like a past Expires date.
         max_age = attributes.get("max-age")
-        if max_age is not None and not (max_age.isdigit()):
+        max_age_seconds: int | None = None
+        if max_age is not None:
+            digits = max_age[1:] if max_age.startswith("-") else max_age
+            if digits.isdigit():
+                max_age_seconds = int(max_age)
+        if max_age is not None and max_age_seconds is None:
             findings.append(
                 Finding(
                     "cookies",
@@ -268,10 +277,20 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set Max-Age to a non-negative number of seconds; other values are ignored.",
                 )
             )
+        if max_age_seconds is not None and max_age_seconds <= 0:
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} Max-Age deletes the cookie",
+                    "medium",
+                    f"{name} sets Max-Age={max_age}",
+                    "Set Max-Age to a positive number of seconds; zero or negative values delete the cookie.",
+                )
+            )
         # Browsers cap cookie lifetimes at 400 days: a
         # longer Max-Age is silently shortened, so the
         # stated lifetime must not read as the one kept.
-        if max_age is not None and max_age.isdigit() and int(max_age) > 34_560_000:
+        if max_age_seconds is not None and max_age_seconds > 34_560_000:
             findings.append(
                 Finding(
                     "cookies",
@@ -292,7 +311,7 @@ def audit_cookies(text: str) -> list[Finding]:
         # and must not flag. An invalid Max-Age is itself
         # ignored, so Expires is judged again beside one.
         expires = attributes.get("expires")
-        valid_max_age = max_age is not None and max_age.isdigit()
+        valid_max_age = max_age_seconds is not None
         if expires is not None and not valid_max_age:
             try:
                 parsed = parsedate_to_datetime(expires)
