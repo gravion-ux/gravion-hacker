@@ -145,6 +145,25 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("X-Powered-By header discloses technology", titles)
         self.assertNotIn("Server header discloses version", titles)
 
+    def test_coop_unsafe_none_and_legacy_xss_auditor_flagged(self):
+        # COOP unsafe-none opts out of isolation, and the
+        # legacy X-XSS-Protection auditor enabled (1)
+        # must not read as protection; the isolating
+        # COOP value and a disabled auditor stay
+        # unflagged.
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Opener-Policy: unsafe-none\n"
+            "X-XSS-Protection: 1; mode=block"
+        )]
+        self.assertIn("Cross-Origin-Opener-Policy does not isolate", titles)
+        self.assertIn("Legacy X-XSS-Protection auditor is enabled", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Opener-Policy: same-origin\n"
+            "X-XSS-Protection: 0"
+        )]
+        self.assertNotIn("Cross-Origin-Opener-Policy does not isolate", titles)
+        self.assertNotIn("Legacy X-XSS-Protection auditor is enabled", titles)
+
     def test_report_only_csp_and_unmet_preload_flagged(self):
         # A report-only policy blocks nothing, so alone it
         # must not read as an enforcing CSP; beside an

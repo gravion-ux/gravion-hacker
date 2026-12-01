@@ -448,4 +448,38 @@ def audit_headers(text: str) -> list[Finding]:
                     f"Remove the {label} header so the server stack is not disclosed.",
                 )
             )
+    # Cross-Origin-Opener-Policy: unsafe-none is the
+    # explicit opt-out of cross-origin isolation: any
+    # opener keeps a window reference to the page, so
+    # the header reads as an isolation policy while
+    # granting none. same-origin and same-origin-allow-
+    # popups are the isolating values.
+    coop = headers.get("cross-origin-opener-policy", "")
+    if coop and coop.strip().lower() == "unsafe-none":
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Opener-Policy does not isolate",
+                "low",
+                f"Cross-Origin-Opener-Policy: {coop}",
+                "Set Cross-Origin-Opener-Policy to same-origin so openers cannot keep a window reference.",
+            )
+        )
+    # The legacy X-XSS-Protection auditor was removed
+    # from modern browsers and could itself be abused
+    # to block legitimate scripts; current guidance is
+    # to disable it (0) or omit it and rely on CSP. An
+    # enabled value (1, with or without mode=block)
+    # must not read as protection.
+    xxss = headers.get("x-xss-protection", "")
+    if xxss and xxss.strip().lower().startswith("1"):
+        findings.append(
+            Finding(
+                "headers",
+                "Legacy X-XSS-Protection auditor is enabled",
+                "low",
+                f"X-XSS-Protection: {xxss}",
+                "Set X-XSS-Protection to 0 or remove it; rely on Content-Security-Policy instead.",
+            )
+        )
     return findings
