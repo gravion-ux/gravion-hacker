@@ -157,22 +157,29 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
 
 
 def _spf_permissive_finding(line: str) -> Finding | None:
-    """Flag an SPF record whose "all" mechanism authorises anyone.
+    """Flag an SPF record that does not restrict unlisted senders.
 
     Mechanisms are whole space-separated tokens judged left
     to right, so the first "all" decides: "+" (including a
     bare "all", which defaults to "+") passes every sender
     and "?" stays neutral, while "-" and "~" restrict. An
     "all" inside another mechanism's domain, such as
-    include:all.example.test, is not the all mechanism.
+    include:all.example.test, is not the all mechanism. A
+    record with no "all" at all leaves unlisted senders
+    neutral by default, exactly like "?all", unless a
+    redirect modifier delegates the policy elsewhere.
     """
     match = re.search(r"v=spf1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
+    redirected = False
     for token in record.split():
         qualifier = token[0] if token[:1] in "+-~?" else "+"
         mechanism = re.split(r"[:/=]", token[1:] if token[:1] in "+-~?" else token, maxsplit=1)[0].lower()
+        if mechanism == "redirect":
+            redirected = True
+            continue
         if mechanism != "all":
             continue
         if qualifier == "+":
@@ -192,7 +199,15 @@ def _spf_permissive_finding(line: str) -> Finding | None:
                 "Replace ?all with -all so unlisted senders fail SPF.",
             )
         return None
-    return None
+    if redirected:
+        return None
+    return Finding(
+        "dns",
+        "SPF record has no all mechanism",
+        "medium",
+        record,
+        "End the SPF record with -all; without one, unlisted senders stay neutral instead of failing.",
+    )
 
 
 def _dmarc_none_finding(line: str) -> Finding | None:
@@ -204,6 +219,8 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     outside none/quarantine/reject, is ignored by
     receivers, and pct=0 applies even a reject policy
     to no mail at all, so each must not read as enforced.
+    An explicit sp=none leaves subdomains unenforced
+    even when the domain policy itself enforces.
     """
     match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
     if not match:
@@ -247,6 +264,21 @@ def _dmarc_none_finding(line: str) -> Finding | None:
             "medium",
             record,
             "Raise pct to 100; pct=0 applies the policy to no mail.",
+        )
+    # The sp tag sets the policy for subdomains: sp=none
+    # beside an enforcing p leaves every subdomain at
+    # monitoring only, so mail spoofing a subdomain is
+    # never quarantined or rejected despite the domain
+    # policy looking enforced. Without sp, subdomains
+    # inherit p, and an unrecognised sp value is ignored
+    # the same way, so only an explicit none flags.
+    if tags.get("sp") == "none":
+        return Finding(
+            "dns",
+            "DMARC subdomain policy is none (sp=none)",
+            "low",
+            record,
+            "Set sp to quarantine or reject (or drop it to inherit p) so subdomains are enforced too.",
         )
     return None
 

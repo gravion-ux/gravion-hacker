@@ -1352,6 +1352,34 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("SPF record uses neutral all (?all)", strict_titles)
         self.assertNotIn("DMARC policy is none (monitoring only)", strict_titles)
 
+    def test_spf_missing_all_flagged(self):
+        # A record with no "all" mechanism leaves unlisted
+        # senders neutral by default, exactly like "?all",
+        # so it must not read as restricting. A redirect
+        # modifier delegates the policy instead, and a
+        # record ending in -all already restricts.
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        missing = audit_dns_snapshot(f"example.test TXT v=spf1 include:mail.example.test\n{base}")
+        self.assertIn("SPF record has no all mechanism", [f.title for f in missing])
+        bare = audit_dns_snapshot(f"example.test TXT v=spf1\n{base}")
+        self.assertIn("SPF record has no all mechanism", [f.title for f in bare])
+        redirected = audit_dns_snapshot(f"example.test TXT v=spf1 redirect=spf.example.test\n{base}")
+        self.assertNotIn("SPF record has no all mechanism", [f.title for f in redirected])
+        restricted = audit_dns_snapshot(f"example.test TXT v=spf1 include:mail.example.test -all\n{base}")
+        self.assertNotIn("SPF record has no all mechanism", [f.title for f in restricted])
+
+    def test_dmarc_subdomain_policy_none_flagged(self):
+        # sp=none beside an enforcing p leaves subdomains
+        # at monitoring only; without sp they inherit p,
+        # so only the explicit none must flag.
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        subdomain_none = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; sp=none\n{base}")
+        self.assertIn("DMARC subdomain policy is none (sp=none)", [f.title for f in subdomain_none])
+        inherited = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject\n{base}")
+        self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in inherited])
+        enforced_sub = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; sp=quarantine\n{base}")
+        self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in enforced_sub])
+
     def test_scoring_bounds(self):
         self.assertLessEqual(cvss_style_score("critical", network_reachable=True, data_impact=True), 10.0)
         counts = severity_counts([Finding("m", "t", "low", "e", "r")])
