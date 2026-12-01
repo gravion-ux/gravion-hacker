@@ -453,9 +453,15 @@ def audit_headers(text: str) -> list[Finding]:
     # opener keeps a window reference to the page, so
     # the header reads as an isolation policy while
     # granting none. same-origin and same-origin-allow-
-    # popups are the isolating values.
+    # popups are the isolating values. A value outside
+    # the recognised set is ignored by browsers, so the
+    # page gets no isolation despite the header looking
+    # set. Either policy may carry a report-to
+    # parameter after ";", which is not part of the
+    # policy value itself.
     coop = headers.get("cross-origin-opener-policy", "")
-    if coop and coop.strip().lower() == "unsafe-none":
+    coop_value = coop.split(";", 1)[0].strip().lower()
+    if coop_value == "unsafe-none":
         findings.append(
             Finding(
                 "headers",
@@ -463,6 +469,49 @@ def audit_headers(text: str) -> list[Finding]:
                 "low",
                 f"Cross-Origin-Opener-Policy: {coop}",
                 "Set Cross-Origin-Opener-Policy to same-origin so openers cannot keep a window reference.",
+            )
+        )
+    elif coop_value and coop_value not in (
+        "same-origin",
+        "same-origin-allow-popups",
+        "noopener-allow-popups",
+    ):
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Opener-Policy value is not recognised",
+                "low",
+                f"Cross-Origin-Opener-Policy: {coop}",
+                "Set a recognised Cross-Origin-Opener-Policy such as same-origin.",
+            )
+        )
+    # Cross-Origin-Embedder-Policy: unsafe-none is the
+    # explicit opt-out of cross-origin embedding
+    # checks: cross-origin resources load without
+    # CORP or CORS opt-in, so the header reads as an
+    # isolation policy while granting none. require-
+    # corp and credentialless are the enforcing
+    # values; an unrecognised value is ignored.
+    coep = headers.get("cross-origin-embedder-policy", "")
+    coep_value = coep.split(";", 1)[0].strip().lower()
+    if coep_value == "unsafe-none":
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Embedder-Policy does not isolate",
+                "low",
+                f"Cross-Origin-Embedder-Policy: {coep}",
+                "Set Cross-Origin-Embedder-Policy to require-corp or credentialless so cross-origin embeds need opt-in.",
+            )
+        )
+    elif coep_value and coep_value not in ("require-corp", "credentialless"):
+        findings.append(
+            Finding(
+                "headers",
+                "Cross-Origin-Embedder-Policy value is not recognised",
+                "low",
+                f"Cross-Origin-Embedder-Policy: {coep}",
+                "Set a recognised Cross-Origin-Embedder-Policy such as require-corp.",
             )
         )
     # The legacy X-XSS-Protection auditor was removed

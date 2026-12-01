@@ -164,6 +164,31 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("Cross-Origin-Opener-Policy does not isolate", titles)
         self.assertNotIn("Legacy X-XSS-Protection auditor is enabled", titles)
 
+    def test_coep_unsafe_none_and_unrecognised_isolation_values_flagged(self):
+        # COEP unsafe-none opts out of embedding checks,
+        # and a COOP or COEP value outside the recognised
+        # set is ignored by browsers, so neither must
+        # read as isolation; the enforcing values, with
+        # or without a report-to parameter, stay
+        # unflagged.
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Embedder-Policy: unsafe-none\n"
+            "Cross-Origin-Opener-Policy: allow-all"
+        )]
+        self.assertIn("Cross-Origin-Embedder-Policy does not isolate", titles)
+        self.assertIn("Cross-Origin-Opener-Policy value is not recognised", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Embedder-Policy: require-corp; report-to=\"coep\"\n"
+            "Cross-Origin-Opener-Policy: same-origin; report-to=\"coop\""
+        )]
+        self.assertNotIn("Cross-Origin-Embedder-Policy does not isolate", titles)
+        self.assertNotIn("Cross-Origin-Embedder-Policy value is not recognised", titles)
+        self.assertNotIn("Cross-Origin-Opener-Policy value is not recognised", titles)
+        titles = [f.title for f in audit_headers(
+            "Cross-Origin-Opener-Policy: unsafe-none; report-to=\"coop\""
+        )]
+        self.assertIn("Cross-Origin-Opener-Policy does not isolate", titles)
+
     def test_report_only_csp_and_unmet_preload_flagged(self):
         # A report-only policy blocks nothing, so alone it
         # must not read as an enforcing CSP; beside an
