@@ -110,6 +110,41 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertIn("CSP allows unsafe-eval", titles)
 
+    def test_csp_unsafe_inline_scoped_to_script_and_style_sources(self):
+        # 'unsafe-inline' is inert outside script and
+        # style sources: in img-src it must not flag,
+        # while in default-src it reaches scripts and
+        # styles through the fallback, and a scoped
+        # script-src-elem allowance still flags.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; "
+            "img-src 'unsafe-inline' data:; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'unsafe-inline'; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem 'unsafe-inline'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", titles)
+
+    def test_technology_disclosure_headers_flagged(self):
+        # X-Powered-By and the ASP.NET version headers
+        # disclose the server stack even when Server is
+        # clean; absent headers stay unflagged.
+        titles = [f.title for f in audit_headers(
+            "X-Powered-By: PHP/8.2.1\nX-AspNet-Version: 4.0.30319"
+        )]
+        self.assertIn("X-Powered-By header discloses technology", titles)
+        self.assertIn("X-AspNet-Version header discloses technology", titles)
+        titles = [f.title for f in audit_headers("Server: nginx")]
+        self.assertNotIn("X-Powered-By header discloses technology", titles)
+        self.assertNotIn("Server header discloses version", titles)
+
     def test_csp_wildcard_and_unsafe_referrer_flagged(self):
         # A bare * source allows any origin; a host pattern
         # such as *.example.com is a scoped allowance, not

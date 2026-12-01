@@ -129,16 +129,34 @@ def audit_headers(text: str) -> list[Finding]:
     # source, so that directive no longer allows
     # arbitrary inline content. Flag only a directive
     # holding unsafe-inline without such a source.
+    # 'unsafe-inline' is only meaningful in script and
+    # style sources: the same token in img-src or
+    # connect-src is inert and must not flag, while in
+    # default-src it reaches scripts and styles through
+    # the fallback. The elem/attr variants fall back
+    # through script-src/style-src to default-src.
     def _has_nonce_or_hash(sources: list[str]) -> bool:
         return any(
             token.strip("'").startswith(("nonce-", "sha256-", "sha384-", "sha512-"))
             for token in sources
         )
 
+    def _effective_sources(*names: str) -> list[str]:
+        for name in names:
+            if name in csp_directives:
+                return csp_directives[name]
+        return []
+
+    _inline_lists = (
+        _effective_sources("script-src-elem", "script-src", "default-src"),
+        _effective_sources("script-src-attr", "script-src", "default-src"),
+        _effective_sources("style-src-elem", "style-src", "default-src"),
+        _effective_sources("style-src-attr", "style-src", "default-src"),
+    )
     if any(
         ("'unsafe-inline'" in sources or "unsafe-inline" in sources)
         and not _has_nonce_or_hash(sources)
-        for sources in csp_directives.values()
+        for sources in _inline_lists
     ):
         findings.append(
             Finding(
@@ -377,4 +395,24 @@ def audit_headers(text: str) -> list[Finding]:
                 "Remove version details from the Server header.",
             )
         )
+    # X-Powered-By and the ASP.NET version headers name
+    # the server stack (and often its exact version)
+    # even when Server is clean, so their mere presence
+    # discloses technology an attacker can target.
+    for name, label in (
+        ("x-powered-by", "X-Powered-By"),
+        ("x-aspnet-version", "X-AspNet-Version"),
+        ("x-aspnetmvc-version", "X-AspNetMvc-Version"),
+    ):
+        value = headers.get(name, "")
+        if value:
+            findings.append(
+                Finding(
+                    "headers",
+                    f"{label} header discloses technology",
+                    "low",
+                    f"{label}: {value}",
+                    f"Remove the {label} header so the server stack is not disclosed.",
+                )
+            )
     return findings
