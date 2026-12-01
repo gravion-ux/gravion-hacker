@@ -99,6 +99,25 @@ def audit_headers(text: str) -> list[Finding]:
                     "Add includeSubDomains so subdomains are covered by HSTS.",
                 )
             )
+        # The preload directive only takes effect when
+        # includeSubDomains is set and max-age is at
+        # least one year; a preload token without both
+        # is ignored by preload lists, so the header
+        # must not read as preload-ready.
+        preload = any(
+            directive.strip().lower() == "preload"
+            for directive in hsts.replace(",", ";").split(";")
+        )
+        if preload and (not include_subdomains or max_age is None or max_age < 31_536_000):
+            findings.append(
+                Finding(
+                    "headers",
+                    "HSTS preload requirements are not met",
+                    "low",
+                    f"Strict-Transport-Security: {hsts}",
+                    "Preload needs includeSubDomains and max-age of at least 31536000; add both or drop preload.",
+                )
+            )
     xcto = headers.get("x-content-type-options", "")
     if xcto and xcto.strip().lower() != "nosniff":
         findings.append(
@@ -111,6 +130,20 @@ def audit_headers(text: str) -> list[Finding]:
             )
         )
     csp = headers.get("content-security-policy", "")
+    # A Content-Security-Policy-Report-Only header only
+    # reports violations; it blocks nothing. When it is
+    # the only policy present, the page has no enforcing
+    # CSP despite a policy-looking header being set.
+    if not csp and headers.get("content-security-policy-report-only"):
+        findings.append(
+            Finding(
+                "headers",
+                "CSP is report-only and does not block",
+                "medium",
+                "Only Content-Security-Policy-Report-Only is present",
+                "Add an enforcing Content-Security-Policy; report-only never blocks content.",
+            )
+        )
     # CSP directive names and keyword sources are case-insensitive,
     # so the checks run on a lowercased copy: a policy written
     # as "Script-Src 'Unsafe-Inline'" must not slip past. The

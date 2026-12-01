@@ -145,6 +145,30 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("X-Powered-By header discloses technology", titles)
         self.assertNotIn("Server header discloses version", titles)
 
+    def test_report_only_csp_and_unmet_preload_flagged(self):
+        # A report-only policy blocks nothing, so alone it
+        # must not read as an enforcing CSP; beside an
+        # enforcing policy it stays unflagged. Preload
+        # needs includeSubDomains and a one-year max-age;
+        # a preload token without both is ignored.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy-Report-Only: default-src 'self'"
+        )]
+        self.assertIn("CSP is report-only and does not block", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\n"
+            "Content-Security-Policy-Report-Only: default-src 'none'"
+        )]
+        self.assertNotIn("CSP is report-only and does not block", titles)
+        titles = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=31536000; preload"
+        )]
+        self.assertIn("HSTS preload requirements are not met", titles)
+        titles = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=31536000; includeSubDomains; preload"
+        )]
+        self.assertNotIn("HSTS preload requirements are not met", titles)
+
     def test_csp_wildcard_and_unsafe_referrer_flagged(self):
         # A bare * source allows any origin; a host pattern
         # such as *.example.com is a scoped allowance, not
