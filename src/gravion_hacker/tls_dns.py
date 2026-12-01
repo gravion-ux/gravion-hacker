@@ -136,6 +136,68 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     return findings
 
 
+def _spf_permissive_finding(line: str) -> Finding | None:
+    """Flag an SPF record whose "all" mechanism authorises anyone.
+
+    Mechanisms are whole space-separated tokens judged left
+    to right, so the first "all" decides: "+" (including a
+    bare "all", which defaults to "+") passes every sender
+    and "?" stays neutral, while "-" and "~" restrict. An
+    "all" inside another mechanism's domain, such as
+    include:all.example.test, is not the all mechanism.
+    """
+    match = re.search(r"v=spf1\b", line, re.IGNORECASE)
+    if not match:
+        return None
+    record = line[match.start() :].replace('"', " ").strip()
+    for token in record.split():
+        qualifier = token[0] if token[:1] in "+-~?" else "+"
+        mechanism = re.split(r"[:/=]", token[1:] if token[:1] in "+-~?" else token, maxsplit=1)[0].lower()
+        if mechanism != "all":
+            continue
+        if qualifier == "+":
+            return Finding(
+                "dns",
+                "SPF record authorises any sender (+all)",
+                "high",
+                record,
+                "End the SPF record with -all so only listed senders pass.",
+            )
+        if qualifier == "?":
+            return Finding(
+                "dns",
+                "SPF record uses neutral all (?all)",
+                "medium",
+                record,
+                "Replace ?all with -all so unlisted senders fail SPF.",
+            )
+        return None
+    return None
+
+
+def _dmarc_none_finding(line: str) -> Finding | None:
+    """Flag a DMARC record whose p tag only monitors.
+
+    Tags are judged by whole tag name, so sp=none beside
+    p=reject is not read as the domain policy.
+    """
+    match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
+    if not match:
+        return None
+    record = line[match.start() :].replace('"', " ").strip()
+    for tag in record.split(";"):
+        name, separator, value = tag.partition("=")
+        if separator and name.strip().lower() == "p" and value.strip().lower() == "none":
+            return Finding(
+                "dns",
+                "DMARC policy is none (monitoring only)",
+                "medium",
+                record,
+                "Move DMARC from p=none to quarantine or reject once reports look clean.",
+            )
+    return None
+
+
 def audit_dns_snapshot(text: str) -> list[Finding]:
     """Audit supplied DNS records text (one record per line)."""
     findings: list[Finding] = []
@@ -171,6 +233,12 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
             )
         )
     for line in text.splitlines():
+        spf_finding = _spf_permissive_finding(line)
+        if spf_finding:
+            findings.append(spf_finding)
+        dmarc_finding = _dmarc_none_finding(line)
+        if dmarc_finding:
+            findings.append(dmarc_finding)
         if "CNAME" in line.upper() and any(
             word in line.lower() for word in ("nxdomain", "not found", "dangling", "unclaimed")
         ):

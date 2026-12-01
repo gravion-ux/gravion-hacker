@@ -44,7 +44,11 @@ def _context_boost(finding: Finding) -> float:
         boost += 0.5
     if any(word in haystack for word in ("admin", "privilege", "authorization", "idor", "bola")):
         boost += 0.5
-    if "requires auth" in haystack or "authenticated" in haystack:
+    # Whole-word match only: "unauthenticated" contains
+    # "authenticated" but names the opposite exposure, so a
+    # substring check would penalise the most exposed
+    # findings and erase their boost.
+    if re.search(r"\brequires auth(?:entication)?\b", haystack) or re.search(r"\bauthenticated\b", haystack):
         boost -= 0.4
     return boost
 

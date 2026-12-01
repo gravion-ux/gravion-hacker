@@ -1270,6 +1270,36 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertIn("No SPF record found in snapshot", titles)
         self.assertIn("No DMARC record found in snapshot", titles)
 
+    def test_dns_permissive_spf_and_unenforced_dmarc_flagged(self):
+        # A present-but-permissive record protects nothing:
+        # "+all" (or a bare "all", which defaults to "+")
+        # authorises every sender, "?all" stays neutral, and
+        # DMARC p=none only monitors. Strict records and an
+        # "all" hiding inside another mechanism's domain
+        # must not be flagged.
+        base = "selector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        plus = audit_dns_snapshot(f"example.test TXT v=spf1 +all\nexample.test TXT v=DMARC1; p=reject\n{base}")
+        self.assertIn("SPF record authorises any sender (+all)", [f.title for f in plus])
+        self.assertEqual(
+            [f.severity for f in plus if f.title.startswith("SPF record authorises")], ["high"]
+        )
+        bare = audit_dns_snapshot(f"example.test TXT v=spf1 include:mail.example.test all\n{base}")
+        self.assertIn("SPF record authorises any sender (+all)", [f.title for f in bare])
+        neutral = audit_dns_snapshot(f"example.test TXT v=spf1 ?all\n{base}")
+        self.assertIn("SPF record uses neutral all (?all)", [f.title for f in neutral])
+        none_policy = audit_dns_snapshot(
+            f"example.test TXT v=spf1 -all\nexample.test TXT v=DMARC1; p=none; rua=mailto:dmarc@example.test\n{base}"
+        )
+        self.assertIn("DMARC policy is none (monitoring only)", [f.title for f in none_policy])
+        strict = audit_dns_snapshot(
+            f"example.test TXT v=spf1 include:all.example.test -all\n"
+            f"example.test TXT v=DMARC1; p=reject; sp=none\n{base}"
+        )
+        strict_titles = [f.title for f in strict]
+        self.assertNotIn("SPF record authorises any sender (+all)", strict_titles)
+        self.assertNotIn("SPF record uses neutral all (?all)", strict_titles)
+        self.assertNotIn("DMARC policy is none (monitoring only)", strict_titles)
+
     def test_scoring_bounds(self):
         self.assertLessEqual(cvss_style_score("critical", network_reachable=True, data_impact=True), 10.0)
         counts = severity_counts([Finding("m", "t", "low", "e", "r")])

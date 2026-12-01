@@ -66,6 +66,27 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertGreater(merged[0].confidence, 0.7)
         self.assertIn("nuclei", merged[0].sources)
 
+    def test_unauthenticated_findings_keep_their_priority_boost(self):
+        # "unauthenticated" contains "authenticated", so a
+        # substring check wrongly applies the authenticated
+        # penalty to the most exposed findings and erases
+        # their boost entirely.
+        unauth = Finding(
+            "lab", "Unauthenticated remote code execution", "high",
+            "unauthenticated remote", "Patch the service", confidence=0.6,
+        )
+        auth = Finding(
+            "lab", "Authenticated remote code execution", "high",
+            "authenticated remote", "Patch the service", confidence=0.6,
+        )
+        ranked = {f.title: f for f in correlate_findings([unauth, auth])}
+        self.assertGreater(
+            ranked["Unauthenticated remote code execution"].priority,
+            ranked["Authenticated remote code execution"].priority,
+        )
+        self.assertEqual(ranked["Unauthenticated remote code execution"].priority, 4.95)
+        self.assertEqual(ranked["Authenticated remote code execution"].priority, 4.55)
+
     def test_cache_hit_on_repeat_content(self):
         cache = AnalysisCache()
         engine = LocalAnalysisEngine(cache=cache, workers=2)
