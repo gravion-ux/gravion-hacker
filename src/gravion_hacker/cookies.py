@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from .findings import Finding
@@ -334,7 +334,8 @@ def audit_cookies(text: str) -> list[Finding]:
                 # alone must not read as a stored lifetime.
                 if parsed.tzinfo is None:
                     parsed = parsed.replace(tzinfo=timezone.utc)
-                if parsed <= datetime.now(timezone.utc):
+                now = datetime.now(timezone.utc)
+                if parsed <= now:
                     findings.append(
                         Finding(
                             "cookies",
@@ -342,6 +343,20 @@ def audit_cookies(text: str) -> list[Finding]:
                             "medium",
                             f"{name} sets Expires={expires}",
                             "Set Expires to a future date; a past date deletes the cookie immediately.",
+                        )
+                    )
+                elif parsed > now + timedelta(days=400):
+                    # Browsers cap cookie lifetimes at 400
+                    # days from receipt: a later Expires is
+                    # silently shortened, so the stated
+                    # lifetime must not read as the one kept.
+                    findings.append(
+                        Finding(
+                            "cookies",
+                            f"Cookie {name} lifetime exceeds 400 days",
+                            "low",
+                            f"{name} sets Expires={expires}",
+                            "Set Expires within 400 days; longer lifetimes are capped.",
                         )
                     )
         # A Priority value outside Low/Medium/High is

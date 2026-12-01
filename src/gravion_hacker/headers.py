@@ -208,6 +208,16 @@ def audit_headers(text: str) -> list[Finding]:
     script_sources = csp_directives.get(
         "script-src", csp_directives.get("default-src", [])
     )
+    # Script elements follow script-src-elem when it is
+    # present, falling back through script-src to
+    # default-src: a data:, blob: or bare scheme source
+    # there lets element scripts load from inline
+    # payloads or any origin even when script-src looks
+    # scoped, so the scheme checks below judge the
+    # element list beside script-src.
+    element_sources = _effective_sources(
+        "script-src-elem", "script-src", "default-src"
+    )
     if "'unsafe-eval'" in script_sources or "unsafe-eval" in script_sources:
         findings.append(
             Finding(
@@ -306,7 +316,11 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add form-action 'self' so forms cannot submit to other origins.",
             )
         )
-    if "data:" in script_sources or "blob:" in script_sources:
+    if any(
+        scheme in sources
+        for sources in (script_sources, element_sources)
+        for scheme in ("data:", "blob:")
+    ):
         findings.append(
             Finding(
                 "headers",
@@ -323,7 +337,11 @@ def audit_headers(text: str) -> list[Finding]:
     # such as https://cdn.example.com names one origin
     # and stays unflagged, as does a scheme source in a
     # non-script directive such as img-src.
-    if "https:" in script_sources or "http:" in script_sources:
+    if any(
+        scheme in sources
+        for sources in (script_sources, element_sources)
+        for scheme in ("https:", "http:")
+    ):
         findings.append(
             Finding(
                 "headers",

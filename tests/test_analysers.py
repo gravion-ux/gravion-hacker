@@ -374,6 +374,14 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "frame-ancestors 'none'"
         )]
         self.assertNotIn("CSP allows inline script schemes", images)
+        # Script elements follow script-src-elem when it
+        # is present, so a data: source there flags even
+        # when script-src itself looks scoped.
+        elements = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem 'self' data:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows inline script schemes", elements)
 
     def test_csp_script_scheme_sources_flagged(self):
         # A bare https: or http: scheme source allows
@@ -394,6 +402,14 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "img-src https:; frame-ancestors 'none'"
         )]
         self.assertNotIn("CSP allows scripts from any origin", scoped)
+        # A bare scheme source in script-src-elem opens
+        # element scripts to every origin using that
+        # scheme beside a scoped script-src.
+        elements = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem https:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows scripts from any origin", elements)
 
     def test_csp_without_script_directive_flagged(self):
         # script-src falls back to default-src; a policy
@@ -445,6 +461,19 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000"
         )]
         self.assertEqual(capped, [])
+        # An Expires date more than 400 days out is capped
+        # the same way, unless a valid Max-Age beside it
+        # takes precedence and Expires is ignored.
+        far = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Fri, 01 Jan 2100 00:00:00 GMT"
+        )]
+        self.assertIn("Cookie session lifetime exceeds 400 days", far)
+        overridden = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Expires=Fri, 01 Jan 2100 00:00:00 GMT; Max-Age=3600"
+        )]
+        self.assertEqual(overridden, [])
 
     def test_cookie_priority_value_must_be_recognized(self):
         # Priority only takes Low, Medium or High; other
@@ -472,7 +501,7 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
             "Expires=Fri, 01 Jan 2100 00:00:00 GMT"
         )]
-        self.assertEqual(future, [])
+        self.assertNotIn("Cookie session Expires is in the past", future)
 
     def test_cookie_expires_ignored_beside_valid_max_age(self):
         # A valid Max-Age takes precedence over Expires:
