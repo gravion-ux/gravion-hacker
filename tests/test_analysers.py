@@ -358,6 +358,23 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP allows unsafe-inline", exposed)
         self.assertIn("Referrer-Policy leaks full URLs", exposed)
 
+    def test_csp_duplicate_directive_first_occurrence_wins(self):
+        # Browsers ignore a repeated CSP directive after
+        # its first occurrence, so sources merged from a
+        # second script-src must not change the verdict:
+        # an ignored 'unsafe-inline' does not open the
+        # policy, and an ignored nonce does not close it.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src 'unsafe-inline'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+        exposed = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'unsafe-inline'; "
+            "script-src 'nonce-abc123'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-inline", exposed)
+
     def test_csp_inline_script_schemes_flagged(self):
         # data: in script-src lets injected markup run an
         # inline payload; data: in img-src is ordinary.
@@ -546,6 +563,31 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600"
         )]
         self.assertEqual(stored, [])
+
+    def test_cookie_max_age_must_be_ascii_digits(self):
+        # A Max-Age value is an optional "-" plus ASCII
+        # digits; other digit characters are ignored by
+        # browsers, so such a Max-Age neither bounds the
+        # lifetime nor takes precedence over Expires,
+        # and the audit must report it instead of failing
+        # on it. A digit string too long to convert is
+        # still a lifetime past the 400-day cap.
+        titles = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Max-Age=٣٦٠٠; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        )]
+        self.assertIn("Cookie session has an invalid Max-Age", titles)
+        self.assertIn("Cookie session Expires is in the past", titles)
+        superscript = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Max-Age=²"
+        )]
+        self.assertIn("Cookie session has an invalid Max-Age", superscript)
+        huge = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax; "
+            "Max-Age=" + "9" * 5000
+        )]
+        self.assertIn("Cookie session lifetime exceeds 400 days", huge)
 
     def test_csp_without_base_uri_or_form_action_flagged(self):
         # base-uri and form-action do not fall back to

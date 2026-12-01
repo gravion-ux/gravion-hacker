@@ -264,9 +264,20 @@ def audit_cookies(text: str) -> list[Finding]:
         max_age = attributes.get("max-age")
         max_age_seconds: int | None = None
         if max_age is not None:
+            # Only ASCII digits form a Max-Age value:
+            # other digit characters are ignored by
+            # browsers, so they must not read as a valid
+            # lifetime (or take precedence over Expires).
+            # A digit string too long to convert still
+            # names a lifetime past the 400-day cap, so
+            # it is judged by length instead of failing.
             digits = max_age[1:] if max_age.startswith("-") else max_age
-            if digits.isdigit():
-                max_age_seconds = int(max_age)
+            if digits and all(char in "0123456789" for char in digits):
+                magnitude = digits.lstrip("0") or "0"
+                if len(magnitude) > 8:
+                    max_age_seconds = -1 if max_age.startswith("-") else 34_560_001
+                else:
+                    max_age_seconds = int(max_age)
         if max_age is not None and max_age_seconds is None:
             findings.append(
                 Finding(

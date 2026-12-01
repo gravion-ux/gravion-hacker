@@ -155,8 +155,14 @@ def audit_headers(text: str) -> list[Finding]:
     csp_directives: dict[str, list[str]] = {}
     for segment in csp_lower.split(";"):
         tokens = segment.split()
-        if tokens:
-            csp_directives.setdefault(tokens[0], []).extend(tokens[1:])
+        # Browsers ignore a directive whose name already
+        # appeared in the policy, so only the first
+        # occurrence counts: merging a second script-src
+        # would let an ignored 'unsafe-inline' flag a
+        # scoped policy, or an ignored nonce clear one
+        # that still allows inline script.
+        if tokens and tokens[0] not in csp_directives:
+            csp_directives[tokens[0]] = tokens[1:]
     # Browsers ignore 'unsafe-inline' in a directive
     # whose source list also carries a nonce or hash
     # source, so that directive no longer allows
