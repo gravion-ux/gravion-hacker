@@ -14,11 +14,21 @@ def _cookie_lines(text: str) -> list[str]:
         stripped = line.strip()
         if stripped.lower().startswith("set-cookie:"):
             lines.append(stripped.split(":", 1)[1].strip())
-        elif "=" in stripped and ";" in stripped:
+            continue
+        if "=" not in stripped:
+            continue
+        name_candidate = stripped.split("=", 1)[0]
+        # A header line ("Cache-Control: max-age=3600;
+        # public") carries its ":" before any "=", while
+        # a cookie pair never does: the name before the
+        # first "=" cannot contain ":". Without this, a
+        # full header block audits ordinary headers as
+        # cookies and reports flags they never claimed.
+        if ":" in name_candidate:
+            continue
+        if ";" in stripped:
             lines.append(stripped)
-        elif "=" in stripped and _valid_cookie_name(
-            stripped.split("=", 1)[0].strip()
-        ):
+        elif _valid_cookie_name(name_candidate.strip()):
             # A bare cookie pair with no attributes at all
             # ("session=abc") is still a cookie: requiring a
             # ";" would let the least-hardened cookies evade

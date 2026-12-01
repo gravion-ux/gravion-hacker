@@ -77,6 +77,28 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("HSTS max-age is missing or under one year", no_sub)
         self.assertIn("HSTS includeSubDomains is missing", no_sub)
 
+    def test_hsts_max_age_must_be_ascii_digits(self):
+        # An HSTS max-age is 1*DIGIT: digit separators, a
+        # leading "+", other digit characters and a sign
+        # are all ignored by browsers, so none of them
+        # may read as a valid one-year lifetime. A digit
+        # string too long to convert is still a lifetime
+        # past one year, and a quoted digit string keeps
+        # its value.
+        for value in ("31_536_000", "+31536000", "٣١٥٣٦٠٠٠", "-31536000"):
+            titles = [f.title for f in audit_headers(
+                f"Strict-Transport-Security: max-age={value}; includeSubDomains"
+            )]
+            self.assertIn("HSTS max-age is missing or under one year", titles)
+        huge = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=" + "9" * 5000 + "; includeSubDomains"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", huge)
+        quoted = [f.title for f in audit_headers(
+            'Strict-Transport-Security: max-age="31536000"; includeSubDomains'
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", quoted)
+
     def test_x_frame_options_value_must_restrict_framing(self):
         # Browsers ignore X-Frame-Options values other than DENY
         # or SAMEORIGIN, so ALLOWALL leaves the page frameable
@@ -454,6 +476,21 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Set-Cookie: theme=dark; Path=/; Secure; HttpOnly; SameSite=Lax"
         )]
         self.assertEqual(distinct, [])
+
+    def test_non_cookie_header_lines_not_audited_as_cookies(self):
+        # A header line carries its ":" before any "=",
+        # while a cookie pair never does, so a full header
+        # block must not audit ordinary headers as cookies
+        # and report flags they never claimed. A bare
+        # cookie pair with attributes still audits.
+        titles = [f.title for f in audit_cookies(
+            "Cache-Control: max-age=3600; public\n"
+            "X-Custom: a=b; c=d\n"
+            "Set-Cookie: session=abc; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertEqual(titles, [])
+        bare = [f.title for f in audit_cookies("session=abc; Path=/")]
+        self.assertIn("Cookie session missing Secure", bare)
 
     def test_csp_without_object_directive_flagged(self):
         # object-src falls back to default-src; a policy

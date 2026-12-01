@@ -48,6 +48,27 @@ def parse_headers(text: str) -> dict[str, str]:
     return headers
 
 
+def _hsts_max_age_seconds(value: str) -> int | None:
+    """Return an HSTS max-age in seconds, or None if not 1*DIGIT.
+
+    Only ASCII digits form a max-age value: other digit
+    characters, signs and digit separators are ignored by
+    browsers, so they must not read as a valid lifetime.
+    A digit string too long to convert still names a
+    lifetime past one year, so it is judged by length
+    instead of failing.
+    """
+    value = value.strip()
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    if not value or any(char not in "0123456789" for char in value):
+        return None
+    magnitude = value.lstrip("0") or "0"
+    if len(magnitude) > 8:
+        return 31_536_000
+    return int(magnitude)
+
+
 def audit_headers(text: str) -> list[Finding]:
     headers = parse_headers(text)
     findings: list[Finding] = []
@@ -73,10 +94,7 @@ def audit_headers(text: str) -> list[Finding]:
             if sep and name.strip() == "max-age":
                 if not max_age_seen:
                     max_age_seen = True
-                    try:
-                        max_age = int(value.strip().strip('"'))
-                    except ValueError:
-                        max_age = None
+                    max_age = _hsts_max_age_seconds(value)
             elif directive == "includesubdomains":
                 include_subdomains = True
         if max_age is None or max_age < 31_536_000:
