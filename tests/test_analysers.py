@@ -130,6 +130,26 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("Referrer-Policy value is not recognised", scoped)
         self.assertNotIn("Permissions-Policy grants features to any origin", scoped)
 
+    def test_frame_ancestors_wildcard_and_allowlist_wildcard_flagged(self):
+        # A frame-ancestors source list holding "*" lets
+        # any origin frame the page, so the directive must
+        # not count as clickjacking protection; likewise a
+        # Permissions-Policy allowlist holding "*" beside
+        # scoped origins still grants the feature to every
+        # origin.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors *\n"
+            "Permissions-Policy: camera=(self *), microphone=(self)"
+        )]
+        self.assertIn("Missing clickjacking protection", titles)
+        self.assertIn("Permissions-Policy grants features to any origin", titles)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'self'\n"
+            "Permissions-Policy: camera=(self), microphone=(self)"
+        )]
+        self.assertNotIn("Missing clickjacking protection", scoped)
+        self.assertNotIn("Permissions-Policy grants features to any origin", scoped)
+
     def test_csp_keywords_match_whole_tokens(self):
         # A host whose name contains a keyword substring is a
         # scoped allowance, not the keyword, and the text

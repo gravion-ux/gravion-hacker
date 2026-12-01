@@ -243,7 +243,14 @@ def audit_headers(text: str) -> list[Finding]:
                 "Use strict-origin-when-cross-origin or no-referrer instead of unsafe-url.",
             )
         )
-    if "x-frame-options" not in headers and "frame-ancestors" not in csp_directives:
+    # A frame-ancestors directive whose source list holds
+    # the bare "*" token lets any origin frame the page:
+    # the directive is present, but it grants the widest
+    # access instead of restricting it, so it must not
+    # count as clickjacking protection.
+    frame_ancestors = csp_directives.get("frame-ancestors")
+    frame_restricted = frame_ancestors is not None and "*" not in frame_ancestors
+    if "x-frame-options" not in headers and not frame_restricted:
         findings.append(
             Finding(
                 "headers",
@@ -297,13 +304,19 @@ def audit_headers(text: str) -> list[Finding]:
     # A Permissions-Policy that grants a powerful feature
     # to every origin ("camera=*") hands the feature to
     # any embedded frame; the header then reads as a
-    # restriction while granting the widest access.
+    # restriction while granting the widest access. The
+    # wildcard may also hide inside an allowlist beside
+    # scoped origins ("camera=(self *)"), where it still
+    # grants the feature to every origin.
     permissions = headers.get("permissions-policy", "")
     if permissions:
         granted: list[str] = []
         for directive in permissions.split(","):
             name, sep, value = directive.partition("=")
-            if sep and value.strip() in ("*", "(*)"):
+            if not sep:
+                continue
+            tokens = value.strip().strip("()").replace('"', " ").split()
+            if "*" in tokens:
                 granted.append(name.strip().lower())
         if granted:
             findings.append(
