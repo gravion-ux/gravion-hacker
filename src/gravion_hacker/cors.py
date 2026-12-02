@@ -134,6 +134,21 @@ def audit_cors(text: str) -> list[Finding]:
                 "Add Vary: Origin to prevent cache confusion.",
             )
         )
+    private_network = headers.get("access-control-allow-private-network", "").strip().lower()
+    if private_network == "true" and ({"*", "null"} & origin_tokens or insecure_origins):
+        # Private-network access lets a public page reach
+        # loopback or intranet services; combined with a
+        # wildcard, null or plaintext origin any such page
+        # can probe the visitor's local network.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS allows private-network access from untrusted origin",
+                "high",
+                "Access-Control-Allow-Private-Network: true with an untrusted origin",
+                "Allow private-network access only for exact trusted https origins.",
+            )
+        )
     methods = headers.get("access-control-allow-methods", "")
     # Method names are whole comma-separated tokens: a custom
     # method such as DELETEX is not DELETE.

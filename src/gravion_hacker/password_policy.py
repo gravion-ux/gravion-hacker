@@ -18,6 +18,22 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Require at least 12 characters; encourage passphrases.",
             )
         )
+    max_length = policy.get("max_length")
+    if max_length is not None:
+        try:
+            max_length_value = int(max_length)
+        except (TypeError, ValueError):
+            max_length_value = 0
+        if max_length_value < 64:
+            findings.append(
+                Finding(
+                    "password-policy",
+                    "Maximum length below 64 truncates passphrases",
+                    "medium",
+                    f"max_length={max_length}",
+                    "Allow at least 64 characters so long passphrases are not truncated.",
+                )
+            )
     if not policy.get("allow_passphrases", False):
         findings.append(
             Finding(

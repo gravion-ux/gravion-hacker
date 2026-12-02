@@ -1438,12 +1438,31 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_cors_private_network_untrusted_origin(self):
+        # Private-network access from a wildcard origin
+        # lets any public page probe local services; an
+        # exact https origin stays unflagged.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: *\n"
+            "Access-Control-Allow-Private-Network: true"
+        )]
+        self.assertIn("CORS allows private-network access from untrusted origin", titles)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Private-Network: true\nVary: Origin"
+        )]
+        self.assertNotIn("CORS allows private-network access from untrusted origin", safe)
+
     def test_password_policy(self):
         findings = audit_password_policy({"min_length": 8})
         titles = [f.title for f in findings]
         self.assertIn("Minimum length below 12", titles)
         self.assertIn("MFA not available", titles)
         self.assertEqual(password_strength_hint("Correct-Horse-Battery-9!")["label"], "strong")
+        capped = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 32})]
+        self.assertIn("Maximum length below 64 truncates passphrases", capped)
+        roomy = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 128})]
+        self.assertNotIn("Maximum length below 64 truncates passphrases", roomy)
 
 
 class TlsDnsScoringTests(unittest.TestCase):
