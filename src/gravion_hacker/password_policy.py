@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 from .findings import Finding
 
 
@@ -222,7 +224,7 @@ def _has_obvious_pattern(password: str) -> bool:
     run = 1
     ascending = 1
     descending = 1
-    for previous, current in zip(lowered, lowered[1:]):
+    for previous, current in pairwise(lowered):
         run = run + 1 if current == previous else 1
         step = ord(current) - ord(previous)
         same_class = (previous.isalpha() and current.isalpha()) or (
