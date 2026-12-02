@@ -50,10 +50,28 @@ def audit_cors(text: str) -> list[Finding]:
                 "Send one exact origin per response, chosen from an allow-list.",
             )
         )
+    def _bad_port(token: str) -> bool:
+        # A serialized origin's port, when present, is
+        # decimal digits in range; a word or out-of-range
+        # port never equals a real Origin header.
+        authority = token.split("://", 1)[1] if "://" in token else ""
+        if authority.startswith("["):
+            closing = authority.find("]")
+            rest = authority[closing + 1:] if closing != -1 else ""
+            port = rest[1:] if rest.startswith(":") else ""
+        elif ":" in authority:
+            port = authority.rsplit(":", 1)[1]
+        else:
+            port = ""
+        return bool(port) and not (
+            port.isascii() and port.isdigit() and int(port) <= 65535
+        )
+
     malformed = {
         token
         for token in origin_tokens
-        if token not in {"*", "null"} and not _SERIALIZED_ORIGIN.match(token)
+        if token not in {"*", "null"}
+        and (not _SERIALIZED_ORIGIN.match(token) or _bad_port(token))
     }
     if malformed:
         # A value that is not a serialized origin (scheme
@@ -219,6 +237,24 @@ def audit_cors(text: str) -> list[Finding]:
                 "low",
                 "Access-Control-Allow-Headers: *",
                 "List the exact request headers each origin needs instead of a wildcard.",
+            )
+        )
+    expose_headers = headers.get("access-control-expose-headers", "")
+    expose_tokens = {
+        token.strip().lower() for token in expose_headers.split(",") if token.strip()
+    }
+    if "*" in expose_tokens:
+        # A wildcard expose token lets scripts from an
+        # allowed origin read every response header for
+        # non-credentialed requests, including headers
+        # the API never meant to publish cross-origin.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS exposes wildcard headers",
+                "low",
+                "Access-Control-Expose-Headers: *",
+                "List the exact response headers scripts may read instead of a wildcard.",
             )
         )
     if "DELETE" in method_tokens and "*" in origin_tokens:

@@ -1113,6 +1113,28 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CORS credentials value is malformed", safe)
         self.assertNotIn("CORS max-age is malformed", safe)
 
+    def test_cors_wildcard_expose_headers_and_bad_origin_port_flagged(self):
+        # A wildcard expose token publishes every response
+        # header to allowed-origin scripts, and an origin
+        # port that is not decimal digits in range never
+        # equals a real Origin header.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:abc\n"
+            "Access-Control-Expose-Headers: *\nVary: Origin"
+        )]
+        self.assertIn("CORS exposes wildcard headers", titles)
+        self.assertIn("CORS origin is malformed", titles)
+        out_of_range = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:70000\nVary: Origin"
+        )]
+        self.assertIn("CORS origin is malformed", out_of_range)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:8443\n"
+            "Access-Control-Expose-Headers: X-Total-Count\nVary: Origin"
+        )]
+        self.assertNotIn("CORS exposes wildcard headers", safe)
+        self.assertNotIn("CORS origin is malformed", safe)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
