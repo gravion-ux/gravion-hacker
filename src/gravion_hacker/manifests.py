@@ -125,7 +125,16 @@ def audit_requirements(text: str) -> list[Finding]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if "==" not in stripped:
+        # Only the part before ";" names the requirement:
+        # an environment marker after it carries its own
+        # comparisons, so a marker such as
+        # python_version == "3.11" must not read as the
+        # requirement's pin. A wildcard equality
+        # (==2.31.*) admits every release in the range,
+        # so the == sign alone must not read as an exact
+        # pin either.
+        requirement = stripped.split(";", 1)[0].strip()
+        if "==" not in requirement:
             findings.append(
                 Finding(
                     "manifests",
@@ -135,7 +144,31 @@ def audit_requirements(text: str) -> list[Finding]:
                     "Pin with == and record hashes where possible.",
                 )
             )
-        if stripped.startswith(("http://", "git+")):
+        elif "*" in requirement.split("==", 1)[1].split(",", 1)[0]:
+            findings.append(
+                Finding(
+                    "manifests",
+                    "Wildcard-pinned Python requirement",
+                    "medium",
+                    stripped,
+                    "Pin the exact version (==X.Y.Z); a wildcard pin lets the resolved release drift.",
+                )
+            )
+        # A direct reference (name @ https://...) or a
+        # bare URL/VCS line installs from outside the
+        # registry, bypassing registry hashes just as
+        # surely as a git+ line; the name in front of
+        # the @ must not hide the URL behind it.
+        direct_ref = requirement.split("@", 1)[1].strip() if "@" in requirement else ""
+        if requirement.startswith(
+            ("http://", "https://", "git+", "hg+", "svn+", "bzr+")
+        ) or (
+            direct_ref
+            and (
+                "://" in direct_ref
+                or direct_ref.startswith(("git+", "hg+", "svn+", "bzr+", "file:"))
+            )
+        ):
             findings.append(
                 Finding(
                     "manifests", "Requirement from URL/VCS", "medium", stripped, "Prefer PyPI releases with hashes."
@@ -150,7 +183,40 @@ def audit_pyproject(text: str) -> list[Finding]:
         name, spec = match.group(1), match.group(2)
         if name.lower() in ("name", "version", "description"):
             continue
-        if spec and "==" not in spec and any(op in spec for op in (">=", "<=", "~=", ">", "<")):
+        if not spec:
+            continue
+        # Only the part before ";" is the version spec:
+        # a marker after it carries its own comparisons.
+        # A wildcard equality (==2.31.*) admits every
+        # release in the range, so the == sign alone
+        # must not read as an exact pin, and a direct
+        # URL reference (name @ https://...) installs
+        # from outside the registry. Only the "@" form
+        # counts: a bare URL string elsewhere in the
+        # file (a homepage link) names no dependency.
+        spec_head = spec.split(";", 1)[0]
+        if spec_head.strip().startswith("@") and "://" in spec_head:
+            findings.append(
+                Finding(
+                    "manifests",
+                    f"Python dependency from URL/VCS: {name}",
+                    "medium",
+                    f"{name}{spec}",
+                    "Prefer registry releases with hashes.",
+                )
+            )
+        elif "==" in spec_head:
+            if "*" in spec_head.split("==", 1)[1].split(",", 1)[0]:
+                findings.append(
+                    Finding(
+                        "manifests",
+                        f"Loose Python dependency range: {name}",
+                        "low",
+                        f"{name}{spec}",
+                        "Consider exact pins or a lockfile for applications.",
+                    )
+                )
+        elif any(op in spec_head for op in (">=", "<=", "~=", ">", "<")):
             findings.append(
                 Finding(
                     "manifests",

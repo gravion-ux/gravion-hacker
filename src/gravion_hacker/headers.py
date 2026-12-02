@@ -453,6 +453,46 @@ def audit_headers(text: str) -> list[Finding]:
                 "Replace scheme sources with 'self' and the exact script origins the page needs.",
             )
         )
+    # A plaintext http host source (http://cdn.example)
+    # in script sources lets a network attacker rewrite
+    # the script in transit, which removes the policy's
+    # script protection while looking scoped to one
+    # origin. An https host source names one origin
+    # over TLS and stays unflagged, as does an http
+    # source in a non-script directive such as img-src.
+    # Loopback http origins stay exempt, since browsers
+    # treat them as trustworthy local development, as
+    # in the CORS audit.
+    def _is_loopback_host(host: str) -> bool:
+        return host in ("localhost", "127.0.0.1", "[::1]") or host.endswith(
+            ".localhost"
+        )
+
+    def _plaintext_script_host(token: str) -> bool:
+        if not token.startswith("http://"):
+            return False
+        rest = token[len("http://") :]
+        if rest.startswith("["):
+            host = rest.split("]", 1)[0] + "]"
+        else:
+            host = rest.split("/", 1)[0].split(":", 1)[0]
+        return not _is_loopback_host(host)
+
+    if any(
+        _plaintext_script_host(token)
+        for sources in (script_sources, element_sources)
+        for token in sources
+    ):
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows plaintext http scripts",
+                "medium",
+                "Content-Security-Policy allows http: script origins",
+                "Replace http script origins with https origins; "
+                "plaintext scripts can be rewritten in transit.",
+            )
+        )
     referrer = headers.get("referrer-policy", "")
     # A Referrer-Policy list is a fallback list: the
     # browser uses the last recognised token, so an

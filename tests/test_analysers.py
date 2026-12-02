@@ -541,6 +541,39 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertIn("CSP allows scripts from any origin", elements)
 
+    def test_csp_plaintext_http_script_origins_flagged(self):
+        # A plaintext http host source in script sources
+        # lets a network attacker rewrite the script in
+        # transit, so it must not read as a scoped
+        # allowlist; an https host source, an http source
+        # in img-src, and loopback development origins
+        # stay unflagged.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self' http://cdn.example.com; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows plaintext http scripts", titles)
+        fallback = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src http://cdn.example.com:8080; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows plaintext http scripts", fallback)
+        elements = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem http://cdn.example.com; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows plaintext http scripts", elements)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self' https://cdn.example.com; "
+            "img-src http://images.example.com; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows plaintext http scripts", scoped)
+        for local in ("http://localhost:3000", "http://127.0.0.1:8000", "http://[::1]:5173"):
+            titles = [f.title for f in audit_headers(
+                f"Content-Security-Policy: script-src {local}; frame-ancestors 'none'"
+            )]
+            self.assertNotIn("CSP allows plaintext http scripts", titles, local)
+
     def test_csp_without_script_directive_flagged(self):
         # script-src falls back to default-src; a policy
         # with neither restricts no script source at all.
@@ -1476,6 +1509,58 @@ class ManifestSourcePolicyTests(unittest.TestCase):
     def test_requirements_unpinned(self):
         findings = audit_manifest("requirements.txt", "requests>=2\n")
         self.assertTrue(findings)
+
+    def test_python_manifest_wildcard_pins_and_direct_urls_flagged(self):
+        # A wildcard equality (==2.31.*) admits every
+        # release in the range, so the == sign alone
+        # must not read as an exact pin; an environment
+        # marker's own == must not pin the requirement
+        # either; and a direct URL reference installs
+        # from outside the registry. Exact pins, with
+        # or without a marker, stay unflagged.
+        wildcard = [f.title for f in audit_manifest("requirements.txt", "requests==2.31.*\n")]
+        self.assertIn("Wildcard-pinned Python requirement", wildcard)
+        marker_only = [f.title for f in audit_manifest(
+            "requirements.txt", 'requests; python_version == "3.11"\n'
+        )]
+        self.assertIn("Unpinned Python requirement", marker_only)
+        direct = [f.title for f in audit_manifest(
+            "requirements.txt",
+            "requests @ https://files.example.test/requests-2.31.0.tar.gz\n",
+        )]
+        self.assertIn("Requirement from URL/VCS", direct)
+        bare_url = [f.title for f in audit_manifest(
+            "requirements.txt", "https://files.example.test/pkg-1.0.tar.gz\n"
+        )]
+        self.assertIn("Requirement from URL/VCS", bare_url)
+        exact = audit_manifest("requirements.txt", "requests==2.31.0\n")
+        self.assertEqual(exact, [])
+        exact_marker = audit_manifest(
+            "requirements.txt", 'requests==2.31.0; python_version < "3.12"\n'
+        )
+        self.assertEqual(exact_marker, [])
+        pyproject_wildcard = [f.title for f in audit_manifest(
+            "pyproject.toml", 'dependencies = ["requests==2.31.*"]'
+        )]
+        self.assertIn("Loose Python dependency range: requests", pyproject_wildcard)
+        pyproject_direct = [f.title for f in audit_manifest(
+            "pyproject.toml",
+            'dependencies = ["requests @ https://files.example.test/requests-2.31.0.tar.gz"]',
+        )]
+        self.assertIn("Python dependency from URL/VCS: requests", pyproject_direct)
+        pyproject_exact = audit_manifest(
+            "pyproject.toml", 'dependencies = ["requests==2.31.0"]'
+        )
+        self.assertEqual(pyproject_exact, [])
+        # A bare URL string elsewhere in the file (a
+        # homepage link) names no dependency and must
+        # not flag as one.
+        pyproject_homepage = audit_manifest(
+            "pyproject.toml",
+            'Homepage = "https://example.test/project"\n'
+            'dependencies = ["requests==2.31.0"]',
+        )
+        self.assertEqual(pyproject_homepage, [])
 
     def test_source_patterns(self):
         findings = audit_source("eval(user_input)\nrequests.get(url, verify=False)")
