@@ -7,7 +7,13 @@ import re
 from .findings import Finding
 from .headers import parse_headers
 
-_SERIALIZED_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^\s/]+$")
+# A serialized origin is scheme plus host (with an
+# optional port): wildcard-subdomain forms such as
+# https://*.example.com and userinfo forms such as
+# https://user@example.com never equal a real Origin
+# header, so they are malformed here, not scoped
+# allowances.
+_SERIALIZED_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^\s/*@?#]+$")
 
 
 def _is_loopback_origin(origin: str) -> bool:
@@ -54,8 +60,9 @@ def audit_cors(text: str) -> list[Finding]:
     }
     if malformed:
         # A value that is not a serialized origin (scheme
-        # plus host, no path) never matches a real Origin
-        # header, so the intended allowance silently fails.
+        # plus host, no path, wildcard or userinfo) never
+        # matches a real Origin header, so the intended
+        # allowance silently fails.
         findings.append(
             Finding(
                 "cors",

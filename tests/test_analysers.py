@@ -976,6 +976,25 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CORS allows multiple origins", single)
         self.assertNotIn("CORS origin is malformed", single)
 
+    def test_cors_wildcard_subdomain_and_userinfo_origins_are_malformed(self):
+        # Access-Control-Allow-Origin has no
+        # wildcard-subdomain or userinfo form: browsers
+        # compare the value with the serialized Origin
+        # header, so https://*.example.com and
+        # https://user@example.com never match and the
+        # intended allowance silently fails, exactly like
+        # a path origin. An exact origin with a port
+        # stays unflagged.
+        for origin in ("https://*.example.com", "https://user@example.com"):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertIn("CORS origin is malformed", titles, origin)
+        exact = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:8443\nVary: Origin"
+        )]
+        self.assertNotIn("CORS origin is malformed", exact)
+
     def test_cors_insecure_http_origin_flagged(self):
         # An http origin is served over plaintext, so a
         # network attacker who rewrites that page can make
@@ -1646,6 +1665,33 @@ class ManifestSourcePolicyTests(unittest.TestCase):
     def test_requirements_unpinned(self):
         findings = audit_manifest("requirements.txt", "requests>=2\n")
         self.assertTrue(findings)
+
+    def test_requirements_option_and_hash_lines_are_not_requirements(self):
+        # --hash continuation lines belong to the pinned
+        # requirement above them, and -r/--index-url lines
+        # configure the install instead of naming one:
+        # judging them as unpinned requirements flags the
+        # most strictly pinned files. An editable install
+        # still names a source and flags as URL/VCS, and
+        # a "*" inside an inline comment must not read as
+        # a wildcard pin.
+        pinned = audit_manifest(
+            "requirements.txt",
+            "requests==2.31.0 \\\n"
+            "    --hash=sha256:abc123\n"
+            "-r base.txt\n"
+            "--index-url https://index.example.test/simple\n",
+        )
+        self.assertEqual(pinned, [])
+        editable = [f.title for f in audit_manifest(
+            "requirements.txt",
+            "-e git+https://example.test/repo.git#egg=demo\n",
+        )]
+        self.assertIn("Requirement from URL/VCS", editable)
+        commented = audit_manifest(
+            "requirements.txt", "requests==2.31.0  # pinned * exactly\n"
+        )
+        self.assertEqual(commented, [])
 
     def test_python_manifest_wildcard_pins_and_direct_urls_flagged(self):
         # A wildcard equality (==2.31.*) admits every

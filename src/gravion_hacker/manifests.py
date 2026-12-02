@@ -125,6 +125,20 @@ def audit_requirements(text: str) -> list[Finding]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        display = stripped
+        # Option lines (-r/-c includes, --index-url,
+        # --hash continuations) configure the install
+        # instead of naming a requirement: a --hash line
+        # belongs to the requirement above it, so judging
+        # it as unpinned flags the most strictly pinned
+        # files. An editable install (-e/--editable) does
+        # name a source, so its target is judged like a
+        # bare URL line below.
+        if stripped.startswith("-"):
+            editable = re.match(r"^(?:-e|--editable)(?:\s+|=)?(\S.*)$", stripped)
+            if editable is None:
+                continue
+            stripped = editable.group(1).strip()
         # Only the part before ";" names the requirement:
         # an environment marker after it carries its own
         # comparisons, so a marker such as
@@ -132,15 +146,20 @@ def audit_requirements(text: str) -> list[Finding]:
         # requirement's pin. A wildcard equality
         # (==2.31.*) admits every release in the range,
         # so the == sign alone must not read as an exact
-        # pin either.
+        # pin either. An inline comment (whitespace then
+        # #) is not part of the requirement either, so a
+        # "*" inside one must not read as a wildcard pin;
+        # a URL fragment (#egg=...) carries no whitespace
+        # before its # and stays part of the requirement.
         requirement = stripped.split(";", 1)[0].strip()
+        requirement = re.split(r"\s+#", requirement, maxsplit=1)[0].strip()
         if "==" not in requirement:
             findings.append(
                 Finding(
                     "manifests",
                     "Unpinned Python requirement",
                     "medium",
-                    stripped,
+                    display,
                     "Pin with == and record hashes where possible.",
                 )
             )
@@ -150,7 +169,7 @@ def audit_requirements(text: str) -> list[Finding]:
                     "manifests",
                     "Wildcard-pinned Python requirement",
                     "medium",
-                    stripped,
+                    display,
                     "Pin the exact version (==X.Y.Z); a wildcard pin lets the resolved release drift.",
                 )
             )
@@ -171,7 +190,7 @@ def audit_requirements(text: str) -> list[Finding]:
         ):
             findings.append(
                 Finding(
-                    "manifests", "Requirement from URL/VCS", "medium", stripped, "Prefer PyPI releases with hashes."
+                    "manifests", "Requirement from URL/VCS", "medium", display, "Prefer PyPI releases with hashes."
                 )
             )
     return findings

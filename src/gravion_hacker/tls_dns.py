@@ -412,7 +412,7 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
     """Audit supplied DNS records text (one record per line)."""
     findings: list[Finding] = []
     upper = text.upper()
-    if "SPF" not in upper and "V=SPF1" not in upper:
+    if "SPF" not in upper:
         findings.append(
             Finding(
                 "dns",
@@ -422,7 +422,7 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
                 "Publish an SPF record listing authorised senders.",
             )
         )
-    if "DMARC" not in upper and "V=DMARC1" not in upper:
+    if "DMARC" not in upper:
         findings.append(
             Finding(
                 "dns",
@@ -432,7 +432,7 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
                 "Publish a DMARC record, starting with p=none and moving to quarantine/reject.",
             )
         )
-    if "DKIM" not in upper and "V=DKIM1" not in upper:
+    if "DKIM" not in upper:
         findings.append(
             Finding(
                 "dns",
