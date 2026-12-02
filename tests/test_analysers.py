@@ -539,6 +539,24 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CSP allows unsafe-inline", titles)
 
+    def test_csp_base64url_nonce_does_not_clear_unsafe_inline(self):
+        # A nonce payload is a base64-value: base64url
+        # characters ("-", "_") and misplaced or excess
+        # "=" padding make the source expression invalid,
+        # so browsers ignore it and 'unsafe-inline' stays
+        # in force. A strict base64 nonce still clears it.
+        for source in ("'nonce-abc-def_123'", "'nonce-ab=cdef'", "'nonce-abc123==='"):
+            titles = [f.title for f in audit_headers(
+                f"Content-Security-Policy: script-src 'unsafe-inline' {source}; "
+                "frame-ancestors 'none'"
+            )]
+            self.assertIn("CSP allows unsafe-inline", titles, source)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'unsafe-inline' 'nonce-abcDEF123+/='; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", titles)
+
     def test_csp_unquoted_nonce_or_hash_does_not_clear_unsafe_inline(self):
         # A nonce or hash source must carry its single
         # quotes: an unquoted nonce-abc123 parses as a
@@ -2079,6 +2097,30 @@ class TlsDnsScoringTests(unittest.TestCase):
             "hostname: a.example.com\nsan: *.example.com\nnot_after: 2028-06-01"
         )]
         self.assertNotIn("Hostname not covered by certificate SANs", covered)
+
+    def test_tls_ip_san_entries_cover_ip_hostnames(self):
+        # SAN entries are typed ("IP:127.0.0.1"), so the
+        # type prefix must not keep an IP SAN from
+        # covering its hostname, and an expanded IPv6
+        # SAN covers the bracketed, port-carrying host.
+        covered = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "127.0.0.1",
+            "sans": ["IP:127.0.0.1", "DNS:example.com"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertNotIn("Hostname not covered by certificate SANs", covered)
+        covered_v6 = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "[::1]:443",
+            "sans": ["IP:0:0:0:0:0:0:0:1"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertNotIn("Hostname not covered by certificate SANs", covered_v6)
+        uncovered = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "127.0.0.2",
+            "sans": ["IP:127.0.0.1"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertIn("Hostname not covered by certificate SANs", uncovered)
 
     def test_tls_weak_signature_and_small_key_flagged(self):
         # A certificate signed with MD5 or SHA-1 rests

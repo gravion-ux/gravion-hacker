@@ -265,10 +265,23 @@ def audit_headers(text: str) -> list[Finding]:
             if not text.startswith(prefix):
                 continue
             value = text[len(prefix) :]
-            if not value or any(
-                char
-                not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-"
-                for char in value
+            # The payload is a base64-value, not
+            # base64url text: "-" and "_" never appear
+            # in it, and "=" padding only trails the
+            # payload, at most twice. A nonce spelled
+            # with base64url characters or misplaced
+            # padding is an invalid source expression
+            # browsers ignore, so it must not clear a
+            # directive that still allows inline code.
+            core = value.rstrip("=")
+            if (
+                not core
+                or len(value) - len(core) > 2
+                or any(
+                    char
+                    not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                    for char in core
+                )
             ):
                 return False
             if digest_bytes is None:

@@ -24,9 +24,21 @@ def _san_names(raw: object) -> list[str]:
     names = []
     for item in items:
         name = item.strip().strip("[]'\"").lower()
+        # SAN entries are typed ("DNS:example.com",
+        # "IP:127.0.0.1"): the type prefix is not part
+        # of the name, so an IP entry kept whole would
+        # never equal the IP hostname it covers.
         if name.startswith("dns:"):
             name = name[4:]
+        elif name.startswith("ip:"):
+            name = name[3:]
         name = name.rstrip(".")
+        # IP spellings are canonicalised so an expanded
+        # IPv6 SAN still equals the compressed hostname.
+        try:
+            name = ipaddress.ip_address(name).compressed
+        except ValueError:
+            pass
         if name:
             names.append(name)
     return names
@@ -35,8 +47,18 @@ def _san_names(raw: object) -> list[str]:
 def _hostname_covered(hostname: str, sans: list[str]) -> bool:
     """Check whole-name SAN coverage, with single-label wildcards."""
     host = hostname.strip().lower().rstrip(".")
-    if ":" in host:
+    # A bracketed IPv6 host may carry a port
+    # ("[::1]:443") and a bare IPv6 host carries its
+    # own colons, so only a single-colon host is cut
+    # at the colon as a port separator.
+    if host.startswith("["):
+        host = host[1:].split("]", 1)[0]
+    elif host.count(":") == 1:
         host = host.split(":", 1)[0]
+    try:
+        host = ipaddress.ip_address(host).compressed
+    except ValueError:
+        pass
     for san in sans:
         if san == host:
             return True
