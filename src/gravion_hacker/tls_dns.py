@@ -320,6 +320,20 @@ def _dmarc_none_finding(line: str) -> Finding | None:
             record,
             "Raise pct to 100; pct=0 applies the policy to no mail.",
         )
+    # A partial pct leaves the rest of the mail outside
+    # the policy: receivers apply quarantine or reject
+    # to only that share, so spoofed mail still has a
+    # clear path most of the time. Values above 100 are
+    # invalid and receivers treat them as 100, so only
+    # an in-range partial value flags.
+    if pct and all(char in "0123456789" for char in pct) and 0 < int(pct) < 100:
+        return Finding(
+            "dns",
+            "DMARC policy applies to only part of the mail (partial pct)",
+            "low",
+            record,
+            "Raise pct to 100 so the policy covers all mail, not only part of it.",
+        )
     # The sp tag sets the policy for subdomains: sp=none
     # beside an enforcing p leaves every subdomain at
     # monitoring only, so mail spoofing a subdomain is

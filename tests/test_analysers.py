@@ -1533,6 +1533,20 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("DMARC record has no policy tag", enforced_titles)
         self.assertNotIn("DMARC policy value is not recognised", enforced_titles)
         self.assertNotIn("DMARC policy applies to no mail (pct=0)", enforced_titles)
+        # A partial pct enforces the policy on only part
+        # of the mail, so it flags at low severity; a
+        # value above 100 is treated as 100 by receivers
+        # and must not flag.
+        partial = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; pct=50\n{base}")
+        self.assertIn(
+            "DMARC policy applies to only part of the mail (partial pct)",
+            [f.title for f in partial],
+        )
+        over = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; pct=150\n{base}")
+        self.assertNotIn(
+            "DMARC policy applies to only part of the mail (partial pct)",
+            [f.title for f in over],
+        )
 
     def test_dns_missing_records(self):
         titles = [f.title for f in audit_dns_snapshot("example.test A 192.0.2.10")]
