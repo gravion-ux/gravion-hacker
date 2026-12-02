@@ -53,7 +53,13 @@ def audit_cors(text: str) -> list[Finding]:
     def _bad_port(token: str) -> bool:
         # A serialized origin's port, when present, is
         # decimal digits in range; a word or out-of-range
-        # port never equals a real Origin header.
+        # port never equals a real Origin header. A
+        # serialized origin also omits the scheme's
+        # default port and never carries leading zeros,
+        # so https://app.example:443 and
+        # https://app.example:08443 never match the
+        # Origin header browsers actually send.
+        scheme = token.split("://", 1)[0] if "://" in token else ""
         authority = token.split("://", 1)[1] if "://" in token else ""
         if authority.startswith("["):
             closing = authority.find("]")
@@ -63,9 +69,14 @@ def audit_cors(text: str) -> list[Finding]:
             port = authority.rsplit(":", 1)[1]
         else:
             port = ""
-        return bool(port) and not (
-            port.isascii() and port.isdigit() and int(port) <= 65535
-        )
+        if not port:
+            return False
+        if not (port.isascii() and port.isdigit() and int(port) <= 65535):
+            return True
+        if len(port) > 1 and port.startswith("0"):
+            return True
+        default_ports = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
+        return default_ports.get(scheme) == int(port)
 
     malformed = {
         token
@@ -207,6 +218,21 @@ def audit_cors(text: str) -> list[Finding]:
     # Method names are whole comma-separated tokens: a custom
     # method such as DELETEX is not DELETE.
     method_tokens = {token.strip().upper() for token in methods.split(",") if token.strip()}
+    # Method and header names must be HTTP tokens; a value
+    # such as "GET POST" (space-joined, no comma) or a header
+    # name carrying spaces or separators is not a token, so
+    # browsers discard that entry and the preflight fails.
+    _http_token = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+    if any(not _http_token.match(token) for token in method_tokens):
+        findings.append(
+            Finding(
+                "cors",
+                "CORS method list is malformed",
+                "low",
+                f"Access-Control-Allow-Methods: {methods.strip()}",
+                "List comma-separated method names, such as GET, POST.",
+            )
+        )
     if "*" in method_tokens:
         # A wildcard method token allows every method for
         # non-credentialed requests, including DELETE, so
@@ -239,10 +265,30 @@ def audit_cors(text: str) -> list[Finding]:
                 "List the exact request headers each origin needs instead of a wildcard.",
             )
         )
+    if any(not _http_token.match(token) for token in header_tokens):
+        findings.append(
+            Finding(
+                "cors",
+                "CORS header list is malformed",
+                "low",
+                f"Access-Control-Allow-Headers: {allow_headers.strip()}",
+                "List comma-separated header names, such as X-Request-Id.",
+            )
+        )
     expose_headers = headers.get("access-control-expose-headers", "")
     expose_tokens = {
         token.strip().lower() for token in expose_headers.split(",") if token.strip()
     }
+    if any(not _http_token.match(token) for token in expose_tokens):
+        findings.append(
+            Finding(
+                "cors",
+                "CORS expose list is malformed",
+                "low",
+                f"Access-Control-Expose-Headers: {expose_headers.strip()}",
+                "List comma-separated header names, such as X-Total-Count.",
+            )
+        )
     if "*" in expose_tokens:
         # A wildcard expose token lets scripts from an
         # allowed origin read every response header for

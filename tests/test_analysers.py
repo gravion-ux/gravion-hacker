@@ -1171,6 +1171,48 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CORS exposes wildcard headers", safe)
         self.assertNotIn("CORS origin is malformed", safe)
 
+    def test_cors_default_and_leading_zero_ports_are_malformed(self):
+        # A serialized origin omits the scheme's default
+        # port and never carries leading zeros, so neither
+        # form can equal a real Origin header.
+        for origin in (
+            "https://app.example:443",
+            "http://app.example:80",
+            "https://app.example:08443",
+            "https://[::1]:443",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertIn("CORS origin is malformed", titles, origin)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:8443\nVary: Origin"
+        )]
+        self.assertNotIn("CORS origin is malformed", safe)
+
+    def test_cors_malformed_method_and_header_tokens_flagged(self):
+        # Method and header names must be HTTP tokens; a
+        # space-joined method list or a header name with
+        # spaces makes browsers discard the entry.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Methods: GET POST\n"
+            "Access-Control-Allow-Headers: X Custom\n"
+            "Access-Control-Expose-Headers: X Total\nVary: Origin"
+        )]
+        self.assertIn("CORS method list is malformed", titles)
+        self.assertIn("CORS header list is malformed", titles)
+        self.assertIn("CORS expose list is malformed", titles)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Methods: GET, POST\n"
+            "Access-Control-Allow-Headers: X-Custom\n"
+            "Access-Control-Expose-Headers: X-Total\nVary: Origin"
+        )]
+        self.assertNotIn("CORS method list is malformed", safe)
+        self.assertNotIn("CORS header list is malformed", safe)
+        self.assertNotIn("CORS expose list is malformed", safe)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
