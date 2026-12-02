@@ -93,6 +93,38 @@ def audit_cors(text: str) -> list[Finding]:
                 "Allow only https origins; never let a plaintext origin read responses.",
             )
         )
+    credentials_raw = headers.get("access-control-allow-credentials", "").strip()
+    if credentials_raw and credentials_raw.lower() not in {"true", "false"}:
+        # Browsers honour only the exact value "true"
+        # (case-insensitive); a value such as "yes" or
+        # "1" reads as no credentials allowance at all,
+        # so credentialed reads the author intended to
+        # allow silently fail.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS credentials value is malformed",
+                "low",
+                f"Access-Control-Allow-Credentials: {credentials_raw}",
+                'Send exactly "true" to allow credentialed reads, or omit the header.',
+            )
+        )
+    max_age_raw = headers.get("access-control-max-age", "").strip()
+    if max_age_raw and not (max_age_raw.isascii() and max_age_raw.isdigit()):
+        # The preflight cache lifetime is 1*DIGIT
+        # seconds: a signed, fractional or word value
+        # makes browsers discard the header and cache
+        # the preflight for the short default instead
+        # of the lifetime the author chose.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS max-age is malformed",
+                "low",
+                f"Access-Control-Max-Age: {max_age_raw}",
+                "Send a whole number of seconds, such as 86400.",
+            )
+        )
     if "null" in origin_tokens:
         # Sandboxed frames and file pages send "Origin: null";
         # allowing that origin lets any such context read the

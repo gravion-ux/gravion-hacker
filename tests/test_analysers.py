@@ -1025,6 +1025,26 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             )]
             self.assertNotIn("CORS allows insecure http origin", titles, local)
 
+    def test_cors_malformed_credentials_and_max_age_flagged(self):
+        # Browsers honour only the exact credentials value
+        # "true"; "yes" silently disables credentialed
+        # reads, and a non-digit max-age discards the
+        # chosen preflight cache lifetime.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Credentials: yes\n"
+            "Access-Control-Max-Age: -60\nVary: Origin"
+        )]
+        self.assertIn("CORS credentials value is malformed", titles)
+        self.assertIn("CORS max-age is malformed", titles)
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Credentials: true\n"
+            "Access-Control-Max-Age: 86400\nVary: Origin"
+        )]
+        self.assertNotIn("CORS credentials value is malformed", safe)
+        self.assertNotIn("CORS max-age is malformed", safe)
+
 
 class JwtSecretsTests(unittest.TestCase):
     def test_jwt_none_alg(self):
