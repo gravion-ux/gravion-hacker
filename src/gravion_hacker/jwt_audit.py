@@ -772,6 +772,49 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "verify only the canonical compact form.",
                 )
             )
+    # Signature length: the fixed-length algorithms
+    # produce exactly one signature size (an ES256
+    # signature is the 64-byte r||s pair, an HS256 MAC
+    # is 32 bytes), so a segment decoding to any other
+    # length was never produced by a signer using the
+    # named algorithm. RSA-family lengths follow the
+    # key size, so they stay unjudged here. Segments
+    # outside the base64url alphabet are already named
+    # above, so only clean segments are measured.
+    _signature_bytes = {
+        "HS256": 32,
+        "HS384": 48,
+        "HS512": 64,
+        "ES256": 64,
+        "ES256K": 64,
+        "ES384": 96,
+        "ES512": 132,
+        "EdDSA": 64,
+    }
+    expected_signature = (
+        _signature_bytes.get(raw_alg.strip()) if isinstance(raw_alg, str) else None
+    )
+    signature_text = signature_segment.strip()
+    if (
+        expected_signature is not None
+        and signature_text
+        and len(signature_text) % 4 != 1
+        and all(char in _b64url_alphabet for char in signature_text)
+    ):
+        decoded_signature = base64.urlsafe_b64decode(
+            signature_text + "=" * (-len(signature_text) % 4)
+        )
+        if len(decoded_signature) != expected_signature:
+            findings.append(
+                Finding(
+                    "jwt",
+                    "JWT signature length does not match its algorithm",
+                    "medium",
+                    f"alg={header.get('alg')} signature_bytes={len(decoded_signature)}",
+                    "Reject tokens whose signature length does not match the named "
+                    "algorithm; no real signer produces such a segment.",
+                )
+            )
     if isinstance(kid, str) and any(
         marker in kid for marker in ("..", "/", "\\", "'", '"', ";", "\x00")
     ):

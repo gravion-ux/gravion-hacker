@@ -32,7 +32,17 @@ _PATTERNS = [
     ),
     (
         "SQL string formatting",
-        re.compile(r"(?i)(?:execute|query)\s*\(\s*(?:f['\"]|['\"][^'\"]*%s|['\"][^'\"]*\+)"),
+        # A %s placeholder inside the query string is
+        # the parameterized form when the values ride
+        # in a separate argument, so the placeholder
+        # alone must not flag; only string-building
+        # shapes flag: an f-string, or a string literal
+        # fed through the % operator, concatenation or
+        # .format().
+        re.compile(
+            r"(?i)(?:executemany|execute|query)\s*\(\s*"
+            r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\())"
+        ),
         "high",
         "Use parameterized queries; never build SQL by string formatting.",
     ),

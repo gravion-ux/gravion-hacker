@@ -1303,6 +1303,36 @@ class JwtSecretsTests(unittest.TestCase):
             titles = [f.title for f in audit_jwt(f"{head}.{body}.{bad_sig}", now=120)]
             self.assertIn("JWT signature segment is not canonical base64url", titles)
 
+    def test_jwt_signature_length_matches_algorithm(self):
+        # Signature length: the fixed-length algorithms
+        # produce exactly one signature size (an ES256
+        # signature is the 64-byte r||s pair, an HS256
+        # MAC is 32 bytes), so a segment decoding to any
+        # other length was never produced by a signer
+        # using the named algorithm. RSA-family lengths
+        # follow the key size and stay unjudged.
+        def with_signature(alg: str, byte_count: int) -> str:
+            token = make_jwt(
+                {"alg": alg, "kid": "key-1"},
+                {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300},
+            )
+            segment = (
+                base64.urlsafe_b64encode(bytes(byte_count)).decode().rstrip("=")
+            )
+            return token.rsplit(".", 1)[0] + "." + segment
+
+        for alg, size in (("ES256", 64), ("ES384", 96), ("HS256", 32), ("HS512", 64)):
+            titles = [f.title for f in audit_jwt(with_signature(alg, size), now=120)]
+            self.assertNotIn(
+                "JWT signature length does not match its algorithm", titles, alg
+            )
+            titles = [f.title for f in audit_jwt(with_signature(alg, size - 16), now=120)]
+            self.assertIn(
+                "JWT signature length does not match its algorithm", titles, alg
+            )
+        titles = [f.title for f in audit_jwt(with_signature("RS256", 13), now=120)]
+        self.assertNotIn("JWT signature length does not match its algorithm", titles)
+
     def test_jwt_nested_sensitive_claims_flagged(self):
         # Nested sensitive claims (30 Nov 2026 cycle):
         # a secret buried in a nested object or list is
@@ -1642,6 +1672,33 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         titles = [f.title for f in findings]
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
+
+    def test_source_sql_formatting_vs_parameterized(self):
+        # A %s placeholder inside the query string is
+        # the parameterized form when the values ride
+        # in a separate argument, so it must not flag;
+        # the same string fed through the % operator,
+        # concatenation, an f-string or .format() is
+        # string-built SQL and must flag.
+        safe = [
+            'cursor.execute("SELECT * FROM t WHERE id=%s", (uid,))',
+            'cursor.execute("SELECT * FROM t WHERE id=?", (uid,))',
+            "cursor.execute(query, (uid,))",
+            'cursor.execute("SELECT * FROM t")',
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("SQL string formatting", titles, code)
+        risky = [
+            'cursor.execute(f"SELECT * FROM t WHERE id={uid}")',
+            'cursor.execute("SELECT * FROM t WHERE id=%s" % uid)',
+            'cursor.execute("SELECT * FROM t WHERE id=" + uid)',
+            'cursor.execute("SELECT * FROM t WHERE id={}".format(uid))',
+            'cursor.executemany("INSERT INTO t VALUES (%s)" % row)',
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SQL string formatting", titles, code)
 
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
