@@ -7,12 +7,26 @@ import re
 from .findings import Finding
 
 _PATTERNS = [
-    ("AWS access key id", re.compile(r"AKIA[0-9A-Z]{16}")),
-    ("Private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
-    ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{20,}")),
+    # AKIA ids are long-lived keys; ASIA ids are temporary
+    # session keys, which leak the same way in source.
+    ("AWS access key id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")),
+    (
+        "Private key block",
+        re.compile(
+            r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"
+        ),
+    ),
+    ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{20,}")),
     (
         "Generic API key assignment",
-        re.compile(r"(?i)(?:api[_-]?key|secret|token|password)\s*[:=]\s*['\"][^'\"]{8,}['\"]"),
+        # Quoted values in code and JSON (the key itself may
+        # be quoted there), plus unquoted values in env-style
+        # files. An unquoted value that is really a function
+        # call loading the secret is not a leaked literal.
+        re.compile(
+            r"(?i)(?:api[_-]?key|secret|token|password)['\"]?\s*[:=]\s*"
+            r"(?:['\"][^'\"]{8,}['\"]|[A-Za-z0-9_\-]{12,}(?![A-Za-z0-9_\-]*\())"
+        ),
     ),
     ("JWT-shaped token", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
 ]
@@ -26,8 +40,19 @@ def redact(value: str) -> str:
 
 def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
     findings: list[Finding] = []
+    claimed: list[tuple[int, int]] = []
     for label, pattern in _PATTERNS:
         for match in pattern.finditer(text):
+            start, end = match.span()
+            # One secret can match several shapes at once: a
+            # bearer header carrying a JWT-shaped token, or a
+            # quoted assignment holding a key id. Report each
+            # span once, under the first pattern that claimed
+            # it, instead of repeating the same secret under
+            # every matching label.
+            if any(start < kept_end and kept_start < end for kept_start, kept_end in claimed):
+                continue
+            claimed.append((start, end))
             findings.append(
                 Finding(
                     "secrets",

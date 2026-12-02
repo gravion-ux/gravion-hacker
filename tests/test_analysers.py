@@ -1642,6 +1642,28 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("synthetic-secret-value-123", findings[0].evidence)
         self.assertEqual(redact("short"), "***")
 
+    def test_secret_scan_covers_temporary_keys_and_key_blocks(self):
+        findings = scan_secrets("key ASIA1234567890ABCDEF here")
+        self.assertEqual([f.title for f in findings], ["Possible secret: AWS access key id"])
+        for header in (
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual([f.title for f in findings], ["Possible secret: Private key block"])
+
+    def test_secret_scan_flags_unquoted_and_json_assignments_once(self):
+        env = scan_secrets("API_KEY=syntheticvalue123456")
+        self.assertTrue(env)
+        self.assertNotIn("syntheticvalue123456", env[0].evidence)
+        js = scan_secrets('{"api_key": "synthetic-secret-value-123"}')
+        self.assertTrue(js)
+        self.assertNotIn("synthetic-secret-value-123", js[0].evidence)
+        token = "eyJ" + "a" * 12 + "." + "b" * 12 + "." + "c" * 12
+        bearer = scan_secrets(f"Authorization: Bearer {token}")
+        self.assertEqual(len(bearer), 1)
+        self.assertEqual(scan_secrets("api_key = load_api_key_value()"), [])
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
