@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 
 from .findings import Finding
 
@@ -54,6 +55,26 @@ def parse_headers(text: str) -> dict[str, str]:
             headers[name] = value
         current = name
     return headers
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True for loopback hosts browsers trust locally.
+
+    The whole 127.0.0.0/8 block and every spelling of the
+    IPv6 loopback address count, not just 127.0.0.1 and
+    [::1]: a development origin on 127.0.0.2 or
+    [0:0:0:0:0:0:0:1] is still local, so flagging it as a
+    plaintext remote origin would be a false positive.
+    """
+    name = host.strip().lower().rstrip(".")
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
 
 
 def _hsts_max_age_seconds(value: str) -> int | None:
@@ -500,11 +521,6 @@ def audit_headers(text: str) -> list[Finding]:
     # Loopback http origins stay exempt, since browsers
     # treat them as trustworthy local development, as
     # in the CORS audit.
-    def _is_loopback_host(host: str) -> bool:
-        return host in ("localhost", "127.0.0.1", "[::1]") or host.endswith(
-            ".localhost"
-        )
-
     def _plaintext_script_host(token: str) -> bool:
         if not token.startswith("http://"):
             return False
@@ -513,7 +529,7 @@ def audit_headers(text: str) -> list[Finding]:
             host = rest.split("]", 1)[0] + "]"
         else:
             host = rest.split("/", 1)[0].split(":", 1)[0]
-        return not _is_loopback_host(host)
+        return not is_loopback_host(host)
 
     if any(
         _plaintext_script_host(token)

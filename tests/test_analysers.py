@@ -1035,6 +1035,14 @@ class HeadersCookiesCorsTests(unittest.TestCase):
                 f"Access-Control-Allow-Origin: {local}\nVary: Origin"
             )]
             self.assertNotIn("CORS allows insecure http origin", titles, local)
+        # The whole 127.0.0.0/8 block and every spelling
+        # of the IPv6 loopback address are local too, so
+        # those development origins must not flag either.
+        for local in ("http://127.0.0.2:8000", "http://127.1.2.3", "http://[0:0:0:0:0:0:0:1]:5173"):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {local}\nVary: Origin"
+            )]
+            self.assertNotIn("CORS allows insecure http origin", titles, local)
 
     def test_cors_malformed_credentials_and_max_age_flagged(self):
         # Browsers honour only the exact credentials value
@@ -1937,6 +1945,26 @@ class TlsDnsScoringTests(unittest.TestCase):
             self.assertTrue(any("Weak protocol" in t for t in titles), protocols)
         modern = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": "TLSv1.2, TLSv1.3"}))]
         self.assertFalse(any("Weak protocol" in t for t in modern))
+
+    def test_tls_san_key_spellings_still_check_coverage(self):
+        # Snapshots name the SAN list many ways ("san:",
+        # "subjectAltNames"); every spelling must reach
+        # the hostname coverage check, and a wildcard
+        # covers one label only.
+        text = [f.title for f in audit_tls_snapshot(
+            "hostname: a.b.example.com\nsan: *.example.com\nnot_after: 2028-06-01"
+        )]
+        self.assertIn("Hostname not covered by certificate SANs", text)
+        as_json = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "a.b.example.com",
+            "subjectAltNames": ["*.example.com"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertIn("Hostname not covered by certificate SANs", as_json)
+        covered = [f.title for f in audit_tls_snapshot(
+            "hostname: a.example.com\nsan: *.example.com\nnot_after: 2028-06-01"
+        )]
+        self.assertNotIn("Hostname not covered by certificate SANs", covered)
 
     def test_dmarc_unenforced_records_flagged(self):
         # A record with no p tag, an unrecognised p value,

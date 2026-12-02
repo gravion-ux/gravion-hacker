@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .findings import Finding
-from .headers import parse_headers
+from .headers import is_loopback_host, parse_headers
 
 # A serialized origin is scheme plus host (with an
 # optional port): wildcard-subdomain forms such as
@@ -23,10 +23,7 @@ def _is_loopback_origin(origin: str) -> bool:
         host = host.split("]", 1)[0] + "]"
     else:
         host = host.split(":", 1)[0]
-    return (
-        host in ("localhost", "127.0.0.1", "[::1]")
-        or host.endswith(".localhost")
-    )
+    return is_loopback_host(host)
 
 
 def audit_cors(text: str) -> list[Finding]:

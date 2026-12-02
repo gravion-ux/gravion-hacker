@@ -132,7 +132,18 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 )
             )
     hostname = str(data.get("hostname", ""))
-    sans = _san_names(data.get("sans") or data.get("subject_alt_names"))
+    # Snapshots name the SAN list many ways ("san:",
+    # "subjectAltNames" in JSON); reading only "sans"
+    # would silently skip the hostname coverage check
+    # for every other spelling.
+    raw_sans = (
+        data.get("sans")
+        or data.get("san")
+        or data.get("subject_alt_names")
+        or data.get("subjectaltnames")
+        or data.get("alt_names")
+    )
+    sans = _san_names(raw_sans)
     if hostname and sans and not _hostname_covered(hostname, sans):
         findings.append(
             Finding(
