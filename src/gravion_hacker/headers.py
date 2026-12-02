@@ -268,9 +268,14 @@ def audit_headers(text: str) -> list[Finding]:
         _effective_sources("style-src-elem", "style-src", "default-src"),
         _effective_sources("style-src-attr", "style-src", "default-src"),
     )
+    # Only the quoted keyword forms count: an unquoted
+    # unsafe-inline parses as a host source naming a
+    # host called "unsafe-inline", not as the keyword,
+    # so it allows no inline content, exactly as an
+    # unquoted nonce- value is a host source rather
+    # than a nonce.
     if any(
-        ("'unsafe-inline'" in sources or "unsafe-inline" in sources)
-        and not _has_nonce_or_hash(sources)
+        "'unsafe-inline'" in sources and not _has_nonce_or_hash(sources)
         for sources in _inline_lists
     ):
         findings.append(
@@ -311,7 +316,7 @@ def audit_headers(text: str) -> list[Finding]:
         "script-src-attr", "script-src", "default-src"
     )
     if any(
-        "'unsafe-eval'" in sources or "unsafe-eval" in sources
+        "'unsafe-eval'" in sources
         for sources in (script_sources, element_sources)
     ):
         findings.append(
@@ -330,7 +335,7 @@ def audit_headers(text: str) -> list[Finding]:
     # the elem and attr variants those sources fall
     # back through.
     if any(
-        "'unsafe-hashes'" in sources or "unsafe-hashes" in sources
+        "'unsafe-hashes'" in sources
         for sources in (script_sources, element_sources, attr_sources)
     ):
         findings.append(

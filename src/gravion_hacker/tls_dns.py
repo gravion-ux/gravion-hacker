@@ -278,12 +278,33 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     even when the domain policy itself enforces. A tag
     set more than once makes receivers ignore the whole
     record, so a strict first p must not read as the
-    policy in force beside a repeated tag.
+    policy in force beside a repeated tag. The version
+    tag must come first: receivers discard a record
+    whose first tag is not v=DMARC1, so an enforcing p
+    behind another tag enforces nothing.
     """
     match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
+    # The first tag in the line decides: a record
+    # prefix such as "_dmarc.example.test TXT" carries
+    # no "=", so the last word before the first "=" is
+    # the first tag name.
+    first_tag = ""
+    for segment in line.replace('"', " ").split(";"):
+        if "=" in segment:
+            words = segment.partition("=")[0].split()
+            first_tag = words[-1].lower() if words else ""
+            break
+    if first_tag != "v":
+        return Finding(
+            "dns",
+            "DMARC version tag is not first",
+            "medium",
+            record,
+            "Publish v=DMARC1 as the first tag; receivers discard a DMARC record whose version tag is not first.",
+        )
     tags: dict[str, str] = {}
     repeated = False
     for tag in record.split(";"):

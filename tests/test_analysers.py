@@ -469,6 +469,17 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertIn("CSP allows unsafe-inline", keyword)
         self.assertNotIn("Missing clickjacking protection", keyword)
+        # An unquoted keyword parses as a host source
+        # naming a host called "unsafe-inline", not as
+        # the keyword, so bare keyword tokens allow no
+        # inline content or eval-like execution.
+        bare = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src unsafe-inline unsafe-eval unsafe-hashes; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-inline", bare)
+        self.assertNotIn("CSP allows unsafe-eval", bare)
+        self.assertNotIn("CSP allows unsafe-hashes", bare)
 
     def test_csp_unsafe_inline_ignored_with_nonce_and_referrer_fallback(self):
         # Browsers ignore 'unsafe-inline' beside a nonce
@@ -1917,6 +1928,20 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn(
             "DMARC policy applies to only part of the mail (partial pct)",
             [f.title for f in over],
+        )
+        # The version tag must come first: receivers
+        # discard a record whose first tag is not
+        # v=DMARC1, so an enforcing p behind another tag
+        # enforces nothing, while a record that leads
+        # with the version tag stays unflagged.
+        late_version = audit_dns_snapshot(
+            f"example.test TXT fo=1; v=DMARC1; p=reject\n{base}"
+        )
+        self.assertIn(
+            "DMARC version tag is not first", [f.title for f in late_version]
+        )
+        self.assertNotIn(
+            "DMARC version tag is not first", enforced_titles
         )
 
     def test_dns_missing_records(self):
