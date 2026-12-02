@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from datetime import datetime, timezone
@@ -341,9 +342,11 @@ def _spf_permerror_finding(line: str) -> Finding | None:
     with the same result. Modifiers (name=value tokens)
     are not mechanisms: unrecognised modifiers are
     ignored, so only redirect counts toward the limit.
-    A strict-looking -all beside either fault enforces
-    nothing, because the record errors before it is
-    evaluated.
+    An ip4/ip6 mechanism whose address does not parse,
+    or whose prefix runs past the address length, is
+    likewise a permanent error. A strict-looking -all
+    beside any of these faults enforces nothing,
+    because the record errors before it is evaluated.
     """
     match = re.search(r"v=spf1\b", line, re.IGNORECASE)
     if not match:
@@ -351,6 +354,35 @@ def _spf_permerror_finding(line: str) -> Finding | None:
     record = line[match.start() :].replace('"', " ").strip()
     known = {"all", "include", "a", "mx", "ptr", "ip4", "ip6", "exists"}
     lookup_mechanisms = {"include", "a", "mx", "ptr", "exists"}
+
+    def _network_valid(mechanism: str, token: str) -> bool:
+        # ip4/ip6 mechanisms carry one network each
+        # (ip4:192.0.2.0/24, ip6:2001:db8::/32): the
+        # address must parse and the prefix must stay
+        # within the address length, or receivers fail
+        # the whole record before the -all is reached.
+        body = token[1:] if token[:1] in "+-~?" else token
+        rest = body[len(mechanism) :]
+        if not rest.startswith(":"):
+            return False
+        address, slash, prefix = rest[1:].partition("/")
+        if not address or "%" in address:
+            return False
+        try:
+            if mechanism == "ip4":
+                ipaddress.IPv4Address(address)
+                limit = 32
+            else:
+                ipaddress.IPv6Address(address)
+                limit = 128
+        except ValueError:
+            return False
+        if slash and not (
+            prefix.isascii() and prefix.isdigit() and int(prefix) <= limit
+        ):
+            return False
+        return True
+
     lookups = 0
     for token in record.split():
         if "=" in token:
@@ -368,6 +400,15 @@ def _spf_permerror_finding(line: str) -> Finding | None:
                 record,
                 "Use only recognised SPF mechanisms (all, include, a, mx, ptr, ip4, ip6, exists); "
                 "receivers treat an unknown mechanism as a permanent error.",
+            )
+        if mechanism in {"ip4", "ip6"} and not _network_valid(mechanism, token):
+            return Finding(
+                "dns",
+                "SPF record has an invalid network mechanism",
+                "medium",
+                record,
+                "Use valid ip4/ip6 networks (for example ip4:192.0.2.0/24); "
+                "receivers treat an invalid network as a permanent error.",
             )
         if mechanism in lookup_mechanisms:
             lookups += 1

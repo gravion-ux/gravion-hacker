@@ -453,6 +453,24 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CSP frame-ancestors allows any origin", scoped)
         self.assertNotIn("Missing clickjacking protection", scoped)
 
+    def test_frame_ancestors_wildcard_overrides_xfo(self):
+        # frame-ancestors overrides X-Frame-Options where
+        # supported, so a bare "*" source lets any origin
+        # frame the page even beside DENY: the wildcard
+        # must flag as a frame-ancestors allowance, not
+        # only as a generic any-origin source. A scoped
+        # frame-ancestors beside DENY stays unflagged.
+        titles = [f.title for f in audit_headers(
+            "X-Frame-Options: DENY\n"
+            "Content-Security-Policy: default-src 'self'; frame-ancestors *"
+        )]
+        self.assertIn("CSP frame-ancestors allows any origin", titles)
+        scoped = [f.title for f in audit_headers(
+            "X-Frame-Options: DENY\n"
+            "Content-Security-Policy: default-src 'self'; frame-ancestors 'self'"
+        )]
+        self.assertNotIn("CSP frame-ancestors allows any origin", scoped)
+
     def test_csp_keywords_match_whole_tokens(self):
         # A host whose name contains a keyword substring is a
         # scoped allowance, not the keyword, and the text
@@ -2212,6 +2230,35 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("SPF record exceeds the DNS lookup limit", sound_titles)
         modifier = audit_dns_snapshot(f"example.test TXT v=spf1 note=synthetic -all\n{base}")
         self.assertNotIn("SPF record names an unknown mechanism", [f.title for f in modifier])
+
+    def test_spf_invalid_network_mechanism_flagged(self):
+        # An ip4/ip6 mechanism whose address does not
+        # parse, whose prefix runs past the address
+        # length, or which names no network at all makes
+        # receivers fail the record with a permanent
+        # error, so the -all beside it enforces nothing.
+        # Valid networks, including a /0 (judged as
+        # permissive, not invalid), stay unflagged here.
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        for record in (
+            "v=spf1 ip4:999.1.1.1 -all",
+            "v=spf1 ip4:192.0.2.0/33 -all",
+            "v=spf1 ip6:2001:db8::g/32 -all",
+            "v=spf1 ip6:2001:db8::/129 -all",
+            "v=spf1 ip4 -all",
+        ):
+            titles = [f.title for f in audit_dns_snapshot(f"example.test TXT {record}\n{base}")]
+            self.assertIn("SPF record has an invalid network mechanism", titles)
+        sound = audit_dns_snapshot(
+            f"example.test TXT v=spf1 ip4:192.0.2.0/24 ip6:2001:db8::/32 -all\n{base}"
+        )
+        self.assertNotIn(
+            "SPF record has an invalid network mechanism", [f.title for f in sound]
+        )
+        zero = audit_dns_snapshot(f"example.test TXT v=spf1 ip4:0.0.0.0/0 -all\n{base}")
+        zero_titles = [f.title for f in zero]
+        self.assertNotIn("SPF record has an invalid network mechanism", zero_titles)
+        self.assertIn("SPF record authorises any sender (/0 network)", zero_titles)
 
     def test_dmarc_subdomain_policy_none_flagged(self):
         # sp=none beside an enforcing p leaves subdomains

@@ -605,15 +605,15 @@ def audit_headers(text: str) -> list[Finding]:
     # one origin and stays unflagged.
     frame_ancestors = csp_directives.get("frame-ancestors")
     if frame_ancestors is not None and (
-        "https:" in frame_ancestors or "http:" in frame_ancestors
+        {"*", "https:", "http:"} & set(frame_ancestors)
     ):
         findings.append(
             Finding(
                 "headers",
                 "CSP frame-ancestors allows any origin",
                 "medium",
-                "Content-Security-Policy allows https: or http: frame ancestors",
-                "Replace scheme sources with 'self' or 'none' so only trusted origins may frame the page.",
+                "Content-Security-Policy allows * or scheme frame ancestors",
+                "Replace * and scheme sources with 'self' or 'none' so only trusted origins may frame the page.",
             )
         )
     # An empty frame-ancestors source list restricts
