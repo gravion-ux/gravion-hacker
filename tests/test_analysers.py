@@ -152,6 +152,31 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("HSTS max-age is missing or under one year", quoted)
 
+    def test_hsts_second_header_does_not_complete_first(self):
+        # Browsers process only the first
+        # Strict-Transport-Security header field, so
+        # includeSubDomains carried by a second header
+        # does not cover subdomains, and it does not
+        # satisfy the preload requirements of a first
+        # header that lacks it. A complete first header
+        # likewise stays in force beside a later one.
+        titles = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=31536000\n"
+            "Strict-Transport-Security: includeSubDomains"
+        )]
+        self.assertIn("HSTS includeSubDomains is missing", titles)
+        preload = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=31536000; preload\n"
+            "Strict-Transport-Security: includeSubDomains"
+        )]
+        self.assertIn("HSTS preload requirements are not met", preload)
+        first_wins = [f.title for f in audit_headers(
+            "Strict-Transport-Security: max-age=31536000; includeSubDomains\n"
+            "Strict-Transport-Security: max-age=0"
+        )]
+        self.assertNotIn("HSTS max-age is missing or under one year", first_wins)
+        self.assertNotIn("HSTS includeSubDomains is missing", first_wins)
+
     def test_x_frame_options_value_must_restrict_framing(self):
         # Browsers ignore X-Frame-Options values other than DENY
         # or SAMEORIGIN, so ALLOWALL leaves the page frameable
@@ -452,6 +477,24 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "frame-ancestors 'none'"
         )]
         self.assertNotIn("CSP allows unsafe-inline", titles)
+
+    def test_csp_unquoted_nonce_or_hash_does_not_clear_unsafe_inline(self):
+        # A nonce or hash source must carry its single
+        # quotes: an unquoted nonce-abc123 parses as a
+        # host source, not a nonce, so it leaves
+        # 'unsafe-inline' in force even when the
+        # payload itself is well formed.
+        for source in (
+            "nonce-abc123",
+            "sha256-" + "A" * 43 + "=",
+            "'nonce-abc123",
+            "nonce-abc123'",
+        ):
+            titles = [f.title for f in audit_headers(
+                f"Content-Security-Policy: script-src 'unsafe-inline' {source}; "
+                "frame-ancestors 'none'"
+            )]
+            self.assertIn("CSP allows unsafe-inline", titles, source)
 
     def test_csp_base_uri_and_form_action_wildcards_flagged(self):
         # A base-uri or form-action granting * or a

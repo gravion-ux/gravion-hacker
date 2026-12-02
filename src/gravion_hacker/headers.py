@@ -90,11 +90,21 @@ def audit_headers(text: str) -> list[Finding]:
             )
     hsts = headers.get("strict-transport-security", "")
     if hsts:
+        # Repeated headers arrive joined with ", ", but
+        # browsers process only the first
+        # Strict-Transport-Security header field, so
+        # directives are read from the first value only:
+        # an includeSubDomains or preload token carried
+        # by a later header must not complete a first
+        # header that lacks it.
+        hsts_directives = [
+            directive.strip().lower()
+            for directive in hsts.split(",", 1)[0].split(";")
+        ]
         max_age = None
         max_age_seen = False
         include_subdomains = False
-        for directive in hsts.replace(",", ";").split(";"):
-            directive = directive.strip().lower()
+        for directive in hsts_directives:
             # Directive names and values may be spaced
             # ("max-age = 31536000"); normalise the spacing
             # around "=" so a valid long max-age is not
@@ -135,10 +145,7 @@ def audit_headers(text: str) -> list[Finding]:
         # least one year; a preload token without both
         # is ignored by preload lists, so the header
         # must not read as preload-ready.
-        preload = any(
-            directive.strip().lower() == "preload"
-            for directive in hsts.replace(",", ";").split(";")
-        )
+        preload = any(directive == "preload" for directive in hsts_directives)
         if preload and (not include_subdomains or max_age is None or max_age < 31_536_000):
             findings.append(
                 Finding(
@@ -210,9 +217,16 @@ def audit_headers(text: str) -> list[Finding]:
     # 'nonce-' or a hash of the wrong length is an
     # invalid source expression browsers ignore, so
     # it must not clear a directive that still
-    # allows inline content.
+    # allows inline content. The source must also
+    # carry its single quotes: an unquoted
+    # nonce-abc123 parses as a host source, not a
+    # nonce, so it leaves 'unsafe-inline' in force.
     def _valid_nonce_or_hash(token: str) -> bool:
-        text = token.strip("'")
+        if len(token) < 2 or not token.startswith("'") or not token.endswith("'"):
+            return False
+        text = token[1:-1]
+        if "'" in text:
+            return False
         for prefix, digest_bytes in (
             ("nonce-", None),
             ("sha256-", 32),
