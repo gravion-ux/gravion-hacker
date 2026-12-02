@@ -164,6 +164,93 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 "Use a publicly trusted CA certificate for production.",
             )
         )
+    # A certificate signed with MD5 or SHA-1 rests on a
+    # broken hash: collisions let an attacker forge a
+    # certificate for another name, so modern clients
+    # reject such signatures outright. Judge the
+    # squashed algorithm name so spellings such as
+    # "sha1WithRSAEncryption" and "SHA-1" both flag,
+    # while SHA-256 and stronger stay unflagged.
+    signature = str(
+        data.get("signature_algorithm")
+        or data.get("signaturealgorithm")
+        or data.get("signature algorithm")
+        or data.get("sig_alg")
+        or ""
+    )
+    squashed_signature = re.sub(r"[^a-z0-9]", "", signature.lower())
+    if re.search(r"md5(?!\d)", squashed_signature) or re.search(
+        r"sha1(?!\d)", squashed_signature
+    ):
+        findings.append(
+            Finding(
+                "tls",
+                "Weak certificate signature algorithm",
+                "medium",
+                f"signature_algorithm={signature}",
+                "Reissue the certificate with a SHA-256 or stronger signature.",
+            )
+        )
+    # A short key can be factored or brute-forced
+    # offline: RSA and DSA keys need at least 2048
+    # bits and elliptic-curve keys at least 256. An
+    # unlabelled size under 256 bits is weak for every
+    # family, but an unlabelled mid-range size could
+    # be a sound curve key, so it stays unjudged
+    # rather than risk a false positive.
+    raw_key_size = (
+        data.get("key_size")
+        or data.get("keysize")
+        or data.get("key size")
+        or data.get("key_bits")
+        or data.get("keybits")
+        or data.get("public_key_size")
+        or data.get("publickeysize")
+    )
+    key_bits: int | None = None
+    if isinstance(raw_key_size, int) and not isinstance(raw_key_size, bool):
+        key_bits = raw_key_size
+    elif raw_key_size is not None:
+        size_match = re.search(r"\d+", str(raw_key_size))
+        if size_match:
+            key_bits = int(size_match.group())
+    key_algorithm = str(
+        data.get("key_algorithm")
+        or data.get("keyalgorithm")
+        or data.get("key algorithm")
+        or data.get("key_type")
+        or data.get("keytype")
+        or data.get("public_key_algorithm")
+        or data.get("publickeyalgorithm")
+        or ""
+    ).lower()
+    key_threshold: int | None = None
+    if key_bits is not None:
+        if "ed25519" in key_algorithm or "ed448" in key_algorithm:
+            key_threshold = None
+        elif (
+            "ecdsa" in key_algorithm
+            or "elliptic" in key_algorithm
+            or "secp" in key_algorithm
+            or re.search(r"\bec\b", key_algorithm)
+            or key_algorithm.startswith("p-")
+        ):
+            key_threshold = 256
+        elif "rsa" in key_algorithm or "dsa" in key_algorithm:
+            key_threshold = 2048
+        elif key_bits < 256:
+            key_threshold = 256
+    if key_bits is not None and key_threshold is not None and key_bits < key_threshold:
+        findings.append(
+            Finding(
+                "tls",
+                "Certificate key is too small",
+                "medium",
+                f"key_algorithm={key_algorithm or 'unknown'} key_bits={key_bits}",
+                "Reissue the certificate with an RSA key of at least 2048 bits "
+                "or an elliptic-curve key of at least 256 bits.",
+            )
+        )
     return findings
 
 

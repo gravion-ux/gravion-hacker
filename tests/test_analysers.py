@@ -863,6 +863,31 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("CSP does not restrict base URI", titles)
         self.assertIn("CSP does not restrict form targets", titles)
 
+    def test_csp_empty_script_object_and_frame_directives_flagged(self):
+        # The same empty-list rule reaches the other
+        # restricting directives: an empty script-src,
+        # object-src or frame-ancestors restricts
+        # nothing, so none of them may read as the
+        # protection its name claims.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src; object-src; "
+            "frame-ancestors; base-uri 'self'; form-action 'self'"
+        )]
+        self.assertIn("CSP does not restrict scripts", titles)
+        self.assertIn("CSP does not restrict objects", titles)
+        self.assertIn("Missing clickjacking protection", titles)
+        # An ignored empty script-src leaves the
+        # default-src list in force, so an unsafe-eval
+        # carried only by default-src still flags while
+        # the script restriction itself counts.
+        fallback = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src; default-src 'unsafe-eval'; "
+            "object-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'self'; form-action 'self'"
+        )]
+        self.assertIn("CSP allows unsafe-eval", fallback)
+        self.assertNotIn("CSP does not restrict scripts", fallback)
+
     def test_header_name_with_space_before_colon_ignored(self):
         # Whitespace before the colon makes the field line
         # invalid, so the named header must not read as
@@ -1989,6 +2014,38 @@ class TlsDnsScoringTests(unittest.TestCase):
             "hostname: a.example.com\nsan: *.example.com\nnot_after: 2028-06-01"
         )]
         self.assertNotIn("Hostname not covered by certificate SANs", covered)
+
+    def test_tls_weak_signature_and_small_key_flagged(self):
+        # A certificate signed with MD5 or SHA-1 rests
+        # on a broken hash, and a short key can be
+        # factored offline; both must flag in either
+        # snapshot spelling, while strong signatures
+        # and full-size keys must not.
+        for algorithm in ("sha1WithRSAEncryption", "SHA-1", "md5WithRSAEncryption"):
+            titles = [f.title for f in audit_tls_snapshot(
+                json.dumps({"signature_algorithm": algorithm})
+            )]
+            self.assertIn("Weak certificate signature algorithm", titles, algorithm)
+        strong = [f.title for f in audit_tls_snapshot(
+            json.dumps({"signature_algorithm": "sha256WithRSAEncryption"})
+        )]
+        self.assertNotIn("Weak certificate signature algorithm", strong)
+        weak_rsa = [f.title for f in audit_tls_snapshot(
+            "signature_algorithm: sha1WithRSAEncryption\n"
+            "key_algorithm: RSA\nkey_size: 1024 bits"
+        )]
+        self.assertIn("Weak certificate signature algorithm", weak_rsa)
+        self.assertIn("Certificate key is too small", weak_rsa)
+        weak_ec = [f.title for f in audit_tls_snapshot(
+            json.dumps({"key_algorithm": "EC", "key_size": 224})
+        )]
+        self.assertIn("Certificate key is too small", weak_ec)
+        for snapshot in (
+            {"key_algorithm": "RSA", "key_size": 2048},
+            {"key_algorithm": "ECDSA", "key_size": 256},
+        ):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertNotIn("Certificate key is too small", titles, snapshot)
 
     def test_dmarc_unenforced_records_flagged(self):
         # A record with no p tag, an unrecognised p value,

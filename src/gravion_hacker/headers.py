@@ -286,9 +286,15 @@ def audit_headers(text: str) -> list[Finding]:
         return any(_valid_nonce_or_hash(token) for token in sources)
 
     def _effective_sources(*names: str) -> list[str]:
+        # A directive named with an empty source list
+        # restricts nothing and is ignored, so the
+        # fallback chain continues past it: an empty
+        # script-src beside a default-src leaves the
+        # default list in force for scripts.
         for name in names:
-            if name in csp_directives:
-                return csp_directives[name]
+            sources = csp_directives.get(name)
+            if sources:
+                return sources
         return []
 
     _inline_lists = (
@@ -322,9 +328,7 @@ def audit_headers(text: str) -> list[Finding]:
     # or default-src); the same token in another
     # directive such as style-src grants no script
     # execution, so flag it only in script sources.
-    script_sources = csp_directives.get(
-        "script-src", csp_directives.get("default-src", [])
-    )
+    script_sources = _effective_sources("script-src", "default-src")
     # Script elements follow script-src-elem when it is
     # present, falling back through script-src to
     # default-src: a data:, blob: or bare scheme source
@@ -400,7 +404,7 @@ def audit_headers(text: str) -> list[Finding]:
     # falls back to default-src, and with both absent any
     # origin may serve script, so the header alone must
     # not read as script protection.
-    if csp and "script-src" not in csp_directives and "default-src" not in csp_directives:
+    if csp and not _effective_sources("script-src", "default-src"):
         findings.append(
             Finding(
                 "headers",
@@ -414,7 +418,7 @@ def audit_headers(text: str) -> list[Finding]:
     # a policy with neither lets any origin serve plugin
     # and object content, so the header alone must not
     # read as object protection.
-    if csp and "object-src" not in csp_directives and "default-src" not in csp_directives:
+    if csp and not _effective_sources("object-src", "default-src"):
         findings.append(
             Finding(
                 "headers",
@@ -612,7 +616,11 @@ def audit_headers(text: str) -> list[Finding]:
                 "Replace scheme sources with 'self' or 'none' so only trusted origins may frame the page.",
             )
         )
-    frame_restricted = frame_ancestors is not None and not (
+    # An empty frame-ancestors source list restricts
+    # nothing, like the empty base-uri and form-action
+    # lists above, so it does not count as clickjacking
+    # protection either.
+    frame_restricted = bool(frame_ancestors) and not (
         {"*", "https:", "http:"} & set(frame_ancestors)
     )
     # An empty X-Frame-Options value restricts

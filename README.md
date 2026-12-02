@@ -80,7 +80,7 @@ offline and family-friendly.
 | Web | HTTP headers audit | HSTS, CSP weaknesses, clickjacking, version disclosure |
 | Web | Cookie audit | Secure, HttpOnly, SameSite, SameSite=None misuse |
 | Web | CORS audit | Wildcard origin, wildcard + credentials, missing Vary |
-| Crypto | TLS/certificate snapshot | Weak protocols, expiry, SAN coverage, self-signed |
+| Crypto | TLS/certificate snapshot | Weak protocols, expiry, SAN coverage, self-signed, weak signatures, small keys |
 | DNS | DNS snapshot audit | SPF, DMARC, DKIM presence, dangling CNAME hints |
 | Auth | JWT offline audit | alg=none, expiry, missing claims, sensitive claims (decode only) |
 | Secrets | Local secret scan | Keys/tokens/private keys — redacted findings only |
