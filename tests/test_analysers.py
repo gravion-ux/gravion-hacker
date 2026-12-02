@@ -1148,6 +1148,23 @@ class JwtSecretsTests(unittest.TestCase):
         clean_titles = [f.title for f in audit_jwt(clean, now=200)]
         self.assertNotIn("JWT kid header is not a string", clean_titles)
 
+    def test_jwt_zip_header_flagged(self):
+        # zip declares payload compression, a JWE-only
+        # header: in a signed token it must not pass
+        # unflagged, and a token without it stays clean.
+        token = make_jwt(
+            {"alg": "RS256", "zip": "DEF"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        titles = [f.title for f in audit_jwt(token, now=200)]
+        self.assertIn("JWT zip header declares payload compression", titles)
+        clean = make_jwt(
+            {"alg": "RS256", "kid": "key-2026-01"},
+            {"sub": "u", "iss": "lab", "aud": "lab", "exp": 9_999_999_999},
+        )
+        clean_titles = [f.title for f in audit_jwt(clean, now=200)]
+        self.assertNotIn("JWT zip header declares payload compression", clean_titles)
+
     def test_jwt_embedded_key_and_crit_headers(self):
         token = make_jwt(
             {"alg": "RS256", "jwk": {"kty": "RSA"}, "x5c": ["cert"],
@@ -2000,6 +2017,29 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("SPF record authorises any sender (+all)", strict_titles)
         self.assertNotIn("SPF record uses neutral all (?all)", strict_titles)
         self.assertNotIn("DMARC policy is none (monitoring only)", strict_titles)
+
+    def test_spf_zero_network_mechanism_flagged(self):
+        # A pass-qualified /0 network authorises every
+        # sender before a later -all is reached, exactly
+        # like +all. A /0 after the first all is
+        # unreachable, a fail-qualified /0 restricts, and
+        # an ordinary network stays unflagged.
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        for record in (
+            "v=spf1 ip4:0.0.0.0/0 -all",
+            "v=spf1 ip6:::/0 -all",
+            "v=spf1 a/0 -all",
+            "v=spf1 mx:mail.example.test/0 -all",
+        ):
+            titles = [f.title for f in audit_dns_snapshot(f"example.test TXT {record}\n{base}")]
+            self.assertIn("SPF record authorises any sender (/0 network)", titles)
+        for record in (
+            "v=spf1 -all ip4:0.0.0.0/0",
+            "v=spf1 -ip4:0.0.0.0/0 -all",
+            "v=spf1 ip4:192.0.2.0/24 -all",
+        ):
+            titles = [f.title for f in audit_dns_snapshot(f"example.test TXT {record}\n{base}")]
+            self.assertNotIn("SPF record authorises any sender (/0 network)", titles)
 
     def test_spf_missing_all_flagged(self):
         # A record with no "all" mechanism leaves unlisted

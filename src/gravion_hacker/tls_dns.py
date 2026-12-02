@@ -180,6 +180,26 @@ def _spf_permissive_finding(line: str) -> Finding | None:
         if mechanism == "redirect":
             redirected = True
             continue
+        # A pass-qualified network mechanism with a /0
+        # prefix (ip4:0.0.0.0/0, ip6:::/0, a/0, mx/0)
+        # authorises every sender of that family before
+        # a later -all is ever reached, exactly like
+        # +all: mechanisms are judged left to right and
+        # the first match wins, so a /0 beside a strict
+        # -all still passes everyone. A /0 after the
+        # first all is unreachable and stays unflagged.
+        if qualifier == "+" and mechanism in {"ip4", "ip6", "a", "mx"}:
+            body = token[1:] if token[:1] in "+-~?" else token
+            cidrs = re.findall(r"/(\d+)", body)
+            if any(int(cidr) == 0 for cidr in cidrs):
+                return Finding(
+                    "dns",
+                    "SPF record authorises any sender (/0 network)",
+                    "high",
+                    record,
+                    "Remove the /0 network mechanism and end the SPF record with -all "
+                    "so only listed senders pass.",
+                )
         if mechanism != "all":
             continue
         if qualifier == "+":

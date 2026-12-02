@@ -572,6 +572,22 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                 "pin trusted certificates server-side and reject x5c headers.",
             )
         )
+    if "zip" in header:
+        # zip declares payload compression, a JWE-only
+        # header: in a signed token it invites verifiers
+        # that honour it to decompress attacker-sized
+        # payloads, and verifiers that ignore it read a
+        # different payload than the signer compressed.
+        findings.append(
+            Finding(
+                "jwt",
+                "JWT zip header declares payload compression",
+                "medium",
+                f"zip={header.get('zip')!r}",
+                "Reject signed tokens that declare compression; "
+                "verify the payload exactly as received.",
+            )
+        )
     if "crit" in header:
         crit = header.get("crit")
         if (
