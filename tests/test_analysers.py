@@ -239,6 +239,38 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("Cross-Origin-Resource-Policy allows any origin", titles)
         self.assertNotIn("Cross-Origin-Resource-Policy value is not recognised", titles)
 
+    def test_csp_unsafe_eval_and_hashes_in_elem_attr_sources_flagged(self):
+        # Script elements follow script-src-elem and
+        # inline handlers follow script-src-attr, each
+        # falling back through script-src: an
+        # 'unsafe-eval' carried only by script-src-elem
+        # still enables eval-like execution, and an
+        # 'unsafe-hashes' carried only by script-src-attr
+        # still lets hashed handlers run, even when
+        # script-src itself looks scoped. Scoped elem and
+        # attr lists stay unflagged.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem 'unsafe-eval'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-eval", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-attr 'unsafe-hashes' 'sha256-abc'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-hashes", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem 'unsafe-hashes'; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows unsafe-hashes", titles)
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "script-src-elem 'self'; script-src-attr 'none'; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows unsafe-eval", titles)
+        self.assertNotIn("CSP allows unsafe-hashes", titles)
+
     def test_csp_unsafe_inline_scoped_to_script_and_style_sources(self):
         # 'unsafe-inline' is inert outside script and
         # style sources: in img-src it must not flag,
@@ -1823,6 +1855,29 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertIn("DMARC record repeats a tag", [f.title for f in repeated_report])
         single = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; rua=mailto:a@example.test\n{base}")
         self.assertNotIn("DMARC record repeats a tag", [f.title for f in single])
+
+    def test_dkim_testing_and_revoked_keys_flagged(self):
+        # A DKIM record with an empty or missing p tag
+        # names a revoked key, so its signatures fail,
+        # and t=y marks the domain as testing, so
+        # verifiers treat its mail as unsigned: either
+        # record authenticates nothing despite DKIM
+        # looking published. A record with a real key
+        # (padding "=" included) and no y flag, such as
+        # t=s, stays unflagged.
+        base = "example.test TXT v=spf1 -all\nexample.test TXT v=DMARC1; p=reject\n"
+        testing = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y; p=synthetic")
+        self.assertIn("DKIM record is in testing mode (t=y)", [f.title for f in testing])
+        testing_flags = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y:s; p=synthetic")
+        self.assertIn("DKIM record is in testing mode (t=y)", [f.title for f in testing_flags])
+        revoked = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; p=")
+        self.assertIn("DKIM key is revoked (empty p tag)", [f.title for f in revoked])
+        missing_key = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa")
+        self.assertIn("DKIM key is revoked (empty p tag)", [f.title for f in missing_key])
+        sound = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; t=s; p=synthetic=")
+        sound_titles = [f.title for f in sound]
+        self.assertNotIn("DKIM record is in testing mode (t=y)", sound_titles)
+        self.assertNotIn("DKIM key is revoked (empty p tag)", sound_titles)
 
     def test_dns_duplicate_spf_and_dmarc_records_flagged(self):
         # A domain publishes exactly one SPF record and

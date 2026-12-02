@@ -283,8 +283,9 @@ def audit_headers(text: str) -> list[Finding]:
             )
         )
     # 'unsafe-eval' only enables eval-like script
-    # execution in script-src (or the default-src it
-    # falls back to); the same token in another
+    # execution in script sources (script-src, the
+    # script-src-elem variant it falls back through,
+    # or default-src); the same token in another
     # directive such as style-src grants no script
     # execution, so flag it only in script sources.
     script_sources = csp_directives.get(
@@ -300,7 +301,19 @@ def audit_headers(text: str) -> list[Finding]:
     element_sources = _effective_sources(
         "script-src-elem", "script-src", "default-src"
     )
-    if "'unsafe-eval'" in script_sources or "unsafe-eval" in script_sources:
+    # Inline event handlers follow script-src-attr the
+    # same way, falling back through script-src to
+    # default-src, so the keyword checks below judge
+    # the attribute list beside script-src too: an
+    # 'unsafe-hashes' carried only by script-src-attr
+    # still lets hashed handlers run.
+    attr_sources = _effective_sources(
+        "script-src-attr", "script-src", "default-src"
+    )
+    if any(
+        "'unsafe-eval'" in sources or "unsafe-eval" in sources
+        for sources in (script_sources, element_sources)
+    ):
         findings.append(
             Finding(
                 "headers",
@@ -313,8 +326,13 @@ def audit_headers(text: str) -> list[Finding]:
     # 'unsafe-hashes' lets hash sources allow inline
     # event handlers and javascript: URLs, so hashed
     # inline code still runs; it only has that effect
-    # in script sources, like 'unsafe-eval'.
-    if "'unsafe-hashes'" in script_sources or "unsafe-hashes" in script_sources:
+    # in script sources, like 'unsafe-eval', including
+    # the elem and attr variants those sources fall
+    # back through.
+    if any(
+        "'unsafe-hashes'" in sources or "unsafe-hashes" in sources
+        for sources in (script_sources, element_sources, attr_sources)
+    ):
         findings.append(
             Finding(
                 "headers",

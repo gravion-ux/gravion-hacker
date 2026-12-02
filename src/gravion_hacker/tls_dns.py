@@ -367,6 +367,47 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     return None
 
 
+def _dkim_unenforced_finding(line: str) -> Finding | None:
+    """Flag a DKIM record that cannot authenticate mail.
+
+    Tags are judged by whole tag name, as in the DMARC
+    audit. The p tag carries the public key and is
+    required: a record without one, or with an empty
+    value, names a revoked key, so every signature made
+    with it fails verification. The t tag carries
+    colon-separated flags, and its y flag marks the
+    domain as testing DKIM: verifiers treat mail from a
+    testing domain as unsigned, so even a valid key
+    beside t=y authenticates nothing.
+    """
+    match = re.search(r"v=dkim1\b", line, re.IGNORECASE)
+    if not match:
+        return None
+    record = line[match.start() :].replace('"', " ").strip()
+    tags: dict[str, str] = {}
+    for tag in record.split(";"):
+        name, separator, value = tag.partition("=")
+        if separator:
+            tags.setdefault(name.strip().lower(), value.strip().lower())
+    if not tags.get("p"):
+        return Finding(
+            "dns",
+            "DKIM key is revoked (empty p tag)",
+            "medium",
+            record,
+            "Publish a DKIM record with the selector's public key in p; an empty or missing p revokes the key.",
+        )
+    if "y" in tags.get("t", "").split(":"):
+        return Finding(
+            "dns",
+            "DKIM record is in testing mode (t=y)",
+            "low",
+            record,
+            "Remove the y flag from the DKIM t tag once signing works; testing mode is treated as unsigned.",
+        )
+    return None
+
+
 def audit_dns_snapshot(text: str) -> list[Finding]:
     """Audit supplied DNS records text (one record per line)."""
     findings: list[Finding] = []
@@ -441,6 +482,9 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
         dmarc_finding = _dmarc_none_finding(line)
         if dmarc_finding:
             findings.append(dmarc_finding)
+        dkim_finding = _dkim_unenforced_finding(line)
+        if dkim_finding:
+            findings.append(dkim_finding)
         if "CNAME" in line.upper() and any(
             word in line.lower() for word in ("nxdomain", "not found", "dangling", "unclaimed")
         ):
