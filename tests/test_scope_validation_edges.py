@@ -35,3 +35,33 @@ def test_targets_are_normalized_and_deduplicated():
     assert rec.normalized_targets() == ["Example.com", "api.example.com"]
     assert rec.to_dict()["targets"] == ["Example.com", "api.example.com"]
     assert rec.validate() == []
+
+
+def test_tuple_targets_are_accepted():
+    rec = AuthorizationRecord(
+        scope_name="lab",
+        owner="me",
+        targets=("example.com", "api.example.com"),
+        authorized=True,
+    )
+    assert rec.normalized_targets() == ["example.com", "api.example.com"]
+    assert rec.validate() == []
+
+
+def test_bare_string_targets_are_rejected():
+    rec = AuthorizationRecord(
+        scope_name="lab", owner="me", targets="example.com", authorized=True
+    )
+    assert rec.normalized_targets() == []
+    assert "at least one in-scope target is required" in rec.validate()
+
+
+def test_non_string_notes_are_flagged():
+    rec = AuthorizationRecord(
+        scope_name="lab",
+        owner="me",
+        targets=["example.com"],
+        authorized=True,
+        notes=["lab only"],
+    )
+    assert "notes must be a string" in rec.validate()

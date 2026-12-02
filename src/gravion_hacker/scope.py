@@ -17,7 +17,12 @@ class AuthorizationRecord:
         """Return in-scope targets stripped, blank-free and de-duplicated."""
         seen: set[str] = set()
         normalized: list[str] = []
-        if not isinstance(self.targets, list):
+        # A tuple of targets is the same inventory as a
+        # list: rejecting it would report a scoped
+        # record as target-less. A bare string stays
+        # rejected, since iterating it would scope its
+        # characters one by one.
+        if not isinstance(self.targets, (list, tuple)):
             return normalized
         for target in self.targets:
             if not isinstance(target, str):
@@ -38,8 +43,15 @@ class AuthorizationRecord:
             problems.append("scope name is required")
         if not isinstance(self.owner, str) or not self.owner.strip():
             problems.append("asset owner is required")
-        if not isinstance(self.targets, list) or not self.normalized_targets():
+        if not isinstance(self.targets, (list, tuple)) or not self.normalized_targets():
             problems.append("at least one in-scope target is required")
+        if not isinstance(self.notes, str):
+            # Notes ride into the authorization record
+            # verbatim: a non-string value would
+            # serialize as a structure no reviewer wrote,
+            # instead of failing as the caller error it
+            # is, as non-string scope names already do.
+            problems.append("notes must be a string")
         if self.authorized is not True:
             problems.append("explicit authorization confirmation is required")
         return problems
