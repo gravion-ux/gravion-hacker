@@ -232,7 +232,17 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set each cookie attribute once; parsers disagree on which repeated value wins.",
                 )
             )
-        if attributes.get("samesite") == "none" and "secure" not in attributes:
+        # Judge SameSite=None on every stated value, not
+        # the last one alone: with "SameSite=None;
+        # SameSite=Lax" a first-value-wins parser enforces
+        # None, so the high-severity combination must not
+        # hide behind the duplicate-attribute finding.
+        samesite_values = [
+            part.partition("=")[2].strip().lower()
+            for part in cookie.split(";")[1:]
+            if part.partition("=")[0].strip().lower() == "samesite"
+        ]
+        if "none" in samesite_values and "secure" not in attributes:
             findings.append(
                 Finding(
                     "cookies",
@@ -251,7 +261,7 @@ def audit_cookies(text: str) -> list[Finding]:
             partitioned_problems = []
             if "secure" not in attributes:
                 partitioned_problems.append("no Secure attribute")
-            if attributes.get("samesite") != "none":
+            if set(samesite_values) != {"none"}:
                 partitioned_problems.append("SameSite is not None")
             if partitioned_problems:
                 findings.append(
@@ -401,8 +411,12 @@ def audit_cookies(text: str) -> list[Finding]:
         # prefix alone must not read as hardened. __Secure-
         # requires Secure; __Host- additionally requires
         # Path=/ and no Domain attribute.
-        lowered_name = name.lower()
-        if lowered_name.startswith("__secure-") and "secure" not in attributes:
+        # Prefix matching is case-sensitive in browsers:
+        # "__secure-foo" is an ordinary cookie name with
+        # no prefix enforcement, so only the exact
+        # "__Secure-" and "__Host-" spellings claim the
+        # prefix rules.
+        if name.startswith("__Secure-") and "secure" not in attributes:
             findings.append(
                 Finding(
                     "cookies",
@@ -412,7 +426,7 @@ def audit_cookies(text: str) -> list[Finding]:
                     "__Secure- cookies must set Secure.",
                 )
             )
-        if lowered_name.startswith("__host-"):
+        if name.startswith("__Host-"):
             host_problems = []
             if "secure" not in attributes:
                 host_problems.append("no Secure attribute")

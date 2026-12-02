@@ -877,6 +877,17 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "Set-Cookie: __Host-session=abc; Path=/; Secure; HttpOnly; SameSite=Lax"
         )]
         self.assertEqual(compliant, [])
+        # Prefix matching is case-sensitive: a lowercase
+        # lookalike is an ordinary name, so it draws the
+        # ordinary missing-Secure finding, never the
+        # prefix-rules finding.
+        lowercase = [f.title for f in audit_cookies(
+            "Set-Cookie: __secure-session=abc; Path=/; HttpOnly; SameSite=Lax"
+        )]
+        self.assertNotIn(
+            "Cookie __secure-session breaks the __Secure- prefix rules", lowercase
+        )
+        self.assertIn("Cookie __secure-session missing Secure", lowercase)
 
     def test_cors_wildcard_credentials(self):
         findings = audit_cors("Access-Control-Allow-Origin: *\nAccess-Control-Allow-Credentials: true")
@@ -2041,6 +2052,19 @@ class CookieAttributeValueTests(unittest.TestCase):
             )
         ]
         self.assertIn("Cookie session repeats attributes", titles)
+        # A leading SameSite=None must not hide behind a
+        # later Lax: a first-value-wins parser enforces
+        # None, so the None-without-Secure finding fires
+        # beside the duplicate finding.
+        none_first = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; HttpOnly; "
+                "SameSite=None; SameSite=Lax"
+            )
+        ]
+        self.assertIn("Cookie session repeats attributes", none_first)
+        self.assertIn("Cookie session uses SameSite=None without Secure", none_first)
 
     def test_partitioned_cookie_rules_flagged(self):
         titles = [
