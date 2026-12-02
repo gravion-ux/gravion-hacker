@@ -1778,6 +1778,18 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(len(bearer), 1)
         self.assertEqual(scan_secrets("api_key = load_api_key_value()"), [])
 
+    def test_secret_scan_flags_url_embedded_credentials(self):
+        # A connection string hides its password in the
+        # URL userinfo, where no keyword-assignment shape
+        # looks; a plain host:port link must stay clean.
+        findings = scan_secrets("db = postgres://app:synthetic-pass@db.internal:5432/app")
+        self.assertEqual(
+            [f.title for f in findings], ["Possible secret: URL-embedded credentials"]
+        )
+        self.assertNotIn("synthetic-pass", findings[0].evidence)
+        self.assertEqual(scan_secrets("see https://example.com:8080/docs"), [])
+        self.assertEqual(scan_secrets("clone ssh://git@example.com/repo"), [])
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
@@ -1966,6 +1978,19 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("Minimum length below 12", titles)
         self.assertIn("MFA not available", titles)
         self.assertEqual(password_strength_hint("Correct-Horse-Battery-9!")["label"], "strong")
+        # Composition alone calls a keyboard walk strong;
+        # an obvious run caps the hint below strong.
+        walk = password_strength_hint("Abcdefghij12")
+        self.assertFalse(walk["checks"]["no_obvious_pattern"])
+        self.assertEqual(walk["label"], "fair")
+        repeated = password_strength_hint("aaaaaaaaaaaaA1!")
+        self.assertFalse(repeated["checks"]["no_obvious_pattern"])
+        self.assertNotEqual(repeated["label"], "strong")
+        self.assertTrue(
+            password_strength_hint("Correct-Horse-Battery-9!")["checks"][
+                "no_obvious_pattern"
+            ]
+        )
         capped = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 32})]
         self.assertIn("Maximum length below 64 truncates passphrases", capped)
         roomy = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 128})]

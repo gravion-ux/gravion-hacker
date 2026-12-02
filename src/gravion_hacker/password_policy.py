@@ -208,6 +208,33 @@ def audit_password_policy(policy: dict) -> list[Finding]:
     return findings
 
 
+def _has_obvious_pattern(password: str) -> bool:
+    """Return True for a repeated or sequential run of 4+ characters.
+
+    Composition checks alone call "Abcdefghij12" strong:
+    it is long and mixes cases with digits, yet most of
+    it is one keyboard walk. A run of the same character
+    four times, or four letters/digits in ascending or
+    descending order, is guessed early by every cracker,
+    so it caps the hint below strong.
+    """
+    lowered = password.lower()
+    run = 1
+    ascending = 1
+    descending = 1
+    for previous, current in zip(lowered, lowered[1:]):
+        run = run + 1 if current == previous else 1
+        step = ord(current) - ord(previous)
+        same_class = (previous.isalpha() and current.isalpha()) or (
+            previous.isdigit() and current.isdigit()
+        )
+        ascending = ascending + 1 if same_class and step == 1 else 1
+        descending = descending + 1 if same_class and step == -1 else 1
+        if run >= 4 or ascending >= 4 or descending >= 4:
+            return True
+    return False
+
+
 def password_strength_hint(password: str) -> dict:
     """Rough local strength hint for a user-typed sample; stores nothing."""
     checks = {
@@ -216,7 +243,10 @@ def password_strength_hint(password: str) -> dict:
         "has_upper": any(ch.isupper() for ch in password),
         "has_digit": any(ch.isdigit() for ch in password),
         "has_symbol": any(not ch.isalnum() for ch in password),
+        "no_obvious_pattern": not _has_obvious_pattern(password),
     }
     score = sum(checks.values())
     label = "weak" if score <= 2 else "fair" if score <= 3 else "strong"
+    if not checks["no_obvious_pattern"] and label == "strong":
+        label = "fair"
     return {"score": score, "label": label, "checks": checks}

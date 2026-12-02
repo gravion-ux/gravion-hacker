@@ -29,6 +29,15 @@ _PATTERNS = [
         ),
     ),
     ("JWT-shaped token", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
+    (
+        "URL-embedded credentials",
+        # Connection strings carry the password in the
+        # URL userinfo (scheme://user:password@host),
+        # which no keyword-assignment shape sees. A plain
+        # host:port URL does not match: its port is not
+        # followed by "@", so ordinary links stay clean.
+        re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"),
+    ),
 ]
 
 
