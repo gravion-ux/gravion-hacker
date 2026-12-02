@@ -5,36 +5,110 @@ from __future__ import annotations
 from .findings import Finding
 
 
+def _whole_number(value: object) -> int | None:
+    """Return a policy count as an int, or None if it is not whole.
+
+    Booleans are rejected even though bool is an int subclass,
+    and text such as "20" is rejected even though int() would
+    read it: a JSON policy declares counts as numbers, so a
+    value of another type is a malformed declaration, not a
+    count the audit may credit. An integral float (20.0 from
+    a JSON number) still names a whole count.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _enabled(policy: dict, key: str) -> bool:
+    """Return True only when a policy flag is the boolean True.
+
+    A text value such as "false" is truthy in Python, so a
+    plain truthiness check reads a policy that declares MFA
+    off as MFA on; only a real boolean true declares a
+    feature available.
+    """
+    return policy.get(key) is True
+
+
 def audit_password_policy(policy: dict) -> list[Finding]:
     findings: list[Finding] = []
-    min_length = int(policy.get("min_length", 0) or 0)
-    if min_length < 12:
+    if not isinstance(policy, dict):
+        return [
+            Finding(
+                "password-policy",
+                "Password policy is not an object",
+                "medium",
+                f"policy type={type(policy).__name__}",
+                "Declare the password policy as an object of named settings.",
+            )
+        ]
+    min_length = _whole_number(policy.get("min_length"))
+    if policy.get("min_length") is not None and min_length is None:
+        findings.append(
+            Finding(
+                "password-policy",
+                "Minimum length value is not a whole number",
+                "medium",
+                f"min_length={policy.get('min_length')!r}",
+                "Set min_length to a whole number of at least 12.",
+            )
+        )
+    elif (min_length or 0) < 12:
         findings.append(
             Finding(
                 "password-policy",
                 "Minimum length below 12",
                 "medium",
-                f"min_length={min_length}",
+                f"min_length={min_length or 0}",
                 "Require at least 12 characters; encourage passphrases.",
             )
         )
     max_length = policy.get("max_length")
-    if max_length is not None:
-        try:
-            max_length_value = int(max_length)
-        except (TypeError, ValueError):
-            max_length_value = 0
-        if max_length_value < 64:
-            findings.append(
-                Finding(
-                    "password-policy",
-                    "Maximum length below 64 truncates passphrases",
-                    "medium",
-                    f"max_length={max_length}",
-                    "Allow at least 64 characters so long passphrases are not truncated.",
-                )
+    max_length_value = _whole_number(max_length)
+    if max_length is not None and max_length_value is None:
+        findings.append(
+            Finding(
+                "password-policy",
+                "Maximum length value is not a whole number",
+                "medium",
+                f"max_length={max_length!r}",
+                "Set max_length to a whole number of at least 64.",
             )
-    if not policy.get("allow_passphrases", False):
+        )
+    elif max_length_value is not None and max_length_value < 64:
+        findings.append(
+            Finding(
+                "password-policy",
+                "Maximum length below 64 truncates passphrases",
+                "medium",
+                f"max_length={max_length}",
+                "Allow at least 64 characters so long passphrases are not truncated.",
+            )
+        )
+    # A minimum above the maximum admits no password at
+    # all: each bound can look sound alone (a minimum of
+    # 70 and a maximum of 64 both pass their own checks)
+    # while the pair is impossible to satisfy.
+    if (
+        min_length is not None
+        and max_length_value is not None
+        and min_length > max_length_value
+    ):
+        findings.append(
+            Finding(
+                "password-policy",
+                "Minimum length exceeds maximum length",
+                "medium",
+                f"min_length={min_length} max_length={max_length_value}",
+                "Set max_length at or above min_length so a valid password exists.",
+            )
+        )
+    if not _enabled(policy, "allow_passphrases"):
         findings.append(
             Finding(
                 "password-policy",
@@ -44,7 +118,7 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Allow long passphrases and spaces.",
             )
         )
-    if not policy.get("breached_password_check", False):
+    if not _enabled(policy, "breached_password_check"):
         findings.append(
             Finding(
                 "password-policy",
@@ -54,7 +128,7 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Screen new passwords against known breached corpora.",
             )
         )
-    if not policy.get("mfa_available", False):
+    if not _enabled(policy, "mfa_available"):
         findings.append(
             Finding(
                 "password-policy",
@@ -64,7 +138,25 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Offer MFA, preferably phishing-resistant options.",
             )
         )
-    if policy.get("forced_rotation_days"):
+    # A rotation count is judged as a whole day count:
+    # the text "0" is truthy, so a truthiness check
+    # reports forced rotation for a policy that declares
+    # none, and a malformed count must not read as a
+    # schedule either.
+    rotation_days = _whole_number(policy.get("forced_rotation_days"))
+    if policy.get("forced_rotation_days") is not None and (
+        rotation_days is None or rotation_days < 0
+    ):
+        findings.append(
+            Finding(
+                "password-policy",
+                "Forced rotation value is not a valid day count",
+                "low",
+                f"forced_rotation_days={policy.get('forced_rotation_days')!r}",
+                "Set forced_rotation_days to a whole number of days, or 0 for no forced rotation.",
+            )
+        )
+    elif rotation_days:
         findings.append(
             Finding(
                 "password-policy",
@@ -74,7 +166,7 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Rotate on evidence of compromise rather than on a fixed schedule.",
             )
         )
-    if not policy.get("rate_limiting", False):
+    if not _enabled(policy, "rate_limiting"):
         findings.append(
             Finding(
                 "password-policy",

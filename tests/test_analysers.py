@@ -1464,6 +1464,41 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         roomy = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 128})]
         self.assertNotIn("Maximum length below 64 truncates passphrases", roomy)
 
+    def test_password_policy_strict_value_types_flagged(self):
+        # Policy values are judged by type, not by Python
+        # truthiness or int() leniency: the text "false"
+        # is truthy, so it must not declare MFA available;
+        # a text or fractional length is a malformed
+        # declaration, not a count (and must not crash the
+        # audit); the text "0" declares no rotation; and a
+        # minimum above the maximum admits no password
+        # even when each bound passes its own check.
+        sound = {
+            "min_length": 20,
+            "max_length": 128,
+            "allow_passphrases": True,
+            "breached_password_check": True,
+            "mfa_available": True,
+            "rate_limiting": True,
+        }
+        self.assertEqual([f.title for f in audit_password_policy(sound)], [])
+        text_flag = [f.title for f in audit_password_policy({**sound, "mfa_available": "false"})]
+        self.assertIn("MFA not available", text_flag)
+        text_length = [f.title for f in audit_password_policy({**sound, "min_length": "twelve"})]
+        self.assertIn("Minimum length value is not a whole number", text_length)
+        bool_length = [f.title for f in audit_password_policy({**sound, "min_length": True})]
+        self.assertIn("Minimum length value is not a whole number", bool_length)
+        bad_max = [f.title for f in audit_password_policy({**sound, "max_length": "long"})]
+        self.assertIn("Maximum length value is not a whole number", bad_max)
+        self.assertNotIn("Maximum length below 64 truncates passphrases", bad_max)
+        impossible = [f.title for f in audit_password_policy({**sound, "min_length": 70, "max_length": 64})]
+        self.assertIn("Minimum length exceeds maximum length", impossible)
+        no_rotation = [f.title for f in audit_password_policy({**sound, "forced_rotation_days": 0})]
+        self.assertNotIn("Forced periodic rotation", no_rotation)
+        bad_rotation = [f.title for f in audit_password_policy({**sound, "forced_rotation_days": "0"})]
+        self.assertIn("Forced rotation value is not a valid day count", bad_rotation)
+        self.assertNotIn("Forced periodic rotation", bad_rotation)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
@@ -1549,6 +1584,31 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("SPF record has no all mechanism", [f.title for f in redirected])
         restricted = audit_dns_snapshot(f"example.test TXT v=spf1 include:mail.example.test -all\n{base}")
         self.assertNotIn("SPF record has no all mechanism", [f.title for f in restricted])
+
+    def test_spf_permerror_records_flagged(self):
+        # Receivers treat an unknown mechanism and a
+        # record past the ten-lookup limit as a permanent
+        # error, so a strict-looking -all beside either
+        # fault enforces nothing. Recognised mechanisms
+        # within the limit, and unrecognised modifiers
+        # (which receivers ignore), stay unflagged.
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        unknown = audit_dns_snapshot(f"example.test TXT v=spf1 frobnicate -all\n{base}")
+        self.assertIn("SPF record names an unknown mechanism", [f.title for f in unknown])
+        many = " ".join(f"include:m{i}.example.test" for i in range(11))
+        over_limit = audit_dns_snapshot(f"example.test TXT v=spf1 {many} -all\n{base}")
+        self.assertIn("SPF record exceeds the DNS lookup limit", [f.title for f in over_limit])
+        ten = " ".join(f"include:m{i}.example.test" for i in range(10))
+        at_limit = audit_dns_snapshot(f"example.test TXT v=spf1 {ten} -all\n{base}")
+        self.assertNotIn("SPF record exceeds the DNS lookup limit", [f.title for f in at_limit])
+        sound = audit_dns_snapshot(
+            f"example.test TXT v=spf1 ip4:192.0.2.0/24 a mx exists:%{{i}}.example.test -all\n{base}"
+        )
+        sound_titles = [f.title for f in sound]
+        self.assertNotIn("SPF record names an unknown mechanism", sound_titles)
+        self.assertNotIn("SPF record exceeds the DNS lookup limit", sound_titles)
+        modifier = audit_dns_snapshot(f"example.test TXT v=spf1 note=synthetic -all\n{base}")
+        self.assertNotIn("SPF record names an unknown mechanism", [f.title for f in modifier])
 
     def test_dmarc_subdomain_policy_none_flagged(self):
         # sp=none beside an enforcing p leaves subdomains

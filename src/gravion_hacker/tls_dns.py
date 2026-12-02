@@ -210,6 +210,61 @@ def _spf_permissive_finding(line: str) -> Finding | None:
     )
 
 
+def _spf_permerror_finding(line: str) -> Finding | None:
+    """Flag an SPF record receivers treat as a permanent error.
+
+    Mechanisms are whole space-separated tokens: a token
+    naming no recognised mechanism (all, include, a, mx,
+    ptr, ip4, ip6, exists) makes receivers fail the whole
+    record with a permanent error instead of authorising
+    the listed senders, and more than ten DNS-querying
+    mechanisms or modifiers (include, a, mx, ptr, exists,
+    redirect) exceed the lookup limit receivers enforce,
+    with the same result. Modifiers (name=value tokens)
+    are not mechanisms: unrecognised modifiers are
+    ignored, so only redirect counts toward the limit.
+    A strict-looking -all beside either fault enforces
+    nothing, because the record errors before it is
+    evaluated.
+    """
+    match = re.search(r"v=spf1\b", line, re.IGNORECASE)
+    if not match:
+        return None
+    record = line[match.start() :].replace('"', " ").strip()
+    known = {"all", "include", "a", "mx", "ptr", "ip4", "ip6", "exists"}
+    lookup_mechanisms = {"include", "a", "mx", "ptr", "exists"}
+    lookups = 0
+    for token in record.split():
+        if "=" in token:
+            if token.partition("=")[0].lower() == "redirect":
+                lookups += 1
+            continue
+        mechanism = re.split(
+            r"[:/]", token[1:] if token[:1] in "+-~?" else token, maxsplit=1
+        )[0].lower()
+        if mechanism not in known:
+            return Finding(
+                "dns",
+                "SPF record names an unknown mechanism",
+                "medium",
+                record,
+                "Use only recognised SPF mechanisms (all, include, a, mx, ptr, ip4, ip6, exists); "
+                "receivers treat an unknown mechanism as a permanent error.",
+            )
+        if mechanism in lookup_mechanisms:
+            lookups += 1
+    if lookups > 10:
+        return Finding(
+            "dns",
+            "SPF record exceeds the DNS lookup limit",
+            "medium",
+            record,
+            "Keep DNS-querying SPF mechanisms and modifiers to ten or fewer; "
+            "receivers treat a record past the limit as a permanent error.",
+        )
+    return None
+
+
 def _dmarc_none_finding(line: str) -> Finding | None:
     """Flag a DMARC record that enforces nothing.
 
@@ -351,7 +406,7 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
             )
         )
     for line in text.splitlines():
-        spf_finding = _spf_permissive_finding(line)
+        spf_finding = _spf_permerror_finding(line) or _spf_permissive_finding(line)
         if spf_finding:
             findings.append(spf_finding)
         dmarc_finding = _dmarc_none_finding(line)
