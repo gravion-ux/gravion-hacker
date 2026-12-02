@@ -275,17 +275,32 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     receivers, and pct=0 applies even a reject policy
     to no mail at all, so each must not read as enforced.
     An explicit sp=none leaves subdomains unenforced
-    even when the domain policy itself enforces.
+    even when the domain policy itself enforces. A tag
+    set more than once makes receivers ignore the whole
+    record, so a strict first p must not read as the
+    policy in force beside a repeated tag.
     """
     match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
     tags: dict[str, str] = {}
+    repeated = False
     for tag in record.split(";"):
         name, separator, value = tag.partition("=")
         if separator:
-            tags.setdefault(name.strip().lower(), value.strip().lower())
+            name = name.strip().lower()
+            if name in tags:
+                repeated = True
+            tags.setdefault(name, value.strip().lower())
+    if repeated:
+        return Finding(
+            "dns",
+            "DMARC record repeats a tag",
+            "medium",
+            record,
+            "Publish each DMARC tag once; receivers ignore a record that repeats a tag.",
+        )
     policy = tags.get("p")
     if policy is None:
         return Finding(

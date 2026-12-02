@@ -14,13 +14,42 @@ def audit_package_json(text: str) -> list[Finding]:
         data = json.loads(text)
     except json.JSONDecodeError:
         return [Finding("manifests", "package.json could not be parsed", "info", "invalid JSON", "Provide valid JSON.")]
-    for section in ("dependencies", "devDependencies"):
+    # Valid JSON whose root is not an object (a list, a
+    # string, a number) is not a manifest: report it
+    # instead of crashing on the section lookups below.
+    if not isinstance(data, dict):
+        return [
+            Finding(
+                "manifests",
+                "package.json is not an object",
+                "info",
+                "root is not a JSON object",
+                "Provide a package.json object with dependency sections.",
+            )
+        ]
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
         deps = data.get(section, {})
         if not isinstance(deps, dict):
             continue
-        for name, version in deps.items():
-            version = str(version)
-            if version in ("*", "latest"):
+        for name, raw_version in deps.items():
+            # A version that is not text (a number, a
+            # boolean, null) or is empty names no release
+            # at all, so it must not read as pinned.
+            if not isinstance(raw_version, str) or not raw_version.strip():
+                display = repr(raw_version) if not isinstance(raw_version, str) else "(empty)"
+                findings.append(
+                    Finding(
+                        "manifests",
+                        f"Unpinned dependency: {name}",
+                        "medium",
+                        f"{name}: {display}",
+                        "Pin dependencies to exact versions and use a lockfile.",
+                    )
+                )
+                continue
+            version = raw_version.strip()
+            lowered = version.lower()
+            if lowered in ("*", "x", "latest"):
                 findings.append(
                     Finding(
                         "manifests",
@@ -30,7 +59,18 @@ def audit_package_json(text: str) -> list[Finding]:
                         "Pin dependencies to exact versions and use a lockfile.",
                     )
                 )
-            elif version.startswith(("^", "~", ">", "<")):
+            elif (
+                version.startswith(("^", "~", ">", "<"))
+                or "||" in version
+                or re.search(r"\s-\s", version)
+                or re.search(r"(?:^|[.\s])[x*](?:$|[.\s])", lowered)
+                or re.fullmatch(r"v?\d+(?:\.\d+)?", version)
+            ):
+                # Ranges hide in more shapes than a leading
+                # operator: unions, hyphen ranges, x-ranges
+                # ("1.2.x") and partial versions ("1.2",
+                # which admits every 1.2.x release) all let
+                # the resolved release drift between builds.
                 findings.append(
                     Finding(
                         "manifests",
@@ -40,7 +80,33 @@ def audit_package_json(text: str) -> list[Finding]:
                         "Prefer exact pins with a committed lockfile for reproducible builds.",
                     )
                 )
-            if "git+" in version or "http" in version:
+            if (
+                "://" in version
+                or "git@" in version
+                or version.startswith(
+                    (
+                        "git+",
+                        "git:",
+                        "github:",
+                        "gitlab:",
+                        "bitbucket:",
+                        "gist:",
+                        "file:",
+                        "link:",
+                        "portal:",
+                        "./",
+                        "../",
+                        "/",
+                    )
+                )
+                or re.fullmatch(r"[\w.-]+/[\w.-]+(?:#.*)?", version)
+            ):
+                # Non-registry specifiers (hosted shortcuts,
+                # local paths, bare user/repo shorthands)
+                # bypass registry integrity hashes just as
+                # surely as a full URL. A prerelease tag
+                # that merely contains "http" stays a
+                # registry version and must not flag.
                 findings.append(
                     Finding(
                         "manifests",

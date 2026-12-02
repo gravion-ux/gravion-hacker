@@ -1428,6 +1428,51 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))
         self.assertEqual(findings[0].severity, "medium")
 
+    def test_package_json_non_object_and_range_shapes_flagged(self):
+        # Valid JSON whose root is not an object is not a
+        # manifest and must report instead of crashing the
+        # audit. Ranges also hide as x-ranges, partial
+        # versions and unions, and non-registry specifiers
+        # hide as hosted shortcuts and local paths; an
+        # exact pin and a prerelease tag that merely
+        # contains "http" stay unflagged.
+        for payload in ("[1, 2]", '"text"', "42", "null"):
+            titles = [f.title for f in audit_manifest("package.json", payload)]
+            self.assertIn("package.json is not an object", titles, payload)
+        ranged = audit_manifest(
+            "package.json",
+            json.dumps(
+                {
+                    "dependencies": {
+                        "xrange": "1.2.x",
+                        "partial": "1.2",
+                        "union": "1.2.3 || >=2.0.0",
+                        "hosted": "github:user/repo",
+                        "shorthand": "user/repo",
+                        "local": "file:../local",
+                        "blank": "",
+                        "numeric": 12,
+                    },
+                    "optionalDependencies": {"optional": "*"},
+                }
+            ),
+        )
+        ranged_titles = [f.title for f in ranged]
+        self.assertIn("Loose version range: xrange", ranged_titles)
+        self.assertIn("Loose version range: partial", ranged_titles)
+        self.assertIn("Loose version range: union", ranged_titles)
+        self.assertIn("Dependency from URL/VCS: hosted", ranged_titles)
+        self.assertIn("Dependency from URL/VCS: shorthand", ranged_titles)
+        self.assertIn("Dependency from URL/VCS: local", ranged_titles)
+        self.assertIn("Unpinned dependency: blank", ranged_titles)
+        self.assertIn("Unpinned dependency: numeric", ranged_titles)
+        self.assertIn("Unpinned dependency: optional", ranged_titles)
+        exact = audit_manifest(
+            "package.json",
+            json.dumps({"dependencies": {"pinned": "1.2.3", "pre": "1.0.0-http.1"}}),
+        )
+        self.assertEqual(exact, [])
+
     def test_requirements_unpinned(self):
         findings = audit_manifest("requirements.txt", "requests>=2\n")
         self.assertTrue(findings)
@@ -1635,6 +1680,21 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in inherited])
         enforced_sub = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; sp=quarantine\n{base}")
         self.assertNotIn("DMARC subdomain policy is none (sp=none)", [f.title for f in enforced_sub])
+
+    def test_dmarc_repeated_tag_flagged(self):
+        # A tag set more than once makes receivers ignore
+        # the whole record, so a strict first p beside a
+        # repeated tag enforces nothing. A record whose
+        # tags each appear once stays unflagged.
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        repeated_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; p=none\n{base}")
+        self.assertIn("DMARC record repeats a tag", [f.title for f in repeated_policy])
+        repeated_report = audit_dns_snapshot(
+            f"example.test TXT v=DMARC1; p=reject; rua=mailto:a@example.test; rua=mailto:b@example.test\n{base}"
+        )
+        self.assertIn("DMARC record repeats a tag", [f.title for f in repeated_report])
+        single = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; rua=mailto:a@example.test\n{base}")
+        self.assertNotIn("DMARC record repeats a tag", [f.title for f in single])
 
     def test_dns_duplicate_spf_and_dmarc_records_flagged(self):
         # A domain publishes exactly one SPF record and
