@@ -166,6 +166,35 @@ def audit_password_policy(policy: dict) -> list[Finding]:
                 "Rotate on evidence of compromise rather than on a fixed schedule.",
             )
         )
+    # A declared reuse history is judged as a whole
+    # count: history 0 or 1 lets a user rotate straight
+    # back to a compromised password, and a malformed
+    # count must not read as protection either. An
+    # undeclared history stays unjudged, like an
+    # undeclared maximum length.
+    history = _whole_number(policy.get("password_history_count"))
+    if policy.get("password_history_count") is not None and (
+        history is None or history < 0
+    ):
+        findings.append(
+            Finding(
+                "password-policy",
+                "Password history value is not a valid count",
+                "low",
+                f"password_history_count={policy.get('password_history_count')!r}",
+                "Set password_history_count to a whole number of at least 5.",
+            )
+        )
+    elif history is not None and history < 5:
+        findings.append(
+            Finding(
+                "password-policy",
+                "Password reuse history below 5",
+                "low",
+                f"password_history_count={history}",
+                "Block reuse of at least the last 5 passwords.",
+            )
+        )
     if not _enabled(policy, "rate_limiting"):
         findings.append(
             Finding(

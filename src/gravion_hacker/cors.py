@@ -153,6 +153,38 @@ def audit_cors(text: str) -> list[Finding]:
     # Method names are whole comma-separated tokens: a custom
     # method such as DELETEX is not DELETE.
     method_tokens = {token.strip().upper() for token in methods.split(",") if token.strip()}
+    if "*" in method_tokens:
+        # A wildcard method token allows every method for
+        # non-credentialed requests, including DELETE, so
+        # the DELETE check below never sees the exposure;
+        # credentialed requests read "*" as a literal method
+        # name, which also means the policy cannot work as
+        # its author likely intended.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS allows wildcard methods",
+                "medium",
+                "Access-Control-Allow-Methods: *",
+                "List the exact methods each origin needs instead of a wildcard.",
+            )
+        )
+    allow_headers = headers.get("access-control-allow-headers", "")
+    header_tokens = {token.strip().lower() for token in allow_headers.split(",") if token.strip()}
+    if "*" in header_tokens:
+        # A wildcard header token lets any request header
+        # through preflight for non-credentialed requests,
+        # so custom headers the API treats as trusted
+        # signals reach it from any allowed origin.
+        findings.append(
+            Finding(
+                "cors",
+                "CORS allows wildcard headers",
+                "low",
+                "Access-Control-Allow-Headers: *",
+                "List the exact request headers each origin needs instead of a wildcard.",
+            )
+        )
     if "DELETE" in method_tokens and "*" in origin_tokens:
         findings.append(
             Finding(

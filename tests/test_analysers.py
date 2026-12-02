@@ -905,6 +905,27 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertIn("Wildcard CORS with credentials", repeated)
 
+    def test_cors_wildcard_methods_and_headers_flagged(self):
+        # A wildcard method token allows DELETE without
+        # naming it, so the DELETE check alone misses the
+        # exposure; a wildcard header token lets any
+        # request header through preflight. Exact lists
+        # stay unflagged.
+        titles = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Methods: *\n"
+            "Access-Control-Allow-Headers: *\nVary: Origin"
+        )]
+        self.assertIn("CORS allows wildcard methods", titles)
+        self.assertIn("CORS allows wildcard headers", titles)
+        exact = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Methods: GET, POST\n"
+            "Access-Control-Allow-Headers: Content-Type\nVary: Origin"
+        )]
+        self.assertNotIn("CORS allows wildcard methods", exact)
+        self.assertNotIn("CORS allows wildcard headers", exact)
+
     def test_cors_vary_must_name_origin(self):
         # A Vary header that names other fields does not make a
         # specific-origin CORS response cache-safe.
@@ -1760,6 +1781,17 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         bad_rotation = [f.title for f in audit_password_policy({**sound, "forced_rotation_days": "0"})]
         self.assertIn("Forced rotation value is not a valid day count", bad_rotation)
         self.assertNotIn("Forced periodic rotation", bad_rotation)
+        # A declared reuse history below 5 lets a user
+        # rotate back to a compromised password; a
+        # malformed count is not protection either, while
+        # a sound history and an undeclared one stay clean.
+        weak_history = [f.title for f in audit_password_policy({**sound, "password_history_count": 1})]
+        self.assertIn("Password reuse history below 5", weak_history)
+        bad_history = [f.title for f in audit_password_policy({**sound, "password_history_count": "five"})]
+        self.assertIn("Password history value is not a valid count", bad_history)
+        self.assertNotIn("Password reuse history below 5", bad_history)
+        sound_history = [f.title for f in audit_password_policy({**sound, "password_history_count": 5})]
+        self.assertEqual(sound_history, [])
 
 
 class TlsDnsScoringTests(unittest.TestCase):
