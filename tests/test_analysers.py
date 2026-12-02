@@ -852,6 +852,30 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CSP does not restrict base URI", restricted)
         self.assertNotIn("CSP does not restrict form targets", restricted)
 
+    def test_csp_empty_base_uri_and_form_action_flagged(self):
+        # A directive named with an empty source list
+        # restricts nothing, so it must not read as the
+        # restriction its name claims.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src 'self'; base-uri; "
+            "form-action; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP does not restrict base URI", titles)
+        self.assertIn("CSP does not restrict form targets", titles)
+
+    def test_header_name_with_space_before_colon_ignored(self):
+        # Whitespace before the colon makes the field line
+        # invalid, so the named header must not read as
+        # present.
+        parsed = parse_headers(
+            "Strict-Transport-Security : max-age=31536000; includeSubDomains"
+        )
+        self.assertNotIn("strict-transport-security", parsed)
+        titles = [f.title for f in audit_headers(
+            "Strict-Transport-Security : max-age=31536000; includeSubDomains"
+        )]
+        self.assertIn("Missing strict-transport-security header", titles)
+
     def test_cookie_flags(self):
         findings = audit_cookies("Set-Cookie: session=abc; Path=/")
         titles = [f.title for f in findings]

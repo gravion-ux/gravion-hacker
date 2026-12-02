@@ -39,10 +39,18 @@ def parse_headers(text: str) -> dict[str, str]:
             current = None
             continue
         name, value = line.split(":", 1)
-        name = name.strip().lower()
-        if not name:
+        # Whitespace before the colon (or any non-token
+        # character) makes the field line invalid:
+        # recipients reject or ignore it, so a header
+        # written "Strict-Transport-Security : ..." must
+        # not read as the protection it names.
+        if not name or name != name.strip() or any(
+            char not in "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            for char in name
+        ):
             current = None
             continue
+        name = name.lower()
         value = value.strip()
         if name in headers:
             # An empty first value must not leave a
@@ -422,7 +430,11 @@ def audit_headers(text: str) -> list[Finding]:
     # and without form-action a form may submit to any
     # origin, so the header alone must not read as
     # covering either.
-    if csp and "base-uri" not in csp_directives:
+    # A directive named with an empty source list
+    # ("base-uri;") restricts nothing: browsers ignore
+    # it, so the directive name alone must not read as
+    # the restriction.
+    if csp and not csp_directives.get("base-uri"):
         findings.append(
             Finding(
                 "headers",
@@ -432,7 +444,7 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add base-uri 'self' (or 'none') so injected markup cannot rebase relative URLs.",
             )
         )
-    if csp and "form-action" not in csp_directives:
+    if csp and not csp_directives.get("form-action"):
         findings.append(
             Finding(
                 "headers",
