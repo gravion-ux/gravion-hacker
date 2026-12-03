@@ -81,7 +81,11 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
         parsed = json.loads(text)
         if isinstance(parsed, dict):
             data = {str(k).lower(): v for k, v in parsed.items()}
-    except json.JSONDecodeError:
+    # A number too long to convert raises a plain
+    # ValueError from the JSON parser rather than a
+    # JSONDecodeError; it is still unparseable input
+    # for this audit, not a crash.
+    except ValueError:
         for line in text.splitlines():
             if ":" in line:
                 key, value = line.split(":", 1)
@@ -238,7 +242,12 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     elif raw_key_size is not None:
         size_match = re.search(r"\d+", str(raw_key_size))
         if size_match:
-            key_bits = int(size_match.group())
+            # A digit string too long to convert
+            # still names a size past every
+            # threshold, so it is judged by length
+            # instead of failing.
+            magnitude = size_match.group().lstrip("0") or "0"
+            key_bits = int(magnitude) if len(magnitude) <= 6 else 1_000_000
     key_algorithm = str(
         data.get("key_algorithm")
         or data.get("keyalgorithm")
@@ -314,7 +323,11 @@ def _spf_permissive_finding(line: str) -> Finding | None:
         if qualifier == "+" and mechanism in {"ip4", "ip6", "a", "mx"}:
             body = token[1:] if token[:1] in "+-~?" else token
             cidrs = re.findall(r"/(\d+)", body)
-            if any(int(cidr) == 0 for cidr in cidrs):
+            # A prefix of nothing but zeros is the /0
+            # case, judged on the digits themselves so
+            # an oversized digit string cannot fail
+            # conversion instead of flagging.
+            if any(not cidr.lstrip("0") for cidr in cidrs):
                 return Finding(
                     "dns",
                     "SPF record authorises any sender (/0 network)",
@@ -406,8 +419,15 @@ def _spf_permerror_finding(line: str) -> Finding | None:
                 limit = 128
         except ValueError:
             return False
+        # A prefix too long to convert still runs
+        # past the address length, so it is judged
+        # by magnitude length instead of failing.
+        magnitude = prefix.lstrip("0") or "0"
         if slash and not (
-            prefix.isascii() and prefix.isdigit() and int(prefix) <= limit
+            prefix.isascii()
+            and prefix.isdigit()
+            and len(magnitude) <= 3
+            and int(magnitude) <= limit
         ):
             return False
         return True
@@ -584,8 +604,12 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     # to only that share, so spoofed mail still has a
     # clear path most of the time. Values above 100 are
     # invalid and receivers treat them as 100, so only
-    # an in-range partial value flags.
-    if pct and all(char in "0123456789" for char in pct) and 0 < int(pct) < 100:
+    # an in-range partial value flags. The range is
+    # judged by magnitude length (one or two
+    # significant digits name 1-99), so a digit string
+    # too long to convert reads as past 100 instead of
+    # failing.
+    if pct and all(char in "0123456789" for char in pct) and 0 < len(pct.lstrip("0")) <= 2:
         return Finding(
             "dns",
             "DMARC policy applies to only part of the mail (partial pct)",

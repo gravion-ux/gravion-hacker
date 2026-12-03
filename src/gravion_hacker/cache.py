@@ -37,7 +37,11 @@ class AnalysisCache:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     self._store = {str(k): list(v) for k, v in data.items() if isinstance(v, list)}
-            except (OSError, json.JSONDecodeError):
+            # ValueError covers JSONDecodeError and
+            # the plain ValueError a number too long
+            # to convert raises: either way the file
+            # is not a usable cache.
+            except (OSError, ValueError):
                 self._store = {}
 
     def get(self, analyser: str, content: str) -> list[Finding] | None:

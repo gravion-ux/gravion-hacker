@@ -41,6 +41,16 @@ class ImporterTests(unittest.TestCase):
         findings = import_output(sqlmap, "sqlmap")
         self.assertTrue(any(f.severity == "high" for f in findings))
 
+    def test_importers_tolerate_oversized_json_numbers(self):
+        # A JSON number too long to convert raises a
+        # plain ValueError from the parser: supplied
+        # output carrying one must parse as no
+        # findings, not crash the import.
+        huge = "9" * 5000
+        self.assertEqual(import_output('{"template-id": "x", "n": ' + huge + "}", "nuclei"), [])
+        self.assertEqual(import_output('{"results": [{"status": ' + huge + "}]}", "ffuf"), [])
+        self.assertEqual(import_output('{"vulnerabilities": [{"n": ' + huge + "}]}", "nikto"), [])
+
     def test_auto_detect_nuclei(self):
         text = '{"template-id":"x","info":{"name":"Demo","severity":"low"},"matched-at":"https://lab.example"}'
         self.assertEqual(import_output(text)[0].sources, ["nuclei"])
@@ -119,6 +129,17 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual(findings[0].references, ["https://example.com/ref"])
         self.assertEqual(findings[0].sources, ["lab"])
         self.assertEqual(findings[1].title, "Cached finding")
+
+    def test_cache_tolerates_oversized_json_numbers(self):
+        # A cache file carrying a number too long to
+        # convert raises a plain ValueError from the
+        # JSON parser; the cache must start empty
+        # instead of crashing on load.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cache.json"
+            path.write_text('{"k": ' + "9" * 5000 + "}", encoding="utf-8")
+            cache = AnalysisCache(path=path)
+            self.assertEqual(cache.stats()["entries"], 0)
 
     def test_cache_folds_unknown_severities(self):
         # Finding rejects unknown severities, so a cache row

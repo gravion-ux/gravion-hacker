@@ -16,8 +16,14 @@ _PATTERNS = [
     ),
     (
         "Unsafe deserialization",
+        # The safe YAML loaders keep their protection
+        # under module-qualified spellings too
+        # (Loader=yaml.SafeLoader, yaml.CSafeLoader):
+        # only the final component decides, so a
+        # qualified SafeLoader must not flag while an
+        # unsafe Loader or UnsafeLoader still does.
         re.compile(
-            r"\b(?:pickle\.loads?|yaml\.load\s*\((?![^)]*Loader\s*=\s*SafeLoader)|marshal\.loads?|unserialize\s*\()"
+            r"\b(?:pickle\.loads?|yaml\.load\s*\((?![^)]*Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b)|marshal\.loads?|unserialize\s*\()"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",

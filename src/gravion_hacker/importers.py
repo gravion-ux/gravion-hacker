@@ -53,7 +53,11 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
             continue
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
+        # ValueError covers JSONDecodeError and the
+        # plain ValueError a number too long to
+        # convert raises: either way the line is
+        # unparseable input, not a crash.
+        except ValueError:
             continue
         if not isinstance(row, dict):
             continue
@@ -79,7 +83,7 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
 def parse_ffuf_json(text: str) -> list[Finding]:
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
+    except ValueError:
         return []
     rows = data.get("results", []) if isinstance(data, dict) else []
     findings: list[Finding] = []
@@ -125,7 +129,7 @@ def parse_nikto(text: str) -> list[Finding]:
     if stripped.startswith("{") or stripped.startswith("["):
         try:
             data = json.loads(stripped)
-        except json.JSONDecodeError:
+        except ValueError:
             data = None
         if data is not None:
             rows = data if isinstance(data, list) else data.get("vulnerabilities") or data.get("findings") or []

@@ -1221,6 +1221,26 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             )]
             self.assertNotIn("CORS origin is malformed", titles, origin)
 
+    def test_cors_oversized_port_digits_are_malformed(self):
+        # A port digit string too long to convert
+        # still names a port past the valid range:
+        # it must flag as malformed, not crash the
+        # audit on integer conversion.
+        huge = "9" * 5000
+        for origin in (
+            f"https://app.example:{huge}",
+            f"https://[::1]:{huge}",
+            "https://app.example:" + "0" * 5000 + "8443",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertIn("CORS origin is malformed", titles, origin[:60])
+        safe = [f.title for f in audit_cors(
+            "Access-Control-Allow-Origin: https://app.example:65535\nVary: Origin"
+        )]
+        self.assertNotIn("CORS origin is malformed", safe)
+
     def test_cors_malformed_method_and_header_tokens_flagged(self):
         # Method and header names must be HTTP tokens; a
         # space-joined method list or a header name with
@@ -2021,6 +2041,42 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_yaml_safe_loader_spellings_not_flagged(self):
+        # The safe YAML loaders keep their protection
+        # under module-qualified spellings, so
+        # Loader=yaml.SafeLoader and yaml.CSafeLoader
+        # must not flag; a missing loader or an
+        # unsafe one still must.
+        safe = [
+            "yaml.load(data, Loader=SafeLoader)",
+            "yaml.load(data, Loader=yaml.SafeLoader)",
+            "yaml.load(data, Loader=yaml.CSafeLoader)",
+            "yaml.load(data, Loader = yaml.SafeLoader)",
+            "yaml.safe_load(data)",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe deserialization", titles, code)
+        risky = [
+            "yaml.load(data)",
+            "yaml.load(data, Loader=yaml.Loader)",
+            "yaml.load(data, Loader=UnsafeLoader)",
+            "yaml.load(data, Loader=SafeLoaderFactory)",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe deserialization", titles, code)
+
+    def test_package_json_oversized_number_not_a_crash(self):
+        # A JSON number too long to convert raises a
+        # plain ValueError from the parser: the
+        # manifest must read as unparseable, not
+        # crash the audit.
+        titles = [f.title for f in audit_manifest(
+            "package.json", '{"dependencies": {"pkg": ' + "9" * 5000 + "}}"
+        )]
+        self.assertIn("package.json could not be parsed", titles)
+
     def test_source_sql_formatting_vs_parameterized(self):
         # A %s placeholder inside the query string is
         # the parameterized form when the values ride
@@ -2226,6 +2282,50 @@ class TlsDnsScoringTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
             self.assertNotIn("Certificate key is too small", titles, snapshot)
+
+    def test_oversized_digit_strings_judged_not_crashing(self):
+        # A digit string too long to convert still
+        # names a value past every threshold: each
+        # audit must judge it by length instead of
+        # crashing on integer conversion.
+        huge = "9" * 5000
+        # DMARC pct past 100 is treated as 100, so
+        # an oversized pct is neither partial nor 0.
+        titles = [f.title for f in audit_dns_snapshot(
+            f"v=DMARC1; p=reject; pct={huge}"
+        )]
+        self.assertNotIn("DMARC policy applies to only part of the mail (partial pct)", titles)
+        self.assertNotIn("DMARC policy applies to no mail (pct=0)", titles)
+        partial = [f.title for f in audit_dns_snapshot(
+            "v=DMARC1; p=reject; pct=050"
+        )]
+        self.assertIn("DMARC policy applies to only part of the mail (partial pct)", partial)
+        # An SPF prefix past the address length is a
+        # permanent error, however many digits it
+        # carries.
+        titles = [f.title for f in audit_dns_snapshot(
+            f"v=spf1 ip4:192.0.2.0/{huge} -all"
+        )]
+        self.assertIn("SPF record has an invalid network mechanism", titles)
+        # A /0 prefix written with oversized zeros
+        # still authorises every sender.
+        titles = [f.title for f in audit_dns_snapshot(
+            "v=spf1 a/" + "0" * 5000 + " -all"
+        )]
+        self.assertIn("SPF record authorises any sender (/0 network)", titles)
+        # An oversized key size is past every
+        # threshold, so it must not read as small.
+        titles = [f.title for f in audit_tls_snapshot(
+            f"key_algorithm: RSA\nkey_size: {huge}"
+        )]
+        self.assertNotIn("Certificate key is too small", titles)
+        # A snapshot whose JSON carries an oversized
+        # number falls back to key:value parsing
+        # instead of crashing.
+        titles = [f.title for f in audit_tls_snapshot(
+            '{"key_size": ' + huge + "}"
+        )]
+        self.assertNotIn("Certificate key is too small", titles)
 
     def test_dmarc_unenforced_records_flagged(self):
         # A record with no p tag, an unrecognised p value,

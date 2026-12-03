@@ -12,7 +12,11 @@ def audit_package_json(text: str) -> list[Finding]:
     findings: list[Finding] = []
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
+    # A number too long to convert raises a plain
+    # ValueError from the JSON parser rather than a
+    # JSONDecodeError; it is still unparseable input
+    # for this audit, not a crash.
+    except ValueError:
         return [Finding("manifests", "package.json could not be parsed", "info", "invalid JSON", "Provide valid JSON.")]
     # Valid JSON whose root is not an object (a list, a
     # string, a number) is not a manifest: report it

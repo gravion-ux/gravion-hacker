@@ -72,12 +72,19 @@ def audit_cors(text: str) -> list[Finding]:
             port = ""
         if not port:
             return False
-        if not (port.isascii() and port.isdigit() and int(port) <= 65535):
+        if not (port.isascii() and port.isdigit()):
+            return True
+        # A digit string too long to convert still
+        # names a port past the valid range, so it is
+        # judged by length instead of failing: a
+        # magnitude past five digits exceeds 65535.
+        magnitude = port.lstrip("0") or "0"
+        if len(magnitude) > 5 or int(magnitude) > 65535:
             return True
         if len(port) > 1 and port.startswith("0"):
             return True
         default_ports = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
-        return default_ports.get(scheme) == int(port)
+        return default_ports.get(scheme) == int(magnitude)
 
     def _bad_authority(token: str) -> bool:
         # A serialized origin's authority is one host
