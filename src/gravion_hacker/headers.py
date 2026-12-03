@@ -465,6 +465,30 @@ def audit_headers(text: str) -> list[Finding]:
                 "so only trusted origins may serve objects.",
             )
         )
+    # A bare scheme source in the effective connect
+    # list lets page script open fetch, XHR and
+    # WebSocket connections to every origin using
+    # that scheme, so injected script keeps an
+    # exfiltration channel even when script sources
+    # are scoped. connect-src falls back to
+    # default-src, so the effective list is judged,
+    # not connect-src alone. A host source such as
+    # https://api.example.com names one origin and
+    # stays unflagged, as does a scheme source in a
+    # directive that opens no connections, such as
+    # img-src.
+    if csp and {"https:", "http:", "wss:", "ws:"} & set(
+        _effective_sources("connect-src", "default-src")
+    ):
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows connections to any origin",
+                "medium",
+                "Content-Security-Policy allows scheme connect sources",
+                "Replace scheme sources with 'self' and the exact API origins the page needs.",
+            )
+        )
     # base-uri and form-action do not fall back to
     # default-src: a policy without base-uri lets injected
     # markup rebase every relative URL with a <base> tag,

@@ -92,27 +92,65 @@ def _valid_cookie_name(name: str) -> bool:
     return bool(name) and all(char in _TOKEN_CHARS for char in name)
 
 
+def _cookie_identity(cookie: str) -> tuple[str, str]:
+    """Return the (domain, path) half of a cookie's identity.
+
+    Browsers key stored cookies by name, domain and path
+    together, so the same name under another Domain or
+    Path is a distinct cookie, not a shadow. An explicit
+    Domain is canonicalised (lowercase, one leading dot
+    dropped); an absent one stays host-only, which header
+    text alone cannot equate with a named domain. A Path
+    counts only when it starts with "/": any other value
+    is ignored and the cookie takes the default path,
+    which header text alone cannot name, so absent and
+    invalid paths share the default identity. Path values
+    keep their case, since paths are case-sensitive. A
+    repeated attribute keeps its last value, as in
+    _cookie_attributes.
+    """
+    domain = ""
+    path = ""
+    for part in cookie.split(";")[1:]:
+        attr_name, _, attr_value = part.partition("=")
+        attr_name = attr_name.strip().lower()
+        if attr_name == "domain":
+            domain = attr_value.strip().lower()
+        elif attr_name == "path":
+            path = attr_value.strip()
+    if domain.startswith("."):
+        domain = domain[1:]
+    if not path.startswith("/"):
+        path = ""
+    return domain, path
+
+
 def audit_cookies(text: str) -> list[Finding]:
     findings: list[Finding] = []
-    # The same cookie name set more than once in one
-    # header block shadows itself: browsers keep the
-    # last value, so an earlier hardened cookie must
-    # not read as the one in force.
-    seen_names: set[str] = set()
+    # The same cookie set more than once in one header
+    # block shadows itself: browsers keep the last
+    # value, so an earlier hardened cookie must not
+    # read as the one in force. Identity is name,
+    # domain and path together, though: the same name
+    # under another Path or Domain is a distinct
+    # cookie browsers store and send beside the
+    # first, so only a repeated identity shadows.
+    seen_identities: set[tuple[str, str, str]] = set()
     repeated_names: list[str] = []
     cookie_lines = _cookie_lines(text)
     for cookie in cookie_lines:
         cookie_name = cookie.split("=", 1)[0].strip()
-        if cookie_name in seen_names and cookie_name not in repeated_names:
+        identity = (cookie_name, *_cookie_identity(cookie))
+        if identity in seen_identities and cookie_name not in repeated_names:
             repeated_names.append(cookie_name)
-        seen_names.add(cookie_name)
+        seen_identities.add(identity)
     for cookie_name in repeated_names:
         findings.append(
             Finding(
                 "cookies",
                 f"Cookie {cookie_name} is set more than once",
                 "medium",
-                f"{cookie_name} appears in more than one Set-Cookie line",
+                f"{cookie_name} is set more than once for the same domain and path",
                 "Set each cookie once; browsers keep only the last value.",
             )
         )

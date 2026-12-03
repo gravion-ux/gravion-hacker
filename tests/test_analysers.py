@@ -737,6 +737,40 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertEqual(distinct, [])
 
+    def test_cookie_identity_includes_domain_and_path(self):
+        # Browsers key cookies by name, domain and path
+        # together: the same name under another Path or
+        # Domain is a distinct cookie stored beside the
+        # first, so only a repeated identity shadows.
+        # Paths are case-sensitive, one leading dot on a
+        # Domain is dropped, and two cookies that both
+        # omit Path share the default-path identity.
+        scoped = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/app; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Path=/admin; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertNotIn("Cookie session is set more than once", scoped)
+        domains = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Domain=app.example.com; Path=/; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Domain=api.example.com; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertNotIn("Cookie session is set more than once", domains)
+        cased = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Path=/App; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Path=/app; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertNotIn("Cookie session is set more than once", cased)
+        dotted = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Domain=.example.com; Path=/; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertIn("Cookie session is set more than once", dotted)
+        defaulted = [f.title for f in audit_cookies(
+            "Set-Cookie: session=abc; Secure; HttpOnly; SameSite=Lax\n"
+            "Set-Cookie: session=xyz; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertIn("Cookie session is set more than once", defaulted)
+
     def test_non_cookie_header_lines_not_audited_as_cookies(self):
         # A header line carries its ":" before any "=",
         # while a cookie pair never does, so a full header
@@ -780,6 +814,35 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "object-src https://partner.example.com; frame-ancestors 'none'"
         )]
         self.assertNotIn("CSP allows objects from any origin", scoped)
+
+    def test_csp_connect_scheme_sources_flagged(self):
+        # A bare scheme source in the effective connect
+        # list lets page script reach every origin using
+        # that scheme, so injected script keeps an
+        # exfiltration channel beside scoped script
+        # sources. connect-src falls back to default-src;
+        # a host source names one origin, and a scheme
+        # source in img-src opens no connections.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; connect-src https:; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows connections to any origin", titles)
+        fallback = [f.title for f in audit_headers(
+            "Content-Security-Policy: default-src wss:; frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows connections to any origin", fallback)
+        websocket = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; connect-src 'self' ws:; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows connections to any origin", websocket)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "connect-src 'self' https://api.example.com; img-src https:; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows connections to any origin", scoped)
 
     def test_referrer_policy_space_joined_tokens_ignored(self):
         # Policy tokens are comma-separated: a
