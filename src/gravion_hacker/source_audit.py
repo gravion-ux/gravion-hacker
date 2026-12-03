@@ -191,6 +191,35 @@ _PATTERNS = [
         "medium",
         "Create temporary files atomically with mkstemp or NamedTemporaryFile.",
     ),
+    (
+        # A token decoded without signature checking is
+        # trusted on its own say-so: verify_signature
+        # off, a decode call told not to verify, or the
+        # "none" algorithm all accept forged tokens.
+        # The decode scan allows nested parenthesised
+        # groups before the flag, as the shell check
+        # does. Pinned algorithm lists stay clean.
+        "JWT verification disabled",
+        re.compile(
+            r"(?i)verify_signature\s*['\"]?\s*[:=]\s*False|\bjwt\.decode\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*verify\s*=\s*False|algorithms?\s*=\s*\[?\s*['\"]none['\"]"
+        ),
+        "high",
+        "Verify JWT signatures and pin the allowed algorithms; never accept unsigned tokens.",
+    ),
+    (
+        # ECB encrypts equal plaintext blocks to equal
+        # ciphertext blocks, leaking the message shape,
+        # and the DES and RC4 spellings name ciphers
+        # with broken key strength: all three ride as
+        # mode or algorithm strings the hash check
+        # never sees. Authenticated modes stay clean.
+        "Weak cipher mode",
+        re.compile(
+            r"\bMODE_ECB\b|['\"][A-Za-z0-9]+/ECB(?:/[A-Za-z0-9]+)?['\"]|createCipher(?:iv)?\s*\(\s*['\"][^'\"]*-ecb['\"]|getInstance\s*\(\s*['\"](?:DES|RC4|ARCFOUR)(?:/[^'\"]*)?['\"]|\b(?:DES|ARC4)\.new\s*\("
+        ),
+        "medium",
+        "Use an authenticated cipher mode with a modern algorithm and a fresh nonce.",
+    ),
 ]
 
 

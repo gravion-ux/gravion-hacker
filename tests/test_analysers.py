@@ -2337,6 +2337,51 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_source_jwt_verification_disabled_flagged(self):
+        # A token decoded without signature checking is
+        # trusted on its own say-so: verify_signature
+        # off, an unverified decode call, or the "none"
+        # algorithm all accept forged tokens. A decode
+        # with pinned algorithms stays clean.
+        for code in (
+            "jwt.decode(token, options={'verify_signature': False})",
+            "jwt.decode(token, verify=False)",
+            "jwt.decode(build_token(x), verify=False)",
+            "jwt.decode(token, key, algorithms=['none'])",
+            "jwt.decode(token, key, algorithm='none')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("JWT verification disabled", titles, code)
+        safe = [
+            f.title
+            for f in audit_source("jwt.decode(token, key, algorithms=['HS256'])")
+        ]
+        self.assertNotIn("JWT verification disabled", safe)
+
+    def test_source_weak_cipher_mode_flagged(self):
+        # ECB leaks the message shape block by block,
+        # and the DES and RC4 spellings name ciphers
+        # with broken key strength. Authenticated modes
+        # stay clean.
+        for code in (
+            "cipher = AES.new(key, AES.MODE_ECB)",
+            'Cipher.getInstance("AES/ECB/PKCS5Padding")',
+            "crypto.createCipheriv('aes-256-ecb', key, iv)",
+            'Cipher.getInstance("DES/CBC/PKCS5Padding")',
+            'Cipher.getInstance("RC4")',
+            "cipher = DES.new(key, DES.MODE_CBC)",
+            "cipher = ARC4.new(key)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak cipher mode", titles, code)
+        for code in (
+            "cipher = AES.new(key, AES.MODE_GCM)",
+            'Cipher.getInstance("AES/GCM/NoPadding")',
+            "crypto.createCipheriv('aes-256-gcm', key, iv)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak cipher mode", titles, code)
+
     def test_source_shell_true_behind_nested_calls(self):
         # shell=True may sit behind nested call
         # parentheses (subprocess.run(build_cmd(x),
