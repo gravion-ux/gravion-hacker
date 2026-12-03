@@ -2562,6 +2562,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Disabled TLS verification", titles, code)
 
+    def test_source_node_tls_kill_switch_flagged(self):
+        # The Node runtime kill switch disables TLS
+        # verification for every connection in the
+        # process when set to 0, whether the setting
+        # rides in code or in an env file, under a
+        # spelling no verify=False check sees. Set
+        # to 1 it leaves verification on.
+        for code in (
+            'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"',
+            "export NODE_TLS_REJECT_UNAUTHORIZED='0'",
+            "NODE_TLS_REJECT_UNAUTHORIZED=0",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Disabled TLS verification", titles, code)
+        for code in (
+            'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "1"',
+            "NODE_TLS_REJECT_UNAUTHORIZED=1",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Disabled TLS verification", titles, code)
+
+    def test_source_framework_html_sinks_flagged(self):
+        # The framework spellings parse markup just as
+        # innerHTML does: a .html() call carrying an
+        # argument sets innerHTML, a v-html binding
+        # renders raw markup, and a
+        # bypassSecurityTrustHtml/Script call marks
+        # untrusted text as trusted. The argument-free
+        # .html() getter only reads markup, and
+        # insertAdjacentText inserts text, so both
+        # stay clean.
+        for code in (
+            "$('#panel').html(markup)",
+            "$('#panel').html(build_markup(x))",
+            '<div v-html="markup"></div>',
+            "trusted = sanitizer.bypassSecurityTrustHtml(markup)",
+            "trusted = sanitizer.bypassSecurityTrustScript(code)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe HTML sink", titles, code)
+        for code in (
+            "current = $('#panel').html()",
+            "el.insertAdjacentText('beforeend', text)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe HTML sink", titles, code)
+
     def test_yaml_safe_loader_spellings_not_flagged(self):
         # The safe YAML loaders keep their protection
         # under module-qualified spellings, so

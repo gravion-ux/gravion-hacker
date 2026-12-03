@@ -104,10 +104,16 @@ _PATTERNS = [
         # document.write and the React escape hatch
         # dangerouslySetInnerHTML parse markup the same
         # way, so code that avoids the innerHTML spelling
-        # must not read as sink-free.
+        # must not read as sink-free. The framework
+        # spellings parse markup too: a .html() call
+        # carrying an argument sets innerHTML (the
+        # argument-free getter only reads it and stays
+        # clean), a v-html binding renders raw markup,
+        # and a bypassSecurityTrustHtml/Script call
+        # marks untrusted text as trusted markup.
         "Unsafe HTML sink",
         re.compile(
-            r"\.outerHTML\s*\+?=|\.insertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(|\bdangerouslySetInnerHTML\b"
+            r"\.outerHTML\s*\+?=|\.insertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(|\bdangerouslySetInnerHTML\b|\.html\s*\(\s*[^)\s]|\bv-html\s*=|\bbypassSecurityTrust(?:Html|Script)\s*\("
         ),
         "medium",
         "Prefer textContent or a sanitizer to prevent XSS.",
@@ -125,9 +131,13 @@ _PATTERNS = [
         # (VERIFYHOST below 2 never matches the
         # hostname), and check_hostname=False leaves a
         # Python context verifying the chain but not
-        # the name it connected to.
+        # the name it connected to. The Node runtime
+        # kill switch turns verification off for every
+        # connection in the process when set to 0, in
+        # code or in an env file; set to 1 it leaves
+        # verification on and stays clean.
         re.compile(
-            r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|ssl\.CERT_NONE|_create_unverified_context\s*\(|InsecureSkipVerify\s*[:=]\s*true|CURLOPT_SSL_VERIFYPEER\s*(?:,|=>)\s*(?:false|0)\b|CURLOPT_SSL_VERIFYHOST\s*(?:,|=>)\s*(?:false|0|1)\b|check_hostname\s*=\s*False"
+            r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|ssl\.CERT_NONE|_create_unverified_context\s*\(|InsecureSkipVerify\s*[:=]\s*true|CURLOPT_SSL_VERIFYPEER\s*(?:,|=>)\s*(?:false|0)\b|CURLOPT_SSL_VERIFYHOST\s*(?:,|=>)\s*(?:false|0|1)\b|check_hostname\s*=\s*False|NODE_TLS_REJECT_UNAUTHORIZED\s*[:=]\s*['\"]?0\b"
         ),
         "high",
         "Never disable TLS certificate verification in production.",
