@@ -2336,6 +2336,46 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Shell command execution", titles, code)
 
+    def test_source_always_shell_helpers_flagged(self):
+        # os.popen and the getoutput helpers run their
+        # command through a shell unconditionally: no
+        # shell=True spelling exists to catch, so the
+        # entry points themselves must flag. Plain
+        # argument-list subprocess calls stay clean.
+        for code in (
+            "os.popen(cmd).read()",
+            "subprocess.getoutput(cmd)",
+            "subprocess.getstatusoutput(cmd)",
+            "commands.getoutput(cmd)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Shell command execution", titles, code)
+        safe = [f.title for f in audit_source("subprocess.run(cmd, check=True)")]
+        self.assertNotIn("Shell command execution", safe)
+
+    def test_source_weak_hash_string_forms_flagged(self):
+        # The weak algorithm also rides as a string
+        # argument (createHash('md5'), hashlib.new,
+        # MessageDigest.getInstance("SHA-1")) under
+        # spellings the bare md5(/sha1( check never
+        # sees; the strong spellings stay clean.
+        for code in (
+            "crypto.createHash('md5')",
+            'createHash("sha1")',
+            "hashlib.new('md5')",
+            'MessageDigest.getInstance("SHA-1")',
+            'MessageDigest.getInstance("MD5")',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak hash for security", titles, code)
+        for code in (
+            "crypto.createHash('sha256')",
+            "hashlib.new('sha256')",
+            'MessageDigest.getInstance("SHA-256")',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak hash for security", titles, code)
+
     def test_source_html_sinks_and_tls_bypass_spellings(self):
         # innerHTML is only one HTML injection sink:
         # outerHTML, insertAdjacentHTML, document.write

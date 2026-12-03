@@ -58,8 +58,12 @@ _PATTERNS = [
         # parenthesised groups before shell=True.
         # check_call and check_output take the same
         # flag, so their spellings are entry points too.
+        # os.popen and the getoutput helpers run their
+        # command through a shell unconditionally, with
+        # no shell=True spelling to catch, so the entry
+        # points themselves flag.
         re.compile(
-            r"\b(?:os\.system|subprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
+            r"\b(?:os\.system|os\.popen\s*\(|(?:subprocess|commands)\.(?:getoutput|getstatusoutput)\s*\(|subprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
         ),
         "medium",
         "Avoid shell=True; pass argument arrays and validate input.",
@@ -122,7 +126,15 @@ _PATTERNS = [
     ),
     (
         "Weak hash for security",
-        re.compile(r"\b(?:md5|sha1)\s*\("),
+        # The weak algorithm also rides as a string
+        # argument (createHash('md5'), hashlib.new,
+        # MessageDigest.getInstance("SHA-1")) under
+        # spellings the bare md5(/sha1( check never
+        # sees; the closing quote keeps sha256 and
+        # SHA-256 spellings from flagging.
+        re.compile(
+            r"\b(?:md5|sha1)\s*\(|createHash\s*\(\s*['\"](?:md5|sha1)['\"]|hashlib\.new\s*\(\s*['\"](?:md5|sha1)['\"]|getInstance\s*\(\s*['\"](?:MD5|SHA-?1)['\"]"
+        ),
         "low",
         "Use SHA-256+ for integrity and a password KDF for passwords.",
     ),
