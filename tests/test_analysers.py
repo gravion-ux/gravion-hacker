@@ -2751,6 +2751,51 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Unsafe deserialization", titles, code)
 
+    def test_unpickler_and_read_pickle_flagged(self):
+        # The Unpickler class and the read_pickle
+        # entry point unpickle their input the same
+        # way the loads entry points do, under names
+        # the loads check never sees; plain data
+        # readers stay clean.
+        risky = [
+            "obj = pickle.Unpickler(handle).load()",
+            'frame = read_pickle("data.pkl")',
+            'frame = pd.read_pickle(path)',
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe deserialization", titles, code)
+        safe = [
+            'frame = read_csv("data.csv")',
+            'data = json.load(handle)',
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe deserialization", titles, code)
+
+    def test_insecure_randomness_flagged(self):
+        # General-purpose generators are predictable,
+        # so values drawn from them must not guard
+        # tokens, passwords or sessions; the
+        # cryptographic spellings stay clean.
+        risky = [
+            "token = Math.random().toString(36)",
+            "code = random.randint(100000, 999999)",
+            "pick = random.choice(alphabet)",
+            "bits = random.getrandbits(64)",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Insecure randomness", titles, code)
+        safe = [
+            "token = secrets.token_hex(32)",
+            "code = secrets.randbelow(1000000)",
+            "raw = os.urandom(32)",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Insecure randomness", titles, code)
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

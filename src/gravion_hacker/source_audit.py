@@ -49,9 +49,12 @@ _PATTERNS = [
         # loads persisted objects through pickle by
         # default, and shelve stores its values
         # pickled, so opening a shelve database
-        # unpickles whatever the file holds.
+        # unpickles whatever the file holds. The
+        # Unpickler class and the read_pickle entry
+        # point unpickle the same way under names
+        # the loads check never sees.
         re.compile(
-            r"\b(?:pickle\.loads?|(?:dill|cloudpickle)\.loads?|joblib\.load\s*\(|shelve\.open\s*\(|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
+            r"\b(?:pickle\.(?:loads?|Unpickler\s*\()|(?:dill|cloudpickle)\.loads?|joblib\.load\s*\(|shelve\.open\s*\(|read_pickle\s*\(|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",
@@ -258,6 +261,21 @@ _PATTERNS = [
         ),
         "medium",
         "Allow only the named origins the API serves; never answer every origin with a wildcard.",
+    ),
+    (
+        # General-purpose generators are predictable:
+        # their output can be reproduced from a seed
+        # or a short run of values, so a token,
+        # password or session identifier drawn from
+        # one can be guessed. The cryptographic
+        # spellings draw from the system generator
+        # and stay clean.
+        "Insecure randomness",
+        re.compile(
+            r"\bMath\.random\s*\(|\brandom\.(?:random|randint|randrange|choice|getrandbits)\s*\("
+        ),
+        "medium",
+        "Use a cryptographic random generator for tokens, passwords and session identifiers.",
     ),
 ]
 
