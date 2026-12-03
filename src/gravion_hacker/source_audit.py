@@ -139,6 +139,17 @@ _PATTERNS = [
         "Use SHA-256+ for integrity and a password KDF for passwords.",
     ),
     ("Debug mode enabled", re.compile(r"(?i)debug\s*[:=]\s*(?:true|1)"), "medium", "Disable debug mode in production."),
+    (
+        # mktemp and tmpnam only invent a name: the file
+        # is created later, so another process can claim
+        # the path first and redirect the write. The
+        # mkstemp/NamedTemporaryFile spellings create the
+        # file atomically and stay clean.
+        "Insecure temporary file",
+        re.compile(r"\btempfile\.mktemp\s*\(|\bos\.tmpnam\s*\("),
+        "medium",
+        "Create temporary files atomically with mkstemp or NamedTemporaryFile.",
+    ),
 ]
 
 

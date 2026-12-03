@@ -2105,6 +2105,14 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets("password = 'changeme-now-please'"), [])
         self.assertEqual(scan_secrets('secret = "************"'), [])
         self.assertTrue(scan_secrets('api_key = "weak-but-real-1234"'))
+        # Interpolation spellings load the value from
+        # elsewhere: an env reference, a template slot
+        # or an angle-bracket stand-in is not a leaked
+        # literal, while a literal beside one still is.
+        self.assertEqual(scan_secrets('api_key = "${API_KEY}"'), [])
+        self.assertEqual(scan_secrets('token = "{{vault_token}}"'), [])
+        self.assertEqual(scan_secrets('secret = "<paste-secret-here>"'), [])
+        self.assertTrue(scan_secrets('api_key = "prefix-${API_KEY}-suffix"'))
 
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
@@ -2352,6 +2360,21 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertIn("Shell command execution", titles, code)
         safe = [f.title for f in audit_source("subprocess.run(cmd, check=True)")]
         self.assertNotIn("Shell command execution", safe)
+
+    def test_source_insecure_temp_file_flagged(self):
+        # mktemp and tmpnam only invent a name, so the
+        # path can be claimed before the file is
+        # created; the atomic creation spellings stay
+        # clean.
+        for code in ("path = tempfile.mktemp()", "name = os.tmpnam()"):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Insecure temporary file", titles, code)
+        for code in (
+            "fd, path = tempfile.mkstemp()",
+            "f = tempfile.NamedTemporaryFile(delete=False)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Insecure temporary file", titles, code)
 
     def test_source_weak_hash_string_forms_flagged(self):
         # The weak algorithm also rides as a string

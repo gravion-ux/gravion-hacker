@@ -85,6 +85,16 @@ def _is_placeholder(value: str) -> bool:
     lowered = value.lower()
     if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
         return True
+    # Interpolation and template spellings name a value
+    # loaded elsewhere, not a leaked literal: an env
+    # reference ("${API_KEY}"), a template slot
+    # ("{{api_key}}") or an angle-bracket stand-in
+    # ("<paste-token>") carries no secret material.
+    stripped = value.strip()
+    if stripped.startswith(("${", "{{")) or (
+        stripped.startswith("<") and stripped.endswith(">")
+    ):
+        return True
     # A value built from one repeated character, or only
     # from mask characters, carries no secret material.
     if len(set(lowered)) == 1:
