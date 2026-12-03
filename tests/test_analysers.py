@@ -1967,6 +1967,33 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets('secret = "************"'), [])
         self.assertTrue(scan_secrets('api_key = "weak-but-real-1234"'))
 
+    def test_secret_scan_flags_bare_provider_tokens(self):
+        # Provider token formats flag wherever they appear:
+        # a bare token in a comment or an Authorization
+        # header carries no keyword assignment for the
+        # generic pattern to see. Short lookalikes that
+        # never reach a real token's length stay clean, and
+        # a token inside an assignment is reported once,
+        # under its format label.
+        github = "ghp_" + "A" * 36
+        findings = scan_secrets(f"Authorization: {github}")
+        self.assertEqual([f.title for f in findings], ["Possible secret: GitHub token"])
+        self.assertNotIn(github, findings[0].evidence)
+        fine_grained = "github_pat_" + "B" * 40
+        findings = scan_secrets(f"note {fine_grained} end")
+        self.assertEqual([f.title for f in findings], ["Possible secret: GitHub token"])
+        slack = "xoxb-123456789012-abcdefghijkl"
+        findings = scan_secrets(f"hook {slack}")
+        self.assertEqual([f.title for f in findings], ["Possible secret: Slack token"])
+        google = "AIza" + "C" * 35
+        findings = scan_secrets(f"key {google} here")
+        self.assertEqual([f.title for f in findings], ["Possible secret: Google API key"])
+        assigned = scan_secrets(f'api_key = "{github}"')
+        self.assertEqual([f.title for f in assigned], ["Possible secret: GitHub token"])
+        self.assertEqual(scan_secrets("ghp_short"), [])
+        self.assertEqual(scan_secrets("AIza" + "C" * 10), [])
+        self.assertEqual(scan_secrets("xoxb-short"), [])
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
@@ -2107,6 +2134,38 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_source_html_sinks_and_tls_bypass_spellings(self):
+        # innerHTML is only one HTML injection sink:
+        # outerHTML, insertAdjacentHTML, document.write
+        # and dangerouslySetInnerHTML parse markup the
+        # same way, and += appends markup just as =
+        # assigns it. CERT_NONE and the unverified
+        # context factory disable TLS verification under
+        # spellings the verify=False check never sees.
+        sinks = [
+            "el.outerHTML = markup",
+            "el.insertAdjacentHTML('beforeend', markup)",
+            "document.write(markup)",
+            "document.writeln(markup)",
+            "<div dangerouslySetInnerHTML={{__html: markup}} />",
+        ]
+        for code in sinks:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe HTML sink", titles, code)
+        appended = [f.title for f in audit_source("el.innerHTML += markup")]
+        self.assertIn("innerHTML assignment", appended)
+        safe = [f.title for f in audit_source("el.textContent = markup")]
+        self.assertNotIn("Unsafe HTML sink", safe)
+        self.assertNotIn("innerHTML assignment", safe)
+        for code in (
+            "ctx.verify_mode = ssl.CERT_NONE",
+            "ctx = ssl._create_unverified_context()",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Disabled TLS verification", titles, code)
+        verified = [f.title for f in audit_source("ctx.verify_mode = ssl.CERT_REQUIRED")]
+        self.assertNotIn("Disabled TLS verification", verified)
+
     def test_yaml_safe_loader_spellings_not_flagged(self):
         # The safe YAML loaders keep their protection
         # under module-qualified spellings, so
@@ -2226,6 +2285,25 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("Maximum length below 64 truncates passphrases", capped)
         roomy = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 128})]
         self.assertNotIn("Maximum length below 64 truncates passphrases", roomy)
+
+    def test_password_hint_common_passwords_never_strong(self):
+        # Composition alone calls "Password1!" strong,
+        # yet it tops every breached corpus: a notorious
+        # password caps the hint at weak however its
+        # composition points add up. Trailing digits and
+        # symbols are decoration a cracker strips first,
+        # and leet spellings name the same dictionary
+        # word; a passphrase that merely contains a
+        # common word keeps its score.
+        for common in ("Password1!", "Letmein123!", "P@ssw0rd", "Summer2024!", "123456"):
+            hint = password_strength_hint(common)
+            self.assertFalse(hint["checks"]["not_common_password"], common)
+            self.assertEqual(hint["label"], "weak", common)
+        passphrase = password_strength_hint("Correct-Horse-Battery-9!")
+        self.assertTrue(passphrase["checks"]["not_common_password"])
+        self.assertEqual(passphrase["label"], "strong")
+        contained = password_strength_hint("my-summer-house-42!")
+        self.assertTrue(contained["checks"]["not_common_password"])
 
     def test_password_policy_strict_value_types_flagged(self):
         # Policy values are judged by type, not by Python

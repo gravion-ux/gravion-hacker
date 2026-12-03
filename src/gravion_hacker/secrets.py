@@ -16,6 +16,14 @@ _PATTERNS = [
             r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"
         ),
     ),
+    # Provider token formats are unambiguous shapes, so
+    # they flag wherever they appear: a bare token pasted
+    # into a comment, a log line or an Authorization
+    # header carries no keyword assignment for the generic
+    # pattern below to see, yet leaks exactly the same.
+    ("GitHub token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("Slack token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("Google API key", re.compile(r"AIza[0-9A-Za-z_\-]{35}")),
     ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{20,}")),
     (
         "Generic API key assignment",

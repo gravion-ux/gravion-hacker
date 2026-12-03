@@ -5,9 +5,8 @@ from __future__ import annotations
 import re
 from collections import OrderedDict
 
-from .findings import SEVERITIES, Finding, sort_findings
+from .findings import Finding, sort_findings
 
-_SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITIES)}
 _EFFORT_PENALTY = {"low": 0.0, "medium": 0.25, "high": 0.6}
 
 
@@ -72,7 +71,7 @@ def correlate_findings(findings: list[Finding]) -> list[Finding]:
         existing = merged[key]
         sources = list(dict.fromkeys([*existing.sources, *finding.sources, existing.module, finding.module]))
         existing.sources = sources
-        if _SEVERITY_RANK[finding.severity] > _SEVERITY_RANK[existing.severity]:
+        if finding.severity_rank > existing.severity_rank:
             existing.severity = finding.severity
         existing.score = max(float(existing.score), float(finding.score))
         corroboration = 0.15 * max(0, len(sources) - 1)

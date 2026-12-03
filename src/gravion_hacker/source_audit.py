@@ -59,13 +59,33 @@ _PATTERNS = [
     ),
     (
         "innerHTML assignment",
-        re.compile(r"\.innerHTML\s*="),
+        re.compile(r"\.innerHTML\s*\+?="),
+        "medium",
+        "Prefer textContent or a sanitizer to prevent XSS.",
+    ),
+    (
+        # innerHTML is only one HTML injection sink:
+        # outerHTML assignment, insertAdjacentHTML,
+        # document.write and the React escape hatch
+        # dangerouslySetInnerHTML parse markup the same
+        # way, so code that avoids the innerHTML spelling
+        # must not read as sink-free.
+        "Unsafe HTML sink",
+        re.compile(
+            r"\.outerHTML\s*\+?=|\.insertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(|\bdangerouslySetInnerHTML\b"
+        ),
         "medium",
         "Prefer textContent or a sanitizer to prevent XSS.",
     ),
     (
         "Disabled TLS verification",
-        re.compile(r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false"),
+        # CERT_NONE and the unverified-context factory
+        # switch verification off just as surely as
+        # verify=False, under spellings the flag checks
+        # alone never see.
+        re.compile(
+            r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|ssl\.CERT_NONE|_create_unverified_context\s*\("
+        ),
         "high",
         "Never disable TLS certificate verification in production.",
     ),

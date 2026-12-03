@@ -255,6 +255,111 @@ def _has_obvious_pattern(password: str) -> bool:
     return False
 
 
+# Notorious passwords and their letter cores. Composition
+# checks alone call "Password1!" strong (mixed case, a
+# digit, a symbol), yet it sits at the top of every
+# breached corpus and is tried in the first seconds of a
+# dictionary attack, so a common-password core caps the
+# hint at weak however the composition points add up.
+_COMMON_PASSWORDS = frozenset(
+    {
+        "123456",
+        "1234567",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "12345",
+        "123123",
+        "111111",
+        "654321",
+        "abc123",
+        "qwerty123",
+        "password123",
+        "1q2w3e4r",
+    }
+)
+_COMMON_CORES = frozenset(
+    {
+        "password",
+        "passwd",
+        "letmein",
+        "welcome",
+        "admin",
+        "administrator",
+        "login",
+        "changeme",
+        "default",
+        "secret",
+        "guest",
+        "qwerty",
+        "football",
+        "baseball",
+        "monkey",
+        "dragon",
+        "master",
+        "sunshine",
+        "princess",
+        "superman",
+        "batman",
+        "iloveyou",
+        "trustno",
+        "starwars",
+        "whatever",
+        "freedom",
+        "shadow",
+        "ashley",
+        "michael",
+        "ninja",
+        "mustang",
+        "charlie",
+        "jordan",
+        "hunter",
+        "ranger",
+        "buster",
+        "soccer",
+        "hockey",
+        "killer",
+        "george",
+        "crazy",
+        "pepper",
+        "ginger",
+        "marlboro",
+        "diamond",
+        "golden",
+        "silver",
+        "summer",
+        "winter",
+        "spring",
+        "autumn",
+        "test",
+        "demo",
+        "user",
+    }
+)
+_LEET = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"})
+
+
+def _is_common_password(password: str) -> bool:
+    """Return True when the password is a notorious common one.
+
+    Trailing digits and symbols are decoration a cracker
+    strips first ("Password1!", "Summer2024!"), and leet
+    spellings ("P@ssw0rd") name the same dictionary word,
+    so the comparison runs on the letter core left after
+    both are folded away. The whole core must match: a
+    passphrase that merely contains a common word keeps
+    its composition score.
+    """
+    lowered = password.strip().lower()
+    if lowered in _COMMON_PASSWORDS:
+        return True
+    core = lowered
+    while core and not core[-1].isalpha():
+        core = core[:-1]
+    letters = "".join(ch for ch in core.translate(_LEET) if ch.isalpha())
+    return letters in _COMMON_CORES
+
+
 def password_strength_hint(password: str) -> dict:
     """Rough local strength hint for a user-typed sample; stores nothing."""
     checks = {
@@ -269,9 +374,12 @@ def password_strength_hint(password: str) -> dict:
             not ch.isalnum() and not ch.isspace() for ch in password
         ),
         "no_obvious_pattern": not _has_obvious_pattern(password),
+        "not_common_password": not _is_common_password(password),
     }
     score = sum(checks.values())
-    label = "weak" if score <= 2 else "fair" if score <= 3 else "strong"
+    label = "weak" if score <= 2 else "fair" if score <= 4 else "strong"
     if not checks["no_obvious_pattern"] and label == "strong":
         label = "fair"
+    if not checks["not_common_password"]:
+        label = "weak"
     return {"score": score, "label": label, "checks": checks}
