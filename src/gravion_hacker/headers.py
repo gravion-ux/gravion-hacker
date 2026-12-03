@@ -651,8 +651,15 @@ def audit_headers(text: str) -> list[Finding]:
     # A present X-Frame-Options only protects when its value is
     # DENY or SAMEORIGIN: values such as ALLOWALL are ignored by
     # browsers, so the page stays frameable despite the header.
+    # Repeated headers arrive joined with ", " and browsers
+    # judge the value set, not the joined string: a repeated
+    # DENY (an app and a proxy both setting it) restricts
+    # framing exactly like one, and a set carrying DENY or
+    # SAMEORIGIN blocks framing, so only a set with no
+    # restricting value leaves the page frameable.
     xfo = headers.get("x-frame-options", "")
-    if xfo and xfo.strip().lower() not in ("deny", "sameorigin"):
+    xfo_values = {value.strip().lower() for value in xfo.split(",") if value.strip()}
+    if xfo_values and not ({"deny", "sameorigin"} & xfo_values):
         findings.append(
             Finding(
                 "headers",

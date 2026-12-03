@@ -185,6 +185,20 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("X-Frame-Options value does not restrict framing", titles)
         titles = [f.title for f in audit_headers("X-Frame-Options: SAMEORIGIN")]
         self.assertNotIn("X-Frame-Options value does not restrict framing", titles)
+        # Repeated headers arrive joined with ", " and
+        # browsers judge the value set: a repeated DENY
+        # restricts framing exactly like one, so the
+        # joined string must not read as an ignored
+        # value.
+        for repeated in (
+            "X-Frame-Options: DENY\nX-Frame-Options: DENY",
+            "X-Frame-Options: SAMEORIGIN\nX-Frame-Options: SAMEORIGIN",
+            "X-Frame-Options: DENY, SAMEORIGIN",
+        ):
+            titles = [f.title for f in audit_headers(repeated)]
+            self.assertNotIn(
+                "X-Frame-Options value does not restrict framing", titles, repeated
+            )
 
     def test_csp_keywords_are_case_insensitive(self):
         titles = [f.title for f in audit_headers(
@@ -2064,6 +2078,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "yaml.load(data, Loader=yaml.CSafeLoader)",
             "yaml.load(data, Loader = yaml.SafeLoader)",
             "yaml.safe_load(data)",
+            "yaml.load_all(data, Loader=yaml.SafeLoader)",
+            "yaml.safe_load_all(data)",
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]
@@ -2073,6 +2089,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "yaml.load(data, Loader=yaml.Loader)",
             "yaml.load(data, Loader=UnsafeLoader)",
             "yaml.load(data, Loader=SafeLoaderFactory)",
+            "yaml.unsafe_load(data)",
+            "yaml.unsafe_load_all(data)",
+            "yaml.load_all(data)",
+            "yaml.load_all(data, Loader=yaml.Loader)",
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
