@@ -36,18 +36,24 @@ def audit_cors(text: str) -> list[Finding]:
     # joined with ", ", so read the value as origin tokens
     # instead of one exact string: a wildcard hiding beside
     # another origin must not slip past the checks below.
-    origin_tokens = {token.strip().lower() for token in origin.split(",") if token.strip()}
-    if len(origin_tokens) > 1:
+    origin_values = [token.strip().lower() for token in origin.split(",") if token.strip()]
+    origin_tokens = set(origin_values)
+    if len(origin_values) > 1:
         # The allow-origin value must be one serialized
         # origin, "*" or "null"; several distinct origins
         # make browsers reject the response outright, so
-        # the policy never works as written.
+        # the policy never works as written. Repeated
+        # copies of one value ("*, *" from an app and a
+        # proxy both setting the header) are rejected the
+        # same way: exactly one value is allowed, however
+        # often the same one is repeated, so the values
+        # are counted, not deduplicated.
         findings.append(
             Finding(
                 "cors",
                 "CORS allows multiple origins",
                 "medium",
-                "Access-Control-Allow-Origin lists several origins",
+                "Access-Control-Allow-Origin carries more than one value",
                 "Send one exact origin per response, chosen from an allow-list.",
             )
         )

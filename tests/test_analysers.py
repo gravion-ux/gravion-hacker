@@ -1086,6 +1086,25 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertNotIn("CORS allows multiple origins", single)
         self.assertNotIn("CORS origin is malformed", single)
 
+    def test_cors_repeated_identical_origin_values_flagged(self):
+        # Browsers allow exactly one allow-origin value:
+        # repeated copies of the same value ("*, *" from
+        # an app and a proxy both setting the header) are
+        # rejected just like two distinct origins, so the
+        # values are counted, not deduplicated. One value
+        # stays unflagged.
+        for headers in (
+            "Access-Control-Allow-Origin: *\nAccess-Control-Allow-Origin: *",
+            "Access-Control-Allow-Origin: *, *",
+            "Access-Control-Allow-Origin: https://app.example\n"
+            "Access-Control-Allow-Origin: https://app.example\nVary: Origin",
+        ):
+            titles = [f.title for f in audit_cors(headers)]
+            self.assertIn("CORS allows multiple origins", titles, headers)
+        single = [f.title for f in audit_cors("Access-Control-Allow-Origin: *")]
+        self.assertNotIn("CORS allows multiple origins", single)
+        self.assertIn("Wildcard CORS origin", single)
+
     def test_cors_wildcard_subdomain_and_userinfo_origins_are_malformed(self):
         # Access-Control-Allow-Origin has no
         # wildcard-subdomain or userinfo form: browsers
@@ -2249,6 +2268,31 @@ class TlsDnsScoringTests(unittest.TestCase):
             self.assertTrue(any("Weak protocol" in t for t in titles), protocols)
         modern = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": "TLSv1.2, TLSv1.3"}))]
         self.assertFalse(any("Weak protocol" in t for t in modern))
+
+    def test_tls_not_yet_valid_flagged(self):
+        # A certificate whose validity has not started
+        # yet is rejected by clients exactly like an
+        # expired one, so a future not-before date must
+        # flag in either snapshot spelling, while a
+        # validity window already open stays unflagged.
+        as_json = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2999-01-01",
+            "not_after": "2999-06-01",
+        }))]
+        self.assertIn("Certificate is not yet valid", as_json)
+        as_text = [f.title for f in audit_tls_snapshot(
+            "not_before: 2999-01-01\nnot_after: 2999-06-01"
+        )]
+        self.assertIn("Certificate is not yet valid", as_text)
+        open_window = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2020-01-01",
+            "not_after": "2999-06-01",
+        }))]
+        self.assertNotIn("Certificate is not yet valid", open_window)
+        unparsed = [f.title for f in audit_tls_snapshot(
+            "not_before: soon\nnot_after: 2999-06-01"
+        )]
+        self.assertIn("Certificate start date could not be parsed", unparsed)
 
     def test_tls_san_key_spellings_still_check_coverage(self):
         # Snapshots name the SAN list many ways ("san:",

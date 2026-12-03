@@ -160,6 +160,42 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                     "Provide expiry in ISO-8601 format for automated checks.",
                 )
             )
+    # A certificate whose validity has not started yet
+    # is rejected by clients exactly like an expired
+    # one, so a future not-before date must not read as
+    # a usable certificate beside a sound expiry.
+    not_before = (
+        data.get("not_before")
+        or data.get("notbefore")
+        or data.get("not before")
+        or data.get("valid_from")
+        or data.get("validfrom")
+    )
+    if not_before:
+        try:
+            start_dt = datetime.fromisoformat(str(not_before).replace("Z", "+00:00"))
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=timezone.utc)
+            if start_dt > datetime.now(timezone.utc):
+                findings.append(
+                    Finding(
+                        "tls",
+                        "Certificate is not yet valid",
+                        "high",
+                        f"not_before={not_before}",
+                        "Serve a certificate whose validity has started; clients reject one dated in the future.",
+                    )
+                )
+        except ValueError:
+            findings.append(
+                Finding(
+                    "tls",
+                    "Certificate start date could not be parsed",
+                    "info",
+                    f"not_before={not_before}",
+                    "Provide the start date in ISO-8601 format for automated checks.",
+                )
+            )
     hostname = str(data.get("hostname", ""))
     # Snapshots name the SAN list many ways ("san:",
     # "subjectAltNames" in JSON); reading only "sans"
