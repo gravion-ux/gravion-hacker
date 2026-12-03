@@ -957,6 +957,28 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         self.assertIn("Cookie session missing Secure", titles)
         self.assertIn("Cookie session missing HttpOnly", titles)
 
+    def test_cookie_value_characters_must_be_cookie_octets(self):
+        # A value carrying a space, comma or backslash
+        # makes browsers ignore the whole Set-Cookie
+        # line, so hardened attributes beside such a
+        # value never take effect. A quoted value and a
+        # percent-encoded one stay unflagged.
+        for headers in (
+            "Set-Cookie: session=hello world; Path=/; Secure; HttpOnly; SameSite=Lax",
+            "Set-Cookie: session=a,b; Path=/; Secure; HttpOnly; SameSite=Lax",
+            "Set-Cookie: session=a\\b; Path=/; Secure; HttpOnly; SameSite=Lax",
+        ):
+            titles = [f.title for f in audit_cookies(headers)]
+            self.assertIn("Cookie session has an invalid value", titles, headers)
+        quoted = [f.title for f in audit_cookies(
+            'Set-Cookie: session="abc123"; Path=/; Secure; HttpOnly; SameSite=Lax'
+        )]
+        self.assertNotIn("Cookie session has an invalid value", quoted)
+        encoded = [f.title for f in audit_cookies(
+            "Set-Cookie: session=hello%20world; Path=/; Secure; HttpOnly; SameSite=Lax"
+        )]
+        self.assertEqual(encoded, [])
+
     def test_cookie_attribute_names_must_match_whole(self):
         # A value containing the substring "secure" is not the
         # Secure attribute, and spacing around SameSite=None
@@ -2293,6 +2315,23 @@ class TlsDnsScoringTests(unittest.TestCase):
             "not_before: soon\nnot_after: 2999-06-01"
         )]
         self.assertIn("Certificate start date could not be parsed", unparsed)
+
+    def test_tls_inverted_validity_window_flagged(self):
+        # A start date after the expiry leaves no
+        # instant at which the certificate is usable,
+        # so the window flags as inverted beside the
+        # ordinary expiry finding, while a normal
+        # window stays unflagged.
+        inverted = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2024-06-01",
+            "not_after": "2024-01-01",
+        }))]
+        self.assertIn("Certificate validity window is inverted", inverted)
+        normal = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2024-01-01",
+            "not_after": "2999-06-01",
+        }))]
+        self.assertNotIn("Certificate validity window is inverted", normal)
 
     def test_tls_san_key_spellings_still_check_coverage(self):
         # Snapshots name the SAN list many ways ("san:",

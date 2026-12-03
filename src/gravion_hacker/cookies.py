@@ -129,6 +129,39 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Use a cookie name made only of token characters; browsers reject other names.",
                 )
             )
+        # A cookie value may carry only cookie-octet
+        # characters (optionally wrapped in double
+        # quotes): a space, comma, backslash, control
+        # or non-ASCII character makes browsers ignore
+        # the whole Set-Cookie line, so the cookie's
+        # Secure and HttpOnly flags never take effect
+        # however hardened the attributes look.
+        raw_value = cookie.split(";", 1)[0].partition("=")[2].strip()
+        value_text = (
+            raw_value[1:-1]
+            if len(raw_value) >= 2 and raw_value.startswith('"') and raw_value.endswith('"')
+            else raw_value
+        )
+        if any(
+            not (
+                char == "!"
+                or "#" <= char <= "+"
+                or "-" <= char <= ":"
+                or "<" <= char <= "["
+                or "]" <= char <= "~"
+            )
+            for char in value_text
+        ):
+            findings.append(
+                Finding(
+                    "cookies",
+                    f"Cookie {name} has an invalid value",
+                    "medium",
+                    f"{name} value carries characters outside the cookie-octet set",
+                    "Percent-encode the cookie value; browsers ignore a cookie "
+                    "whose value carries other characters.",
+                )
+            )
         # A Path value that does not start with "/" is
         # ignored by browsers, which fall back to the
         # default path; the attribute alone must not read

@@ -124,6 +124,7 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
             )
         )
     expiry = data.get("not_after") or data.get("expiry") or data.get("expires")
+    expiry_dt: datetime | None = None
     if expiry:
         try:
             expiry_dt = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
@@ -171,6 +172,7 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
         or data.get("valid_from")
         or data.get("validfrom")
     )
+    start_dt: datetime | None = None
     if not_before:
         try:
             start_dt = datetime.fromisoformat(str(not_before).replace("Z", "+00:00"))
@@ -196,6 +198,22 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                     "Provide the start date in ISO-8601 format for automated checks.",
                 )
             )
+    # A validity window whose start falls after its
+    # expiry is empty: no instant exists at which the
+    # certificate is usable, so it is rejected at all
+    # times rather than merely before its start or
+    # after its expiry.
+    if start_dt is not None and expiry_dt is not None and start_dt > expiry_dt:
+        findings.append(
+            Finding(
+                "tls",
+                "Certificate validity window is inverted",
+                "high",
+                f"not_before={not_before} not_after={expiry}",
+                "Reissue the certificate with a start date before its expiry; "
+                "an inverted window is never valid.",
+            )
+        )
     hostname = str(data.get("hostname", ""))
     # Snapshots name the SAN list many ways ("san:",
     # "subjectAltNames" in JSON); reading only "sans"
