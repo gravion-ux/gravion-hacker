@@ -230,6 +230,35 @@ _PATTERNS = [
         "medium",
         "Use an authenticated cipher mode with a modern algorithm and a fresh nonce.",
     ),
+    (
+        # A world-writable mode lets any local account
+        # rewrite the file, so a config, key or upload
+        # made 777 can be replaced by whoever shares
+        # the host. The mode rides as an octal literal
+        # (0o777), a legacy octal (0777) or a shell
+        # argument (chmod 777); owner-only modes such
+        # as 0o600 stay clean.
+        "World-writable permissions",
+        re.compile(
+            r"\bchmod\s*\(\s*[^,()]+,\s*0o?777\b|\.chmod\s*\(\s*0o?777\b|\bchmod\s+777\b|mode\s*=\s*0o?777\b"
+        ),
+        "medium",
+        "Grant the narrowest permissions the owner needs; never make files world-writable.",
+    ),
+    (
+        # A wildcard CORS origin lets any website read
+        # the response in a visitor's browser, so an
+        # API answering * hands its data to every
+        # origin that asks. The wildcard rides as a
+        # header value or an allow-list entry; a
+        # named origin stays clean.
+        "Permissive CORS wildcard",
+        re.compile(
+            r"(?i)access-control-allow-origin['\"\]]*\s*[:=,]\s*['\"]\*['\"]|allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]|origin\s*:\s*['\"]\*['\"]"
+        ),
+        "medium",
+        "Allow only the named origins the API serves; never answer every origin with a wildcard.",
+    ),
 ]
 
 

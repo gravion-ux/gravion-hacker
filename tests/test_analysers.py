@@ -2382,6 +2382,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak cipher mode", titles, code)
 
+    def test_source_world_writable_permissions_flagged(self):
+        # A world-writable mode lets any local account
+        # rewrite the file. Owner-only modes stay clean.
+        for code in (
+            "os.chmod(path, 0o777)",
+            "os.chmod(path, 0777)",
+            "target.chmod(0o777)",
+            "chmod 777 uploads",
+            "os.makedirs(path, mode=0o777)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("World-writable permissions", titles, code)
+        for code in (
+            "os.chmod(path, 0o600)",
+            "target.chmod(0o640)",
+            "chmod 750 uploads",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("World-writable permissions", titles, code)
+
+    def test_source_permissive_cors_wildcard_flagged(self):
+        # A wildcard CORS origin lets any website read
+        # the response in a visitor's browser. A named
+        # origin stays clean.
+        for code in (
+            "response.headers['Access-Control-Allow-Origin'] = '*'",
+            'app.add_middleware(CORSMiddleware, allow_origins=["*"])',
+            "CORS(app, origins='*')",
+            "cors({ origin: '*' })",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Permissive CORS wildcard", titles, code)
+        for code in (
+            "response.headers['Access-Control-Allow-Origin'] = 'https://example.com'",
+            'app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Permissive CORS wildcard", titles, code)
+
     def test_source_shell_true_behind_nested_calls(self):
         # shell=True may sit behind nested call
         # parentheses (subprocess.run(build_cmd(x),
