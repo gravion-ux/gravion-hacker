@@ -2134,6 +2134,22 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_source_shell_true_behind_nested_calls(self):
+        # shell=True may sit behind nested call
+        # parentheses (subprocess.run(build_cmd(x),
+        # shell=True)); the flag must flag at any
+        # nesting depth the argument scan can see,
+        # while a plain argument list stays unflagged.
+        for code in (
+            "subprocess.run(build_cmd(x), shell=True)",
+            "subprocess.Popen(build_cmd(quote(arg)), shell=True)",
+            "subprocess.run(\n    build_cmd(x),\n    shell=True,\n)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Shell command execution", titles, code)
+        safe = [f.title for f in audit_source("subprocess.run(build_cmd(x), check=True)")]
+        self.assertNotIn("Shell command execution", safe)
+
     def test_source_html_sinks_and_tls_bypass_spellings(self):
         # innerHTML is only one HTML injection sink:
         # outerHTML, insertAdjacentHTML, document.write
@@ -2368,6 +2384,14 @@ class TlsDnsScoringTests(unittest.TestCase):
             self.assertTrue(any("Weak protocol" in t for t in titles), protocols)
         modern = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": "TLSv1.2, TLSv1.3"}))]
         self.assertFalse(any("Weak protocol" in t for t in modern))
+
+    def test_tls_bare_tlsv1_is_weak_protocol(self):
+        # A bare "TLSv1" names TLS 1.0 with no minor
+        # digit written, so it must flag beside modern
+        # protocols instead of passing as one of them.
+        for protocols in ("TLSv1, TLSv1.2", "TLS 1, TLS 1.3", "TLSv1"):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps({"protocols": protocols}))]
+            self.assertTrue(any("Weak protocol" in t for t in titles), protocols)
 
     def test_tls_not_yet_valid_flagged(self):
         # A certificate whose validity has not started

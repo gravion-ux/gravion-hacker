@@ -35,8 +35,14 @@ _PATTERNS = [
     ),
     (
         "Shell command execution",
+        # The shell flag may sit behind nested call
+        # parentheses (subprocess.run(build_cmd(x),
+        # shell=True)): a [^)]* scan stops at the first
+        # closing parenthesis and never reaches the
+        # flag, so the argument scan allows nested
+        # parenthesised groups before shell=True.
         re.compile(
-            r"\b(?:os\.system|subprocess\.(?:call|run|Popen)\s*\([^)]*shell\s*=\s*True|child_process\.exec\s*\()"
+            r"\b(?:os\.system|subprocess\.(?:call|run|Popen)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
         ),
         "medium",
         "Avoid shell=True; pass argument arrays and validate input.",

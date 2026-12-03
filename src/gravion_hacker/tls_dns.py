@@ -107,8 +107,12 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
             family, major, minor = match.groups()
             if family == "ssl":
                 weak_protocol = f"sslv{major}"
-            elif major == "1" and minor in ("0", "1"):
-                weak_protocol = f"tls 1.{minor}"
+            elif major == "1" and minor in ("0", "1", None):
+                # A bare "TLSv1" names TLS 1.0: the
+                # version carries no minor digit, so
+                # requiring one lets the oldest TLS
+                # spelling pass as modern.
+                weak_protocol = f"tls 1.{minor or '0'}"
             if weak_protocol:
                 break
         if weak_protocol:
