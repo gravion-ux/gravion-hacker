@@ -32,8 +32,18 @@ _PATTERNS = [
         # argument, and unsafe_load / unsafe_load_all
         # name the unsafe loader outright, so neither
         # spelling may slip past the load check.
+        # torch.load unpickles the checkpoint it reads
+        # unless weights_only=True restricts it to
+        # tensors, and numpy only unpickles array data
+        # when allow_pickle=True asks it to, so both
+        # spellings carry the same risk under names
+        # the pickle check never sees. The
+        # weights_only scan allows nested
+        # parenthesised groups before the flag, as
+        # above, so a flag nested inside another
+        # call's arguments does not clear the load.
         re.compile(
-            r"\b(?:pickle\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\()"
+            r"\b(?:pickle\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",
@@ -95,9 +105,17 @@ _PATTERNS = [
         # CERT_NONE and the unverified-context factory
         # switch verification off just as surely as
         # verify=False, under spellings the flag checks
-        # alone never see.
+        # alone never see. The same switch wears other
+        # names in other stacks: Go's
+        # InsecureSkipVerify skips the whole handshake
+        # check, curl's VERIFYPEER and VERIFYHOST
+        # options turn peer and hostname checking off
+        # (VERIFYHOST below 2 never matches the
+        # hostname), and check_hostname=False leaves a
+        # Python context verifying the chain but not
+        # the name it connected to.
         re.compile(
-            r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|ssl\.CERT_NONE|_create_unverified_context\s*\("
+            r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|ssl\.CERT_NONE|_create_unverified_context\s*\(|InsecureSkipVerify\s*[:=]\s*true|CURLOPT_SSL_VERIFYPEER\s*(?:,|=>)\s*(?:false|0)\b|CURLOPT_SSL_VERIFYHOST\s*(?:,|=>)\s*(?:false|0|1)\b|check_hostname\s*=\s*False"
         ),
         "high",
         "Never disable TLS certificate verification in production.",

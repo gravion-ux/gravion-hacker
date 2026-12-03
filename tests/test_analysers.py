@@ -2368,6 +2368,36 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         verified = [f.title for f in audit_source("ctx.verify_mode = ssl.CERT_REQUIRED")]
         self.assertNotIn("Disabled TLS verification", verified)
 
+    def test_source_tls_bypass_in_other_stacks(self):
+        # The verification switch wears other names
+        # outside Python and Node: Go's
+        # InsecureSkipVerify skips the handshake
+        # check, curl's VERIFYPEER and VERIFYHOST
+        # options turn peer and hostname checking
+        # off, and check_hostname=False leaves a
+        # context verifying the chain but not the
+        # name. The verifying spellings of the same
+        # options stay clean.
+        for code in (
+            "cfg := &tls.Config{InsecureSkipVerify: true}",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);",
+            "curl_setopt_array($ch, [CURLOPT_SSL_VERIFYPEER => false]);",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 1);",
+            "ctx.check_hostname = False",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Disabled TLS verification", titles, code)
+        for code in (
+            "cfg := &tls.Config{InsecureSkipVerify: false}",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);",
+            "curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);",
+            "ctx.check_hostname = True",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Disabled TLS verification", titles, code)
+
     def test_yaml_safe_loader_spellings_not_flagged(self):
         # The safe YAML loaders keep their protection
         # under module-qualified spellings, so
@@ -2430,6 +2460,39 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         for code in risky:
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Unsafe deserialization", titles, code)
+
+    def test_pickle_backed_loaders_flagged(self):
+        # torch.load unpickles the checkpoint it
+        # reads unless weights_only=True restricts
+        # it to tensors, and numpy unpickles array
+        # data only when allow_pickle=True asks it
+        # to: both carry the pickle risk under
+        # names the pickle check never sees. The
+        # weights_only flag behind a nested call
+        # still clears the load, while one nested
+        # inside another call's arguments, or set
+        # to False, does not.
+        risky = [
+            'model = torch.load("model.pt")',
+            'model = torch.load("model.pt", weights_only=False)',
+            'model = torch.load("model.pt", map_location="cpu")',
+            "model = torch.load(f(weights_only=True))",
+            'data = np.load("x.npy", allow_pickle=True)',
+            'data = numpy.load("x.npy", allow_pickle = True)',
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe deserialization", titles, code)
+        safe = [
+            'model = torch.load("model.pt", weights_only=True)',
+            "model = torch.load(build_path(name), weights_only=True)",
+            'model = torch.load(\n    "model.pt",\n    weights_only=True,\n)',
+            'data = np.load("x.npy")',
+            'data = np.load("x.npy", allow_pickle=False)',
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe deserialization", titles, code)
 
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
