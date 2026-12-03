@@ -2657,6 +2657,37 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SQL string formatting", titles, code)
 
+    def test_source_archive_extraction_and_xxe(self):
+        # Unfiltered extractall lets a crafted ../ member
+        # escape the destination; filter="data" rejects
+        # escaping members and stays clean. XML parser
+        # flags that resolve entities, load the DTD or
+        # reach the network enable XXE; the hardened
+        # spellings stay clean.
+        risky = [
+            "zip_ref.extractall(dest)",
+            "tar.extractall(path=dest)",
+            "parser = etree.XMLParser(resolve_entities=True)",
+            "parser = etree.XMLParser(load_dtd=True)",
+            "parser = etree.XMLParser(no_network=False)",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertTrue(
+                "Unsafe archive extraction" in titles
+                or "XML external entities enabled" in titles,
+                code,
+            )
+        safe = [
+            "zip_ref.extractall(dest, filter='data')",
+            'tar.extractall(path=dest, filter="data")',
+            "parser = etree.XMLParser(resolve_entities=False, no_network=True)",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe archive extraction", titles, code)
+            self.assertNotIn("XML external entities enabled", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

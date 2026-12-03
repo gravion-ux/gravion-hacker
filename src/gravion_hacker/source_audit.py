@@ -153,6 +153,34 @@ _PATTERNS = [
     ),
     ("Debug mode enabled", re.compile(r"(?i)debug\s*[:=]\s*(?:true|1)"), "medium", "Disable debug mode in production."),
     (
+        # extractall writes every member at the path the
+        # archive names, so a crafted ../ member escapes
+        # the destination (Zip/Tar Slip). The filtered
+        # form (filter="data") rejects escaping members
+        # and stays clean; the filter scan allows nested
+        # parenthesised groups before the flag, as the
+        # shell check does.
+        "Unsafe archive extraction",
+        re.compile(
+            r"\.extractall\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*filter\s*=\s*['\"](?:data|tar)['\"])"
+        ),
+        "high",
+        "Extract archives with filter='data' or validate member paths first.",
+    ),
+    (
+        # An XML parser told to resolve entities, load
+        # the DTD or reach the network expands external
+        # entities from untrusted documents (XXE); the
+        # hardened spellings (resolve_entities=False,
+        # no_network=True) stay clean.
+        "XML external entities enabled",
+        re.compile(
+            r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True|no_network\s*=\s*False"
+        ),
+        "high",
+        "Parse untrusted XML with entities unresolved and network access off.",
+    ),
+    (
         # mktemp and tmpnam only invent a name: the file
         # is created later, so another process can claim
         # the path first and redirect the write. The
