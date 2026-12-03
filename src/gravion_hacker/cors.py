@@ -128,7 +128,38 @@ def audit_cors(text: str) -> list[Finding]:
                 parsed = ipaddress.IPv6Address(authority[1:closing])
             except ValueError:
                 return True
-            return authority[1:closing] != parsed.compressed
+            # Serialise the address the way host
+            # serialisation does -- hex pieces with
+            # the longest zero run compressed -- by
+            # hand, because the standard library's
+            # compressed form keeps a dotted tail
+            # for IPv4-mapped addresses on some
+            # versions, and a dotted tail never
+            # appears in a serialised origin.
+            pieces = [
+                int.from_bytes(parsed.packed[offset : offset + 2], "big")
+                for offset in range(0, 16, 2)
+            ]
+            run_start = None
+            run_length = 1
+            start = None
+            for index, piece in enumerate(pieces + [1]):
+                if piece == 0:
+                    if start is None:
+                        start = index
+                elif start is not None:
+                    if index - start > run_length:
+                        run_start, run_length = start, index - start
+                    start = None
+            if run_start is None:
+                serialised = ":".join(format(piece, "x") for piece in pieces)
+            else:
+                left = ":".join(format(piece, "x") for piece in pieces[:run_start])
+                right = ":".join(
+                    format(piece, "x") for piece in pieces[run_start + run_length :]
+                )
+                serialised = f"{left}::{right}"
+            return authority[1:closing] != serialised
         if "[" in authority or "]" in authority:
             return True
         if authority.count(":") > 1 or authority.endswith(":"):

@@ -1313,6 +1313,7 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             "https://[::1]",
             "https://[2001:db8::1]",
             "https://[2001:db8:0:1:1:1:1:1]",
+            "https://[::ffff:7f00:1]",
             "https://xn--mnchen-3ya.example",
             "https://123.example",
             "https://example.123abc",
