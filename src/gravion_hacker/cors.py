@@ -102,6 +102,16 @@ def audit_cors(text: str) -> list[Finding]:
         # A "%" never appears either: host
         # serialisation emits the decoded name, so a
         # percent-encoded authority cannot match.
+        # The host itself must be the canonical form
+        # host serialisation emits: unicode names
+        # serialise as punycode, IPv6 literals in
+        # compressed form, and a host ending in a
+        # number is read as an IPv4 address, which
+        # serialises as a plain dotted quad. A
+        # leading-zero, short, hex or out-of-range
+        # IPv4 spelling therefore serialises to a
+        # different origin (or fails to parse), so it
+        # never equals a real Origin header either.
         authority = token.split("://", 1)[1] if "://" in token else ""
         if not authority or "%" in authority:
             return True
@@ -115,15 +125,47 @@ def audit_cors(text: str) -> list[Finding]:
             if rest == ":":
                 return True
             try:
-                ipaddress.IPv6Address(authority[1:closing])
+                parsed = ipaddress.IPv6Address(authority[1:closing])
             except ValueError:
                 return True
-            return False
+            return authority[1:closing] != parsed.compressed
         if "[" in authority or "]" in authority:
             return True
         if authority.count(":") > 1 or authority.endswith(":"):
             return True
-        return not authority.split(":", 1)[0]
+        host = authority.split(":", 1)[0]
+        if not host or not host.isascii():
+            return True
+
+        def _ipv4_number(label: str) -> bool:
+            # IPv4 number forms: hex behind a 0x
+            # prefix, octal behind a leading 0, else
+            # decimal digits.
+            if label.startswith("0x"):
+                return all(
+                    char in "0123456789abcdef" for char in label[2:]
+                )
+            if len(label) > 1 and label.startswith("0"):
+                return all(char in "01234567" for char in label)
+            return bool(label) and label.isdigit()
+
+        labels = host.split(".")
+        last = labels[-2] if labels[-1] == "" and len(labels) > 1 else labels[-1]
+        if not (last.isdigit() or _ipv4_number(last)):
+            return False
+        parts = labels[:-1] if host.endswith(".") else labels
+        if host.endswith(".") or len(parts) != 4:
+            return True
+        for part in parts:
+            magnitude = part.lstrip("0") or "0"
+            if (
+                part != magnitude
+                or not part.isdigit()
+                or len(magnitude) > 3
+                or int(magnitude) > 255
+            ):
+                return True
+        return False
 
     malformed = {
         token

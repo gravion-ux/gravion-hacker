@@ -22,13 +22,18 @@ _PATTERNS = [
         # only the final component decides, so a
         # qualified SafeLoader must not flag while an
         # unsafe Loader or UnsafeLoader still does.
-        # The multi-document entry points load the
-        # same way: load_all takes the same Loader
+        # The loader may also ride as the second
+        # positional argument, behind a first argument
+        # containing nested calls, so the argument
+        # scan allows nested parenthesised groups
+        # before the loader, as the shell check below
+        # does. The multi-document entry points load
+        # the same way: load_all takes the same Loader
         # argument, and unsafe_load / unsafe_load_all
         # name the unsafe loader outright, so neither
         # spelling may slip past the load check.
         re.compile(
-            r"\b(?:pickle\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?![^)]*Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b))|marshal\.loads?|unserialize\s*\()"
+            r"\b(?:pickle\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\()"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",

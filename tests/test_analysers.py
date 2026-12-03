@@ -1276,6 +1276,53 @@ class HeadersCookiesCorsTests(unittest.TestCase):
             )]
             self.assertNotIn("CORS origin is malformed", titles, origin)
 
+    def test_cors_noncanonical_hosts_are_malformed(self):
+        # A serialized origin carries the host exactly
+        # as host serialisation emits it: unicode names
+        # as punycode, IPv4 hosts as a canonical dotted
+        # quad, and IPv6 hosts in compressed form. A
+        # leading-zero, short, hex or out-of-range IPv4
+        # spelling, a unicode host, or an expanded IPv6
+        # literal serialises to a different string (or
+        # no valid host at all), so it never equals a
+        # real Origin header. Canonical hosts, a
+        # trailing-dot domain and numeric labels that do
+        # not end the host stay unflagged.
+        for origin in (
+            "https://127.000.0.1",
+            "https://0177.0.0.1",
+            "https://2130706433",
+            "https://0x7f.1",
+            "https://127.1",
+            "https://999.1.1.1",
+            "https://1.2.3.4.5",
+            "https://test.42",
+            "https://1.2.3.4.",
+            "https://münchen.example",
+            "https://[0:0:0:0:0:0:0:1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[2001:0db8::1]",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertIn("CORS origin is malformed", titles, origin)
+        for origin in (
+            "https://127.0.0.1",
+            "https://0.0.0.0",
+            "https://[::1]",
+            "https://[2001:db8::1]",
+            "https://[2001:db8:0:1:1:1:1:1]",
+            "https://xn--mnchen-3ya.example",
+            "https://123.example",
+            "https://example.123abc",
+            "https://app.example.",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertNotIn("CORS origin is malformed", titles, origin)
+
     def test_cors_oversized_port_digits_are_malformed(self):
         # A port digit string too long to convert
         # still names a port past the valid range:
@@ -2209,6 +2256,37 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "yaml.unsafe_load_all(data)",
             "yaml.load_all(data)",
             "yaml.load_all(data, Loader=yaml.Loader)",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe deserialization", titles, code)
+
+    def test_yaml_positional_safe_loader_not_flagged(self):
+        # The loader may also ride as the second
+        # positional argument, behind a first argument
+        # that itself contains a nested call: the safe
+        # loader keeps its protection under those
+        # spellings too, so they must not flag. An
+        # unsafe positional loader, or a safe-loader
+        # name nested inside another call's arguments,
+        # still must.
+        safe = [
+            "yaml.load(data, SafeLoader)",
+            "yaml.load(data, yaml.SafeLoader)",
+            "yaml.load(data, yaml.CSafeLoader)",
+            "yaml.load_all(data, SafeLoader)",
+            "yaml.load(build(x), Loader=SafeLoader)",
+            "yaml.load(build(x), SafeLoader)",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe deserialization", titles, code)
+        risky = [
+            "yaml.load(data, Loader)",
+            "yaml.load(data, yaml.Loader)",
+            "yaml.load(data, UnsafeLoader)",
+            "yaml.load(data, SafeLoaderFactory)",
+            "yaml.load(f(a, SafeLoader))",
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
