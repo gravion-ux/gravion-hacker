@@ -2133,6 +2133,33 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets("AIza" + "C" * 10), [])
         self.assertEqual(scan_secrets("xoxb-short"), [])
 
+    def test_secret_scan_flags_passwd_and_key_assignments(self):
+        # The generic assignment shape must see the other
+        # spellings a leaked literal hides behind: passwd
+        # names the same password as password, and a
+        # private_key or access_key assignment carries the
+        # same literal as an api_key one. A path variable
+        # that merely ends in those words, a placeholder,
+        # and a loader call stay clean.
+        for text in (
+            'passwd = "synthetic-pass-value-123"',
+            'private_key = "synthetic-key-value-123"',
+            'access_key = "synthetic-key-value-123"',
+            '{"private_key": "synthetic-key-value-123"}',
+            "DB_PASSWD=syntheticvalue123456",
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn("synthetic", findings[0].evidence)
+        self.assertEqual(scan_secrets('private_key_path = "/home/user/key.pem"'), [])
+        self.assertEqual(scan_secrets('passwd_file = "/etc/passwd"'), [])
+        self.assertEqual(scan_secrets('private_key = "your-private-key-here"'), [])
+        self.assertEqual(scan_secrets("private_key = load_private_key_value()"), [])
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
@@ -2288,6 +2315,26 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertIn("Shell command execution", titles, code)
         safe = [f.title for f in audit_source("subprocess.run(build_cmd(x), check=True)")]
         self.assertNotIn("Shell command execution", safe)
+
+    def test_source_shell_true_in_check_helpers(self):
+        # check_call and check_output take the same
+        # shell flag as run: a shell=True there runs the
+        # command through a shell just as surely, so the
+        # entry-point spelling must not hide it. The
+        # same helpers with an argument list stay clean.
+        for code in (
+            "subprocess.check_call(cmd, shell=True)",
+            "subprocess.check_output(build_cmd(x), shell=True)",
+            "subprocess.check_output(\n    build_cmd(x),\n    shell=True,\n)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Shell command execution", titles, code)
+        for code in (
+            "subprocess.check_call(cmd, check=True)",
+            "subprocess.check_output(build_cmd(x))",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Shell command execution", titles, code)
 
     def test_source_html_sinks_and_tls_bypass_spellings(self):
         # innerHTML is only one HTML injection sink:

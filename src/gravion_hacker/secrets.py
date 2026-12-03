@@ -33,8 +33,12 @@ _PATTERNS = [
         # call loading the secret is not a leaked literal.
         # The value is captured so documentation placeholders
         # can be told apart from leaked literals below.
+        # passwd names the same password as password, and a
+        # private_key or access_key assignment carries the
+        # same literal as an api_key one, so those spellings
+        # are assignment keywords too.
         re.compile(
-            r"(?i)(?:api[_-]?key|secret|token|password)['\"]?\s*[:=]\s*"
+            r"(?i)(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)['\"]?\s*[:=]\s*"
             r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
         ),

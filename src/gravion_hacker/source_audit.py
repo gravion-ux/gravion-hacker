@@ -46,8 +46,10 @@ _PATTERNS = [
         # closing parenthesis and never reaches the
         # flag, so the argument scan allows nested
         # parenthesised groups before shell=True.
+        # check_call and check_output take the same
+        # flag, so their spellings are entry points too.
         re.compile(
-            r"\b(?:os\.system|subprocess\.(?:call|run|Popen)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
+            r"\b(?:os\.system|subprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
         ),
         "medium",
         "Avoid shell=True; pass argument arrays and validate input.",
