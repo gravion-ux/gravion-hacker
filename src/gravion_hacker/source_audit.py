@@ -42,8 +42,12 @@ _PATTERNS = [
         # parenthesised groups before the flag, as
         # above, so a flag nested inside another
         # call's arguments does not clear the load.
+        # dill and cloudpickle serialise with the
+        # pickle protocol, so their loads entry
+        # points execute the same unpickling under
+        # names the pickle check never sees.
         re.compile(
-            r"\b(?:pickle\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
+            r"\b(?:pickle\.loads?|(?:dill|cloudpickle)\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",
@@ -131,9 +135,14 @@ _PATTERNS = [
         # MessageDigest.getInstance("SHA-1")) under
         # spellings the bare md5(/sha1( check never
         # sees; the closing quote keeps sha256 and
-        # SHA-256 spellings from flagging.
+        # SHA-256 spellings from flagging. The
+        # hyphenated sha-1 spelling names the same
+        # algorithm in the string forms, and the
+        # CryptoJS entry points carry it in
+        # uppercase under names the bare check
+        # never sees.
         re.compile(
-            r"\b(?:md5|sha1)\s*\(|createHash\s*\(\s*['\"](?:md5|sha1)['\"]|hashlib\.new\s*\(\s*['\"](?:md5|sha1)['\"]|getInstance\s*\(\s*['\"](?:MD5|SHA-?1)['\"]"
+            r"\b(?:md5|sha1)\s*\(|createHash\s*\(\s*['\"](?:md5|sha-?1)['\"]|hashlib\.new\s*\(\s*['\"](?:md5|sha-?1)['\"]|getInstance\s*\(\s*['\"](?:MD5|SHA-?1)['\"]|CryptoJS\.(?:MD5|SHA1)\s*\("
         ),
         "low",
         "Use SHA-256+ for integrity and a password KDF for passwords.",

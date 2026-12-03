@@ -2385,16 +2385,23 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         for code in (
             "crypto.createHash('md5')",
             'createHash("sha1")',
+            "crypto.createHash('sha-1')",
             "hashlib.new('md5')",
+            "hashlib.new('sha-1')",
             'MessageDigest.getInstance("SHA-1")',
             'MessageDigest.getInstance("MD5")',
+            "CryptoJS.MD5(data)",
+            "CryptoJS.SHA1(data)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak hash for security", titles, code)
         for code in (
             "crypto.createHash('sha256')",
+            "crypto.createHash('sha-256')",
             "hashlib.new('sha256')",
+            "hashlib.new('sha-256')",
             'MessageDigest.getInstance("SHA-256")',
+            "CryptoJS.SHA256(data)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak hash for security", titles, code)
@@ -2542,6 +2549,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "model = torch.load(f(weights_only=True))",
             'data = np.load("x.npy", allow_pickle=True)',
             'data = numpy.load("x.npy", allow_pickle = True)',
+            # dill and cloudpickle unpickle through
+            # the pickle protocol under their own
+            # entry-point names.
+            "obj = dill.loads(payload)",
+            "obj = dill.load(handle)",
+            "obj = cloudpickle.loads(payload)",
+            "obj = cloudpickle.load(handle)",
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
