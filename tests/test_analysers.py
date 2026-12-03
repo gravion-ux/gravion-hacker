@@ -1190,6 +1190,37 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CORS origin is malformed", safe)
 
+    def test_cors_malformed_authorities_are_malformed(self):
+        # A serialized origin's authority is one host
+        # with an optional port: an empty host or port,
+        # a second colon, or a bracketed host that is
+        # not a closed IPv6 literal never equals a real
+        # Origin header, however valid the port digits
+        # look. Well-formed authorities stay unflagged.
+        for origin in (
+            "https://app.example:8443:8443",
+            "https://app.example:",
+            "https://:8443",
+            "https://[::1",
+            "https://[]",
+            "https://[::1]x",
+            "https://[::1]:",
+            "https://[127.0.0.1]",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertIn("CORS origin is malformed", titles, origin)
+        for origin in (
+            "https://app.example:8443",
+            "https://[::1]:8443",
+            "https://[2001:db8::1]",
+        ):
+            titles = [f.title for f in audit_cors(
+                f"Access-Control-Allow-Origin: {origin}\nVary: Origin"
+            )]
+            self.assertNotIn("CORS origin is malformed", titles, origin)
+
     def test_cors_malformed_method_and_header_tokens_flagged(self):
         # Method and header names must be HTTP tokens; a
         # space-joined method list or a header name with
@@ -2200,7 +2231,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # A record with no p tag, an unrecognised p value,
         # or pct=0 enforces nothing despite looking set;
         # an enforced record must not be flagged.
-        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         no_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; rua=mailto:dmarc@example.test\n{base}")
         self.assertIn("DMARC record has no policy tag", [f.title for f in no_policy])
         bad_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=rejectt\n{base}")
@@ -2253,7 +2284,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # DMARC p=none only monitors. Strict records and an
         # "all" hiding inside another mechanism's domain
         # must not be flagged.
-        base = "selector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "selector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         plus = audit_dns_snapshot(f"example.test TXT v=spf1 +all\nexample.test TXT v=DMARC1; p=reject\n{base}")
         self.assertIn("SPF record authorises any sender (+all)", [f.title for f in plus])
         self.assertEqual(
@@ -2282,7 +2313,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # like +all. A /0 after the first all is
         # unreachable, a fail-qualified /0 restricts, and
         # an ordinary network stays unflagged.
-        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         for record in (
             "v=spf1 ip4:0.0.0.0/0 -all",
             "v=spf1 ip6:::/0 -all",
@@ -2305,7 +2336,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # so it must not read as restricting. A redirect
         # modifier delegates the policy instead, and a
         # record ending in -all already restricts.
-        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         missing = audit_dns_snapshot(f"example.test TXT v=spf1 include:mail.example.test\n{base}")
         self.assertIn("SPF record has no all mechanism", [f.title for f in missing])
         bare = audit_dns_snapshot(f"example.test TXT v=spf1\n{base}")
@@ -2322,7 +2353,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # fault enforces nothing. Recognised mechanisms
         # within the limit, and unrecognised modifiers
         # (which receivers ignore), stay unflagged.
-        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         unknown = audit_dns_snapshot(f"example.test TXT v=spf1 frobnicate -all\n{base}")
         self.assertIn("SPF record names an unknown mechanism", [f.title for f in unknown])
         many = " ".join(f"include:m{i}.example.test" for i in range(11))
@@ -2348,7 +2379,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # error, so the -all beside it enforces nothing.
         # Valid networks, including a /0 (judged as
         # permissive, not invalid), stay unflagged here.
-        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=DMARC1; p=reject\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         for record in (
             "v=spf1 ip4:999.1.1.1 -all",
             "v=spf1 ip4:192.0.2.0/33 -all",
@@ -2373,7 +2404,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # sp=none beside an enforcing p leaves subdomains
         # at monitoring only; without sp they inherit p,
         # so only the explicit none must flag.
-        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         subdomain_none = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; sp=none\n{base}")
         self.assertIn("DMARC subdomain policy is none (sp=none)", [f.title for f in subdomain_none])
         inherited = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject\n{base}")
@@ -2386,7 +2417,7 @@ class TlsDnsScoringTests(unittest.TestCase):
         # the whole record, so a strict first p beside a
         # repeated tag enforces nothing. A record whose
         # tags each appear once stays unflagged.
-        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=synthetic"
+        base = "example.test TXT v=spf1 -all\nselector._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         repeated_policy = audit_dns_snapshot(f"example.test TXT v=DMARC1; p=reject; p=none\n{base}")
         self.assertIn("DMARC record repeats a tag", [f.title for f in repeated_policy])
         repeated_report = audit_dns_snapshot(
@@ -2406,18 +2437,73 @@ class TlsDnsScoringTests(unittest.TestCase):
         # (padding "=" included) and no y flag, such as
         # t=s, stays unflagged.
         base = "example.test TXT v=spf1 -all\nexample.test TXT v=DMARC1; p=reject\n"
-        testing = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y; p=synthetic")
+        testing = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y; p=c3ludGhldGlj")
         self.assertIn("DKIM record is in testing mode (t=y)", [f.title for f in testing])
-        testing_flags = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y:s; p=synthetic")
+        testing_flags = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; t=y:s; p=c3ludGhldGlj")
         self.assertIn("DKIM record is in testing mode (t=y)", [f.title for f in testing_flags])
         revoked = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; p=")
         self.assertIn("DKIM key is revoked (empty p tag)", [f.title for f in revoked])
         missing_key = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa")
         self.assertIn("DKIM key is revoked (empty p tag)", [f.title for f in missing_key])
-        sound = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; t=s; p=synthetic=")
+        sound = audit_dns_snapshot(f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; t=s; p=c3ludGhldGljIQ==")
         sound_titles = [f.title for f in sound]
         self.assertNotIn("DKIM record is in testing mode (t=y)", sound_titles)
         self.assertNotIn("DKIM key is revoked (empty p tag)", sound_titles)
+
+    def test_spf_mechanism_without_domain_flagged(self):
+        # include, exists and redirect name their target
+        # with a required domain-spec, and a/mx/ptr
+        # require one whenever the colon is written: a
+        # missing domain is a permanent error, so even a
+        # strict -all beside one enforces nothing.
+        # Mechanisms carrying their domain, and a bare
+        # a/mx/ptr with no colon, stay unflagged.
+        base = "\nexample.test TXT v=DMARC1; p=reject\ns._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
+        for record in (
+            "example.test TXT v=spf1 include -all",
+            "example.test TXT v=spf1 include: -all",
+            "example.test TXT v=spf1 exists -all",
+            "example.test TXT v=spf1 a:/24 -all",
+            "example.test TXT v=spf1 redirect=",
+        ):
+            titles = [f.title for f in audit_dns_snapshot(record + base)]
+            self.assertIn("SPF record is missing a required domain", titles, record)
+        for record in (
+            "example.test TXT v=spf1 include:mail.example.test -all",
+            "example.test TXT v=spf1 a -all",
+            "example.test TXT v=spf1 a:mail.example.test/24 -all",
+            "example.test TXT v=spf1 redirect=_spf.example.test",
+        ):
+            titles = [f.title for f in audit_dns_snapshot(record + base)]
+            self.assertNotIn("SPF record is missing a required domain", titles, record)
+
+    def test_dkim_invalid_record_forms_flagged(self):
+        # Verifiers discard a DKIM record whose version
+        # tag is not first or that repeats a tag, and a
+        # p value that is not base64 names no usable
+        # key: each record authenticates nothing despite
+        # a key-looking tag being present. A well-formed
+        # record stays unflagged.
+        base = "example.test TXT v=spf1 -all\nexample.test TXT v=DMARC1; p=reject\n"
+        late_version = audit_dns_snapshot(
+            f"{base}s._domainkey.example.test TXT k=rsa; v=DKIM1; p=c3ludGhldGlj"
+        )
+        self.assertIn("DKIM version tag is not first", [f.title for f in late_version])
+        repeated = audit_dns_snapshot(
+            f"{base}s._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj; p=c3ludGhldGlj"
+        )
+        self.assertIn("DKIM record repeats a tag", [f.title for f in repeated])
+        for key in ("not*base64!", "A", "c3ludGhldGlj==="):
+            titles = [f.title for f in audit_dns_snapshot(
+                f"{base}s._domainkey.example.test TXT v=DKIM1; p={key}"
+            )]
+            self.assertIn("DKIM key is not valid base64", titles, key)
+        sound_titles = [f.title for f in audit_dns_snapshot(
+            f"{base}s._domainkey.example.test TXT v=DKIM1; k=rsa; p=c3ludGhldGlj"
+        )]
+        self.assertNotIn("DKIM version tag is not first", sound_titles)
+        self.assertNotIn("DKIM record repeats a tag", sound_titles)
+        self.assertNotIn("DKIM key is not valid base64", sound_titles)
 
     def test_dns_duplicate_spf_and_dmarc_records_flagged(self):
         # A domain publishes exactly one SPF record and
@@ -2432,8 +2518,8 @@ class TlsDnsScoringTests(unittest.TestCase):
             "example.test TXT v=spf1 -all\n"
             "example.test TXT v=DMARC1; p=reject\n"
             "example.test TXT v=DMARC1; p=reject\n"
-            "s1._domainkey.example.test TXT v=DKIM1; p=synthetic\n"
-            "s2._domainkey.example.test TXT v=DKIM1; p=synthetic"
+            "s1._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj\n"
+            "s2._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         )
         titles = [f.title for f in duplicated]
         self.assertIn("Multiple SPF records in snapshot", titles)
@@ -2441,8 +2527,8 @@ class TlsDnsScoringTests(unittest.TestCase):
         single = audit_dns_snapshot(
             "example.test TXT v=spf1 -all\n"
             "example.test TXT v=DMARC1; p=reject\n"
-            "s1._domainkey.example.test TXT v=DKIM1; p=synthetic\n"
-            "s2._domainkey.example.test TXT v=DKIM1; p=synthetic"
+            "s1._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj\n"
+            "s2._domainkey.example.test TXT v=DKIM1; p=c3ludGhldGlj"
         )
         single_titles = [f.title for f in single]
         self.assertNotIn("Multiple SPF records in snapshot", single_titles)

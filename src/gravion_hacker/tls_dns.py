@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import json
 import re
@@ -366,9 +368,14 @@ def _spf_permerror_finding(line: str) -> Finding | None:
     ignored, so only redirect counts toward the limit.
     An ip4/ip6 mechanism whose address does not parse,
     or whose prefix runs past the address length, is
-    likewise a permanent error. A strict-looking -all
-    beside any of these faults enforces nothing,
-    because the record errors before it is evaluated.
+    likewise a permanent error. The include and exists
+    mechanisms and the redirect modifier name their
+    target with a required domain-spec, and a/mx/ptr
+    require one whenever the colon is written, so a
+    missing domain is a permanent error too. A
+    strict-looking -all beside any of these faults
+    enforces nothing, because the record errors before
+    it is evaluated.
     """
     match = re.search(r"v=spf1\b", line, re.IGNORECASE)
     if not match:
@@ -405,10 +412,36 @@ def _spf_permerror_finding(line: str) -> Finding | None:
             return False
         return True
 
+    def _domain_present(domain: str, *, allow_cidr: bool) -> bool:
+        # A domain-spec may be built from macros alone
+        # ("%{d}"), so macros count as domain text; an
+        # empty string or a bare "/" names no domain.
+        # Only a/mx/ptr carry a CIDR suffix, so a "/"
+        # in an include or exists domain is invalid.
+        without_macros = re.sub(r"%\{[^}]*\}", "x", domain)
+        if not allow_cidr and "/" in without_macros:
+            return False
+        return bool(without_macros.split("/", 1)[0])
+
+    def _missing_domain() -> Finding:
+        return Finding(
+            "dns",
+            "SPF record is missing a required domain",
+            "medium",
+            record,
+            "Give include, exists and redirect a domain (for example include:mail.example.test) "
+            "and drop the colon after a/mx/ptr when no domain follows; "
+            "receivers treat a missing domain as a permanent error.",
+        )
+
     lookups = 0
     for token in record.split():
         if "=" in token:
             if token.partition("=")[0].lower() == "redirect":
+                if not _domain_present(
+                    token.partition("=")[2], allow_cidr=False
+                ):
+                    return _missing_domain()
                 lookups += 1
             continue
         mechanism = re.split(
@@ -432,6 +465,15 @@ def _spf_permerror_finding(line: str) -> Finding | None:
                 "Use valid ip4/ip6 networks (for example ip4:192.0.2.0/24); "
                 "receivers treat an invalid network as a permanent error.",
             )
+        body = token[1:] if token[:1] in "+-~?" else token
+        rest = body[len(mechanism) :]
+        if mechanism in {"include", "exists"}:
+            domain = rest[1:] if rest.startswith(":") else ""
+            if not _domain_present(domain, allow_cidr=False):
+                return _missing_domain()
+        elif mechanism in {"a", "mx", "ptr"} and rest.startswith(":"):
+            if not _domain_present(rest[1:], allow_cidr=True):
+                return _missing_domain()
         if mechanism in lookup_mechanisms:
             lookups += 1
     if lookups > 10:
@@ -580,17 +622,57 @@ def _dkim_unenforced_finding(line: str) -> Finding | None:
     colon-separated flags, and its y flag marks the
     domain as testing DKIM: verifiers treat mail from a
     testing domain as unsigned, so even a valid key
-    beside t=y authenticates nothing.
+    beside t=y authenticates nothing. The version tag
+    must come first and no tag may repeat: verifiers
+    discard a record whose first tag is not v=DKIM1 or
+    that sets a tag twice, so a sound key behind either
+    fault authenticates nothing. The key itself is
+    base64 text: a p value that does not decode names
+    no usable key, however present the tag looks.
     """
     match = re.search(r"v=dkim1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
+    # The first tag in the line decides, as in the
+    # DMARC audit: a record prefix such as
+    # "s._domainkey.example.test TXT" carries no "=",
+    # so the last word before the first "=" is the
+    # first tag name.
+    first_tag = ""
+    for segment in line.replace('"', " ").split(";"):
+        if "=" in segment:
+            words = segment.partition("=")[0].split()
+            first_tag = words[-1].lower() if words else ""
+            break
+    if first_tag != "v":
+        return Finding(
+            "dns",
+            "DKIM version tag is not first",
+            "medium",
+            record,
+            "Publish v=DKIM1 as the first tag; verifiers discard a DKIM record whose version tag is not first.",
+        )
     tags: dict[str, str] = {}
+    repeated = False
+    raw_key = ""
     for tag in record.split(";"):
         name, separator, value = tag.partition("=")
         if separator:
-            tags.setdefault(name.strip().lower(), value.strip().lower())
+            name = name.strip().lower()
+            if name in tags:
+                repeated = True
+            tags.setdefault(name, value.strip().lower())
+            if name == "p" and not raw_key:
+                raw_key = value.strip()
+    if repeated:
+        return Finding(
+            "dns",
+            "DKIM record repeats a tag",
+            "medium",
+            record,
+            "Publish each DKIM tag once; verifiers ignore a record that repeats a tag.",
+        )
     if not tags.get("p"):
         return Finding(
             "dns",
@@ -598,6 +680,14 @@ def _dkim_unenforced_finding(line: str) -> Finding | None:
             "medium",
             record,
             "Publish a DKIM record with the selector's public key in p; an empty or missing p revokes the key.",
+        )
+    if not _valid_dkim_key(raw_key):
+        return Finding(
+            "dns",
+            "DKIM key is not valid base64",
+            "medium",
+            record,
+            "Publish the selector's public key as base64 in p; a key that does not decode cannot verify signatures.",
         )
     if "y" in tags.get("t", "").split(":"):
         return Finding(
@@ -608,6 +698,37 @@ def _dkim_unenforced_finding(line: str) -> Finding | None:
             "Remove the y flag from the DKIM t tag once signing works; testing mode is treated as unsigned.",
         )
     return None
+
+
+def _valid_dkim_key(value: str) -> bool:
+    """Return True when a DKIM p value is decodable base64.
+
+    Whitespace inside the value is folding, not key
+    text, so it is removed before judging. Padding
+    only trails the payload, at most twice, and a
+    length no encoder can produce (a remainder of one
+    past a whole group of four) never decodes.
+    """
+    compact = "".join(value.split())
+    core = compact.rstrip("=")
+    if not core or len(compact) - len(core) > 2:
+        return False
+    if any(
+        char
+        not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for char in core
+    ):
+        return False
+    if len(compact) % 4 == 1:
+        return False
+    if "=" in compact and len(compact) % 4 != 0:
+        return False
+    padded = core + "=" * (-len(core) % 4)
+    try:
+        base64.b64decode(padded, validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    return True
 
 
 def audit_dns_snapshot(text: str) -> list[Finding]:

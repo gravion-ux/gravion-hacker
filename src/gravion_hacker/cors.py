@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 from .findings import Finding
@@ -78,11 +79,48 @@ def audit_cors(text: str) -> list[Finding]:
         default_ports = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
         return default_ports.get(scheme) == int(port)
 
+    def _bad_authority(token: str) -> bool:
+        # A serialized origin's authority is one host
+        # with an optional port: an empty host, an
+        # empty port, a second colon outside brackets,
+        # or a bracketed host that is not a closed
+        # IPv6 literal never equals a real Origin
+        # header, however valid the port digits look.
+        # A "%" never appears either: host
+        # serialisation emits the decoded name, so a
+        # percent-encoded authority cannot match.
+        authority = token.split("://", 1)[1] if "://" in token else ""
+        if not authority or "%" in authority:
+            return True
+        if authority.startswith("["):
+            closing = authority.find("]")
+            if closing == -1:
+                return True
+            rest = authority[closing + 1 :]
+            if rest and not rest.startswith(":"):
+                return True
+            if rest == ":":
+                return True
+            try:
+                ipaddress.IPv6Address(authority[1:closing])
+            except ValueError:
+                return True
+            return False
+        if "[" in authority or "]" in authority:
+            return True
+        if authority.count(":") > 1 or authority.endswith(":"):
+            return True
+        return not authority.split(":", 1)[0]
+
     malformed = {
         token
         for token in origin_tokens
         if token not in {"*", "null"}
-        and (not _SERIALIZED_ORIGIN.match(token) or _bad_port(token))
+        and (
+            not _SERIALIZED_ORIGIN.match(token)
+            or _bad_port(token)
+            or _bad_authority(token)
+        )
     }
     if malformed:
         # A value that is not a serialized origin (scheme
