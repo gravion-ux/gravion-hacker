@@ -1901,6 +1901,17 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets("see https://example.com:8080/docs"), [])
         self.assertEqual(scan_secrets("clone ssh://git@example.com/repo"), [])
 
+    def test_secret_scan_ignores_documentation_placeholders(self):
+        # Template values name a stand-in, not a leaked
+        # literal: flagging them buries real findings in
+        # noise. A value that merely looks weak still
+        # counts as a leaked literal.
+        self.assertEqual(scan_secrets('api_key = "your-api-key-here"'), [])
+        self.assertEqual(scan_secrets('token = "xxxxxxxxxxxx"'), [])
+        self.assertEqual(scan_secrets("password = 'changeme-now-please'"), [])
+        self.assertEqual(scan_secrets('secret = "************"'), [])
+        self.assertTrue(scan_secrets('api_key = "weak-but-real-1234"'))
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
@@ -2138,6 +2149,18 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 "no_obvious_pattern"
             ]
         )
+        # Neighbouring keys are not neighbouring code
+        # points, so an ordinal check alone misses row
+        # walks such as "qwerty" and "asdfgh".
+        for walked in ("Qwertyuiop12!", "Asdfghjkl99!", "Poiuytrewq12!"):
+            hint = password_strength_hint(walked)
+            self.assertFalse(hint["checks"]["no_obvious_pattern"], walked)
+            self.assertNotEqual(hint["label"], "strong", walked)
+        # Whitespace is padding, not a symbol: a trailing
+        # space must not earn the symbol point.
+        padded = password_strength_hint("xk9mq2wz ")
+        self.assertFalse(padded["checks"]["has_symbol"])
+        self.assertEqual(padded["label"], "fair")
         capped = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 32})]
         self.assertIn("Maximum length below 64 truncates passphrases", capped)
         roomy = [f.title for f in audit_password_policy({"min_length": 12, "max_length": 128})]

@@ -210,6 +210,22 @@ def audit_password_policy(policy: dict) -> list[Finding]:
     return findings
 
 
+# Keyboard rows in typing order. An ordinal-sequence check
+# cannot see "qwerty" or "asdfgh": neighbouring keys are
+# not neighbouring code points, yet a cracker tries row
+# walks as early as alphabetical runs.
+_KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890")
+
+
+def _has_keyboard_walk(lowered: str) -> bool:
+    """Return True when 4+ characters walk one keyboard row."""
+    for start in range(len(lowered) - 3):
+        window = lowered[start : start + 4]
+        if any(window in row or window in row[::-1] for row in _KEYBOARD_ROWS):
+            return True
+    return False
+
+
 def _has_obvious_pattern(password: str) -> bool:
     """Return True for a repeated or sequential run of 4+ characters.
 
@@ -221,6 +237,8 @@ def _has_obvious_pattern(password: str) -> bool:
     so it caps the hint below strong.
     """
     lowered = password.lower()
+    if _has_keyboard_walk(lowered):
+        return True
     run = 1
     ascending = 1
     descending = 1
@@ -244,7 +262,12 @@ def password_strength_hint(password: str) -> dict:
         "has_lower": any(ch.islower() for ch in password),
         "has_upper": any(ch.isupper() for ch in password),
         "has_digit": any(ch.isdigit() for ch in password),
-        "has_symbol": any(not ch.isalnum() for ch in password),
+        # Whitespace is padding, not a symbol: a trailing
+        # space must not earn the symbol point that lifts
+        # an otherwise plain password to strong.
+        "has_symbol": any(
+            not ch.isalnum() and not ch.isspace() for ch in password
+        ),
         "no_obvious_pattern": not _has_obvious_pattern(password),
     }
     score = sum(checks.values())

@@ -23,9 +23,12 @@ _PATTERNS = [
         # be quoted there), plus unquoted values in env-style
         # files. An unquoted value that is really a function
         # call loading the secret is not a leaked literal.
+        # The value is captured so documentation placeholders
+        # can be told apart from leaked literals below.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password)['\"]?\s*[:=]\s*"
-            r"(?:['\"][^'\"]{8,}['\"]|[A-Za-z0-9_\-]{12,}(?![A-Za-z0-9_\-]*\())"
+            r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"
+            r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
         ),
     ),
     ("JWT-shaped token", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
@@ -41,6 +44,42 @@ _PATTERNS = [
 ]
 
 
+# Documentation and template files declare assignments with
+# stand-in values ("your-api-key-here", "xxxxxxxxxxxx").
+# Flagging those as leaked secrets buries real findings in
+# noise, so a captured assignment value that only names a
+# placeholder is not reported. The markers stay narrow:
+# a value that merely looks weak is still a leaked literal.
+_PLACEHOLDER_MARKERS = (
+    "your-",
+    "your_",
+    "example",
+    "placeholder",
+    "changeme",
+    "change-me",
+    "replace-me",
+    "insert-",
+    "insert_",
+    "todo",
+    "xxx",
+    "dummy",
+    "sample-",
+    "sample_",
+    "lorem",
+)
+
+
+def _is_placeholder(value: str) -> bool:
+    lowered = value.lower()
+    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        return True
+    # A value built from one repeated character, or only
+    # from mask characters, carries no secret material.
+    if len(set(lowered)) == 1:
+        return True
+    return all(ch in "*-_. " for ch in lowered)
+
+
 def redact(value: str) -> str:
     if len(value) <= 8:
         return "***"
@@ -52,6 +91,10 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
     claimed: list[tuple[int, int]] = []
     for label, pattern in _PATTERNS:
         for match in pattern.finditer(text):
+            groups = match.groupdict()
+            assigned = groups.get("quoted") or groups.get("bare")
+            if assigned is not None and _is_placeholder(assigned):
+                continue
             start, end = match.span()
             # One secret can match several shapes at once: a
             # bearer header carrying a JWT-shaped token, or a

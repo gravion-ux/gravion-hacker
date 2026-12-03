@@ -61,13 +61,6 @@ def _decode_jwt_with_duplicates(
     return header, payload, header_duplicates, payload_duplicates
 
 
-def decode_jwt(token: str) -> tuple[dict, dict]:
-    header, payload, _header_duplicates, _payload_duplicates = (
-        _decode_jwt_with_duplicates(token)
-    )
-    return header, payload
-
-
 def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
     findings: list[Finding] = []
     try:
