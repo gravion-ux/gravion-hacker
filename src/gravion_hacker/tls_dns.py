@@ -7,7 +7,7 @@ import binascii
 import ipaddress
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .findings import Finding
 
@@ -212,6 +212,28 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 f"not_before={not_before} not_after={expiry}",
                 "Reissue the certificate with a start date before its expiry; "
                 "an inverted window is never valid.",
+            )
+        )
+    # A validity window longer than 398 days is
+    # rejected for publicly trusted certificates, so
+    # a multi-year window must not read as a sound
+    # certificate beside an expiry that is merely far
+    # away. The window is judged only when both
+    # dates parse: an expiry alone names no window
+    # length.
+    if (
+        start_dt is not None
+        and expiry_dt is not None
+        and expiry_dt - start_dt > timedelta(days=398)
+    ):
+        findings.append(
+            Finding(
+                "tls",
+                "Certificate validity window exceeds 398 days",
+                "medium",
+                f"not_before={not_before} not_after={expiry}",
+                "Reissue the certificate with a validity window of at most 398 days; "
+                "publicly trusted certificates with longer windows are rejected.",
             )
         )
     hostname = str(data.get("hostname", ""))

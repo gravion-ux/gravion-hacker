@@ -100,7 +100,8 @@ def audit_cookies(text: str) -> list[Finding]:
     # not read as the one in force.
     seen_names: set[str] = set()
     repeated_names: list[str] = []
-    for cookie in _cookie_lines(text):
+    cookie_lines = _cookie_lines(text)
+    for cookie in cookie_lines:
         cookie_name = cookie.split("=", 1)[0].strip()
         if cookie_name in seen_names and cookie_name not in repeated_names:
             repeated_names.append(cookie_name)
@@ -115,7 +116,7 @@ def audit_cookies(text: str) -> list[Finding]:
                 "Set each cookie once; browsers keep only the last value.",
             )
         )
-    for cookie in _cookie_lines(text):
+    for cookie in cookie_lines:
         raw_name = cookie.split("=", 1)[0].strip()
         name = raw_name or "cookie"
         attributes = _cookie_attributes(cookie)
@@ -239,18 +240,34 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set SameSite=Lax or Strict as appropriate.",
                 )
             )
+        # Judge SameSite on every stated value, not the
+        # last one alone: parsers disagree on which
+        # repeated value wins, so a value hidden behind
+        # a duplicate still decides the cookie for some
+        # of them.
+        samesite_values = [
+            part.partition("=")[2].strip().lower()
+            for part in cookie.split(";")[1:]
+            if part.partition("=")[0].strip().lower() == "samesite"
+        ]
         # An unrecognized SameSite value is ignored by
         # browsers, so the cookie behaves as if SameSite
         # were absent; the attribute name alone must not
-        # read as CSRF protection.
-        samesite = attributes.get("samesite")
-        if samesite is not None and samesite not in ("lax", "strict", "none"):
+        # read as CSRF protection. A first-value-wins
+        # parser stops at an unrecognized first value,
+        # so "SameSite=Banana; SameSite=Lax" must flag
+        # beside the duplicate-attribute finding instead
+        # of reading as the later Lax.
+        unrecognized_samesite = [
+            value for value in samesite_values if value not in ("lax", "strict", "none")
+        ]
+        if unrecognized_samesite:
             findings.append(
                 Finding(
                     "cookies",
                     f"Cookie {name} has an unrecognized SameSite value",
                     "medium",
-                    f"{name} sets SameSite={samesite or '(empty)'}",
+                    f"{name} sets SameSite={unrecognized_samesite[0] or '(empty)'}",
                     "Set SameSite to Lax, Strict or None; other values are ignored.",
                 )
             )
@@ -265,16 +282,10 @@ def audit_cookies(text: str) -> list[Finding]:
                     "Set each cookie attribute once; parsers disagree on which repeated value wins.",
                 )
             )
-        # Judge SameSite=None on every stated value, not
-        # the last one alone: with "SameSite=None;
-        # SameSite=Lax" a first-value-wins parser enforces
-        # None, so the high-severity combination must not
-        # hide behind the duplicate-attribute finding.
-        samesite_values = [
-            part.partition("=")[2].strip().lower()
-            for part in cookie.split(";")[1:]
-            if part.partition("=")[0].strip().lower() == "samesite"
-        ]
+        # With "SameSite=None; SameSite=Lax" a
+        # first-value-wins parser enforces None, so the
+        # high-severity combination must not hide behind
+        # the duplicate-attribute finding.
         if "none" in samesite_values and "secure" not in attributes:
             findings.append(
                 Finding(

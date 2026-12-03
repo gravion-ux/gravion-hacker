@@ -2411,6 +2411,33 @@ class TlsDnsScoringTests(unittest.TestCase):
         }))]
         self.assertNotIn("Certificate validity window is inverted", normal)
 
+    def test_tls_long_validity_window_flagged(self):
+        # A window longer than 398 days is rejected
+        # for publicly trusted certificates, so a
+        # multi-year window must flag even when its
+        # expiry is far away, while a window at or
+        # under the limit, and an expiry with no start
+        # date, stay unflagged.
+        long_window = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2024-01-01",
+            "not_after": "2026-01-01",
+        }))]
+        self.assertIn("Certificate validity window exceeds 398 days", long_window)
+        at_limit = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2024-01-01",
+            "not_after": "2025-02-02",
+        }))]
+        self.assertNotIn("Certificate validity window exceeds 398 days", at_limit)
+        short_window = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_before": "2025-01-01",
+            "not_after": "2025-12-01",
+        }))]
+        self.assertNotIn("Certificate validity window exceeds 398 days", short_window)
+        expiry_only = [f.title for f in audit_tls_snapshot(json.dumps({
+            "not_after": "2999-06-01",
+        }))]
+        self.assertNotIn("Certificate validity window exceeds 398 days", expiry_only)
+
     def test_tls_san_key_spellings_still_check_coverage(self):
         # Snapshots name the SAN list many ways ("san:",
         # "subjectAltNames"); every spelling must reach
@@ -2920,6 +2947,31 @@ class CookieAttributeValueTests(unittest.TestCase):
         ]
         self.assertIn("Cookie session has an unrecognized SameSite value", titles)
         self.assertNotIn("Cookie session missing SameSite", titles)
+
+    def test_unrecognized_samesite_hidden_behind_duplicate_flagged(self):
+        # A first-value-wins parser stops at an
+        # unrecognized first SameSite value, so
+        # "SameSite=Banana; SameSite=Lax" must flag as
+        # unrecognized beside the duplicate finding
+        # instead of reading as the later Lax, while
+        # recognised values in either order stay clean.
+        hidden = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=Banana; SameSite=Lax"
+            )
+        ]
+        self.assertIn("Cookie session has an unrecognized SameSite value", hidden)
+        self.assertIn("Cookie session repeats attributes", hidden)
+        recognised = [
+            f.title
+            for f in audit_cookies(
+                "Set-Cookie: session=abc; Secure; HttpOnly; "
+                "SameSite=None; SameSite=Lax"
+            )
+        ]
+        self.assertNotIn("Cookie session has an unrecognized SameSite value", recognised)
 
     def test_repeated_attributes_flagged(self):
         titles = [
