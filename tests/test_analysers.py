@@ -2421,6 +2421,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Permissive CORS wildcard", titles, code)
 
+    def test_source_ssrf_dynamic_url_flagged(self):
+        # A request URL built by string formatting lets
+        # whoever controls the interpolated value steer
+        # the request (SSRF). A literal URL stays clean.
+        for code in (
+            'requests.get(f"https://internal/{host}/admin")',
+            'requests.post("https://api.example.com/" + path)',
+            'httpx.get("https://api.example.com/%s" % target)',
+            'urlopen("https://api.example.com/{}".format(target))',
+            "fetch(`https://api.example.com/${target}`)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SSRF-prone dynamic URL", titles, code)
+        for code in (
+            'requests.get("https://api.example.com/v1/status")',
+            "requests.get(url, verify=False)",
+            "fetch('https://api.example.com/v1/status')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("SSRF-prone dynamic URL", titles, code)
+
+    def test_source_cookie_without_httponly_flagged(self):
+        # A cookie set without HttpOnly is readable by
+        # any script on the page. The httponly=True
+        # spelling stays clean.
+        for code in (
+            'response.set_cookie("sid", value)',
+            'response.set_cookie("sid", build_value(x), secure=True)',
+            "document.cookie = 'sid=' + value",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Cookie without HttpOnly", titles, code)
+        for code in (
+            'response.set_cookie("sid", value, httponly=True, secure=True)',
+            'response.set_cookie("sid", build_value(x), httponly=True)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Cookie without HttpOnly", titles, code)
+
     def test_source_shell_true_behind_nested_calls(self):
         # shell=True may sit behind nested call
         # parentheses (subprocess.run(build_cmd(x),

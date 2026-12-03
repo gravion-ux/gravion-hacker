@@ -277,6 +277,43 @@ _PATTERNS = [
         "medium",
         "Use a cryptographic random generator for tokens, passwords and session identifiers.",
     ),
+    (
+        # A request URL built by string formatting lets
+        # whoever controls the interpolated value steer
+        # the request to another host or path (SSRF):
+        # an f-string, concatenation, % formatting or
+        # .format() inside the fetch call is the
+        # string-building shape, exactly as with SQL.
+        # A literal URL stays clean, and a bare variable
+        # is left alone because its origin cannot be
+        # seen at the call site.
+        "SSRF-prone dynamic URL",
+        re.compile(
+            r"(?i)\b(?:(?:requests|httpx|session|client)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch)\s*\(\s*"
+            r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
+            r"|\bfetch\s*\(\s*`[^`]*\$\{"
+        ),
+        "high",
+        "Build request URLs from validated parts; never interpolate untrusted input into the URL.",
+    ),
+    (
+        # A cookie set without HttpOnly can be read by
+        # any script on the page, so one injected script
+        # exfiltrates the session value. The flag scan
+        # allows nested parenthesised groups before the
+        # flag, as the shell check does, and the
+        # httponly=True spelling stays clean. A
+        # document.cookie assignment is script-readable
+        # by construction, so the entry point itself
+        # flags.
+        "Cookie without HttpOnly",
+        re.compile(
+            r"(?i)\bset_cookie\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*httponly\s*=\s*True)"
+            r"|\bdocument\.cookie\s*\+?="
+        ),
+        "medium",
+        "Set session cookies with HttpOnly (and Secure) so scripts cannot read them.",
+    ),
 ]
 
 
