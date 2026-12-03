@@ -764,6 +764,34 @@ class HeadersCookiesCorsTests(unittest.TestCase):
         )]
         self.assertNotIn("CSP does not restrict objects", restricted)
 
+    def test_csp_object_scheme_sources_flagged(self):
+        # An effective object list holding https: lets
+        # any https origin serve objects; the directive
+        # restricts nothing despite being present. A
+        # host source names one origin and stays clean.
+        titles = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; object-src https:; "
+            "frame-ancestors 'none'"
+        )]
+        self.assertIn("CSP allows objects from any origin", titles)
+        self.assertNotIn("CSP does not restrict objects", titles)
+        scoped = [f.title for f in audit_headers(
+            "Content-Security-Policy: script-src 'self'; "
+            "object-src https://partner.example.com; frame-ancestors 'none'"
+        )]
+        self.assertNotIn("CSP allows objects from any origin", scoped)
+
+    def test_referrer_policy_space_joined_tokens_ignored(self):
+        # Policy tokens are comma-separated: a
+        # space-joined value is one unrecognised token,
+        # so it neither leaks as unsafe-url nor counts
+        # as a recognised fallback list.
+        titles = [f.title for f in audit_headers(
+            "Referrer-Policy: no-referrer unsafe-url"
+        )]
+        self.assertNotIn("Referrer-Policy leaks full URLs", titles)
+        self.assertIn("Referrer-Policy value is not recognised", titles)
+
     def test_cookie_lifetime_over_400_days_flagged(self):
         # Browsers cap cookie lifetimes at 400 days, so a
         # longer Max-Age is silently shortened.

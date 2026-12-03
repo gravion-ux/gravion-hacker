@@ -441,6 +441,30 @@ def audit_headers(text: str) -> list[Finding]:
                 "Add object-src 'none' (or default-src) so object sources are restricted.",
             )
         )
+    # An effective object source list holding a bare
+    # scheme source (https: or http:) lets any origin
+    # using that scheme serve plugin and object
+    # content, so the directive's presence alone must
+    # not read as a restriction, as with base-uri and
+    # form-action below. The bare "*" token already
+    # flags as "CSP allows any origin"; a host source
+    # such as https://partner.example.com names one
+    # origin and stays unflagged. Object sources fall
+    # back to default-src, so the effective list is
+    # judged, not object-src alone.
+    if csp and {"https:", "http:"} & set(
+        _effective_sources("object-src", "default-src")
+    ):
+        findings.append(
+            Finding(
+                "headers",
+                "CSP allows objects from any origin",
+                "medium",
+                "Content-Security-Policy allows https: or http: objects",
+                "Replace scheme sources with 'none' or exact origins "
+                "so only trusted origins may serve objects.",
+            )
+        )
     # base-uri and form-action do not fall back to
     # default-src: a policy without base-uri lets injected
     # markup rebase every relative URL with a <base> tag,
@@ -590,7 +614,15 @@ def audit_headers(text: str) -> list[Finding]:
         "strict-origin-when-cross-origin",
         "unsafe-url",
     }
-    _referrer_tokens = referrer.lower().replace(",", " ").split()
+    # Policy tokens are comma-separated: a value such
+    # as "no-referrer unsafe-url" (space, no comma) is
+    # one unrecognised token browsers ignore, not a
+    # fallback list ending in unsafe-url, so tokens
+    # split on commas only, as the recognised-value
+    # check below already does.
+    _referrer_tokens = [
+        token.strip() for token in referrer.lower().split(",") if token.strip()
+    ]
     _effective_referrer = next(
         (token for token in reversed(_referrer_tokens) if token in _referrer_recognised),
         None,
