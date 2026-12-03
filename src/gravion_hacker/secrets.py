@@ -24,6 +24,16 @@ _PATTERNS = [
     ("GitHub token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})")),
     ("Slack token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
     ("Google API key", re.compile(r"AIza[0-9A-Za-z_\-]{35}")),
+    # Payment and model-provider keys carry the same
+    # unambiguous shapes: a live secret key pasted into
+    # a comment or a config file leaks exactly like a
+    # GitHub token, under spellings no keyword
+    # assignment needs to be present to see. The
+    # publishable pk_ spelling is designed to ship in
+    # client code, so only the secret and restricted
+    # spellings flag.
+    ("Stripe secret key", re.compile(r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}")),
+    ("Model provider API key", re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{32,}")),
     ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{20,}")),
     (
         "Generic API key assignment",

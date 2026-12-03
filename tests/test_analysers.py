@@ -2141,6 +2141,35 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets("AIza" + "C" * 10), [])
         self.assertEqual(scan_secrets("xoxb-short"), [])
 
+    def test_secret_scan_flags_payment_and_provider_keys(self):
+        # Payment and model-provider keys carry
+        # unambiguous shapes that flag wherever they
+        # appear, like the other provider tokens. The
+        # publishable pk_ spelling is designed to ship
+        # in client code and short lookalikes never
+        # reach a real key's length, so both stay clean.
+        stripe = "sk_live_" + "A" * 24
+        findings = scan_secrets(f"config {stripe} end")
+        self.assertEqual([f.title for f in findings], ["Possible secret: Stripe secret key"])
+        self.assertNotIn(stripe, findings[0].evidence)
+        restricted = "rk_test_" + "B" * 24
+        findings = scan_secrets(f"note {restricted}")
+        self.assertEqual([f.title for f in findings], ["Possible secret: Stripe secret key"])
+        provider = "sk-proj-" + "C" * 40
+        findings = scan_secrets(f"key {provider} here")
+        self.assertEqual(
+            [f.title for f in findings], ["Possible secret: Model provider API key"]
+        )
+        self.assertNotIn(provider, findings[0].evidence)
+        legacy = "sk-" + "D" * 48
+        findings = scan_secrets(f"key {legacy} here")
+        self.assertEqual(
+            [f.title for f in findings], ["Possible secret: Model provider API key"]
+        )
+        self.assertEqual(scan_secrets("pk_live_" + "A" * 24), [])
+        self.assertEqual(scan_secrets("sk_live_short"), [])
+        self.assertEqual(scan_secrets("sk-short"), [])
+
     def test_secret_scan_flags_passwd_and_key_assignments(self):
         # The generic assignment shape must see the other
         # spellings a leaked literal hides behind: passwd
@@ -2360,6 +2389,26 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertIn("Shell command execution", titles, code)
         safe = [f.title for f in audit_source("subprocess.run(cmd, check=True)")]
         self.assertNotIn("Shell command execution", safe)
+
+    def test_source_joblib_and_shelve_loads_flagged(self):
+        # joblib loads persisted objects through pickle
+        # by default, and shelve stores its values
+        # pickled, so both spellings unpickle under
+        # names the pickle check never sees. Saving
+        # with joblib and the safe JSON loaders stay
+        # clean.
+        for code in (
+            "model = joblib.load('model.pkl')",
+            "db = shelve.open('state.db')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Unsafe deserialization", titles, code)
+        for code in (
+            "joblib.dump(model, 'model.pkl')",
+            "data = json.load(handle)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Unsafe deserialization", titles, code)
 
     def test_source_insecure_temp_file_flagged(self):
         # mktemp and tmpnam only invent a name, so the

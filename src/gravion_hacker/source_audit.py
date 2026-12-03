@@ -45,9 +45,13 @@ _PATTERNS = [
         # dill and cloudpickle serialise with the
         # pickle protocol, so their loads entry
         # points execute the same unpickling under
-        # names the pickle check never sees.
+        # names the pickle check never sees. joblib
+        # loads persisted objects through pickle by
+        # default, and shelve stores its values
+        # pickled, so opening a shelve database
+        # unpickles whatever the file holds.
         re.compile(
-            r"\b(?:pickle\.loads?|(?:dill|cloudpickle)\.loads?|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
+            r"\b(?:pickle\.loads?|(?:dill|cloudpickle)\.loads?|joblib\.load\s*\(|shelve\.open\s*\(|yaml\.(?:unsafe_load(?:_all)?\s*\(|load(?:_all)?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:Loader\s*=\s*(?:\w+\.)*C?SafeLoader\b|,\s*(?:\w+\.)*C?SafeLoader\b)))|marshal\.loads?|unserialize\s*\(|torch\.load\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*weights_only\s*=\s*True)|allow_pickle\s*=\s*True)"
         ),
         "high",
         "Never deserialize untrusted data with unsafe loaders.",
