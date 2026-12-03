@@ -526,7 +526,7 @@ def _dmarc_none_finding(line: str) -> Finding | None:
     whose first tag is not v=DMARC1, so an enforcing p
     behind another tag enforces nothing.
     """
-    match = re.search(r"v=dmarc1\b", line, re.IGNORECASE)
+    match = re.search(r"v\s*=\s*dmarc1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
@@ -654,7 +654,7 @@ def _dkim_unenforced_finding(line: str) -> Finding | None:
     base64 text: a p value that does not decode names
     no usable key, however present the tag looks.
     """
-    match = re.search(r"v=dkim1\b", line, re.IGNORECASE)
+    match = re.search(r"v\s*=\s*dkim1\b", line, re.IGNORECASE)
     if not match:
         return None
     record = line[match.start() :].replace('"', " ").strip()
@@ -755,6 +755,48 @@ def _valid_dkim_key(value: str) -> bool:
     return True
 
 
+def _wrong_version_findings(line: str) -> dict[str, Finding]:
+    """Flag records whose version tag names no recognised version.
+
+    Receivers recognise exactly one version per record
+    type, so a TXT record carrying v=spf2, v=DMARC2
+    or v=DKIM2 is not an SPF, DMARC or DKIM record at
+    all: its strict-looking policy enforces nothing,
+    and the version text alone must not read as a
+    published record. Near-miss spellings (v=spf1x,
+    v=DMARC10) name no recognised version either.
+    SPF carries its version as one exact token, so a
+    spaced or semicolon-terminated form is not an SPF
+    record; DMARC and DKIM tags allow spacing around
+    the "=", so only their version value decides.
+    """
+    findings: dict[str, Finding] = {}
+    spf_match = re.search(r"\bv\s*=\s*spf[^\s\"']*", line, re.IGNORECASE)
+    if spf_match is not None and spf_match.group(0).lower() != "v=spf1":
+        findings["spf"] = Finding(
+            "dns",
+            "SPF record version is not recognised",
+            "medium",
+            line.strip(),
+            "Publish v=spf1 as the version; receivers ignore an SPF record with any other version.",
+        )
+    for family, pattern, expected in (
+        ("dmarc", r"\bv\s*=\s*dmarc([^\s;\"']*)", "v=DMARC1"),
+        ("dkim", r"\bv\s*=\s*dkim([^\s;\"']*)", "v=DKIM1"),
+    ):
+        match = re.search(pattern, line, re.IGNORECASE)
+        if match is not None and match.group(1) != "1":
+            label = family.upper()
+            findings[family] = Finding(
+                "dns",
+                f"{label} record version is not recognised",
+                "medium",
+                line.strip(),
+                f"Publish {expected} as the version; receivers ignore a {label} record with any other version.",
+            )
+    return findings
+
+
 def audit_dns_snapshot(text: str) -> list[Finding]:
     """Audit supplied DNS records text (one record per line)."""
     findings: list[Finding] = []
@@ -810,7 +852,7 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
             )
         )
     dmarc_records = sum(
-        1 for line in text.splitlines() if re.search(r"v=dmarc1\b", line, re.IGNORECASE)
+        1 for line in text.splitlines() if re.search(r"v\s*=\s*dmarc1\b", line, re.IGNORECASE)
     )
     if dmarc_records > 1:
         findings.append(
@@ -823,15 +865,20 @@ def audit_dns_snapshot(text: str) -> list[Finding]:
             )
         )
     for line in text.splitlines():
-        spf_finding = _spf_permerror_finding(line) or _spf_permissive_finding(line)
-        if spf_finding:
-            findings.append(spf_finding)
-        dmarc_finding = _dmarc_none_finding(line)
-        if dmarc_finding:
-            findings.append(dmarc_finding)
-        dkim_finding = _dkim_unenforced_finding(line)
-        if dkim_finding:
-            findings.append(dkim_finding)
+        wrong_versions = _wrong_version_findings(line)
+        findings.extend(wrong_versions.values())
+        if "spf" not in wrong_versions:
+            spf_finding = _spf_permerror_finding(line) or _spf_permissive_finding(line)
+            if spf_finding:
+                findings.append(spf_finding)
+        if "dmarc" not in wrong_versions:
+            dmarc_finding = _dmarc_none_finding(line)
+            if dmarc_finding:
+                findings.append(dmarc_finding)
+        if "dkim" not in wrong_versions:
+            dkim_finding = _dkim_unenforced_finding(line)
+            if dkim_finding:
+                findings.append(dkim_finding)
         if "CNAME" in line.upper() and any(
             word in line.lower() for word in ("nxdomain", "not found", "dangling", "unclaimed")
         ):

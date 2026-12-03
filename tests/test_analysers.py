@@ -2605,6 +2605,54 @@ class TlsDnsScoringTests(unittest.TestCase):
         self.assertNotIn("DKIM record repeats a tag", sound_titles)
         self.assertNotIn("DKIM key is not valid base64", sound_titles)
 
+    def test_dns_wrong_record_versions_flagged(self):
+        # Receivers recognise exactly one version per
+        # record type: a TXT record carrying v=spf2,
+        # v=DMARC2 or v=DKIM2 is not an SPF, DMARC or
+        # DKIM record at all, so its strict-looking
+        # policy enforces nothing. The version text
+        # alone must not read as a published record,
+        # and near-miss spellings such as v=spf1x or
+        # v=DMARC10 are not the recognised version
+        # either. Correct versions stay unflagged.
+        base = (
+            "example.test TXT v=spf1 -all\n"
+            "example.test TXT v=DMARC1; p=reject\n"
+            "s._domainkey.example.test TXT v=DKIM1; k=rsa; p=c3ludGhldGlj"
+        )
+        cases = [
+            ("v=spf1", "v=spf2", "SPF record version is not recognised"),
+            ("v=spf1", "v=spf1x", "SPF record version is not recognised"),
+            ("v=DMARC1", "v=DMARC2", "DMARC record version is not recognised"),
+            ("v=DMARC1", "v=DMARC10", "DMARC record version is not recognised"),
+            ("v=DKIM1", "v=DKIM2", "DKIM record version is not recognised"),
+        ]
+        for good, bad, title in cases:
+            titles = [f.title for f in audit_dns_snapshot(base.replace(good, bad))]
+            self.assertIn(title, titles, bad)
+        sound_titles = [f.title for f in audit_dns_snapshot(base)]
+        for title in (
+            "SPF record version is not recognised",
+            "DMARC record version is not recognised",
+            "DKIM record version is not recognised",
+        ):
+            self.assertNotIn(title, sound_titles)
+        # DMARC and DKIM tags allow spacing around the
+        # "=", so a spaced version tag still names a
+        # record whose policy must be judged; the SPF
+        # version is one exact token, so a spaced form
+        # names no SPF record at all.
+        spaced_dmarc = [
+            f.title for f in audit_dns_snapshot(base.replace("v=DMARC1; p=reject", "v = DMARC1; p=none"))
+        ]
+        self.assertIn("DMARC policy is none (monitoring only)", spaced_dmarc)
+        spaced_dkim = [
+            f.title for f in audit_dns_snapshot(base.replace("v=DKIM1; k=rsa; p=c3ludGhldGlj", "v = DKIM1; k=rsa; p="))
+        ]
+        self.assertIn("DKIM key is revoked (empty p tag)", spaced_dkim)
+        spaced_spf = [f.title for f in audit_dns_snapshot(base.replace("v=spf1", "v = spf1"))]
+        self.assertIn("SPF record version is not recognised", spaced_spf)
+
     def test_dns_duplicate_spf_and_dmarc_records_flagged(self):
         # A domain publishes exactly one SPF record and
         # one DMARC record: receivers treat several SPF

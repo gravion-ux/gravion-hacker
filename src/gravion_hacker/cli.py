@@ -201,13 +201,26 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(build_byo_prompt(findings, scope_name=args.scope, question=args.question), indent=2))
             return 0
     if command == "authorize":
-        data = json.loads(_read(args.file))
+        try:
+            data = json.loads(_read(args.file))
+        except ValueError:
+            print("Authorization gate: record is not valid JSON", file=sys.stderr)
+            return 2
+        if not isinstance(data, dict):
+            print("Authorization gate: record must be a JSON object", file=sys.stderr)
+            return 2
+        # Field values reach the gate exactly as
+        # written: coercing them here would turn a
+        # string "false" into an authorization, a
+        # bare target string into a list of its
+        # characters, and structured notes into text,
+        # passing records the gate itself rejects.
         record = AuthorizationRecord(
-            scope_name=str(data.get("scope_name", "")),
-            owner=str(data.get("owner", "")),
-            targets=list(data.get("targets", [])),
-            authorized=bool(data.get("authorized", False)),
-            notes=str(data.get("notes", "")),
+            scope_name=data.get("scope_name", ""),
+            owner=data.get("owner", ""),
+            targets=data.get("targets", []),
+            authorized=data.get("authorized", False),
+            notes=data.get("notes", ""),
         )
         try:
             require_authorization(record)
