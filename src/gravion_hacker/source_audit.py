@@ -372,6 +372,51 @@ _PATTERNS = [
         "medium",
         "Require TLS 1.2 or newer; never pin a context to TLS 1.0, TLS 1.1 or SSL.",
     ),
+    (
+        # A file path taken straight from the
+        # request lets a crafted ../ value read
+        # files outside the intended directory
+        # (path traversal): the path rides into
+        # open/send_file/FileResponse, a path join
+        # or the Node sendFile/readFile spellings.
+        # The scan allows nested parenthesised
+        # groups before the request reference, as
+        # the shell check does. A fixed path stays
+        # clean, a bare variable is left alone
+        # because its origin cannot be seen at the
+        # call site, and send_from_directory stays
+        # clean because it confines the name to
+        # the directory it is given.
+        "Path traversal from request input",
+        re.compile(
+            r"\b(?:open|send_file|FileResponse)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
+            r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
+            r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+        ),
+        "high",
+        "Resolve request-supplied names inside a fixed directory and reject paths that escape it.",
+    ),
+    (
+        # An equality check on a secret returns as
+        # soon as a character differs, so response
+        # timing leaks how much of a guessed
+        # password, token or signature is right.
+        # Only an identifier-to-identifier
+        # comparison flags: a literal or empty
+        # check compares no secret material, a
+        # length check never reaches the operator
+        # from the name, and metadata names such
+        # as token_type name no secret either.
+        # A constant-time comparison call stays
+        # clean because it uses no operator.
+        "Timing-unsafe secret comparison",
+        re.compile(
+            r"(?i)\b\w*(?:password|passwd|token|secret|api_?key|signature)(?!(?:_type|_hint|_count|_len|_length|_id)\b)\w*\s*(?:===?|!==?)\s*(?!None\b|True\b|False\b)[A-Za-z_][\w.]*"
+            r"|\b[A-Za-z_][\w.]*\s*(?:===?|!==?)\s*\w*(?:password|passwd|token|secret|api_?key|signature)(?!(?:_type|_hint|_count|_len|_length|_id)\b)\w*\b"
+        ),
+        "medium",
+        "Compare secrets with a constant-time comparison such as hmac.compare_digest.",
+    ),
 ]
 
 

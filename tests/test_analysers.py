@@ -2996,6 +2996,63 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak TLS protocol version", titles, code)
 
+    def test_source_path_traversal_from_request_input(self):
+        # A file path taken straight from the
+        # request lets a crafted ../ value read
+        # files outside the intended directory.
+        # Fixed paths stay clean, a bare variable
+        # is left alone because its origin cannot
+        # be seen at the call site, and
+        # send_from_directory stays clean because
+        # it confines the name to its directory.
+        for code in (
+            'data = open(request.args.get("name")).read()',
+            'return send_file(request.form["path"])',
+            'return FileResponse(request.query_params["f"])',
+            'path = os.path.join(BASE, request.args.get("f"))',
+            "res.sendFile(req.query.path)",
+            "fs.readFile(req.params.name, cb)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Path traversal from request input", titles, code)
+        for code in (
+            'return send_from_directory("static", request.args.get("f"))',
+            'open("/srv/data/fixed.txt")',
+            "open(path)",
+            'open(os.path.join(BASE, "fixed.txt"))',
+            "res.sendFile('/srv/static/logo.png')",
+            "fs.readFile(path, cb)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Path traversal from request input", titles, code)
+
+    def test_source_timing_unsafe_secret_comparison(self):
+        # An equality check on a secret returns as
+        # soon as a character differs, so timing
+        # leaks how much of a guess is right. A
+        # constant-time comparison, an empty or
+        # literal check and a length check compare
+        # no secret material and stay clean.
+        for code in (
+            "if password == stored_password:",
+            "if provided_token != expected_token:",
+            "if api_key == settings_api_key:",
+            "if candidate == expected_signature:",
+            "if authToken === storedToken {",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Timing-unsafe secret comparison", titles, code)
+        for code in (
+            "if hmac.compare_digest(password, stored_password):",
+            'if token == "":',
+            "if token is None:",
+            'if token_type == "bearer":',
+            "if len(token) == 32:",
+            "if count == expected_count:",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Timing-unsafe secret comparison", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
