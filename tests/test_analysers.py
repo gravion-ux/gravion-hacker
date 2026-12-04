@@ -3370,6 +3370,48 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Cookie without Secure", titles, code)
 
+    def test_source_assert_used_for_security_check_flagged(self):
+        # An assert guarding an access decision
+        # vanishes under optimised runs; asserts
+        # about plain values stay clean.
+        for code in (
+            "assert user.is_admin",
+            "assert request.user.is_authenticated",
+            "assert not current_user.is_owner(record)",
+            "assert check_permission(user, 'delete')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Assert used for security check", titles, code)
+        for code in (
+            "assert total > 0",
+            "assert len(items) == 3",
+            "assert response.status_code == 200",
+            "if not user.is_admin: raise PermissionError",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Assert used for security check", titles, code)
+
+    def test_source_stack_trace_exposed_in_response_flagged(self):
+        # A stack trace sent to the caller maps
+        # the code behind the error; a trace kept
+        # in server logs stays clean.
+        for code in (
+            "return traceback.format_exc(), 500",
+            "return jsonify(error=traceback.format_exc())",
+            "res.send(err.stack)",
+            "response.json({detail: error.stack})",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Stack trace exposed in response", titles, code)
+        for code in (
+            "logger.error(traceback.format_exc())",
+            "traceback.print_exc()",
+            "logging.exception('request failed')",
+            "return jsonify(error='request failed'), 500",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Stack trace exposed in response", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

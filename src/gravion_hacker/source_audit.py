@@ -672,6 +672,42 @@ _PATTERNS = [
         "medium",
         "Set cookies with Secure so they only travel over HTTPS.",
     ),
+    (
+        # An assert guarding an access decision
+        # vanishes when the interpreter runs with
+        # optimisations enabled, so the check that
+        # kept a route private silently stops
+        # running. Only assert statements whose
+        # condition names an authentication or
+        # authorisation fact flag; ordinary asserts
+        # about values, lengths and status codes
+        # stay clean, as do the unittest assertIn
+        # spellings, which never match the bare
+        # keyword form.
+        "Assert used for security check",
+        re.compile(
+            r"\bassert\s+(?:not\s+)?[^\n;]*\b(?:is_admin|is_staff|is_authenticated|is_superuser|is_owner|has_perm|has_permission|check_permission|verify_token|authenticated|authorized|request\.user|current_user|role\s*==)"
+        ),
+        "medium",
+        "Guard access with an explicit check that raises or returns an error; never rely on assert, which optimised runs strip.",
+    ),
+    (
+        # A stack trace sent back to the caller
+        # hands out file paths, library versions
+        # and the shape of the code behind the
+        # error, which is exactly the map an
+        # attacker wants. Only traces flowing into
+        # a response flag: a trace written to the
+        # server log, or printed for the operator,
+        # stays clean.
+        "Stack trace exposed in response",
+        re.compile(
+            r"\b(?:return|jsonify|Response|make_response|send|write)\b[^\n]*\btraceback\.format_exc\s*\("
+            r"|\b(?:res|response)\.(?:send|json|end)\s*\([^)]*\b(?:err|error|e)\.stack\b"
+        ),
+        "medium",
+        "Return a generic error message to callers and keep stack traces in server-side logs.",
+    ),
 ]
 
 
