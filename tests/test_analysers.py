@@ -3370,6 +3370,42 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Cookie without Secure", titles, code)
 
+    def test_source_cookie_without_samesite_flagged(self):
+        # A cookie set without SameSite rides on
+        # cross-site requests; an explicit
+        # samesite spelling, even behind a nested
+        # call, stays clean.
+        for code in (
+            'response.set_cookie("sid", value)',
+            'response.set_cookie("sid", build_value(x), httponly=True, secure=True)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Cookie without SameSite", titles, code)
+        for code in (
+            'response.set_cookie("sid", value, samesite="Lax")',
+            'response.set_cookie("sid", build_value(x), httponly=True, samesite="Strict")',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Cookie without SameSite", titles, code)
+
+    def test_source_secret_in_url_query_flagged(self):
+        # A secret in a URL query string leaks
+        # into logs, history and referrers;
+        # ordinary parameters stay clean.
+        for code in (
+            'url = "https://api.example.test/data?token=abcd1234"',
+            "requests.get('https://api.example.test/x?api_key=abcd1234')",
+            'link = "/reset?password=hunter2x"',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Secret in URL query string", titles, code)
+        for code in (
+            'url = "https://api.example.test/data?page=2"',
+            'url = "https://api.example.test/search?q=token"',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Secret in URL query string", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts

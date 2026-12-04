@@ -999,6 +999,37 @@ _PATTERNS = [
         "medium",
         "Allow only named trusted origins; never reflect the request Origin header unchecked.",
     ),
+    (
+        # A cookie set without SameSite rides on
+        # cross-site requests too, so a forged
+        # cross-site form can act with the
+        # visitor's session attached. The flag
+        # scan allows nested parenthesised groups
+        # before the flag, as the Secure check
+        # does, and an explicit samesite spelling
+        # stays clean.
+        "Cookie without SameSite",
+        re.compile(
+            r"(?i)\bset_cookie\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*samesite\s*=)"
+        ),
+        "medium",
+        "Set cookies with SameSite=Lax or Strict so cross-site requests cannot ride the session.",
+    ),
+    (
+        # A secret carried in a URL query string
+        # leaks wherever URLs are kept: server
+        # logs, browser history and referrer
+        # headers all record the full address.
+        # Only named secret parameters with a
+        # real value flag; ordinary parameters
+        # and header-carried secrets stay clean.
+        "Secret in URL query string",
+        re.compile(
+            r"(?i)[?&](?:password|passwd|token|access[_-]?token|api[_-]?key|secret)=[^\s'\"&]{4,}"
+        ),
+        "medium",
+        "Send secrets in headers or request bodies; never place them in URL query strings.",
+    ),
 ]
 
 
