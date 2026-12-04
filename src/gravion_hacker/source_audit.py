@@ -766,6 +766,46 @@ _PATTERNS = [
         "medium",
         "Never log passwords, tokens or keys; log fixed messages with non-sensitive identifiers.",
     ),
+    (
+        # Pinning a legacy protocol version reopens
+        # attacks the modern versions closed, even
+        # when certificate verification stays on:
+        # the version constants name TLS 1.0, TLS 1.1
+        # or SSLv3 outright, and the minimum-version
+        # spellings floor the handshake at the same
+        # legacy versions. A floor at TLS 1.2 or
+        # above, and the negotiate-anything default
+        # context, stay clean.
+        "Legacy TLS protocol version",
+        re.compile(
+            r"ssl\.PROTOCOL_(?:TLSv1(?:_1)?|SSLv[23])\b|TLSVersion\.(?:TLSv1(?:_1)?|SSLv3)\b|MinVersion\s*[:=]\s*tls\.Version(?:TLS1[01]|SSL30)\b|minVersion\s*:\s*['\"]TLSv1(?:\.1)?['\"]|secureProtocol\s*:\s*['\"](?:TLSv1(?:_1)?|SSLv3)_method['\"]"
+        ),
+        "medium",
+        "Require TLS 1.2 or newer; never pin or floor the handshake at TLS 1.0, TLS 1.1 or SSLv3.",
+    ),
+    (
+        # Comparing a password, token or signature
+        # with == leaks how many leading characters
+        # matched through response timing, so an
+        # attacker can recover the secret byte by
+        # byte. Only a secret-named value compared
+        # against another value flags: comparisons
+        # against None or a literal, metadata such
+        # as token_type or token_count, and the
+        # constant-time helpers stay clean.
+        "Timing-unsafe secret comparison",
+        re.compile(
+            r"\b(?!\w*(?:_type|_hint|_count|_len|_length|_id|_status)\b)"
+            r"[A-Za-z_][\w.]*?(?i:password|passwd|pwd|token|secret|api_?key|signature|hmac)"
+            r"s?(?![a-z])\w*\s*(?:==|!=)\s*(?!(?:None|True|False)\b)[A-Za-z_][\w.]*"
+            r"|\b(?!(?:None|True|False)\b)[A-Za-z_][\w.]*\s*(?:==|!=)\s*"
+            r"(?!\w*(?:_type|_hint|_count|_len|_length|_id|_status)\b)"
+            r"[A-Za-z_][\w.]*?(?i:password|passwd|pwd|token|secret|api_?key|signature|hmac)"
+            r"s?(?![a-z])\w*\b"
+        ),
+        "medium",
+        "Compare passwords, tokens and signatures with a constant-time helper such as hmac.compare_digest.",
+    ),
 ]
 
 

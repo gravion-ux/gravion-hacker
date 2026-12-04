@@ -3500,6 +3500,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Sensitive data written to logs", titles, code)
 
+    def test_source_legacy_tls_version_flagged(self):
+        # Pinning TLS 1.0, TLS 1.1 or SSLv3 reopens
+        # attacks the modern versions closed even
+        # with verification on; a TLS 1.2 floor and
+        # the default negotiating context stay clean.
+        for code in (
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)",
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)",
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1_1",
+            "MinVersion: tls.VersionTLS10",
+            "minVersion: 'TLSv1.1'",
+            "secureProtocol: 'TLSv1_method'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Legacy TLS protocol version", titles, code)
+        for code in (
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1_2",
+            "ctx = ssl.create_default_context()",
+            "MinVersion: tls.VersionTLS12",
+            "minVersion: 'TLSv1.2'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Legacy TLS protocol version", titles, code)
+
+    def test_source_timing_unsafe_secret_comparison_flagged(self):
+        # == on a secret leaks the matching prefix
+        # length through timing; None and literal
+        # comparisons, secret metadata and the
+        # constant-time helper stay clean.
+        for code in (
+            "if user_password == stored_password:",
+            "if provided_token != expected_token:",
+            "if hmac_value == request_signature:",
+            "if api_key == settings.api_key:",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Timing-unsafe secret comparison", titles, code)
+        for code in (
+            "if user_password is None:",
+            "if token_type == expected_type:",
+            "if token_count == limit:",
+            "if hmac.compare_digest(user_password, stored_password):",
+            "if username == stored_username:",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Timing-unsafe secret comparison", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
