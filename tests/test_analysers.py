@@ -2337,6 +2337,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertIn("eval/exec usage", titles)
         self.assertIn("Disabled TLS verification", titles)
 
+    def test_source_dynamic_code_construction_flagged(self):
+        # Code built from a string runs with the same
+        # reach as eval: the Function constructor
+        # compiles its argument, and a timer handed a
+        # string evaluates it when it fires. A timer
+        # handed a function reference stays clean.
+        for code in (
+            "const run = new Function('return ' + expr)",
+            'setTimeout("alert(1)", 100)',
+            "setInterval('poll()', 1000)",
+            "setTimeout(`run(${name})`, 50)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Dynamic code construction", titles, code)
+        for code in (
+            "setTimeout(poll, 1000)",
+            "setTimeout(() => poll(), 1000)",
+            "setInterval(tick, 250)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Dynamic code construction", titles, code)
+
+    def test_source_node_shell_entry_points_flagged(self):
+        # execSync runs through a shell unconditionally,
+        # and spawn/spawnSync join it when their options
+        # ask for a shell. A spawn with an argument
+        # array and no shell option stays clean.
+        for code in (
+            "child_process.execSync(cmd)",
+            "execSync('ls ' + dir)",
+            "spawn(cmd, args, { shell: true })",
+            "child_process.spawnSync(build_cmd(x), [], { shell: true })",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Shell command execution", titles, code)
+        for code in (
+            "spawn('ls', ['-la'])",
+            "child_process.spawnSync('git', ['status'])",
+            "spawn(cmd, args, { shell: false })",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Shell command execution", titles, code)
+
     def test_source_jwt_verification_disabled_flagged(self):
         # A token decoded without signature checking is
         # trusted on its own say-so: verify_signature

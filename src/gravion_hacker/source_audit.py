@@ -15,6 +15,21 @@ _PATTERNS = [
         "Avoid eval/exec on untrusted input; use safe parsers.",
     ),
     (
+        # Code built from a string runs with the same
+        # reach as eval under spellings the eval check
+        # never sees: the Function constructor compiles
+        # its argument, and a timer handed a string
+        # evaluates it when it fires. A timer handed a
+        # function reference runs no string and stays
+        # clean.
+        "Dynamic code construction",
+        re.compile(
+            r"\bnew\s+Function\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]"
+        ),
+        "high",
+        "Never build code from strings; pass functions and safe parsers instead.",
+    ),
+    (
         "Unsafe deserialization",
         # The safe YAML loaders keep their protection
         # under module-qualified spellings too
@@ -72,9 +87,14 @@ _PATTERNS = [
         # os.popen and the getoutput helpers run their
         # command through a shell unconditionally, with
         # no shell=True spelling to catch, so the entry
-        # points themselves flag.
+        # points themselves flag. The synchronous Node
+        # entry point runs through a shell the same way
+        # (execSync), and spawn/spawnSync join it when
+        # their options ask for a shell (shell: true);
+        # a spawn with an argument array and no shell
+        # option stays clean.
         re.compile(
-            r"\b(?:os\.system|os\.popen\s*\(|(?:subprocess|commands)\.(?:getoutput|getstatusoutput)\s*\(|subprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.exec\s*\()"
+            r"\b(?:os\.system|os\.popen\s*\(|(?:subprocess|commands)\.(?:getoutput|getstatusoutput)\s*\(|subprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*=\s*True|child_process\.(?:exec|execSync)\s*\(|\bexecSync\s*\(|(?:child_process\.)?(?:spawn|spawnSync)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*shell\s*:\s*true)"
         ),
         "medium",
         "Avoid shell=True; pass argument arrays and validate input.",
