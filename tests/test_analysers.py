@@ -3289,6 +3289,48 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Mass assignment from request input", titles, code)
 
+    def test_source_http_request_without_timeout_flagged(self):
+        # An HTTP call with no timeout hangs on a
+        # stalled peer; a call naming its timeout,
+        # even behind a nested call, stays clean.
+        for code in (
+            "response = requests.get(url)",
+            "requests.post(endpoint, json=payload)",
+            "httpx.get(build_url(path))",
+            "page = urlopen(address).read()",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("HTTP request without timeout", titles, code)
+        for code in (
+            "response = requests.get(url, timeout=5)",
+            "requests.post(endpoint, json=payload, timeout=(3, 10))",
+            "httpx.get(build_url(path), timeout=2.5)",
+            "page = urlopen(address, timeout=5).read()",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("HTTP request without timeout", titles, code)
+
+    def test_source_log_injection_from_request_input_flagged(self):
+        # Request data built into log text lets the
+        # caller forge log lines; structured
+        # arguments beside a fixed message and
+        # fixed messages stay clean.
+        for code in (
+            "logger.info(f\"login for {request.args['user']}\")",
+            "logger.warning(\"bad input: \" + req.body)",
+            "logging.error(\"failed for %s\" % request.form['name'])",
+            "log.debug(\"path {}\".format(request.path))",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Log injection from request input", titles, code)
+        for code in (
+            "logger.info(\"login for %s\", user_id)",
+            "logger.warning(\"bad input rejected\")",
+            "logging.error(\"request failed\", exc_info=True)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Log injection from request input", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

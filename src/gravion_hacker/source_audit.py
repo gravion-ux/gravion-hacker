@@ -602,6 +602,39 @@ _PATTERNS = [
         "high",
         "Assign only named, validated fields from request data; never unpack whole request mappings into records.",
     ),
+    (
+        # An HTTP call with no timeout waits forever
+        # on a stalled peer, so one hung upstream
+        # pins every worker behind it; the timeout
+        # may sit behind nested call parentheses,
+        # so the argument scan allows nested groups
+        # before timeout=, as the shell check does.
+        # A call that names its timeout stays clean.
+        "HTTP request without timeout",
+        re.compile(
+            r"\b(?:(?:requests|httpx)\.(?:get|post|put|patch|delete|head|request)|urlopen)\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*timeout\s*=)"
+        ),
+        "medium",
+        "Pass an explicit timeout to every HTTP request so a stalled peer cannot hang the caller.",
+    ),
+    (
+        # Request data built into a log message lets
+        # the caller forge log lines with embedded
+        # newlines, so a fake entry can bury the
+        # real one; only building shapes carrying
+        # request data flag: an f-string naming
+        # request fields, or a literal joined to
+        # them by concatenation, % or .format().
+        # Structured arguments beside a fixed
+        # message stay clean because the logger
+        # escapes them as values.
+        "Log injection from request input",
+        re.compile(
+            r"\b(?:logger|logging|log)\.(?:debug|info|warning|error|critical|exception)\s*\([^)]*(?:f['\"][^'\"]*\{(?:req|request)\.|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\()[^)]*(?:req\.|request\.))"
+        ),
+        "medium",
+        "Log request values as structured arguments beside a fixed message; never build log text from request input.",
+    ),
 ]
 
 
