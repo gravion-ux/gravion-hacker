@@ -3116,6 +3116,64 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("CSRF protection disabled", titles, code)
 
+    def test_source_template_injection_flagged(self):
+        # A template source built from input lets
+        # the input author write template
+        # expressions the engine evaluates. A
+        # fixed template stays clean, and user
+        # data passed as a context value stays
+        # clean because the engine escapes it
+        # instead of evaluating it.
+        for code in (
+            "render_template_string(request.args.get('tpl'))",
+            "page = Template(request.form['body'])",
+            "tpl = env.from_string(build(request.args['t']))",
+            "render_template_string(f'Hello {name}')",
+            "page = Template('Hello ' + name)",
+            "render_template_string('Hello {}'.format(name))",
+            "page = Template('Hello %s' % name)",
+            "render_template_string(req.query.tpl)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Server-side template injection", titles, code)
+        for code in (
+            "render_template('page.html', name=request.args.get('name'))",
+            "page = Template('Hello {{ name }}').render(name=name)",
+            "render_template_string('Hello {{ name }}', name=name)",
+            "render_template_string('Hello {{ name }}', name=request.args.get('name'))",
+            "page = Template(source)",
+            "tpl = env.get_template('page.html')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Server-side template injection", titles, code)
+
+    def test_source_binding_all_interfaces_flagged(self):
+        # Binding to the wildcard address answers
+        # on every interface the host has. A
+        # loopback or named-host binding stays
+        # clean, and a client connection is not
+        # a binding.
+        for code in (
+            "app.run(host='0.0.0.0', port=5000)",
+            "server.run('0.0.0.0', 8080)",
+            "HOST = \"0.0.0.0\"",
+            "config = {'host': '::'}",
+            "sock.bind(('0.0.0.0', 9000))",
+            "server.listen(3000, '0.0.0.0')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Binding to all network interfaces", titles, code)
+        for code in (
+            "app.run(host='127.0.0.1', port=5000)",
+            "HOST = \"localhost\"",
+            "sock.bind(('127.0.0.1', 9000))",
+            "server.listen(3000, '127.0.0.1')",
+            "client.connect(('0.0.0.0', 9000))",
+            "ALLOWED_HOSTS = ['0.0.0.0']",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Binding to all network interfaces", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

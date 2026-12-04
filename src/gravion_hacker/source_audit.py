@@ -437,6 +437,59 @@ _PATTERNS = [
         "medium",
         "Keep CSRF checks on state-changing views; exempt only endpoints that verify their own signatures.",
     ),
+    (
+        # A template whose source is built from
+        # input lets whoever controls that input
+        # write template expressions, which the
+        # engine then evaluates with the full
+        # reach of the rendering context (server-
+        # side template injection): the source
+        # rides in as request data or as a string-
+        # building shape (an f-string, concatenation,
+        # % formatting or .format()), exactly as
+        # with SQL. Only the first argument is the
+        # template source, so the request reference
+        # must sit there, behind at most one
+        # wrapper call; request data passed later
+        # as a context value stays clean because
+        # the engine escapes it instead of
+        # evaluating it. A fixed template stays
+        # clean, and a bare variable is left alone
+        # because its origin cannot be seen at
+        # the call site.
+        "Server-side template injection",
+        re.compile(
+            r"\b(?:render_template_string|Template|from_string)\s*\(\s*"
+            r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
+            r"|\b(?:render_template_string|Template|from_string)\s*\(\s*(?:[A-Za-z_][\w.]*\s*\(\s*)?\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)\b"
+            r"|\b(?:render_template_string|Template|from_string)\s*\(\s*(?:[A-Za-z_][\w.]*\s*\(\s*)?\breq\.(?:query|body|params|headers)\b"
+        ),
+        "high",
+        "Render fixed templates with user data as context values; never build template source from input.",
+    ),
+    (
+        # Binding a service to the wildcard
+        # address answers on every network
+        # interface the host has, so a tool meant
+        # for local use becomes reachable from
+        # the whole network. The wildcard rides
+        # as a host assignment or inside a bind,
+        # listen or server-run call; the scan
+        # allows nested parenthesised groups
+        # before it, as the shell check does, so
+        # a tuple argument does not hide it. A
+        # loopback or named-host binding stays
+        # clean, and a client connection is not
+        # a binding, so connect calls stay clean.
+        "Binding to all network interfaces",
+        re.compile(
+            r"(?i)\bhost['\"]?\s*[:=]\s*['\"](?:0\.0\.0\.0|::)['\"]"
+            r"|\.(?:bind|listen)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*['\"](?:0\.0\.0\.0|::)['\"]"
+            r"|\b(?:app|server)\.run\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*['\"](?:0\.0\.0\.0|::)['\"]"
+        ),
+        "medium",
+        "Bind services to a specific interface; expose all interfaces only behind a firewall or proxy.",
+    ),
 ]
 
 
