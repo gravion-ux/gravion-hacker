@@ -708,6 +708,37 @@ _PATTERNS = [
         "medium",
         "Return a generic error message to callers and keep stack traces in server-side logs.",
     ),
+    (
+        # Debug mode left on in shipped code exposes
+        # interactive error pages, verbose traces and
+        # development-only routes to anyone who can
+        # reach the service. Only literal True
+        # spellings flag: a flag read from the
+        # environment, or an explicit False, stays
+        # clean.
+        "Debug mode enabled",
+        re.compile(
+            r"(?m)^\s*DEBUG\s*=\s*True\b|\.run\s*\([^)]*debug\s*=\s*True|\.debug\s*=\s*True\b"
+        ),
+        "medium",
+        "Disable debug mode outside local development; drive it from the environment.",
+    ),
+    (
+        # A response header built from request input
+        # lets a caller smuggle carriage returns into
+        # the header block and split the response, or
+        # overwrite headers the application set for
+        # safety. Only values flowing from the
+        # request flag; fixed header values stay
+        # clean.
+        "Header injection from request input",
+        re.compile(
+            r"\.headers\s*\[[^\]]*\]\s*=[^\n]*\b(?:request|req)\."
+            r"|\b(?:set_header|add_header|setHeader)\s*\([^)]*\b(?:request|req)\."
+        ),
+        "medium",
+        "Set headers to fixed or validated values; never copy request input into a header.",
+    ),
 ]
 
 

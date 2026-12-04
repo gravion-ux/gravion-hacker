@@ -3412,6 +3412,44 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Stack trace exposed in response", titles, code)
 
+    def test_source_debug_mode_enabled_flagged(self):
+        # Debug mode left on exposes development
+        # error pages; an environment-driven flag or
+        # an explicit False stays clean.
+        for code in (
+            "DEBUG = True",
+            "app.run(debug=True)",
+            "app.debug = True",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Debug mode enabled", titles, code)
+        for code in (
+            "DEBUG = False",
+            "app.run(debug=False)",
+            "DEBUG = os.environ.get('DEBUG') == '1'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Debug mode enabled", titles, code)
+
+    def test_source_header_injection_from_request_input_flagged(self):
+        # A header value copied from the request can
+        # split the response; fixed header values
+        # stay clean.
+        for code in (
+            "response.headers['X-Custom'] = request.args['value']",
+            "set_header('X-Name', request.headers['name'])",
+            "res.setHeader('X-Ref', req.query.ref)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Header injection from request input", titles, code)
+        for code in (
+            "response.headers['X-Frame-Options'] = 'DENY'",
+            "set_header('Content-Type', 'text/html')",
+            "name = request.args['name']",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Header injection from request input", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
