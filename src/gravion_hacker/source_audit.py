@@ -689,7 +689,7 @@ _PATTERNS = [
             r"\bassert\s+(?:not\s+)?[^\n;]*\b(?:is_admin|is_staff|is_authenticated|is_superuser|is_owner|has_perm|has_permission|check_permission|verify_token|authenticated|authorized|request\.user|current_user|role\s*==)"
         ),
         "medium",
-        "Guard access with an explicit check that raises or returns an error; never rely on assert, which optimised runs strip.",
+        "Guard access with an explicit check that raises or returns an error; never rely on assert.",
     ),
     (
         # A stack trace sent back to the caller
