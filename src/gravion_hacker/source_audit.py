@@ -953,6 +953,28 @@ _PATTERNS = [
         "medium",
         "Keep session tokens in HttpOnly cookies; never store them in browser local storage.",
     ),
+    (
+        # A wildcard host list accepts any Host
+        # header, so forged hosts reach the app and
+        # poison caches and password-reset links.
+        # Only the wildcard entry flags: naming the
+        # served hostnames stays clean.
+        "Wildcard host allowed",
+        re.compile(r"\bALLOWED_HOSTS\s*=\s*[\[\(][^\]\)]*['\"]\*['\"]"),
+        "medium",
+        "List only the hostnames the site serves; never allow every host with a wildcard.",
+    ),
+    (
+        # GraphQL introspection hands the whole
+        # schema to any caller, mapping every field
+        # and mutation for an attacker. Only the
+        # enabling spelling flags: introspection
+        # switched off stays clean.
+        "GraphQL introspection enabled",
+        re.compile(r"\bintrospection\s*[:=]\s*(?:True|true)\b"),
+        "low",
+        "Disable GraphQL introspection in production so the schema is not disclosed to unauthenticated callers.",
+    ),
 ]
 
 

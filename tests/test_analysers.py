@@ -3854,6 +3854,39 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Token stored in browser local storage", titles, clean)
 
+    def test_source_wildcard_host_allowed_flagged(self):
+        # A wildcard host list accepts any Host
+        # header, so forged hosts reach the app;
+        # naming the served hostnames stays clean.
+        for flagged in (
+            "ALLOWED_HOSTS = ['*']",
+            'ALLOWED_HOSTS = ["example.com", "*"]',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Wildcard host allowed", titles, flagged)
+        for clean in (
+            "ALLOWED_HOSTS = ['example.com']",
+            "ALLOWED_HOSTS = []",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Wildcard host allowed", titles, clean)
+
+    def test_source_graphql_introspection_enabled_flagged(self):
+        # Introspection hands the whole schema to
+        # any caller; switching it off stays clean.
+        for flagged in (
+            "GraphQL(app, introspection=True)",
+            "introspection: true",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("GraphQL introspection enabled", titles, flagged)
+        for clean in (
+            "build_schema(introspection=False)",
+            "introspection: false",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("GraphQL introspection enabled", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
