@@ -139,6 +139,38 @@ def audit_requirements(text: str) -> list[Finding]:
         # name a source, so its target is judged like a
         # bare URL line below.
         if stripped.startswith("-"):
+            # Two options weaken the download itself
+            # rather than naming a requirement:
+            # --trusted-host tells pip to accept the
+            # host even when its TLS certificate is
+            # invalid or the connection is plaintext,
+            # and a plaintext http index serves package
+            # files (and any index credentials) to
+            # whoever sits on the path. An https index
+            # keeps both protections and stays clean.
+            if re.search(r"(?:^|\s)--trusted-host\b", stripped):
+                findings.append(
+                    Finding(
+                        "manifests",
+                        "Requirement trusts a host without TLS verification",
+                        "high",
+                        display,
+                        "Remove --trusted-host; serve packages over HTTPS with a valid certificate.",
+                    )
+                )
+            if re.search(
+                r"(?i)(?:^|\s)(?:-i|--index-url|--extra-index-url)(?:\s+|=)http://",
+                stripped,
+            ):
+                findings.append(
+                    Finding(
+                        "manifests",
+                        "Requirement index uses plaintext HTTP",
+                        "high",
+                        display,
+                        "Use an https:// package index so downloads are authenticated and encrypted.",
+                    )
+                )
             editable = re.match(r"^(?:-e|--editable)(?:\s+|=)?(\S.*)$", stripped)
             if editable is None:
                 continue

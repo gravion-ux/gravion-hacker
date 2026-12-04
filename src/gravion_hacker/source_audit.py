@@ -417,6 +417,26 @@ _PATTERNS = [
         "medium",
         "Compare secrets with a constant-time comparison such as hmac.compare_digest.",
     ),
+    (
+        # Switching the CSRF check off lets any site
+        # submit state-changing requests in a signed-in
+        # visitor's name: the exemption decorator, the
+        # framework switch set to False and the Rails
+        # skip spellings all remove the token check
+        # under names no cookie flag reveals. The
+        # protective spellings (csrf_protect, the
+        # switch set to True, protect_from_forgery)
+        # stay clean, and a longer identifier that
+        # merely starts with the exemption name is not
+        # the exemption itself.
+        "CSRF protection disabled",
+        re.compile(
+            r"\bcsrf_exempt\b|WTF_CSRF_ENABLED['\"]?\s*\]?\s*[:=]\s*False"
+            r"|\bskip_forgery_protection\b|\bskip_before_action\s+:verify_authenticity_token\b"
+        ),
+        "medium",
+        "Keep CSRF checks on state-changing views; exempt only endpoints that verify their own signatures.",
+    ),
 ]
 
 

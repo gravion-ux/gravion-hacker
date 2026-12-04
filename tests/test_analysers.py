@@ -2279,6 +2279,42 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         )
         self.assertEqual(commented, [])
 
+    def test_requirements_insecure_index_options_flagged(self):
+        # --trusted-host tells pip to accept a host
+        # whose TLS certificate is invalid, and a
+        # plaintext http index serves package files to
+        # whoever sits on the path: both weaken the
+        # download itself, so the option line flags
+        # even though it names no requirement. An https
+        # index keeps both protections and stays clean,
+        # and the flagged option must not also read as
+        # an unpinned requirement.
+        trusted = [f.title for f in audit_manifest(
+            "requirements.txt",
+            "--trusted-host pypi.example.test\nrequests==2.31.0\n",
+        )]
+        self.assertEqual(
+            trusted, ["Requirement trusts a host without TLS verification"]
+        )
+        trusted_equals = [f.title for f in audit_manifest(
+            "requirements.txt", "--trusted-host=pypi.example.test\n"
+        )]
+        self.assertIn("Requirement trusts a host without TLS verification", trusted_equals)
+        for option in (
+            "--index-url http://index.example.test/simple\n",
+            "--extra-index-url http://index.example.test/simple\n",
+            "-i http://index.example.test/simple\n",
+        ):
+            titles = [f.title for f in audit_manifest("requirements.txt", option)]
+            self.assertIn("Requirement index uses plaintext HTTP", titles, option)
+        secure = audit_manifest(
+            "requirements.txt",
+            "--index-url https://index.example.test/simple\n"
+            "--extra-index-url https://extra.example.test/simple\n"
+            "requests==2.31.0\n",
+        )
+        self.assertEqual(secure, [])
+
     def test_python_manifest_wildcard_pins_and_direct_urls_flagged(self):
         # A wildcard equality (==2.31.*) admits every
         # release in the range, so the == sign alone
@@ -3052,6 +3088,33 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Timing-unsafe secret comparison", titles, code)
+
+    def test_source_csrf_protection_disabled_flagged(self):
+        # Switching the CSRF check off lets any site
+        # submit state-changing requests in a signed-in
+        # visitor's name. The protective spellings stay
+        # clean, and a longer identifier that merely
+        # starts with the exemption name is not the
+        # exemption itself.
+        for code in (
+            "@csrf_exempt\ndef webhook(request):",
+            "view = csrf_exempt(handler)",
+            "WTF_CSRF_ENABLED = False",
+            "app.config['WTF_CSRF_ENABLED'] = False",
+            "skip_before_action :verify_authenticity_token",
+            "skip_forgery_protection",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("CSRF protection disabled", titles, code)
+        for code in (
+            "@csrf_protect\ndef update(request):",
+            "WTF_CSRF_ENABLED = True",
+            "protect_from_forgery with: :exception",
+            "before_action :verify_authenticity_token",
+            "csrf_exempt_views = []",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("CSRF protection disabled", titles, code)
 
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
