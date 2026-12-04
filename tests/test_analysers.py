@@ -3441,6 +3441,43 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Version disclosure header", titles, code)
 
+    def test_source_external_resource_without_integrity_flagged(self):
+        # An external script or stylesheet runs
+        # with page trust; hashed or local
+        # resources stay clean.
+        for code in (
+            '<script src="https://cdn.example.test/lib.js"></script>',
+            '<link rel="stylesheet" href="https://cdn.example.test/app.css">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("External resource without integrity check", titles, code)
+        for code in (
+            '<script src="https://cdn.example.test/lib.js" integrity="sha384-abc"></script>',
+            '<script src="/static/lib.js"></script>',
+            '<link rel="stylesheet" href="/static/app.css">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("External resource without integrity check", titles, code)
+
+    def test_source_time_based_uuid_for_token_flagged(self):
+        # A time-based UUID is guessable in
+        # order and leaks the host; random
+        # UUIDs and trace ids stay clean.
+        for code in (
+            "reset_token = uuid.uuid1()",
+            "session_id = str(uuid.uuid1())",
+            "const sessionToken = uuidv1();",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Time-based UUID used for token", titles, code)
+        for code in (
+            "token = uuid.uuid4()",
+            "trace_id = uuid.uuid1()",
+            "token = secrets.token_urlsafe(32)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Time-based UUID used for token", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts

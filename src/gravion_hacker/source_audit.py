@@ -1058,6 +1058,37 @@ _PATTERNS = [
         "low",
         "Remove version banners such as X-Powered-By and versioned Server headers.",
     ),
+    (
+        # A script or stylesheet loaded from
+        # another origin runs with full page
+        # trust, so a tampered file at that
+        # origin becomes code execution here.
+        # Only external resources without an
+        # integrity hash flag; hashed or local
+        # resources stay clean.
+        "External resource without integrity check",
+        re.compile(
+            r"(?i)<(?:script|link)\b(?![^>]*\bintegrity\s*=)"
+            r"[^>]*\b(?:src|href)\s*=\s*['\"]https?://"
+        ),
+        "low",
+        "Add an integrity hash to external scripts and styles so tampered files are refused.",
+    ),
+    (
+        # A time-based UUID encodes the clock
+        # and the host address, so tokens built
+        # from one are guessable in order and
+        # leak the generating host. Only
+        # credential-shaped names flag: random
+        # UUIDs and plain trace ids stay clean.
+        "Time-based UUID used for token",
+        re.compile(
+            r"(?i)['\"]?[\w-]*(?:token|session|secret|otp|auth|reset)[\w-]*['\"]?"
+            r"\s*[:=]\s*(?:str\s*\(\s*)?(?:uuid\.uuid1|uuid1|uuidv1)\s*\("
+        ),
+        "medium",
+        "Generate tokens with a cryptographic random source; never use time-based UUIDs.",
+    ),
 ]
 
 
