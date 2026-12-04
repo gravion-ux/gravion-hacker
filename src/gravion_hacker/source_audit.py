@@ -1030,6 +1030,34 @@ _PATTERNS = [
         "medium",
         "Send secrets in headers or request bodies; never place them in URL query strings.",
     ),
+    (
+        # A password embedded in a URL's userinfo
+        # leaks wherever the URL is kept, and the
+        # whole address is committed beside the
+        # code that uses it. Only a literal
+        # password flags: template placeholders
+        # and variable spellings stay clean.
+        "Credentials embedded in URL",
+        re.compile(
+            r"(?i)\b[a-z][a-z0-9+.\-]*://[^/\s'\"@:{}]+:[^/\s'\"@{}%$]{3,}@"
+        ),
+        "high",
+        "Keep credentials out of URLs; load them from a secret store or the environment.",
+    ),
+    (
+        # A version banner in a response header
+        # tells an attacker exactly which release
+        # to target. Only a header set to a
+        # versioned value flags; removing the
+        # header or naming the server without a
+        # version stays clean.
+        "Version disclosure header",
+        re.compile(
+            r"(?i)x-powered-by['\"]?\s*\]?\s*[:=]|['\"]server['\"]\s*[:=]\s*['\"][^'\"]*\d+\.\d+"
+        ),
+        "low",
+        "Remove version banners such as X-Powered-By and versioned Server headers.",
+    ),
 ]
 
 

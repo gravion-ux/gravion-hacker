@@ -3406,6 +3406,41 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Secret in URL query string", titles, code)
 
+    def test_source_credentials_embedded_in_url_flagged(self):
+        # A literal password in URL userinfo leaks
+        # with the address; templated or
+        # passwordless URLs stay clean.
+        for code in (
+            'db = "postgres://admin:s3cret99@db.example.test/app"',
+            "cache = 'redis://svc:hunter2pass@cache.example.test:6379'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Credentials embedded in URL", titles, code)
+        for code in (
+            'url = "https://api.example.test/data?page=2"',
+            'url = f"https://{user}:{password}@api.example.test/x"',
+            'url = "https://svc@api.example.test/x"',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Credentials embedded in URL", titles, code)
+
+    def test_source_version_disclosure_header_flagged(self):
+        # A versioned banner names the exact
+        # release to target; removing the header
+        # or an unversioned name stays clean.
+        for code in (
+            'response.headers["X-Powered-By"] = "Express 4.18"',
+            'headers = {"Server": "nginx/1.24.0"}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Version disclosure header", titles, code)
+        for code in (
+            'del response.headers["X-Powered-By"]',
+            'headers = {"Server": "custom"}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Version disclosure header", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts
