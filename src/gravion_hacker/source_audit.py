@@ -896,6 +896,31 @@ _PATTERNS = [
         "high",
         "Generate a fresh random IV or nonce per message and store it beside the ciphertext; never hardcode it.",
     ),
+    (
+        # A salt written into the source is the same
+        # for every password, so one precomputed table
+        # cracks every account at once and equal
+        # passwords hash alike. Only literal values
+        # flag: a fresh random salt from os.urandom
+        # or gensalt stays clean.
+        "Hardcoded password salt",
+        re.compile(r"\bsalt\s*=\s*b?['\"][^'\"]+['\"]"),
+        "high",
+        "Generate a fresh random salt per password and store it beside the hash; never hardcode it.",
+    ),
+    (
+        # Curves under 256 bits fall to discrete-log
+        # attacks at practical cost, so keys on them
+        # protect nothing for long. Only the small
+        # spellings flag: SECP256R1 and stronger
+        # curves stay clean.
+        "Weak elliptic curve",
+        re.compile(
+            r"\b(?:SECP192R1|SECP224R1|SECP192K1|SECP224K1|prime192v1|prime224v1|secp192r1|secp224r1|brainpoolP192r1|brainpoolP224r1)\b"
+        ),
+        "medium",
+        "Use an elliptic curve of at least 256 bits such as SECP256R1; never use 192- or 224-bit curves.",
+    ),
 ]
 
 

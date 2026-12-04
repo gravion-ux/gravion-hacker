@@ -3665,6 +3665,42 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Hardcoded encryption IV or nonce", titles, code)
 
+    def test_source_hardcoded_password_salt_flagged(self):
+        # A literal salt is shared by every password;
+        # a fresh random one stays clean.
+        for code in (
+            "dk = hashlib.pbkdf2_hmac('sha256', password, salt=b'fixed-salt', iterations=600000)",
+            "salt = 'static-salt-value'",
+            "kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=b'fixed', iterations=600000)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Hardcoded password salt", titles, code)
+        for code in (
+            "salt = os.urandom(16)",
+            "salt = bcrypt.gensalt()",
+            "dk = hashlib.pbkdf2_hmac('sha256', password, salt, 600000)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Hardcoded password salt", titles, code)
+
+    def test_source_weak_elliptic_curve_flagged(self):
+        # Curves under 256 bits fall to discrete-log
+        # attacks; 256-bit and stronger stay clean.
+        for code in (
+            "key = ec.generate_private_key(ec.SECP192R1())",
+            "key = ec.generate_private_key(ec.SECP224R1())",
+            "curve = 'prime192v1'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak elliptic curve", titles, code)
+        for code in (
+            "key = ec.generate_private_key(ec.SECP256R1())",
+            "key = ec.generate_private_key(ec.SECP384R1())",
+            "curve = 'prime256v1'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak elliptic curve", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
