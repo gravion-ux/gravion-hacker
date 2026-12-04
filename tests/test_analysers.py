@@ -3212,6 +3212,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("NoSQL injection", titles, code)
 
+    def test_source_xpath_injection_flagged(self):
+        # An XPath expression built from strings
+        # lets input rewrite the query; a fixed
+        # expression or named variables stay clean.
+        for code in (
+            "tree.xpath(f'//user[@id={uid}]')",
+            "tree.xpath('//user[@name=%s]' % name)",
+            "etree.XPath('//a[text()=' + q + ']')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("XPath injection", titles, code)
+        for code in (
+            "tree.xpath('//user[@name=$name]', name=name)",
+            "tree.xpath('//user')",
+            "tree.xpath(expr)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("XPath injection", titles, code)
+
+    def test_source_prototype_pollution_flagged(self):
+        # A whole request object merged into a
+        # shared object lets the caller pick the
+        # keys; fixed defaults and named-field
+        # copies stay clean.
+        for code in (
+            "Object.assign(config, req.body)",
+            "_.merge({}, req.query)",
+            "$.extend(true, {}, req.body)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Prototype pollution from request input", titles, code)
+        for code in (
+            "Object.assign({}, defaults)",
+            "Object.assign(target, {name: req.body.name})",
+            "_.merge(config, {theme: 'dark'})",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Prototype pollution from request input", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

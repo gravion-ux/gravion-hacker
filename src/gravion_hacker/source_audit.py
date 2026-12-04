@@ -528,6 +528,45 @@ _PATTERNS = [
         "high",
         "Query with named fields and validated values; never pass request data or built $where strings into queries.",
     ),
+    (
+        # An XPath expression built by string
+        # building lets input break out of the
+        # value it sits in and rewrite the query,
+        # so a lookup can reach nodes it should
+        # never return. The expression rides into
+        # an xpath call as an f-string,
+        # concatenation, % formatting or
+        # .format(), exactly as with SQL; a fixed
+        # expression, or one whose values ride
+        # as named variables beside it, stays
+        # clean because no building shape sits
+        # in the call.
+        "XPath injection",
+        re.compile(
+            r"\b(?:xpath|XPath)(?:\.(?:evaluate|compile))?\s*\([^)]*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
+        ),
+        "high",
+        "Pass values as XPath variables; never build XPath expressions by string formatting.",
+    ),
+    (
+        # Merging a whole request object into a
+        # shared object lets the caller choose
+        # the keys, so a crafted __proto__ or
+        # constructor key rewrites defaults for
+        # every later request (prototype
+        # pollution). Only a request object
+        # passed whole as a merge source flags:
+        # merging fixed defaults, or copying
+        # named fields one by one, stays clean
+        # because the caller never picks a key.
+        "Prototype pollution from request input",
+        re.compile(
+            r"\b(?:Object\.assign|_\.(?:merge|defaultsDeep)|deepMerge|mergeDeep)\s*\([^)]*,\s*(?:req\.(?:body|query|params)|request\.(?:json|data|args|form))\b"
+            r"|\$\.extend\s*\([^)]*,\s*(?:req\.(?:body|query|params)|request\.(?:json|data|args|form))\b"
+        ),
+        "high",
+        "Copy only named, validated fields from request data; never merge whole request objects into shared objects.",
+    ),
 ]
 
 
