@@ -3331,6 +3331,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Log injection from request input", titles, code)
 
+    def test_source_regex_injection_from_request_input_flagged(self):
+        # A pattern compiled from request data lets the
+        # caller choose the expression; a fixed pattern
+        # and an escaped request value stay clean.
+        for code in (
+            "pattern = re.compile(request.args['q'])",
+            "match = re.search(request.form['pattern'], text)",
+            "regex = new RegExp(req.query.q)",
+            "pattern = re.compile(f\"^{name}$\")",
+            "regex = new RegExp(`^${term}$`)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Regex injection from request input", titles, code)
+        for code in (
+            "pattern = re.compile(r'^\\d+$')",
+            "match = re.search(r'cat|dog', text)",
+            "pattern = re.compile(re.escape(request.args['q']))",
+            "regex = new RegExp('^\\\\d+$')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Regex injection from request input", titles, code)
+
+    def test_source_cookie_without_secure_flagged(self):
+        # A cookie set without Secure travels over
+        # plain HTTP too; the secure=True spelling,
+        # even behind a nested call, stays clean.
+        for code in (
+            'response.set_cookie("sid", value)',
+            'response.set_cookie("sid", build_value(x), httponly=True)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Cookie without Secure", titles, code)
+        for code in (
+            'response.set_cookie("sid", value, secure=True)',
+            'response.set_cookie("sid", build_value(x), httponly=True, secure=True)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Cookie without Secure", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

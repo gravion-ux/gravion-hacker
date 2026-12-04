@@ -635,6 +635,43 @@ _PATTERNS = [
         "medium",
         "Log request values as structured arguments beside a fixed message; never build log text from request input.",
     ),
+    (
+        # A pattern compiled from request data lets the
+        # caller choose the expression itself, so a
+        # crafted pattern can match far beyond the
+        # intended text or stall the matcher on
+        # backtracking (regex injection / ReDoS): the
+        # pattern rides in as request data, a built
+        # string, or a template literal. A fixed
+        # pattern stays clean, and request data passed
+        # through an escape helper stays clean because
+        # the request reference no longer sits in the
+        # pattern position.
+        "Regex injection from request input",
+        re.compile(
+            r"\bre\.(?:compile|match|search|fullmatch|findall|finditer|sub|split)\s*\(\s*(?:request\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)|req\.(?:query|body|params|headers))\b"
+            r"|\bnew\s+RegExp\s*\(\s*(?:req\.(?:query|body|params|headers)|request\.)"
+            r"|\bre\.compile\s*\(\s*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
+            r"|\bnew\s+RegExp\s*\(\s*`[^`]*\$\{"
+        ),
+        "medium",
+        "Escape request values before using them in patterns; never compile request data as a regular expression.",
+    ),
+    (
+        # A cookie set without Secure travels over
+        # plain HTTP too, so anyone on the network path
+        # can read or replace it even when HttpOnly
+        # keeps scripts away. The flag scan allows
+        # nested parenthesised groups before the flag,
+        # as the HttpOnly check does, and the
+        # secure=True spelling stays clean.
+        "Cookie without Secure",
+        re.compile(
+            r"(?i)\bset_cookie\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*secure\s*=\s*True)"
+        ),
+        "medium",
+        "Set cookies with Secure so they only travel over HTTPS.",
+    ),
 ]
 
 
