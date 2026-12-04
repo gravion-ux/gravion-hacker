@@ -3423,6 +3423,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Debug mode enabled", titles, code)
+            # One debug setting is one finding: a second
+            # overlapping pattern must not report the
+            # same line twice.
+            self.assertEqual(titles.count("Debug mode enabled"), 1, code)
         for code in (
             "DEBUG = False",
             "app.run(debug=False)",
@@ -3449,6 +3453,52 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Header injection from request input", titles, code)
+
+    def test_source_template_autoescaping_disabled_flagged(self):
+        # A template engine told not to escape writes
+        # interpolated values as markup; the protective
+        # spellings stay clean.
+        for code in (
+            "env = Environment(autoescape=False)",
+            "app.jinja_env.autoescape = False",
+            "{% autoescape off %}{{ value }}{% endautoescape %}",
+            "configure({autoescape: false})",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Template autoescaping disabled", titles, code)
+        for code in (
+            "env = Environment(autoescape=True)",
+            "env = Environment(loader=loader, autoescape=select_autoescape())",
+            "{% autoescape on %}{{ value }}{% endautoescape %}",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Template autoescaping disabled", titles, code)
+
+    def test_source_sensitive_data_in_logs_flagged(self):
+        # A secret-named value passed as a log argument
+        # outlives the request in copied logs; a fixed
+        # message naming the word, metadata and redacted
+        # values stay clean.
+        for code in (
+            "logger.info(user_password)",
+            'logger.debug("token %s", auth_token)',
+            'logger.info(f"login pw {user_password}")',
+            'logging.warning("key " + api_key)',
+            "console.log(auth_token)",
+            'logger.info(request.form["password"])',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Sensitive data written to logs", titles, code)
+        for code in (
+            'logger.info("password reset requested")',
+            'logger.info("login for %s", user_id)',
+            'logger.info("token type %s", token_type)',
+            "logger.info(redacted_token)",
+            "logger.info(redact(user_password))",
+            'logging.error("request failed", exc_info=True)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Sensitive data written to logs", titles, code)
 
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin

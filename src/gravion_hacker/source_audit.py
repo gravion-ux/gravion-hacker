@@ -709,21 +709,6 @@ _PATTERNS = [
         "Return a generic error message to callers and keep stack traces in server-side logs.",
     ),
     (
-        # Debug mode left on in shipped code exposes
-        # interactive error pages, verbose traces and
-        # development-only routes to anyone who can
-        # reach the service. Only literal True
-        # spellings flag: a flag read from the
-        # environment, or an explicit False, stays
-        # clean.
-        "Debug mode enabled",
-        re.compile(
-            r"(?m)^\s*DEBUG\s*=\s*True\b|\.run\s*\([^)]*debug\s*=\s*True|\.debug\s*=\s*True\b"
-        ),
-        "medium",
-        "Disable debug mode outside local development; drive it from the environment.",
-    ),
-    (
         # A response header built from request input
         # lets a caller smuggle carriage returns into
         # the header block and split the response, or
@@ -738,6 +723,48 @@ _PATTERNS = [
         ),
         "medium",
         "Set headers to fixed or validated values; never copy request input into a header.",
+    ),
+    (
+        # A template engine told not to escape
+        # writes every interpolated value into the
+        # page as markup, so one untrusted value
+        # becomes script in a visitor's browser:
+        # the switch rides as an environment
+        # argument, an assignment or a template
+        # tag. The protective spellings
+        # (autoescape=True, select_autoescape())
+        # stay clean.
+        "Template autoescaping disabled",
+        re.compile(
+            r"autoescape['\"]?\s*[:=]\s*(?:False|false)\b|\bautoescape\s+off\b"
+        ),
+        "medium",
+        "Keep template autoescaping on; mark only trusted markup as safe explicitly.",
+    ),
+    (
+        # A password, token or key written to a log
+        # outlives the request: logs are copied,
+        # shipped and read far more widely than the
+        # secret should ever travel. Only secret-
+        # named values passed as log arguments
+        # flag: a fixed message that merely names
+        # the word, metadata such as token_type,
+        # and redacted or masked values stay clean.
+        "Sensitive data written to logs",
+        re.compile(
+            r"\b(?:logger|logging|log|console)\.(?:debug|info|warning|warn|error|critical|exception|log)\s*\("
+            r"(?:\s*(?:(?!(?:redact|mask)\w*\s*\()[A-Za-z_][\w.]*\s*\(\s*)?"
+            r"|[^)]*?(?:,\s*|\{\s*|\+\s*|%\s*\(?\s*|\.format\s*\(\s*))"
+            r"(?!\w*(?i:redacted|masked)\w*\b)(?:[A-Za-z_][\w.]*?)?"
+            r"(?i:password|passwd|pwd|token|secret|api_?key|private_?key|credential)"
+            r"s?(?![a-z])(?!(?:_type|_hint|_count|_len|_length|_id)\b)\w*"
+            r"|\b(?:logger|logging|log|console)\.(?:debug|info|warning|warn|error|critical|exception|log)\s*\("
+            r"[^)]*\[\s*['\"]"
+            r"(?i:password|passwd|pwd|token|secret|api_?key|private_?key|credential)"
+            r"s?(?![a-z])(?!(?:_type|_hint|_count|_len|_length|_id)\b)['\"]\s*\]"
+        ),
+        "medium",
+        "Never log passwords, tokens or keys; log fixed messages with non-sensitive identifiers.",
     ),
 ]
 
