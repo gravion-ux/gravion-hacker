@@ -975,6 +975,30 @@ _PATTERNS = [
         "low",
         "Disable GraphQL introspection in production so the schema is not disclosed to unauthenticated callers.",
     ),
+    (
+        # Plain FTP and Telnet send credentials and
+        # data without encryption, so anyone on the
+        # path can read or alter the session. The
+        # encrypted spellings (FTP_TLS, SSH-based
+        # clients) stay clean.
+        "Plaintext FTP or Telnet protocol",
+        re.compile(r"\bftplib\.FTP\s*\(|\btelnetlib\.Telnet\s*\("),
+        "medium",
+        "Use FTPS, SFTP or SSH instead of plaintext FTP or Telnet.",
+    ),
+    (
+        # Reflecting the caller's Origin header into
+        # Access-Control-Allow-Origin trusts every
+        # site that asks, so any page can read the
+        # response. Naming a fixed allowlisted origin
+        # stays clean.
+        "CORS origin reflected from request",
+        re.compile(
+            r"(?i)Access-Control-Allow-Origin[^\n]*(?:request|req)\.headers"
+        ),
+        "medium",
+        "Allow only named trusted origins; never reflect the request Origin header unchecked.",
+    ),
 ]
 
 

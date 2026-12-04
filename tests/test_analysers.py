@@ -3887,6 +3887,40 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("GraphQL introspection enabled", titles, clean)
 
+    def test_source_plaintext_ftp_or_telnet_flagged(self):
+        # Plain FTP and Telnet expose credentials
+        # and data on the path; the encrypted
+        # spellings stay clean.
+        for flagged in (
+            "ftp = ftplib.FTP('ftp.example.com')",
+            "tn = telnetlib.Telnet('host.example.com')",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext FTP or Telnet protocol", titles, flagged)
+        for clean in (
+            "ftp = ftplib.FTP_TLS('ftp.example.com')",
+            "client = paramiko.SSHClient()",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext FTP or Telnet protocol", titles, clean)
+
+    def test_source_cors_origin_reflection_flagged(self):
+        # Reflecting the request Origin trusts every
+        # caller; a fixed allowlisted origin stays
+        # clean.
+        for flagged in (
+            "response.headers['Access-Control-Allow-Origin'] = request.headers.get('Origin')",
+            "res.setHeader('Access-Control-Allow-Origin', req.headers.origin)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("CORS origin reflected from request", titles, flagged)
+        for clean in (
+            "response.headers['Access-Control-Allow-Origin'] = 'https://app.example.com'",
+            "res.setHeader('Access-Control-Allow-Origin', allowed_origin)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("CORS origin reflected from request", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
