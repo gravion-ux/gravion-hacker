@@ -3251,6 +3251,44 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Prototype pollution from request input", titles, code)
 
+    def test_source_fast_hash_for_passwords_flagged(self):
+        # A fast general-purpose hash on a password
+        # falls to offline cracking; integrity hashes
+        # and slow password KDFs stay clean.
+        for code in (
+            "digest = hashlib.sha256(password.encode()).hexdigest()",
+            "hashlib.md5(pwd.encode())",
+            "createHash('sha256').update(password)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Fast hash for passwords", titles, code)
+        for code in (
+            "digest = hashlib.sha256(file_bytes).hexdigest()",
+            "hashlib.pbkdf2_hmac('sha256', password, salt, 600000)",
+            "bcrypt.hashpw(password, bcrypt.gensalt())",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Fast hash for passwords", titles, code)
+
+    def test_source_mass_assignment_flagged(self):
+        # A whole request mapping unpacked into a
+        # record lets the caller pick the fields;
+        # named fields and fixed defaults stay clean.
+        for code in (
+            "user = User(**request.json)",
+            "profile.update(**request.form)",
+            "record = build_record(**req.body)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Mass assignment from request input", titles, code)
+        for code in (
+            "user = User(name=request.json['name'])",
+            "record = build_record(**defaults)",
+            "user = User(**{'name': name})",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Mass assignment from request input", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

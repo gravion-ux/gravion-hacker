@@ -567,6 +567,41 @@ _PATTERNS = [
         "high",
         "Copy only named, validated fields from request data; never merge whole request objects into shared objects.",
     ),
+    (
+        # A general-purpose hash runs fast enough to
+        # test billions of guesses, so a password fed
+        # through one falls to offline cracking once
+        # the digest leaks; only a password-named
+        # argument flags, because the same functions
+        # hashing file data for integrity stay clean.
+        # The slow password KDF spellings
+        # (pbkdf2_hmac, bcrypt, argon2, scrypt) name
+        # no fast hash and stay clean.
+        "Fast hash for passwords",
+        re.compile(
+            r"(?i)\bhashlib\.(?:md5|sha1|sha224|sha256|sha384|sha512|new)\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
+            r"|\bcreateHash\s*\(\s*['\"](?:md5|sha-?1|sha-?256|sha-?512)['\"]\s*\)\s*\.update\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
+        ),
+        "medium",
+        "Hash passwords with a slow password KDF such as Argon2, bcrypt or PBKDF2; never a fast general-purpose hash.",
+    ),
+    (
+        # Unpacking a whole request mapping into a
+        # model or record lets the caller choose the
+        # fields, so a crafted is_admin or role key
+        # sets attributes the form never offered
+        # (mass assignment). Only a whole request
+        # mapping unpacked with ** flags: named
+        # fields read one by one, and fixed
+        # defaults unpacked the same way, stay
+        # clean because the caller picks no key.
+        "Mass assignment from request input",
+        re.compile(
+            r"\*\*\s*(?:request\.(?:json|form|data|args|values|GET|POST)|req\.(?:body|query|params))\b"
+        ),
+        "high",
+        "Assign only named, validated fields from request data; never unpack whole request mappings into records.",
+    ),
 ]
 
 
