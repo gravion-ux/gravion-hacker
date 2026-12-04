@@ -3588,6 +3588,44 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("File inclusion from request input", titles, code)
 
+    def test_source_weak_rsa_key_size_flagged(self):
+        # An RSA key below 2048 bits can be
+        # factored with purchasable effort; 2048
+        # bits and above stay clean.
+        for code in (
+            "key = rsa.generate_private_key(public_exponent=65537, key_size=1024)",
+            "key = rsa.generate_private_key(key_size=512, public_exponent=65537)",
+            "key = RSA.generate(1024)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak RSA key size", titles, code)
+        for code in (
+            "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+            "key = rsa.generate_private_key(public_exponent=65537, key_size=4096)",
+            "key = RSA.generate(3072)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak RSA key size", titles, code)
+
+    def test_source_directory_listing_flagged(self):
+        # A listing maps every file the server
+        # holds for any visitor; the disabling
+        # spellings stay clean.
+        for code in (
+            "autoindex on;",
+            "Options +Indexes",
+            "Options Indexes FollowSymLinks",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Directory listing enabled", titles, code)
+        for code in (
+            "autoindex off;",
+            "Options -Indexes",
+            "Options FollowSymLinks",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Directory listing enabled", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

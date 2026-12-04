@@ -839,6 +839,34 @@ _PATTERNS = [
         "high",
         "Include only fixed paths or an allow-listed set; never include a request-named file.",
     ),
+    (
+        # An RSA key below 2048 bits can be factored
+        # with effort an attacker can buy, so the
+        # private key stops being private. Only the
+        # weak sizes flag: 2048 bits and above stay
+        # clean.
+        "Weak RSA key size",
+        re.compile(
+            r"\bgenerate_private_key\s*\([^)]*key_size\s*=\s*(?:512|1024)\b"
+            r"|\bRSA\.generate\s*\(\s*(?:512|1024)\b"
+        ),
+        "medium",
+        "Generate RSA keys of at least 2048 bits; never use 512- or 1024-bit keys.",
+    ),
+    (
+        # A directory listing hands every visitor a
+        # map of the files the server holds, including
+        # backups and uploads nobody linked to. Only
+        # the enabling spellings flag: autoindex off
+        # and -Indexes stay clean.
+        "Directory listing enabled",
+        re.compile(
+            r"\bautoindex\s+on\b"
+            r"|\bOptions\b[^\n]*?(?<!-)\+?Indexes\b"
+        ),
+        "medium",
+        "Disable directory listing; serve only named files and an index page.",
+    ),
 ]
 
 
