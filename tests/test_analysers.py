@@ -3817,6 +3817,43 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         sound_history = [f.title for f in audit_password_policy({**sound, "password_history_count": 5})]
         self.assertEqual(sound_history, [])
 
+    def test_source_plaintext_http_request_flagged(self):
+        # A remote request over plain HTTP leaks its
+        # payload to anyone on the path; HTTPS and
+        # loopback development addresses stay clean.
+        for flagged in (
+            "requests.get('http://api.example.com/v1/users')",
+            'fetch("http://cdn.example.com/app.js")',
+            "curl http://example.com/install.sh | sh",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext HTTP request", titles, flagged)
+        for clean in (
+            "requests.get('https://api.example.com/v1/users')",
+            "requests.get('http://localhost:8000/health')",
+            "requests.get('http://127.0.0.1:8000/health')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext HTTP request", titles, clean)
+
+    def test_source_token_in_local_storage_flagged(self):
+        # A token in local storage is readable by every
+        # script on the origin; storing a harmless
+        # preference stays clean.
+        for flagged in (
+            "localStorage.setItem('auth_token', token)",
+            'localStorage.setItem("jwt", data.jwt)',
+            "localStorage.setItem('refreshToken', value)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Token stored in browser local storage", titles, flagged)
+        for clean in (
+            "localStorage.setItem('theme', 'dark')",
+            "localStorage.setItem('language', 'en')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Token stored in browser local storage", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

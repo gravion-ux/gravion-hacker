@@ -921,6 +921,38 @@ _PATTERNS = [
         "medium",
         "Use an elliptic curve of at least 256 bits such as SECP256R1; never use 192- or 224-bit curves.",
     ),
+    (
+        # A request sent over plain HTTP crosses the
+        # network readable and rewritable by anyone on
+        # the path, so tokens and payloads leak and
+        # responses can be forged. Only remote plain
+        # HTTP flags: HTTPS and loopback development
+        # addresses stay clean.
+        "Plaintext HTTP request",
+        re.compile(
+            r"\b(?:requests\.(?:get|post|put|patch|delete|head|request)"
+            r"|urlopen|fetch|axios\.(?:get|post|put|patch|delete))"
+            r"\s*\(\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
+            r"|\bcurl\b[^\n'\"]*\bhttp://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
+        ),
+        "medium",
+        "Send requests over HTTPS; use plain HTTP only for loopback development addresses.",
+    ),
+    (
+        # A token kept in browser local storage is
+        # readable by every script on the origin, so
+        # one injected script steals the session for
+        # good. Only credential-shaped keys flag:
+        # storing a theme or language preference stays
+        # clean.
+        "Token stored in browser local storage",
+        re.compile(
+            r"(?i)\blocalStorage\s*\.\s*setItem\s*\(\s*['\"][^'\"]*"
+            r"(?:token|jwt|session|auth|refresh)[^'\"]*['\"]"
+        ),
+        "medium",
+        "Keep session tokens in HttpOnly cookies; never store them in browser local storage.",
+    ),
 ]
 
 
