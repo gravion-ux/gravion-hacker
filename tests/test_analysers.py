@@ -3547,6 +3547,47 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Timing-unsafe secret comparison", titles, code)
 
+    def test_source_uploaded_file_client_name_flagged(self):
+        # A client filename can carry path
+        # separators or an executable extension;
+        # a sanitised name, a fixed path and a
+        # model save stay clean.
+        for code in (
+            "upload.save(upload.filename)",
+            "doc.save(request.files['doc'].filename)",
+            "f.save(os.path.join(UPLOAD_DIR, f.filename))",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Uploaded file saved under client name", titles, code)
+        for code in (
+            "upload.save(secure_filename(upload.filename))",
+            "f.save(os.path.join(UPLOAD_DIR, secure_filename(f.filename)))",
+            "image.save('/var/uploads/fixed.png')",
+            "doc.save()",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Uploaded file saved under client name", titles, code)
+
+    def test_source_file_inclusion_from_request_flagged(self):
+        # A request-named include runs whatever
+        # file the caller points at; a fixed
+        # quoted path stays clean.
+        for code in (
+            "include $_GET['page'];",
+            "require_once($page);",
+            "include $template;",
+            "mod = importlib.import_module(request.args['mod'])",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("File inclusion from request input", titles, code)
+        for code in (
+            "include 'header.php';",
+            "require_once 'config.php';",
+            "mod = importlib.import_module('json')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("File inclusion from request input", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

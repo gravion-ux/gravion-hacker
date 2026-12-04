@@ -806,6 +806,39 @@ _PATTERNS = [
         "medium",
         "Compare passwords, tokens and signatures with a constant-time helper such as hmac.compare_digest.",
     ),
+    (
+        # Saving an upload under the name the
+        # client sent lets that name carry path
+        # separators or an executable extension
+        # into the upload directory. Only a save
+        # whose target names the client filename
+        # flags: a sanitised name, a fixed server
+        # path and an argument-free model save
+        # stay clean.
+        "Uploaded file saved under client name",
+        re.compile(
+            r"\.save\s*\((?![^)]*secure_filename\s*\()[^)]*"
+            r"(?:\.filename\b|request\.files\b)"
+        ),
+        "high",
+        "Save uploads under a server-generated name; never trust the client filename.",
+    ),
+    (
+        # Including a file named by request input
+        # runs whatever file the caller points at,
+        # so a page parameter becomes code
+        # execution. Only an include or require
+        # handed a variable or a request value
+        # flags: a fixed quoted path stays clean.
+        "File inclusion from request input",
+        re.compile(
+            r"\b(?:include|require)(?:_once)?\b\s*\(?\s*"
+            r"(?:\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|\$[A-Za-z_]\w*)"
+            r"|\bimport_module\s*\([^)]*request\b"
+        ),
+        "high",
+        "Include only fixed paths or an allow-listed set; never include a request-named file.",
+    ),
 ]
 
 
