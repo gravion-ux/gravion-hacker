@@ -3478,6 +3478,46 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Time-based UUID used for token", titles, code)
 
+    def test_source_new_tab_link_without_noopener_flagged(self):
+        # A new-tab link keeps a handle back to
+        # this page; severed handles and
+        # same-tab links stay clean.
+        for code in (
+            '<a href="https://example.test" target="_blank">open</a>',
+            '<a target="_blank" href="/report">open</a>',
+            '<a href="/x" target="_blank" rel="nofollow">open</a>',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("New-tab link without noopener", titles, code)
+        for code in (
+            '<a href="/x" target="_blank" rel="noopener noreferrer">open</a>',
+            '<a href="/x" target="_blank" rel="noreferrer">open</a>',
+            '<a href="/x">open</a>',
+            '<a href="/x" target="_self">open</a>',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("New-tab link without noopener", titles, code)
+
+    def test_source_password_autocomplete_enabled_flagged(self):
+        # An explicit autocomplete=on invites
+        # the browser to keep the credential;
+        # scoped values and text fields stay
+        # clean.
+        for code in (
+            '<input type="password" autocomplete="on">',
+            '<input autocomplete="on" type="password" name="pw">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Password field with autocomplete enabled", titles, code)
+        for code in (
+            '<input type="password" autocomplete="current-password">',
+            '<input type="password" autocomplete="new-password">',
+            '<input type="text" autocomplete="on">',
+            '<input type="password">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Password field with autocomplete enabled", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts

@@ -1089,6 +1089,41 @@ _PATTERNS = [
         "medium",
         "Generate tokens with a cryptographic random source; never use time-based UUIDs.",
     ),
+    (
+        # A link opened in a new tab keeps a
+        # handle back to this page unless the
+        # rel severs it, so the opened page can
+        # navigate this one to a lookalike. Only
+        # new-tab links without noopener or
+        # noreferrer flag; same-tab links and
+        # severed handles stay clean.
+        "New-tab link without noopener",
+        re.compile(
+            r"(?i)<a\b(?![^>]*\brel\s*=\s*['\"][^'\"]*\b(?:noopener|noreferrer)\b)"
+            r"[^>]*\btarget\s*=\s*['\"]_blank['\"]"
+        ),
+        "low",
+        "Add rel=noopener noreferrer to links that open in a new tab.",
+    ),
+    (
+        # A password field told to autocomplete
+        # invites the browser to fill and keep
+        # the credential beyond the sign-in the
+        # user asked for. Only an explicit
+        # autocomplete=on flags: the scoped
+        # current-password and new-password
+        # values and plain text fields stay
+        # clean.
+        "Password field with autocomplete enabled",
+        re.compile(
+            r"(?i)<input\b[^>]*\btype\s*=\s*['\"]password['\"][^>]*"
+            r"\bautocomplete\s*=\s*['\"]on['\"]"
+            r"|<input\b[^>]*\bautocomplete\s*=\s*['\"]on['\"][^>]*"
+            r"\btype\s*=\s*['\"]password['\"]"
+        ),
+        "low",
+        "Scope password fields with autocomplete=current-password or new-password; never leave them on.",
+    ),
 ]
 
 
