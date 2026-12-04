@@ -490,6 +490,44 @@ _PATTERNS = [
         "medium",
         "Bind services to a specific interface; expose all interfaces only behind a firewall or proxy.",
     ),
+    (
+        # An LDAP search filter built by string
+        # building lets input break out of the
+        # filter value and rewrite the query, so
+        # a login lookup can match entries it
+        # should never reach. The filter rides
+        # into a search call as concatenation, an
+        # f-string, % formatting or .format();
+        # a fixed filter or an escaped value
+        # built with an escape helper stays
+        # clean because no building shape sits
+        # in the call.
+        "LDAP injection",
+        re.compile(
+            r"\b(?:search_s|search_ext_s|search)\s*\([^)]*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+(?!\s*escape_filter_chars\b)|%|\.\s*format\s*\())"
+        ),
+        "high",
+        "Escape filter values with the LDAP escape helper; never build search filters by string formatting.",
+    ),
+    (
+        # Passing request data straight into a
+        # document query lets the caller send
+        # operator objects instead of values, so
+        # a login lookup matches records it
+        # should never reach; a $where clause
+        # built from strings runs caller-shaped
+        # code inside the database. A fixed
+        # query with named fields stays clean,
+        # and request data read field by field
+        # into named values stays clean too.
+        "NoSQL injection",
+        re.compile(
+            r"\.(?:find|findOne|find_one|updateOne|update_one|deleteOne|delete_one)\s*\(\s*(?:req\.(?:body|query|params)|request\.(?:json|args|form|data|GET|POST))\b"
+            r"|['\"]\$where['\"]\s*:\s*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
+        ),
+        "high",
+        "Query with named fields and validated values; never pass request data or built $where strings into queries.",
+    ),
 ]
 
 

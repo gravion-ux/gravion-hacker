@@ -3174,6 +3174,44 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Binding to all network interfaces", titles, code)
 
+    def test_source_ldap_injection_flagged(self):
+        # A search filter built from strings lets
+        # input rewrite the query; a fixed filter
+        # or an escaped value stays clean.
+        for code in (
+            "conn.search_s(base, scope, '(uid=' + name + ')')",
+            "conn.search(base, f'(uid={name})')",
+            "conn.search_s(base, scope, '(cn=%s)' % user_input)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("LDAP injection", titles, code)
+        for code in (
+            "conn.search_s(base, scope, '(uid=alice)')",
+            "conn.search_s(base, scope, '(uid=' + escape_filter_chars(name) + ')')",
+            "x = (total == 3)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("LDAP injection", titles, code)
+
+    def test_source_nosql_injection_flagged(self):
+        # Request data passed straight into a
+        # document query carries operator objects;
+        # named-field queries stay clean.
+        for code in (
+            "users.findOne(req.body)",
+            "db.users.find(request.json)",
+            "q = {'$where': 'this.name == ' + name}",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("NoSQL injection", titles, code)
+        for code in (
+            "users.findOne({'name': name})",
+            "users.find({'name': str(req.body.name)})",
+            "q = {'$where': 'this.age > 18'}",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("NoSQL injection", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
