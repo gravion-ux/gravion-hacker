@@ -3626,6 +3626,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Directory listing enabled", titles, code)
 
+    def test_source_weak_password_kdf_work_factor_flagged(self):
+        # A KDF under its work-factor floor cracks
+        # at fast-hash speed; strong counts and the
+        # bcrypt default stay clean.
+        for code in (
+            "dk = hashlib.pbkdf2_hmac('sha256', password, salt, 1000)",
+            "kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=10000)",
+            "salt = bcrypt.gensalt(rounds=4)",
+            "salt = bcrypt.gensalt(10)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak password KDF work factor", titles, code)
+        for code in (
+            "dk = hashlib.pbkdf2_hmac('sha256', password, salt, 600000)",
+            "kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=600000)",
+            "salt = bcrypt.gensalt()",
+            "salt = bcrypt.gensalt(rounds=12)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak password KDF work factor", titles, code)
+
+    def test_source_hardcoded_iv_or_nonce_flagged(self):
+        # A literal IV or nonce repeats for every
+        # message; a fresh random one stays clean.
+        for code in (
+            "cipher = AES.new(key, AES.MODE_CBC, iv=b'1234567890123456')",
+            "cipher = AES.new(key, AES.MODE_GCM, nonce=b'fixednonce12')",
+            "iv = 'static-iv-value'",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Hardcoded encryption IV or nonce", titles, code)
+        for code in (
+            "cipher = AES.new(key, AES.MODE_CBC, iv=os.urandom(16))",
+            "cipher = AES.new(key, AES.MODE_GCM, nonce=get_random_bytes(12))",
+            "iv = os.urandom(16)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Hardcoded encryption IV or nonce", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an

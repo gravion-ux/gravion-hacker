@@ -867,6 +867,35 @@ _PATTERNS = [
         "medium",
         "Disable directory listing; serve only named files and an index page.",
     ),
+    (
+        # A password KDF only slows guessing by its
+        # work factor: PBKDF2 under 100,000 iterations
+        # or bcrypt under 12 rounds falls to offline
+        # cracking at fast-hash speed. Only the weak
+        # counts flag: 600,000 PBKDF2 iterations and
+        # the bcrypt default stay clean.
+        "Weak password KDF work factor",
+        re.compile(
+            r"\bpbkdf2_hmac\s*\((?:[^()]|\([^()]*\))*,\s*[1-9]\d{0,4}\s*\)"
+            r"|\bPBKDF2HMAC\s*\((?:[^()]|\([^()]*\))*iterations\s*=\s*[1-9]\d{0,4}\b"
+            r"|\bgensalt\s*\(\s*(?:rounds\s*=\s*)?(?:[4-9]|1[01])\b"
+        ),
+        "medium",
+        "Raise the password KDF work factor: at least 100,000 PBKDF2 iterations or 12 bcrypt rounds.",
+    ),
+    (
+        # An IV or nonce written into the source is
+        # the same for every message, so reused-IV
+        # modes leak plaintext relationships and a
+        # repeated GCM nonce breaks authentication.
+        # Only literal values flag: a fresh random IV
+        # from os.urandom or get_random_bytes stays
+        # clean.
+        "Hardcoded encryption IV or nonce",
+        re.compile(r"\b(?:iv|nonce)\s*=\s*b?['\"][^'\"]+['\"]"),
+        "high",
+        "Generate a fresh random IV or nonce per message and store it beside the ciphertext; never hardcode it.",
+    ),
 ]
 
 
