@@ -334,6 +334,44 @@ _PATTERNS = [
         "medium",
         "Set session cookies with HttpOnly (and Secure) so scripts cannot read them.",
     ),
+    (
+        # A redirect target taken straight from the
+        # request lets a crafted link bounce a
+        # signed-in visitor to an attacker's site
+        # under this site's name (open redirect): the
+        # target rides as request.args/form/values, a
+        # GET/POST lookup or the Node req.query
+        # spelling. The scan allows nested
+        # parenthesised groups before the request
+        # reference, as the shell check does. A fixed
+        # path or a url_for-built target stays clean,
+        # and a bare variable is left alone because
+        # its origin cannot be seen at the call site.
+        "Open redirect from request input",
+        re.compile(
+            r"\b(?:redirect|HttpResponseRedirect)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST)\b"
+            r"|\bRedirectResponse\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\."
+            r"|\bres\.redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+        ),
+        "medium",
+        "Redirect only to fixed paths or an allow-listed set of targets.",
+    ),
+    (
+        # Pinning a context to TLS 1.0, TLS 1.1 or an
+        # SSL version negotiates a handshake modern
+        # peers have dropped for known weaknesses, so
+        # the connection can be forced onto the broken
+        # protocol. The version rides as a PROTOCOL_*
+        # constant or a TLSVersion floor; the trailing
+        # lookahead keeps the TLS 1.2 and 1.3 spellings
+        # (_2, _3) from matching, so they stay clean.
+        "Weak TLS protocol version",
+        re.compile(
+            r"\bPROTOCOL_(?:SSLv2|SSLv3|SSLv23|TLSv1(?:_1)?)(?!\w)|\bTLSVersion\.TLSv1(?:_1)?(?!\w)"
+        ),
+        "medium",
+        "Require TLS 1.2 or newer; never pin a context to TLS 1.0, TLS 1.1 or SSL.",
+    ),
 ]
 
 

@@ -2946,6 +2946,56 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertNotIn("Unsafe archive extraction", titles, code)
             self.assertNotIn("XML external entities enabled", titles, code)
 
+    def test_source_open_redirect_from_request_input(self):
+        # A redirect target taken straight from the
+        # request lets a crafted link bounce a
+        # signed-in visitor to an attacker's site
+        # under this site's name. Fixed paths and
+        # url_for-built targets stay clean, and a
+        # bare variable is left alone because its
+        # origin cannot be seen at the call site.
+        for code in (
+            'return redirect(request.args.get("next"))',
+            'return redirect(request.form["next"])',
+            'return HttpResponseRedirect(request.GET.get("next"))',
+            'return RedirectResponse(request.query_params["next"])',
+            "res.redirect(req.query.next)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Open redirect from request input", titles, code)
+        for code in (
+            'return redirect(url_for("home"))',
+            'return redirect("/dashboard")',
+            "return redirect(next_url)",
+            "res.redirect('/login')",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Open redirect from request input", titles, code)
+
+    def test_source_weak_tls_protocol_version(self):
+        # Pinning a context to TLS 1.0, TLS 1.1 or an
+        # SSL version forces the broken handshake
+        # modern peers have dropped. The TLS 1.2 and
+        # 1.3 spellings and the negotiating client
+        # protocol stay clean.
+        for code in (
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)",
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)",
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_SSLv23)",
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1",
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1_1",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Weak TLS protocol version", titles, code)
+        for code in (
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)",
+            "ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)",
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1_2",
+            "ctx.minimum_version = ssl.TLSVersion.TLSv1_3",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Weak TLS protocol version", titles, code)
+
     def test_cors_private_network_untrusted_origin(self):
         # Private-network access from a wildcard origin
         # lets any public page probe local services; an
