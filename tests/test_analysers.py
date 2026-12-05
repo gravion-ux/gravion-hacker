@@ -4353,6 +4353,62 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Unsafe referrer policy", titles, clean)
 
+    def test_source_file_deletion_from_request_flagged(self):
+        # A delete or rename aimed by request input
+        # removes or moves files outside the intended
+        # directory; fixed paths and bare variables
+        # stay clean.
+        for flagged in (
+            "os.remove(request.args['name'])",
+            "os.rename(old_path, request.form['target'])",
+            "shutil.rmtree(request.args.get('dir'))",
+            "os.remove(os.path.join(UPLOAD_DIR, request.args['name']))",
+            "Path(request.args['name']).unlink()",
+            "fs.unlink(req.query.path, callback)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn(
+                "File deletion or rename from request input", titles, flagged
+            )
+        for clean in (
+            "os.remove('/tmp/cache/entry')",
+            "os.remove(cached_path)",
+            "os.rename(old_path, new_path)",
+            "Path(local_path).unlink()",
+            "fs.unlink(local_path, callback)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn(
+                "File deletion or rename from request input", titles, clean
+            )
+
+    def test_source_session_cookie_flag_disabled_flagged(self):
+        # Switching the Secure or HttpOnly flag off in
+        # settings strips it from every session and
+        # CSRF cookie; the flags switched on and the
+        # neighbouring cookie settings stay clean.
+        for flagged in (
+            "SESSION_COOKIE_SECURE = False",
+            "SESSION_COOKIE_HTTPONLY = False",
+            "CSRF_COOKIE_SECURE = False",
+            "app.config['SESSION_COOKIE_SECURE'] = False",
+            "'CSRF_COOKIE_HTTPONLY': False",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn(
+                "Session cookie security flag disabled", titles, flagged
+            )
+        for clean in (
+            "SESSION_COOKIE_SECURE = True",
+            "CSRF_COOKIE_SECURE = True",
+            "SESSION_COOKIE_SAMESITE = 'Lax'",
+            "SESSION_COOKIE_AGE = 3600",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn(
+                "Session cookie security flag disabled", titles, clean
+            )
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

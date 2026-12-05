@@ -1347,6 +1347,47 @@ _PATTERNS = [
         "low",
         "Send only the origin as referrer; never use the unsafe-url policy.",
     ),
+    (
+        # A delete or rename aimed by request
+        # input lets a crafted ../ value remove
+        # or move files far outside the intended
+        # directory, the destructive twin of the
+        # read-side traversal above. The scan
+        # allows nested parenthesised groups
+        # before the request reference, as the
+        # shell check does, so a path join inside
+        # the call does not hide it. A fixed path
+        # stays clean, and a bare variable is
+        # left alone because its origin cannot
+        # be seen at the call site.
+        "File deletion or rename from request input",
+        re.compile(
+            r"\b(?:os\.(?:remove|unlink|rename|replace|rmdir)|shutil\.rmtree)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
+            r"|\bPath\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\.\s*(?:unlink|rename|replace|rmdir)\s*\("
+            r"|\bfs\.(?:unlink|unlinkSync|rm|rmSync|rename|renameSync)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+        ),
+        "high",
+        "Resolve request-supplied names inside a fixed directory and reject paths that escape it before deleting or renaming.",
+    ),
+    (
+        # Switching the Secure or HttpOnly flag
+        # off in settings strips the protection
+        # from every session and CSRF cookie the
+        # application sets, under a spelling the
+        # per-cookie checks never see because no
+        # cookie is set on that line. The flag
+        # rides as a plain assignment, a config
+        # subscript or a config mapping entry;
+        # the same flags switched on, and the
+        # neighbouring cookie settings, stay
+        # clean.
+        "Session cookie security flag disabled",
+        re.compile(
+            r"\b(?:SESSION|CSRF)_COOKIE_(?:SECURE|HTTPONLY)['\"]?\s*\]?\s*[:=]\s*False\b"
+        ),
+        "medium",
+        "Keep session and CSRF cookies Secure and HttpOnly; never switch those flags off in settings.",
+    ),
 ]
 
 
