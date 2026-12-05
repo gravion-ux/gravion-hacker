@@ -4493,6 +4493,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Unbounded upload read", titles, clean)
 
+    def test_source_csv_formula_injection_flagged(self):
+        # A cell built from request data can start
+        # with =, +, - or @ and run as a formula
+        # when the export is opened; fixed rows,
+        # bare variables and helper-escaped cells
+        # stay clean.
+        for flagged in (
+            "writer.writerow([request.args.get('name'), request.args.get('email')])",
+            "csv_writer.writerow(request.form.values())",
+            "fputcsv($out, [$_POST['name'], $_POST['note']]);",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("CSV formula injection from request input", titles, flagged)
+        for clean in (
+            "writer.writerow(['name', 'email'])",
+            "writer.writerow([user.name, user.email])",
+            "writer.writerow([escape_cell(request.args.get('name'))])",
+            "fputcsv($out, [$row['name'], $row['note']]);",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("CSV formula injection from request input", titles, clean)
+
+    def test_source_plaintext_ldap_connection_flagged(self):
+        # A directory connection over ldap://
+        # sends bind credentials in plaintext;
+        # ldaps:// and loopback addresses stay
+        # clean, and a lookalike host flags.
+        for flagged in (
+            "conn = ldap.initialize('ldap://directory.example.test')",
+            "LDAP_URI = 'ldap://ldap.example.test:389'",
+            "conn = ldap.initialize('ldap://localhost.evil.test')",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext LDAP connection", titles, flagged)
+        for clean in (
+            "conn = ldap.initialize('ldaps://directory.example.test')",
+            "conn = ldap.initialize('ldap://localhost:389')",
+            "conn = ldap.initialize('ldap://127.0.0.1:389')",
+            "conn = ldap.initialize('ldap://[::1]:389')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext LDAP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

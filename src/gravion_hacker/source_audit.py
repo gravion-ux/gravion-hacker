@@ -1457,6 +1457,53 @@ _PATTERNS = [
         "medium",
         "Read uploads in bounded chunks and enforce a maximum size before storing them.",
     ),
+    (
+        # A cell value taken straight from the
+        # request can start with =, +, - or @,
+        # so a spreadsheet opening the export
+        # runs it as a formula instead of
+        # showing text (CSV injection). Only
+        # request data written into a row
+        # flags: the scan allows nested
+        # parenthesised groups before the
+        # request reference, as the shell
+        # check does, and a row passed
+        # through an escape or sanitize
+        # helper stays clean. Fixed rows
+        # stay clean, and a bare variable is
+        # left alone because its origin
+        # cannot be seen at the call site.
+        "CSV formula injection from request input",
+        re.compile(
+            r"\bwriterows?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+            r"\b\w*(?:escape|sanitize)\w*\s*\()"
+            r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+            r"\brequest\.(?:args|form|values|GET|POST|json|data)\b"
+            r"|\bfputcsv\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
+            r"\$(?:_GET|_POST|_REQUEST|_COOKIE)\b"
+        ),
+        "medium",
+        "Strip or quote leading =, +, - and @ in cells built from request data before writing CSV.",
+    ),
+    (
+        # A directory connection over ldap://
+        # sends bind credentials and entries
+        # without encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: ldaps:// and
+        # loopback development addresses
+        # stay clean, and a lookalike host
+        # such as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext LDAP connection",
+        re.compile(
+            r"(?i)\bldap://(?!localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)|\[::1\])"
+        ),
+        "medium",
+        "Connect over LDAPS (ldaps://) so directory credentials never cross the network in plaintext.",
+    ),
 ]
 
 
