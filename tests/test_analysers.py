@@ -4191,6 +4191,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Form submits over plaintext HTTP", titles, clean)
 
+    def test_source_csp_unsafe_script_directives_flagged(self):
+        # A script or default directive carrying
+        # unsafe-inline or unsafe-eval drops the
+        # injection barrier; style directives and
+        # nonce-scoped script sources stay clean.
+        for flagged in (
+            "Content-Security-Policy: script-src 'self' 'unsafe-inline'",
+            "default-src 'self'; script-src 'unsafe-eval' https://cdn.example.com",
+            "res.setHeader('Content-Security-Policy', \"default-src 'unsafe-inline'\")",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("CSP allows unsafe inline or eval scripts", titles, flagged)
+        for clean in (
+            "Content-Security-Policy: script-src 'self' 'nonce-abc123'",
+            "style-src 'self' 'unsafe-inline'; script-src 'self'",
+            "default-src 'self'; img-src data:",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("CSP allows unsafe inline or eval scripts", titles, clean)
+
+    def test_source_session_storage_token_flagged(self):
+        # A token-shaped key in session storage is
+        # readable by any script on the origin;
+        # ordinary preference keys stay clean.
+        for flagged in (
+            "sessionStorage.setItem('auth_token', token)",
+            'sessionStorage.setItem("refreshToken", value)',
+            "sessionStorage.setItem('jwt', response.token)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Token stored in browser session storage", titles, flagged)
+        for clean in (
+            "sessionStorage.setItem('theme', 'dark')",
+            "sessionStorage.getItem('auth_token')",
+            "localStorage.setItem('theme', 'dark')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Token stored in browser session storage", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

@@ -1211,6 +1211,36 @@ _PATTERNS = [
         "medium",
         "Submit forms over HTTPS so field values cannot be read or changed in transit.",
     ),
+    (
+        # A policy that lets inline or evaluated
+        # scripts run removes the script-injection
+        # barrier the policy exists to provide. Only
+        # the script and default directives flag;
+        # style directives and nonce-scoped script
+        # sources stay clean.
+        "CSP allows unsafe inline or eval scripts",
+        re.compile(
+            r"(?i)\b(?:script-src|default-src)\b[^;\n]*"
+            r"['\"]unsafe-(?:inline|eval)['\"]"
+        ),
+        "medium",
+        "Remove unsafe-inline and unsafe-eval from script directives; use nonces or hashes for the scripts the page needs.",
+    ),
+    (
+        # Session storage is readable by every
+        # script on the origin, so a token kept
+        # there is exfiltrated by any script
+        # injection, exactly as with local
+        # storage. Only token-shaped keys flag;
+        # ordinary preferences stay clean.
+        "Token stored in browser session storage",
+        re.compile(
+            r"(?i)\bsessionStorage\s*\.\s*setItem\s*\(\s*['\"][^'\"]*"
+            r"(?:token|jwt|session|auth|refresh)[^'\"]*['\"]"
+        ),
+        "medium",
+        "Keep session tokens in HttpOnly cookies; never store them in browser session storage.",
+    ),
 ]
 
 
