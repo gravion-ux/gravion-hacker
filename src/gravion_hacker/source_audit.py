@@ -1963,6 +1963,52 @@ _PATTERNS = [
         "medium",
         "Connect over rtsps:// so stream credentials and media never cross the network in plaintext.",
     ),
+    (
+        # A voice connection over sip://
+        # sends credentials and call
+        # signalling without encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: sips:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext SIP connection",
+        re.compile(
+            r"(?i)\bsip://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over sips:// so voice credentials and call signalling never cross the network in plaintext.",
+    ),
+    (
+        # A chat connection over irc://
+        # sends credentials and messages
+        # without encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # ircs:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext IRC connection",
+        re.compile(
+            r"(?i)\birc://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over ircs:// so chat credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 

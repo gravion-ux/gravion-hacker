@@ -5014,6 +5014,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext RTSP connection", titles, clean)
 
+    def test_source_plaintext_sip_connection_flagged(self):
+        # A voice connection over sip://
+        # sends credentials in plaintext;
+        # sips:// and loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "voice = 'sip://pbx.example.test:5060'",
+            "SIP_URL = 'sip://voice.example.test'",
+            "voice = 'sip://localhost.evil.test:5060'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext SIP connection", titles, flagged)
+        for clean in (
+            "voice = 'sips://pbx.example.test:5061'",
+            "voice = 'sip://localhost:5060'",
+            "voice = 'sip://user:pass@127.0.0.1:5060'",
+            "voice = 'sip://[::1]:5060'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext SIP connection", titles, clean)
+
+    def test_source_plaintext_irc_connection_flagged(self):
+        # A chat connection over irc://
+        # sends credentials in plaintext;
+        # ircs:// and loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "chat = 'irc://chat.example.test:6667/room'",
+            "IRC_URL = 'irc://chat.example.test/room'",
+            "chat = 'irc://localhost.evil.test/room'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext IRC connection", titles, flagged)
+        for clean in (
+            "chat = 'ircs://chat.example.test:6697/room'",
+            "chat = 'irc://localhost:6667/room'",
+            "chat = 'irc://user:pass@127.0.0.1/room'",
+            "chat = 'irc://[::1]/room'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext IRC connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
