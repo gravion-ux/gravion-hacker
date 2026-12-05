@@ -1224,7 +1224,7 @@ _PATTERNS = [
             r"['\"]unsafe-(?:inline|eval)['\"]"
         ),
         "medium",
-        "Remove unsafe-inline and unsafe-eval from script directives; use nonces or hashes for the scripts the page needs.",
+        "Remove unsafe-inline and unsafe-eval from script directives; use nonces or hashes instead.",
     ),
     (
         # Session storage is readable by every
