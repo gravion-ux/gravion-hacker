@@ -4863,6 +4863,38 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext POP3 or IMAP connection", titles, clean)
 
+    def test_source_plaintext_mongodb_connection_flagged(self):
+        # A remote mongodb:// connection
+        # sends credentials and data
+        # without encryption; the srv
+        # spelling and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "client = MongoClient('mongodb://db.example.test:27017/app')",
+            "client = MongoClient('mongodb://user:pass@db.example.test/app')",
+            "client = MongoClient('mongodb://localhost.evil.test/app')",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext MongoDB connection", titles, flagged)
+        for clean in (
+            "client = MongoClient('mongodb+srv://db.example.test/app')",
+            "client = MongoClient('mongodb://localhost:27017/app')",
+            "client = MongoClient('mongodb://127.0.0.1/app')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext MongoDB connection", titles, clean)
+
+    def test_source_plaintext_smtp_connection_flagged(self):
+        # The plain SMTP constructor opens
+        # the mail session without
+        # encryption; the SSL spelling
+        # stays clean.
+        titles = [f.title for f in audit_source("server = smtplib.SMTP('mail.example')")]
+        self.assertIn("Plaintext SMTP connection", titles)
+        titles = [f.title for f in audit_source("server = smtplib.SMTP_SSL('mail.example')")]
+        self.assertNotIn("Plaintext SMTP connection", titles)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

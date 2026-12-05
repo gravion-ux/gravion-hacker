@@ -1807,6 +1807,42 @@ _PATTERNS = [
         "medium",
         "Use POP3_SSL or IMAP4_SSL so mail credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A database connection over
+        # mongodb:// sends credentials and
+        # data without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # mongodb+srv:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext MongoDB connection",
+        re.compile(
+            r"(?i)\bmongodb://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over mongodb+srv:// or with TLS so database credentials never cross the network in plaintext.",
+    ),
+    (
+        # The plain SMTP constructor
+        # opens the mail session without
+        # encryption, so credentials and
+        # messages cross the network
+        # readable. The SSL spelling
+        # encrypts the session and stays
+        # clean.
+        "Plaintext SMTP connection",
+        re.compile(r"\bsmtplib\.SMTP\s*\("),
+        "medium",
+        "Use SMTP_SSL so mail credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 
