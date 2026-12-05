@@ -4455,6 +4455,44 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Java native deserialization", titles, clean)
 
+    def test_source_database_tls_disabled_flagged(self):
+        # A database connection with TLS switched
+        # off sends credentials and rows in
+        # plaintext; required and verified modes
+        # stay clean.
+        for flagged in (
+            "dsn = 'postgres://db.example.test/app?sslmode=disable'",
+            "url = 'mysql://db.example.test/app?ssl-mode=DISABLED'",
+            "client = MongoClient(uri, tls=false)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Database TLS disabled", titles, flagged)
+        for clean in (
+            "dsn = 'postgres://db.example.test/app?sslmode=verify-full'",
+            "url = 'mysql://db.example.test/app?ssl-mode=VERIFY_IDENTITY'",
+            "client = MongoClient(uri, tls=true)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Database TLS disabled", titles, clean)
+
+    def test_source_unbounded_upload_read_flagged(self):
+        # Reading a whole upload with no size
+        # argument lets one oversized file exhaust
+        # the worker; a bounded chunk read stays
+        # clean.
+        for flagged in (
+            "data = request.files['avatar'].read()",
+            "payload = upload.read()",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Unbounded upload read", titles, flagged)
+        for clean in (
+            "chunk = request.files['avatar'].read(65536)",
+            "text = Path('notes.txt').read_text()",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Unbounded upload read", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

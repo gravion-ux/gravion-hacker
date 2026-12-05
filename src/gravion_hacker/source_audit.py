@@ -1426,6 +1426,37 @@ _PATTERNS = [
         "high",
         "Avoid Java native deserialization of untrusted bytes; use a data-only format with a strict schema.",
     ),
+    (
+        # A database connection with TLS switched
+        # off sends credentials and rows in
+        # plaintext, under connection-string
+        # spellings the HTTP TLS checks never see.
+        # Required and verified modes keep the
+        # encrypted path and stay clean.
+        "Database TLS disabled",
+        re.compile(
+            r"(?i)\bsslmode\s*=\s*disable\b"
+            r"|\bssl-mode\s*=\s*disabled\b"
+            r"|\btls\s*=\s*false\b"
+            r"|\bssl\s*=\s*false\b"
+        ),
+        "medium",
+        "Require verified TLS for database connections; never disable it in connection strings.",
+    ),
+    (
+        # Reading a whole upload into memory with
+        # no size argument lets one oversized file
+        # exhaust the worker before any validation
+        # runs. A bounded chunk read stays clean
+        # because the caller can stop at its limit.
+        "Unbounded upload read",
+        re.compile(
+            r"\brequest\.files\s*(?:\[[^\]]+\]|\.get\s*\([^)]*\))\s*\.read\s*\(\s*\)"
+            r"|\b(?:uploaded_file|upload_file|upload)\.read\s*\(\s*\)"
+        ),
+        "medium",
+        "Read uploads in bounded chunks and enforce a maximum size before storing them.",
+    ),
 ]
 
 
