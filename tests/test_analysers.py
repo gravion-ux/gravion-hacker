@@ -4536,6 +4536,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext LDAP connection", titles, clean)
 
+    def test_source_plaintext_amqp_connection_flagged(self):
+        # A broker connection over amqp://
+        # sends credentials in plaintext;
+        # amqps:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "url = 'amqp://broker.example.test/vhost'",
+            "AMQP_URL = 'amqp://mq.example.test:5672'",
+            "url = 'amqp://localhost.evil.test/vhost'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext AMQP connection", titles, flagged)
+        for clean in (
+            "url = 'amqps://broker.example.test/vhost'",
+            "url = 'amqp://localhost:5672'",
+            "url = 'amqp://guest:guest@127.0.0.1:5672'",
+            "url = 'amqp://[::1]:5672'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext AMQP connection", titles, clean)
+
+    def test_source_plaintext_mqtt_connection_flagged(self):
+        # A broker connection over mqtt://
+        # sends credentials in plaintext;
+        # mqtts:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "broker = 'mqtt://broker.example.test:1883'",
+            "MQTT_URL = 'mqtt://mq.example.test'",
+            "broker = 'mqtt://localhost.evil.test:1883'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext MQTT connection", titles, flagged)
+        for clean in (
+            "broker = 'mqtts://broker.example.test:8883'",
+            "broker = 'mqtt://localhost:1883'",
+            "broker = 'mqtt://user:pass@127.0.0.1:1883'",
+            "broker = 'mqtt://[::1]:1883'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext MQTT connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

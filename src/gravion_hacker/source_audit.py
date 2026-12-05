@@ -1504,6 +1504,50 @@ _PATTERNS = [
         "medium",
         "Connect over LDAPS (ldaps://) so directory credentials never cross the network in plaintext.",
     ),
+    (
+        # A broker connection over amqp://
+        # sends credentials and messages
+        # without encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: amqps:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext AMQP connection",
+        re.compile(
+            r"(?i)\bamqp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over AMQPS (amqps://) so broker credentials and messages never cross the network in plaintext.",
+    ),
+    (
+        # A broker connection over mqtt://
+        # sends credentials and messages
+        # without encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: mqtts:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext MQTT connection",
+        re.compile(
+            r"(?i)\bmqtt://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over MQTTS (mqtts://) so broker credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 
