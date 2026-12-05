@@ -4410,6 +4410,52 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_cors_credentials_with_wildcard_flagged(self):
+        # Credentialed CORS paired with a wildcard
+        # origin lets any website read authenticated
+        # responses; a named origin with credentials
+        # and a wildcard without credentials stay
+        # clean of this pairing check.
+        for flagged in (
+            "app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_credentials=True)",
+            "app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=['*'])",
+            "cors({ origin: '*', credentials: true })",
+            "cors({ credentials: true, origin: '*' })",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn(
+                "CORS credentials allowed with wildcard origin", titles, flagged
+            )
+        for clean in (
+            "app.add_middleware(CORSMiddleware, allow_origins=['https://app.example.com'], allow_credentials=True)",
+            "app.add_middleware(CORSMiddleware, allow_origins=['*'])",
+            "cors({ origin: 'https://app.example.com', credentials: true })",
+            "cors({ origin: '*' })",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn(
+                "CORS credentials allowed with wildcard origin", titles, clean
+            )
+
+    def test_source_java_native_deserialization_flagged(self):
+        # Java native deserialization lets the byte
+        # stream choose the classes it rebuilds, so
+        # a crafted stream runs gadget code during
+        # the read; data-only parsers stay clean.
+        for flagged in (
+            "ObjectInputStream in = new ObjectInputStream(socket.getInputStream());",
+            "XMLDecoder decoder = new XMLDecoder(new FileInputStream(path));",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Java native deserialization", titles, flagged)
+        for clean in (
+            "ObjectMapper mapper = new ObjectMapper();",
+            "DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Java native deserialization", titles, clean)
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

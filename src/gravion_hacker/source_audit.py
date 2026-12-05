@@ -1389,6 +1389,43 @@ _PATTERNS = [
         "medium",
         "Keep session and CSRF cookies Secure and HttpOnly; never switch those flags off in settings.",
     ),
+    (
+        # Credentialed CORS with a wildcard origin
+        # lets any website read authenticated
+        # responses: the wildcard alone is flagged
+        # above, but pairing it with credentials
+        # switched on is the combination that leaks
+        # private data, under spellings the wildcard
+        # check never joins together. A named origin
+        # with credentials, and a wildcard without
+        # credentials, stay with the checks above.
+        "CORS credentials allowed with wildcard origin",
+        re.compile(
+            r"(?i)allow_origins\s*=\s*\[\s*['\"]\*['\"]\s*\][^)]*allow_credentials\s*=\s*True"
+            r"|allow_credentials\s*=\s*True[^)]*allow_origins\s*=\s*\[\s*['\"]\*['\"]\s*\]"
+            r"|origin\s*:\s*['\"]\*['\"][^}]*credentials\s*:\s*true"
+            r"|credentials\s*:\s*true[^}]*origin\s*:\s*['\"]\*['\"]"
+        ),
+        "high",
+        "Never pair credentialed CORS with a wildcard origin; name the trusted origins instead.",
+    ),
+    (
+        # Java native deserialization rebuilds
+        # objects from a byte stream with the
+        # stream deciding the classes, so a crafted
+        # stream runs gadget code during the read
+        # itself, under spellings the Python and PHP
+        # deserialization checks never see. A
+        # filtered stream still starts from the
+        # same constructor, so the constructor is
+        # the point to review.
+        "Java native deserialization",
+        re.compile(
+            r"\bnew\s+(?:ObjectInputStream|XMLDecoder)\s*\("
+        ),
+        "high",
+        "Avoid Java native deserialization of untrusted bytes; use a data-only format with a strict schema.",
+    ),
 ]
 
 
