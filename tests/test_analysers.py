@@ -4580,6 +4580,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext MQTT connection", titles, clean)
 
+    def test_source_plaintext_redis_connection_flagged(self):
+        # A cache connection over redis://
+        # sends credentials in plaintext;
+        # rediss:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "cache = 'redis://cache.example.test:6379'",
+            "REDIS_URL = 'redis://cache.example.test/0'",
+            "cache = 'redis://localhost.evil.test:6379'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Redis connection", titles, flagged)
+        for clean in (
+            "cache = 'rediss://cache.example.test:6380'",
+            "cache = 'redis://localhost:6379'",
+            "cache = 'redis://user:pass@127.0.0.1:6379'",
+            "cache = 'redis://[::1]:6379'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Redis connection", titles, clean)
+
+    def test_source_ssh_host_key_verification_disabled_flagged(self):
+        # Auto-accepting SSH host keys lets
+        # any machine on the path pose as
+        # the server; a reject policy and
+        # checking switched on stay clean.
+        for flagged in (
+            "client.set_missing_host_key_policy(AutoAddPolicy())",
+            "client.set_missing_host_key_policy(WarningPolicy())",
+            "config = 'ssh -o StrictHostKeyChecking=no host'",
+            "callback = ssh.InsecureIgnoreHostKey()",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("SSH host key verification disabled", titles, flagged)
+        for clean in (
+            "client.set_missing_host_key_policy(RejectPolicy())",
+            "config = 'ssh -o StrictHostKeyChecking=yes host'",
+            "client.load_system_host_keys()",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("SSH host key verification disabled", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

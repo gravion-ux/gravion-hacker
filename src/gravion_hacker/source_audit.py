@@ -1548,6 +1548,50 @@ _PATTERNS = [
         "medium",
         "Connect over MQTTS (mqtts://) so broker credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A cache connection over redis://
+        # sends credentials and data without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: rediss:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Redis connection",
+        re.compile(
+            r"(?i)\bredis://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over rediss:// so cache credentials and data never cross the network in plaintext.",
+    ),
+    (
+        # Accepting whatever host key an SSH
+        # server presents lets any machine on
+        # the path impersonate that server, so
+        # the session and its credentials go
+        # to whoever answers first. The
+        # auto-accept policies, the ignore
+        # callback and the checking switch
+        # set to no all skip the known-hosts
+        # comparison under different
+        # spellings. A reject policy, the
+        # switch set to yes and loading the
+        # system known-hosts file keep the
+        # comparison and stay clean.
+        "SSH host key verification disabled",
+        re.compile(
+            r"(?i)\b(?:AutoAddPolicy|WarningPolicy|InsecureIgnoreHostKey)\s*\("
+            r"|\bStrictHostKeyChecking[\s=]+(?:no|false)\b"
+        ),
+        "high",
+        "Verify SSH host keys against a known-hosts file; never auto-accept unknown host keys.",
+    ),
 ]
 
 
