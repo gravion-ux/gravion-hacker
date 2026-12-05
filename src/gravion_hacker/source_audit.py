@@ -1241,6 +1241,32 @@ _PATTERNS = [
         "medium",
         "Keep session tokens in HttpOnly cookies; never store them in browser session storage.",
     ),
+    (
+        # Assigning through the __proto__ key
+        # rewrites the prototype every object
+        # inherits from, the direct spelling of
+        # the merge-based pollution above. The
+        # bracket and dotted spellings both
+        # reach it; reading the key stays clean.
+        "Prototype pollution via __proto__ assignment",
+        re.compile(
+            r"(?:\.\s*__proto__|\[\s*['\"]__proto__['\"]\s*\])\s*=(?!=)"
+        ),
+        "high",
+        "Never assign through __proto__; copy only named, validated fields into fresh objects.",
+    ),
+    (
+        # A plaintext websocket carries every
+        # message readable and changeable in
+        # transit, exactly as plain HTTP does
+        # for requests. Loopback development
+        # addresses stay clean, as with the
+        # HTTP check.
+        "Plaintext websocket connection",
+        re.compile(r"\bws://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"),
+        "medium",
+        "Open websockets over wss://; use plain ws:// only for loopback development addresses.",
+    ),
 ]
 
 

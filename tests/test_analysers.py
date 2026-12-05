@@ -4230,6 +4230,46 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Token stored in browser session storage", titles, clean)
 
+    def test_source_proto_assignment_flagged(self):
+        # Assigning through __proto__ rewrites
+        # the shared prototype; reading the key
+        # or comparing against it stays clean.
+        for flagged in (
+            "obj.__proto__ = polluted",
+            "target['__proto__'] = payload",
+            'target["__proto__"] = payload',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn(
+                "Prototype pollution via __proto__ assignment", titles, flagged
+            )
+        for clean in (
+            "const proto = obj.__proto__",
+            "if (key === '__proto__') reject()",
+            "obj.prototype = safe",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn(
+                "Prototype pollution via __proto__ assignment", titles, clean
+            )
+
+    def test_source_plaintext_websocket_flagged(self):
+        # A plain ws:// connection is readable in
+        # transit; wss:// and loopback stay clean.
+        for flagged in (
+            "new WebSocket('ws://example.com/socket')",
+            'connect("ws://api.example.com/live")',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext websocket connection", titles, flagged)
+        for clean in (
+            "new WebSocket('wss://example.com/socket')",
+            "new WebSocket('ws://localhost:8000/socket')",
+            "new WebSocket('ws://127.0.0.1:8000/socket')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext websocket connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
