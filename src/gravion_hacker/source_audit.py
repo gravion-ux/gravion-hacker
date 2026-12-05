@@ -1746,6 +1746,38 @@ _PATTERNS = [
         "medium",
         "Use createCipheriv with a random key and a fresh IV; never derive both from a password.",
     ),
+    (
+        # Accepting the none algorithm
+        # treats an unsigned token as
+        # signed, so anyone can forge
+        # claims the verifier trusts.
+        # Only the none spelling flags:
+        # pinned signing algorithms
+        # stay clean.
+        "JWT none algorithm accepted",
+        re.compile(
+            r"(?i)\b(?:algorithms?|alg)\s*[:=]\s*"
+            r"(?:\[[^\]\n]*)?['\"]none['\"]"
+        ),
+        "high",
+        "Pin an explicit signing algorithm such as HS256 or RS256; never accept the none algorithm.",
+    ),
+    (
+        # A cipher list naming RC4, 3DES,
+        # null or export ciphers keeps
+        # broken encryption on offer
+        # even when the protocol version
+        # is current. Negated cipher
+        # tokens switch those ciphers
+        # off and stay clean.
+        "Weak TLS cipher suite",
+        re.compile(
+            r"(?i)\b(?:ssl_ciphers|ciphers?|cipher_suites?)\b[^\n]*?"
+            r"(?<![!-])\b(?:RC4|3DES|DES-CBC3|eNULL|aNULL|NULL-SHA|EXPORT)\b"
+        ),
+        "medium",
+        "Offer only strong cipher suites; remove RC4, 3DES, null and export ciphers.",
+    ),
 ]
 
 

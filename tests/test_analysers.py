@@ -4789,6 +4789,43 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Deprecated password-based cipher creation", titles, clean)
 
+    def test_source_jwt_none_algorithm_flagged(self):
+        # Accepting the none algorithm
+        # treats an unsigned token as
+        # signed; pinned signing
+        # algorithms stay clean.
+        for flagged in (
+            "jwt.decode(token, key, algorithms=['none'])",
+            "jwt.verify(token, key, {algorithm: 'none'})",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("JWT none algorithm accepted", titles, flagged)
+        for clean in (
+            "jwt.decode(token, key, algorithms=['HS256'])",
+            "jwt.verify(token, key, {algorithm: 'RS256'})",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("JWT none algorithm accepted", titles, clean)
+
+    def test_source_weak_tls_cipher_suite_flagged(self):
+        # A cipher list naming RC4 or
+        # 3DES keeps broken encryption
+        # on offer; strong suites and
+        # negated weak tokens stay
+        # clean.
+        for flagged in (
+            "ssl_ciphers 'ECDHE-RSA-AES256-GCM-SHA384:RC4-SHA'",
+            "ciphers = 'HIGH:3DES'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Weak TLS cipher suite", titles, flagged)
+        for clean in (
+            "ssl_ciphers 'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256'",
+            "ciphers = 'HIGH:!aNULL:!3DES:!RC4'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Weak TLS cipher suite", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
