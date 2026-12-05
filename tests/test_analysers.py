@@ -4310,6 +4310,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Password field shown as plain text", titles, clean)
 
+    def test_source_clickjacking_protection_disabled_flagged(self):
+        # A wildcard frame-ancestors value and an
+        # ALLOWALL framing header let any site frame
+        # the page; named ancestors and DENY or
+        # SAMEORIGIN headers stay clean.
+        for flagged in (
+            "Content-Security-Policy: frame-ancestors *",
+            "frame-ancestors 'self' *",
+            "X-Frame-Options: ALLOWALL",
+            "x-frame-options = 'allowall'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Clickjacking protection disabled", titles, flagged)
+        for clean in (
+            "Content-Security-Policy: frame-ancestors 'self'",
+            "frame-ancestors 'none'",
+            "X-Frame-Options: DENY",
+            "X-Frame-Options: SAMEORIGIN",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Clickjacking protection disabled", titles, clean)
+
+    def test_source_unsafe_referrer_policy_flagged(self):
+        # The unsafe-url policy sends the full page
+        # address to every linked destination, in
+        # header and meta spellings alike; origin-only
+        # and no-referrer values stay clean.
+        for flagged in (
+            "Referrer-Policy: unsafe-url",
+            "referrer-policy = 'unsafe-url'",
+            '<meta name="referrer" content="unsafe-url">',
+            '<meta content="unsafe-url" name="referrer">',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Unsafe referrer policy", titles, flagged)
+        for clean in (
+            "Referrer-Policy: strict-origin-when-cross-origin",
+            "Referrer-Policy: no-referrer",
+            '<meta name="referrer" content="same-origin">',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Unsafe referrer policy", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

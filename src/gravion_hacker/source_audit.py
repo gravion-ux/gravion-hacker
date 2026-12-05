@@ -1308,6 +1308,45 @@ _PATTERNS = [
         "low",
         "Render password fields with type=password so the credential stays masked.",
     ),
+    (
+        # A page any site may frame can be
+        # overlaid with a look-alike interface
+        # that harvests clicks meant for the
+        # real page. A wildcard frame-ancestors
+        # value and an ALLOWALL framing header
+        # both switch that protection off,
+        # while a named ancestor list and a
+        # DENY or SAMEORIGIN header keep the
+        # page unframable by strangers.
+        "Clickjacking protection disabled",
+        re.compile(
+            r"(?i)\bframe-ancestors\s+(?:'[^']*'\s+|[\w.:/-]+\s+)*\*(?=[\s;'\"<]|$)"
+            r"|\bx-frame-options\s*[:=]\s*['\"]?allowall\b"
+        ),
+        "medium",
+        "Allow framing only from named origins; never use a wildcard or ALLOWALL.",
+    ),
+    (
+        # An unsafe-url referrer policy sends
+        # the full page address, query string
+        # included, to every destination the
+        # page links to, so tokens or private
+        # identifiers riding in the address
+        # leak to third parties. The header
+        # and the meta spelling carry the same
+        # policy; origin-only and no-referrer
+        # values stay clean.
+        "Unsafe referrer policy",
+        re.compile(
+            r"(?i)\breferrer-policy\s*[:=]\s*['\"]?unsafe-url\b"
+            r"|<meta\b[^>]*\bname\s*=\s*['\"]referrer['\"][^>]*"
+            r"\bcontent\s*=\s*['\"]unsafe-url['\"]"
+            r"|<meta\b[^>]*\bcontent\s*=\s*['\"]unsafe-url['\"][^>]*"
+            r"\bname\s*=\s*['\"]referrer['\"]"
+        ),
+        "low",
+        "Send only the origin as referrer; never use the unsafe-url policy.",
+    ),
 ]
 
 
