@@ -4749,6 +4749,46 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Allow-any permission on endpoint", titles, clean)
 
+    def test_source_postmessage_listener_without_origin_check_flagged(self):
+        # A message listener that never
+        # checks the origin trusts data
+        # from any window; a checked
+        # origin and a named handler
+        # stay clean.
+        for flagged in (
+            "window.addEventListener('message', (e) => { render(e.data); })",
+            'window.addEventListener("message", function (event) { apply(event.data); })',
+            "window.onmessage = (e) => { save(e.data); }",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("postMessage listener without origin check", titles, flagged)
+        for clean in (
+            "window.addEventListener('message', (e) => { if (e.origin !== TRUSTED) return; render(e.data); })",
+            "window.addEventListener('message', handleMessage)",
+            "button.addEventListener('click', (e) => { save(); })",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("postMessage listener without origin check", titles, clean)
+
+    def test_source_deprecated_password_cipher_flagged(self):
+        # createCipher derives key and
+        # IV from a password with an
+        # unsalted stretch; the explicit
+        # createCipheriv form stays
+        # clean.
+        for flagged in (
+            "crypto.createCipher('aes-256-cbc', password)",
+            "createCipher('aes-128-cbc', secret)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Deprecated password-based cipher creation", titles, flagged)
+        for clean in (
+            "crypto.createCipheriv('aes-256-gcm', key, iv)",
+            "crypto.createCipheriv('aes-256-cbc', key, randomIv)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Deprecated password-based cipher creation", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

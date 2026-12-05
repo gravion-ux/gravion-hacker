@@ -1705,6 +1705,47 @@ _PATTERNS = [
         "high",
         "Require authenticated permissions on endpoints; never allow any caller by default.",
     ),
+    (
+        # A message listener that never
+        # checks where a message came
+        # from trusts data from any
+        # window or frame that can reach
+        # it, so a hostile page can feed
+        # it crafted payloads. Only
+        # inline handlers flag: a named
+        # handler's origin check cannot
+        # be seen at the registration
+        # site and stays clean, as does
+        # a handler that checks the
+        # origin or the source window
+        # before trusting the data.
+        "postMessage listener without origin check",
+        re.compile(
+            r"(?:\baddEventListener\s*\(\s*['\"]message['\"]\s*,\s*"
+            r"|\bonmessage\s*=\s*)"
+            r"(?:async\s+)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)"
+            r"(?![\s\S]{0,500}?(?:\.\s*origin\b"
+            r"|\.\s*source\s*(?:!==|===|!=|==)"
+            r"|\borigin\s*(?:!==|===|!=|==)))"
+        ),
+        "medium",
+        "Check event.origin against an allow-list before trusting message data.",
+    ),
+    (
+        # createCipher derives both the
+        # key and the IV from a password
+        # with an unsalted MD5 stretch,
+        # so the same password always
+        # produces the same keystream
+        # and equal plaintexts encrypt
+        # alike. createCipheriv takes an
+        # explicit key and IV and stays
+        # clean.
+        "Deprecated password-based cipher creation",
+        re.compile(r"\bcreateCipher\s*\("),
+        "medium",
+        "Use createCipheriv with a random key and a fresh IV; never derive both from a password.",
+    ),
 ]
 
 
