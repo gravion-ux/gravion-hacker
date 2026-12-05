@@ -1871,6 +1871,52 @@ _PATTERNS = [
         "medium",
         "Use SASL_SSL or SSL so Kafka credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A database connection over
+        # bolt:// sends credentials and
+        # queries without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # bolt+s:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Bolt connection",
+        re.compile(
+            r"(?i)\bbolt://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over bolt+s:// so database credentials and queries never cross the network in plaintext.",
+    ),
+    (
+        # A messaging connection over
+        # stomp:// sends credentials and
+        # messages without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # stomp+ssl:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext STOMP connection",
+        re.compile(
+            r"(?i)\bstomp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over stomp+ssl:// so messaging credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 

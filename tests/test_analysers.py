@@ -4926,6 +4926,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Kafka protocol", titles, clean)
 
+    def test_source_plaintext_bolt_connection_flagged(self):
+        # A database connection over
+        # bolt:// sends credentials in
+        # plaintext; bolt+s:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "db = 'bolt://db.example.test:7687'",
+            "BOLT_URL = 'bolt://db.example.test'",
+            "db = 'bolt://localhost.evil.test:7687'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Bolt connection", titles, flagged)
+        for clean in (
+            "db = 'bolt+s://db.example.test:7687'",
+            "db = 'bolt://localhost:7687'",
+            "db = 'bolt://user:pass@127.0.0.1:7687'",
+            "db = 'bolt://[::1]:7687'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Bolt connection", titles, clean)
+
+    def test_source_plaintext_stomp_connection_flagged(self):
+        # A messaging connection over
+        # stomp:// sends credentials in
+        # plaintext; stomp+ssl:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "broker = 'stomp://broker.example.test:61613'",
+            "STOMP_URL = 'stomp://mq.example.test'",
+            "broker = 'stomp://localhost.evil.test:61613'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext STOMP connection", titles, flagged)
+        for clean in (
+            "broker = 'stomp+ssl://broker.example.test:61614'",
+            "broker = 'stomp://localhost:61613'",
+            "broker = 'stomp://user:pass@127.0.0.1:61613'",
+            "broker = 'stomp://[::1]:61613'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext STOMP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
