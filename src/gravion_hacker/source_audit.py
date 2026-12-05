@@ -2009,6 +2009,52 @@ _PATTERNS = [
         "medium",
         "Connect over ircs:// so chat credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A messaging connection over
+        # xmpp:// sends credentials and
+        # messages without encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: xmpps:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext XMPP connection",
+        re.compile(
+            r"(?i)\bxmpp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over xmpps:// so messaging credentials and messages never cross the network in plaintext.",
+    ),
+    (
+        # A device connection over
+        # coap:// sends device data and
+        # commands without encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: coaps:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext CoAP connection",
+        re.compile(
+            r"(?i)\bcoap://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over coaps:// so device data and commands never cross the network in plaintext.",
+    ),
 ]
 
 

@@ -5058,6 +5058,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext IRC connection", titles, clean)
 
+    def test_source_plaintext_xmpp_connection_flagged(self):
+        # A messaging connection over
+        # xmpp:// sends credentials in
+        # plaintext; xmpps:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "chat = 'xmpp://chat.example.test:5222'",
+            "XMPP_URL = 'xmpp://chat.example.test'",
+            "chat = 'xmpp://localhost.evil.test:5222'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext XMPP connection", titles, flagged)
+        for clean in (
+            "chat = 'xmpps://chat.example.test:5223'",
+            "chat = 'xmpp://localhost:5222'",
+            "chat = 'xmpp://user:pass@127.0.0.1:5222'",
+            "chat = 'xmpp://[::1]:5222'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext XMPP connection", titles, clean)
+
+    def test_source_plaintext_coap_connection_flagged(self):
+        # A device connection over
+        # coap:// sends device data in
+        # plaintext; coaps:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "device = 'coap://device.example.test:5683/sensor'",
+            "COAP_URL = 'coap://device.example.test/sensor'",
+            "device = 'coap://localhost.evil.test/sensor'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext CoAP connection", titles, flagged)
+        for clean in (
+            "device = 'coaps://device.example.test:5684/sensor'",
+            "device = 'coap://localhost:5683/sensor'",
+            "device = 'coap://user:pass@127.0.0.1/sensor'",
+            "device = 'coap://[::1]/sensor'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext CoAP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
