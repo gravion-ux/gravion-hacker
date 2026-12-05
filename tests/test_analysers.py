@@ -3560,6 +3560,43 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Mixed-content HTTP resource", titles, code)
 
+    def test_source_inline_event_handler_flagged(self):
+        # An inline handler keeps executable
+        # script in markup; script-bound
+        # listeners and data attributes stay
+        # clean.
+        for code in (
+            '<button onclick="save()">Save</button>',
+            '<img src="x.png" onerror="fallback()">',
+            "<form onsubmit='send()'>",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Inline event handler attribute", titles, code)
+        for code in (
+            "button.addEventListener('click', save)",
+            '<button data-action="save">Save</button>',
+            "<p>onclick handlers are risky</p>",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Inline event handler attribute", titles, code)
+
+    def test_source_iframe_without_sandbox_flagged(self):
+        # An unsandboxed frame keeps the
+        # embedding page's reach; sandboxed
+        # frames and other embeds stay clean.
+        for code in (
+            '<iframe src="https://example.test/embed"></iframe>',
+            "<iframe src='/widget'></iframe>",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Iframe without sandbox", titles, code)
+        for code in (
+            '<iframe src="https://example.test/embed" sandbox="allow-scripts"></iframe>',
+            '<img src="https://example.test/x.png">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Iframe without sandbox", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts

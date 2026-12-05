@@ -1153,6 +1153,33 @@ _PATTERNS = [
         "medium",
         "Load page resources over HTTPS; plain HTTP resources can be tampered with in transit.",
     ),
+    (
+        # An inline event handler keeps executable
+        # script inside markup, where stored values
+        # can break out of the attribute and run.
+        # Only known handler attributes inside a
+        # tag flag; script-bound listeners and
+        # data attributes stay clean.
+        "Inline event handler attribute",
+        re.compile(
+            r"(?i)<[a-z][^>]*\son(?:click|dblclick|load|error|submit|change|input|keyup|keydown|keypress|mouseover|mouseout|focus|blur|toggle|animationstart)\s*="
+        ),
+        "medium",
+        "Bind handlers in script with addEventListener; never place executable handlers in markup attributes.",
+    ),
+    (
+        # An unsandboxed frame inherits the
+        # embedding page's reach for navigation
+        # and plugins. Only frames without a
+        # sandbox attribute flag; sandboxed
+        # frames and other embeds stay clean.
+        "Iframe without sandbox",
+        re.compile(
+            r"(?i)<iframe\b(?![^>]*\bsandbox\s*=)[^>]*>"
+        ),
+        "low",
+        "Add a sandbox attribute to frames with only the permissions the embedded page needs.",
+    ),
 ]
 
 
