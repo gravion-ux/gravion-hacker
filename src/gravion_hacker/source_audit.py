@@ -1124,6 +1124,35 @@ _PATTERNS = [
         "low",
         "Scope password fields with autocomplete=current-password or new-password; never leave them on.",
     ),
+    (
+        # A javascript: URL runs script in the
+        # page when the link or form is used,
+        # so stored or reflected values become
+        # code execution. Only an attribute
+        # value starting with the scheme flags;
+        # real destinations and anchors stay
+        # clean.
+        "JavaScript URL in link or form",
+        re.compile(
+            r"(?i)\b(?:href|src|action)\s*=\s*['\"]\s*javascript:"
+        ),
+        "medium",
+        "Never use javascript: URLs; bind click handlers in script and keep links to real destinations.",
+    ),
+    (
+        # A resource embedded over plain HTTP
+        # can be replaced in transit even on
+        # an HTTPS page. Only embedded tags
+        # flag; navigation links and loopback
+        # development addresses stay clean.
+        "Mixed-content HTTP resource",
+        re.compile(
+            r"(?i)<(?:img|script|link|iframe|audio|video|source)\b[^>]*"
+            r"\b(?:src|href)\s*=\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b)"
+        ),
+        "medium",
+        "Load page resources over HTTPS; plain HTTP resources can be tampered with in transit.",
+    ),
 ]
 
 

@@ -3518,6 +3518,48 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Password field with autocomplete enabled", titles, code)
 
+    def test_source_javascript_url_flagged(self):
+        # A javascript: attribute value runs
+        # script in the page; real destinations,
+        # anchors and plain text stay clean.
+        for code in (
+            '<a href="javascript:alert(1)">open</a>',
+            "<form action='javascript:steal()'>",
+            '<img src=" javascript:alert(1)">',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("JavaScript URL in link or form", titles, code)
+        for code in (
+            '<a href="https://example.test/report">open</a>',
+            '<a href="/report">open</a>',
+            '<a href="#section">open</a>',
+            "<p>javascript: the language</p>",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("JavaScript URL in link or form", titles, code)
+
+    def test_source_mixed_content_http_resource_flagged(self):
+        # An embedded plain-HTTP resource can be
+        # replaced in transit; HTTPS resources,
+        # loopback development addresses and
+        # navigation links stay clean.
+        for code in (
+            '<img src="http://cdn.example.test/x.png">',
+            '<script src="http://cdn.example.test/a.js"></script>',
+            '<link href="http://cdn.example.test/a.css">',
+            '<iframe src="http://example.test/embed"></iframe>',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Mixed-content HTTP resource", titles, code)
+        for code in (
+            '<img src="https://cdn.example.test/x.png">',
+            '<img src="http://localhost:8000/x.png">',
+            '<script src="http://127.0.0.1:8000/a.js"></script>',
+            '<a href="http://example.test/page">go</a>',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Mixed-content HTTP resource", titles, code)
+
     def test_source_assert_used_for_security_check_flagged(self):
         # An assert guarding an access decision
         # vanishes under optimised runs; asserts
