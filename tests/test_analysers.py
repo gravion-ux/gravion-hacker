@@ -4148,6 +4148,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("CORS origin reflected from request", titles, clean)
 
+    def test_source_wildcard_postmessage_target_origin_flagged(self):
+        # A wildcard target origin lets any origin
+        # that holds the window receive the message;
+        # a named origin stays clean, and a wildcard
+        # message payload is not a wildcard target.
+        for flagged in (
+            'frame.postMessage(sessionData, "*")',
+            "window.opener.postMessage(buildMessage(), '*')",
+            'frame.postMessage(data, {targetOrigin: "*"})',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Wildcard postMessage target origin", titles, flagged)
+            self.assertNotIn("Permissive CORS wildcard", titles, flagged)
+        for clean in (
+            'frame.postMessage(sessionData, "https://app.example.com")',
+            'frame.postMessage(data, {targetOrigin: "https://app.example.com"})',
+            'frame.postMessage("*", "https://app.example.com")',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Wildcard postMessage target origin", titles, clean)
+
+    def test_source_form_submits_over_plaintext_http_flagged(self):
+        # A remote plain-HTTP form action exposes
+        # every submitted field on the network path;
+        # HTTPS, relative and loopback actions stay
+        # clean, as does an ordinary navigation link.
+        for flagged in (
+            '<form action="http://example.com/login" method="post">',
+            "<form method='post' action='http://api.example.com/submit'>",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Form submits over plaintext HTTP", titles, flagged)
+        for clean in (
+            '<form action="https://example.com/login" method="post">',
+            '<form action="/login" method="post">',
+            '<form action="http://localhost:8000/login" method="post">',
+            '<form action="http://127.0.0.1:8000/login" method="post">',
+            '<form action="http://[::1]:8000/login" method="post">',
+            '<a href="http://example.com/help">Help</a>',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Form submits over plaintext HTTP", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

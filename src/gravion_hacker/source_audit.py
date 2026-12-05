@@ -277,7 +277,7 @@ _PATTERNS = [
         # named origin stays clean.
         "Permissive CORS wildcard",
         re.compile(
-            r"(?i)access-control-allow-origin['\"\]]*\s*[:=,]\s*['\"]\*['\"]|allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]|origin\s*:\s*['\"]\*['\"]"
+            r"(?i)access-control-allow-origin['\"\]]*\s*[:=,]\s*['\"]\*['\"]|allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]|\borigin\s*:\s*['\"]\*['\"]"
         ),
         "medium",
         "Allow only the named origins the API serves; never answer every origin with a wildcard.",
@@ -1179,6 +1179,37 @@ _PATTERNS = [
         ),
         "low",
         "Add a sandbox attribute to frames with only the permissions the embedded page needs.",
+    ),
+    (
+        # A message sent with a wildcard target
+        # origin can be received by any origin
+        # that gets hold of the window, so data
+        # in the message leaks beyond the
+        # intended frame. Only the wildcard
+        # second argument or targetOrigin option
+        # flags; a named origin stays clean.
+        "Wildcard postMessage target origin",
+        re.compile(
+            r"\.postMessage\s*\((?:[^()]|\([^()]*\))*,\s*['\"]\*['\"]"
+            r"|\btargetOrigin\s*:\s*['\"]\*['\"]"
+        ),
+        "medium",
+        "Send window messages to a named target origin; never use a wildcard.",
+    ),
+    (
+        # A form submitted over plain HTTP sends
+        # every field value readable and rewritable
+        # on the network path, including passwords
+        # and tokens. Only a remote plain-HTTP
+        # action flags; HTTPS, relative actions
+        # and loopback development actions stay
+        # clean.
+        "Form submits over plaintext HTTP",
+        re.compile(
+            r"(?i)<form\b[^>]*\baction\s*=\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
+        ),
+        "medium",
+        "Submit forms over HTTPS so field values cannot be read or changed in transit.",
     ),
 ]
 
