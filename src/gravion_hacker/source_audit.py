@@ -1778,6 +1778,35 @@ _PATTERNS = [
         "medium",
         "Offer only strong cipher suites; remove RC4, 3DES, null and export ciphers.",
     ),
+    (
+        # Switching audience or issuer
+        # verification off accepts tokens
+        # minted for another service or by
+        # another issuer, so a token from
+        # a neighbouring system is trusted
+        # here. Leaving both checks on
+        # keeps foreign tokens rejected
+        # and stays clean.
+        "JWT audience or issuer verification disabled",
+        re.compile(
+            r"(?i)\bverify_(?:aud|iss)\s*['\"]?\s*[:=]\s*False\b"
+        ),
+        "high",
+        "Keep JWT audience and issuer verification on; accept only tokens issued for this service by a trusted issuer.",
+    ),
+    (
+        # The plain POP3 and IMAP
+        # constructors open the mail
+        # session without encryption, so
+        # credentials and messages cross
+        # the network readable. The SSL
+        # spellings encrypt the session
+        # and stay clean.
+        "Plaintext POP3 or IMAP connection",
+        re.compile(r"\bpoplib\.POP3\s*\(|\bimaplib\.IMAP4\s*\("),
+        "medium",
+        "Use POP3_SSL or IMAP4_SSL so mail credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 

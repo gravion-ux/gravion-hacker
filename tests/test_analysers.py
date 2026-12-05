@@ -4826,6 +4826,43 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Weak TLS cipher suite", titles, clean)
 
+    def test_source_jwt_audience_or_issuer_verification_disabled_flagged(self):
+        # Switching audience or issuer
+        # verification off accepts tokens
+        # minted for another service or by
+        # another issuer; leaving both
+        # checks on stays clean.
+        for flagged in (
+            "jwt.decode(token, key, options={'verify_aud': False})",
+            "jwt.decode(token, key, options={'verify_iss': False})",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("JWT audience or issuer verification disabled", titles, flagged)
+        for clean in (
+            "jwt.decode(token, key, options={'verify_aud': True})",
+            "jwt.decode(token, key, audience='api', issuer='https://issuer.example', algorithms=['HS256'])",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("JWT audience or issuer verification disabled", titles, clean)
+
+    def test_source_plaintext_pop3_or_imap_connection_flagged(self):
+        # The plain POP3 and IMAP
+        # constructors open the mail
+        # session without encryption; the
+        # SSL spellings stay clean.
+        for flagged in (
+            "mailbox = poplib.POP3('mail.example')",
+            "mailbox = imaplib.IMAP4('mail.example')",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext POP3 or IMAP connection", titles, flagged)
+        for clean in (
+            "mailbox = poplib.POP3_SSL('mail.example')",
+            "mailbox = imaplib.IMAP4_SSL('mail.example')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext POP3 or IMAP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
