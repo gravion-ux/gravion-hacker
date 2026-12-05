@@ -4665,6 +4665,51 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("JWT expiry verification disabled", titles, clean)
 
+    def test_source_weak_diffie_hellman_key_size_flagged(self):
+        # A group below 2048 bits falls to
+        # discrete-log attacks; strong
+        # sizes stay clean, and a weak
+        # size named only inside an
+        # output filename stays clean.
+        for flagged in (
+            "params = dh.generate_parameters(generator=2, key_size=1024)",
+            "params = dh.generate_parameters(generator=2, key_size=512)",
+            "cmd = 'dhparam -out dh.pem 1024'",
+            "cmd = 'dhparam 512'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Weak Diffie-Hellman key size", titles, flagged)
+        for clean in (
+            "params = dh.generate_parameters(generator=2, key_size=2048)",
+            "params = dh.generate_parameters(generator=2, key_size=3072)",
+            "cmd = 'dhparam -out dh.pem 2048'",
+            "cmd = 'dhparam -out dh1024.pem 2048'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Weak Diffie-Hellman key size", titles, clean)
+
+    def test_source_short_security_token_flagged(self):
+        # A token under 16 random bytes
+        # can be brute-forced; 16 bytes
+        # and above, the default and a
+        # variable count stay clean.
+        for flagged in (
+            "tok = secrets.token_hex(4)",
+            "tok = secrets.token_urlsafe(8)",
+            "tok = secrets.token_bytes(12)",
+            "tok = token_hex(6)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Short security token", titles, flagged)
+        for clean in (
+            "tok = secrets.token_hex(32)",
+            "tok = secrets.token_urlsafe()",
+            "tok = secrets.token_bytes(16)",
+            "tok = secrets.token_hex(nbytes)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Short security token", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

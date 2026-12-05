@@ -1632,6 +1632,45 @@ _PATTERNS = [
         "high",
         "Keep JWT expiry verification on; reject expired tokens instead of accepting them indefinitely.",
     ),
+    (
+        # A Diffie-Hellman group below
+        # 2048 bits falls to discrete-log
+        # attacks at practical cost, so
+        # the exchanged secret stops being
+        # secret. Only the weak sizes
+        # flag: 2048 bits and above stay
+        # clean, and a weak size named
+        # only inside an output filename
+        # stays clean because the size
+        # argument itself is strong.
+        "Weak Diffie-Hellman key size",
+        re.compile(
+            r"\bgenerate_parameters\s*\([^)]*key_size\s*=\s*(?:512|1024)\b"
+            r"|\bdhparam\b(?:\s+-\w+(?:\s+\S+)?)*\s+(?:512|1024)\b"
+        ),
+        "medium",
+        "Generate Diffie-Hellman parameters of at least 2048 bits; never use 512- or 1024-bit groups.",
+    ),
+    (
+        # A security token drawn from
+        # fewer than 16 random bytes
+        # holds under 128 bits, so an
+        # attacker can brute-force it
+        # instead of stealing it. Only
+        # literal short counts flag: 16
+        # bytes and above and the
+        # no-argument default stay
+        # clean, and a bare variable is
+        # left alone because its value
+        # cannot be seen at the call
+        # site.
+        "Short security token",
+        re.compile(
+            r"\btoken_(?:hex|urlsafe|bytes)\s*\(\s*(?:[1-9]|1[0-5])\s*\)"
+        ),
+        "medium",
+        "Generate security tokens from at least 16 random bytes; shorter tokens can be brute-forced.",
+    ),
 ]
 
 
