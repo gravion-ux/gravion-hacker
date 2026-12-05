@@ -1592,6 +1592,46 @@ _PATTERNS = [
         "high",
         "Verify SSH host keys against a known-hosts file; never auto-accept unknown host keys.",
     ),
+    (
+        # An insecure gRPC channel sends
+        # every RPC without TLS, so anyone
+        # on the network path can read or
+        # alter calls and metadata. Only
+        # remote plaintext channels flag:
+        # secure channels and loopback
+        # development targets stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext gRPC connection",
+        re.compile(
+            r"(?i)\bgrpc\.insecure_channel\s*\(\s*"
+            r"(?![\"'](?:localhost(?::|[\"'])"
+            r"|127\.0\.0\.1(?::|[\"'])|\[::1\]))"
+        ),
+        "medium",
+        "Use grpc.secure_channel with TLS credentials so RPCs never cross the network in plaintext.",
+    ),
+    (
+        # A token whose expiry is not
+        # checked stays valid after its
+        # lifetime ends, so a leaked token
+        # keeps working instead of expiring.
+        # The expiry switch set to false
+        # and the ignore-expiration option
+        # set to true both accept expired
+        # tokens under different spellings.
+        # Leaving expiry verification on
+        # keeps expired tokens rejected and
+        # stays clean.
+        "JWT expiry verification disabled",
+        re.compile(
+            r"(?i)\bverify_exp\s*['\"]?\s*[:=]\s*False\b"
+            r"|\bignoreExpiration\s*:\s*true\b"
+        ),
+        "high",
+        "Keep JWT expiry verification on; reject expired tokens instead of accepting them indefinitely.",
+    ),
 ]
 
 

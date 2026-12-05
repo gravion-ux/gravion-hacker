@@ -4623,6 +4623,48 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("SSH host key verification disabled", titles, clean)
 
+    def test_source_plaintext_grpc_connection_flagged(self):
+        # An insecure gRPC channel sends
+        # RPCs in plaintext; secure
+        # channels and loopback targets
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "channel = grpc.insecure_channel('api.example.test:443')",
+            "channel = grpc.insecure_channel(target)",
+            "channel = grpc.insecure_channel('localhost.evil.test:50051')",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext gRPC connection", titles, flagged)
+        for clean in (
+            "channel = grpc.secure_channel('api.example.test:443', credentials)",
+            "channel = grpc.insecure_channel('localhost:50051')",
+            "channel = grpc.insecure_channel('127.0.0.1:50051')",
+            "channel = grpc.insecure_channel('[::1]:50051')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext gRPC connection", titles, clean)
+
+    def test_source_jwt_expiry_verification_disabled_flagged(self):
+        # Accepting expired tokens keeps a
+        # leaked token valid after its
+        # lifetime ends; leaving expiry
+        # verification on stays clean.
+        for flagged in (
+            "payload = jwt.decode(token, key, options={'verify_exp': False})",
+            "payload = jwt.verify(token, secret, {ignoreExpiration: true})",
+            "options = {'verify_exp': False}",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("JWT expiry verification disabled", titles, flagged)
+        for clean in (
+            "payload = jwt.decode(token, key, options={'verify_exp': True})",
+            "payload = jwt.verify(token, secret, {ignoreExpiration: false})",
+            "payload = jwt.decode(token, key, algorithms=['HS256'])",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("JWT expiry verification disabled", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
