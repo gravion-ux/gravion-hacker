@@ -4270,6 +4270,46 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext websocket connection", titles, clean)
 
+    def test_source_password_form_over_get_flagged(self):
+        # A password sent by GET rides in the
+        # address; a form with no method submits
+        # by GET too. POST forms and GET forms
+        # without a password field stay clean.
+        for flagged in (
+            '<form method="get" action="/login"><input type="password" name="password"></form>',
+            '<form action="/login"><input type="password" name="password"></form>',
+            "<form method='get'><input name='user'><input type='password' name='pw'></form>",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Password form submits over GET", titles, flagged)
+        for clean in (
+            '<form method="post" action="/login"><input type="password" name="password"></form>',
+            '<form method="get" action="/search"><input type="text" name="q"></form>',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Password form submits over GET", titles, clean)
+
+    def test_source_password_field_as_text_flagged(self):
+        # A password field rendered as text
+        # shows the credential on screen; an
+        # input with no type renders as text
+        # too. Masked password fields and
+        # ordinary text fields stay clean.
+        for flagged in (
+            '<input type="text" name="password">',
+            '<input name="user_password" type="text">',
+            '<input name="password">',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Password field shown as plain text", titles, flagged)
+        for clean in (
+            '<input type="password" name="password">',
+            '<input type="text" name="username">',
+            '<input type="password" autocomplete="current-password">',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Password field shown as plain text", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

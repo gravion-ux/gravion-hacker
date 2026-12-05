@@ -1267,6 +1267,47 @@ _PATTERNS = [
         "medium",
         "Open websockets over wss://; use plain ws:// only for loopback development addresses.",
     ),
+    (
+        # A password sent by GET rides in the
+        # address itself, so it is kept in
+        # browser history, server logs and
+        # referrer headers long after sign-in.
+        # A form with no method submits by GET
+        # too, so only a POST form holding the
+        # password field stays clean, as does
+        # a GET form with no password field.
+        "Password form submits over GET",
+        re.compile(
+            r"(?i)<form\b(?![^>]*\bmethod\s*=\s*['\"]?post\b)[^>]*>"
+            r"(?:(?!</form>)[\s\S]){0,600}?"
+            r"<input\b[^>]*\btype\s*=\s*['\"]?password\b"
+        ),
+        "medium",
+        "Submit password forms with method=post so credentials never ride in the address.",
+    ),
+    (
+        # A password field rendered as plain
+        # text shows the credential on screen
+        # and is treated as ordinary text by
+        # browsers and password managers. An
+        # input with no type renders as text
+        # too, so a password-named field with
+        # no type flags beside the explicit
+        # text spelling; a masked password
+        # field and ordinary text fields stay
+        # clean.
+        "Password field shown as plain text",
+        re.compile(
+            r"(?i)<input\b[^>]*\btype\s*=\s*['\"]text['\"][^>]*"
+            r"\b(?:name|id)\s*=\s*['\"][^'\"]*(?:password|passwd|pwd)[^'\"]*['\"]"
+            r"|<input\b[^>]*\b(?:name|id)\s*=\s*['\"][^'\"]*(?:password|passwd|pwd)[^'\"]*['\"]"
+            r"[^>]*\btype\s*=\s*['\"]text['\"]"
+            r"|<input\b(?![^>]*\btype\s*=)[^>]*"
+            r"\b(?:name|id)\s*=\s*['\"][^'\"]*(?:password|passwd|pwd)[^'\"]*['\"]"
+        ),
+        "low",
+        "Render password fields with type=password so the credential stays masked.",
+    ),
 ]
 
 
