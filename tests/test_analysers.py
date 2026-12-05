@@ -4895,6 +4895,37 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         titles = [f.title for f in audit_source("server = smtplib.SMTP_SSL('mail.example')")]
         self.assertNotIn("Plaintext SMTP connection", titles)
 
+    def test_source_plaintext_nntp_connection_flagged(self):
+        # The plain NNTP constructor opens
+        # the news session without
+        # encryption; the SSL spelling
+        # stays clean.
+        titles = [f.title for f in audit_source("server = nntplib.NNTP('news.example')")]
+        self.assertIn("Plaintext NNTP connection", titles)
+        titles = [f.title for f in audit_source("server = nntplib.NNTP_SSL('news.example')")]
+        self.assertNotIn("Plaintext NNTP connection", titles)
+
+    def test_source_plaintext_kafka_protocol_flagged(self):
+        # The PLAINTEXT protocol sends
+        # Kafka credentials and messages
+        # without encryption, and
+        # SASL_PLAINTEXT authenticates
+        # without encrypting; the SSL
+        # spellings stay clean.
+        for flagged in (
+            "security.protocol=PLAINTEXT",
+            "producer = KafkaProducer(security_protocol='SASL_PLAINTEXT')",
+            '"security.protocol": "PLAINTEXT"',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Kafka protocol", titles, flagged)
+        for clean in (
+            "security.protocol=SASL_SSL",
+            "producer = KafkaProducer(security_protocol='SSL')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Kafka protocol", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

@@ -1843,6 +1843,34 @@ _PATTERNS = [
         "medium",
         "Use SMTP_SSL so mail credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # The plain NNTP constructor opens
+        # the news session without
+        # encryption, so credentials and
+        # articles cross the network
+        # readable. The SSL spelling
+        # encrypts the session and stays
+        # clean.
+        "Plaintext NNTP connection",
+        re.compile(r"\bnntplib\.NNTP\s*\("),
+        "medium",
+        "Use NNTP_SSL so news credentials and articles never cross the network in plaintext.",
+    ),
+    (
+        # A Kafka client configured with
+        # the PLAINTEXT protocol sends
+        # credentials and messages without
+        # encryption, and SASL_PLAINTEXT
+        # authenticates the client but
+        # still leaves the transport
+        # readable. The SSL and SASL_SSL
+        # spellings encrypt the connection
+        # and stay clean.
+        "Plaintext Kafka protocol",
+        re.compile(r"(?i)\bsecurity[._]protocol['\"]?\s*[:=]\s*['\"]?(?:SASL_)?PLAINTEXT\b"),
+        "medium",
+        "Use SASL_SSL or SSL so Kafka credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 
