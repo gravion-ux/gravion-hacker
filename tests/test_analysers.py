@@ -4970,6 +4970,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext STOMP connection", titles, clean)
 
+    def test_source_plaintext_nats_connection_flagged(self):
+        # A messaging connection over
+        # nats:// sends credentials in
+        # plaintext; tls:// and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "broker = 'nats://broker.example.test:4222'",
+            "NATS_URL = 'nats://mq.example.test'",
+            "broker = 'nats://localhost.evil.test:4222'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext NATS connection", titles, flagged)
+        for clean in (
+            "broker = 'tls://broker.example.test:4222'",
+            "broker = 'nats://localhost:4222'",
+            "broker = 'nats://user:pass@127.0.0.1:4222'",
+            "broker = 'nats://[::1]:4222'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext NATS connection", titles, clean)
+
+    def test_source_plaintext_rtsp_connection_flagged(self):
+        # A stream connection over
+        # rtsp:// sends credentials in
+        # plaintext; rtsps:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "stream = 'rtsp://cam.example.test:554/stream'",
+            "RTSP_URL = 'rtsp://cam.example.test/live'",
+            "stream = 'rtsp://localhost.evil.test/stream'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext RTSP connection", titles, flagged)
+        for clean in (
+            "stream = 'rtsps://cam.example.test:322/stream'",
+            "stream = 'rtsp://localhost:554/stream'",
+            "stream = 'rtsp://user:pass@127.0.0.1/stream'",
+            "stream = 'rtsp://[::1]/stream'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext RTSP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
