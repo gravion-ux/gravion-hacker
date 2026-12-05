@@ -4710,6 +4710,45 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Short security token", titles, clean)
 
+    def test_source_hsts_zero_max_age_flagged(self):
+        # A zero HSTS max-age switches
+        # the HTTPS pin off; a positive
+        # max-age and a zero cookie
+        # max-age stay clean.
+        for flagged in (
+            "headers['Strict-Transport-Security'] = 'max-age=0'",
+            "SECURE_HSTS_SECONDS = 0",
+            "helmet({hsts: {maxAge: 0}})",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("HSTS disabled with zero max-age", titles, flagged)
+        for clean in (
+            "headers['Strict-Transport-Security'] = 'max-age=31536000'",
+            "SECURE_HSTS_SECONDS = 31536000",
+            "helmet({hsts: {maxAge: 31536000}})",
+            "resp.set_cookie('session', value, max_age=0, httponly=True, secure=True, samesite='Lax')",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("HSTS disabled with zero max-age", titles, clean)
+
+    def test_source_allow_any_permission_flagged(self):
+        # An allow-any permission opens
+        # the endpoint to unauthenticated
+        # callers; authenticated-only
+        # permissions stay clean.
+        for flagged in (
+            "permission_classes = [AllowAny]",
+            "DEFAULT_PERMISSION_CLASSES = ['rest_framework.permissions.AllowAny']",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Allow-any permission on endpoint", titles, flagged)
+        for clean in (
+            "permission_classes = [IsAuthenticated]",
+            "permission_classes = [IsAdminUser]",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Allow-any permission on endpoint", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

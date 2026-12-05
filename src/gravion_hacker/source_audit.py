@@ -1671,6 +1671,40 @@ _PATTERNS = [
         "medium",
         "Generate security tokens from at least 16 random bytes; shorter tokens can be brute-forced.",
     ),
+    (
+        # An HSTS max-age of zero tells
+        # browsers to forget the HTTPS
+        # pin at once, so the next visit
+        # can be downgraded to plaintext
+        # again. Only the zero value
+        # flags: a positive max-age in
+        # any spelling stays clean, and
+        # a zero cookie max-age is left
+        # alone because it names a
+        # session cookie, not the pin.
+        "HSTS disabled with zero max-age",
+        re.compile(
+            r"(?i)\bstrict-transport-security\b[^\n]*\bmax-age\s*=\s*0\b"
+            r"|\bSECURE_HSTS_SECONDS['\"]?\s*\]?\s*[:=]\s*0\b"
+            r"|\bhsts\s*:\s*\{[^}]*\bmaxAge\s*:\s*0\b"
+        ),
+        "medium",
+        "Set a positive HSTS max-age such as 31536000; a zero max-age switches the HTTPS pin off.",
+    ),
+    (
+        # An allow-any permission opens
+        # the endpoint to unauthenticated
+        # callers, so anyone can read or
+        # change what the view serves
+        # without an account. Only the
+        # named allow-any spelling
+        # flags: authenticated-only
+        # permissions stay clean.
+        "Allow-any permission on endpoint",
+        re.compile(r"\bAllowAny\b"),
+        "high",
+        "Require authenticated permissions on endpoints; never allow any caller by default.",
+    ),
 ]
 
 
