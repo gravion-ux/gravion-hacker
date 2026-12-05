@@ -1367,7 +1367,8 @@ _PATTERNS = [
             r"|\bfs\.(?:unlink|unlinkSync|rm|rmSync|rename|renameSync)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
         ),
         "high",
-        "Resolve request-supplied names inside a fixed directory and reject paths that escape it before deleting or renaming.",
+        "Resolve request-supplied names inside a fixed directory and reject paths "
+        "that escape it before deleting or renaming.",
     ),
     (
         # Switching the Secure or HttpOnly flag
