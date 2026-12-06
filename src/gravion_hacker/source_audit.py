@@ -2149,6 +2149,56 @@ _PATTERNS = [
         "Sync over SSH (rsync -e ssh) so file contents never cross the "
         "network in plaintext.",
     ),
+    (
+        # A file sharing connection over
+        # smb:// sends file contents and
+        # authentication exchanges without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host
+        # such as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext SMB connection",
+        re.compile(
+            r"(?i)\bsmb://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Require SMB encryption and signing, or tunnel file sharing "
+        "over a VPN, so file contents and authentication exchanges "
+        "never cross the network in plaintext.",
+    ),
+    (
+        # A file transfer connection over
+        # tftp:// sends file contents
+        # without authentication or
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext TFTP connection",
+        re.compile(
+            r"(?i)\btftp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Transfer files over SFTP or HTTPS instead of TFTP so file "
+        "contents never cross the network without authentication "
+        "or encryption.",
+    ),
 ]
 
 

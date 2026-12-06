@@ -5188,6 +5188,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext rsync connection", titles, clean)
 
+    def test_source_plaintext_smb_connection_flagged(self):
+        # A file sharing connection over
+        # smb:// sends file contents and
+        # authentication exchanges in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "share = 'smb://files.example.test:445/share'",
+            "SMB_URL = 'smb://files.example.test/share'",
+            "share = 'smb://localhost.evil.test:445/share'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext SMB connection", titles, flagged)
+        for clean in (
+            "share = 'smb://localhost:445/share'",
+            "share = 'smb://user:pass@127.0.0.1/share'",
+            "share = 'smb://[::1]/share'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext SMB connection", titles, clean)
+
+    def test_source_plaintext_tftp_connection_flagged(self):
+        # A file transfer connection over
+        # tftp:// sends file contents
+        # without authentication or
+        # encryption; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "firmware = 'tftp://boot.example.test:69/firmware.bin'",
+            "TFTP_URL = 'tftp://boot.example.test/firmware.bin'",
+            "firmware = 'tftp://localhost.evil.test:69/firmware.bin'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext TFTP connection", titles, flagged)
+        for clean in (
+            "firmware = 'tftp://localhost:69/firmware.bin'",
+            "firmware = 'tftp://user:pass@127.0.0.1/firmware.bin'",
+            "firmware = 'tftp://[::1]/firmware.bin'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext TFTP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
