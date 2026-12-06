@@ -2665,6 +2665,55 @@ _PATTERNS = [
         "tunnel the session over a VPN, so screen contents "
         "and keystrokes never cross the network in plaintext.",
     ),
+    (
+        # A database connection over
+        # mssql:// or sqlserver:// sends
+        # credentials and queries without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext MSSQL connection",
+        re.compile(
+            r"(?i)\b(?:mssql|sqlserver)://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect with encryption required and certificate "
+        "validation so database credentials and queries "
+        "never cross the network in plaintext.",
+    ),
+    (
+        # A database connection over
+        # oracle:// sends credentials and
+        # queries without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Oracle connection",
+        re.compile(
+            r"(?i)\boracle://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over TCPS with TLS so database credentials "
+        "and queries never cross the network in plaintext.",
+    ),
 ]
 
 

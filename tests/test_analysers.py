@@ -5642,6 +5642,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext RDP connection", titles, clean)
 
+    def test_source_plaintext_mssql_connection_flagged(self):
+        # A database connection over
+        # mssql:// or sqlserver:// sends
+        # credentials and queries in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "db = 'mssql://db.example.test:1433/app'",
+            "MSSQL_URL = 'sqlserver://db.example.test/app'",
+            "db = 'mssql://localhost.evil.test:1433/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext MSSQL connection", titles, flagged)
+        for clean in (
+            "db = 'mssql://localhost:1433/app'",
+            "db = 'sqlserver://user:pass@127.0.0.1:1433/app'",
+            "db = 'mssql://[::1]:1433/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext MSSQL connection", titles, clean)
+
+    def test_source_plaintext_oracle_connection_flagged(self):
+        # A database connection over
+        # oracle:// sends credentials and
+        # queries in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "db = 'oracle://db.example.test:1521/app'",
+            "ORACLE_URL = 'oracle://db.example.test/app'",
+            "db = 'oracle://localhost.evil.test:1521/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Oracle connection", titles, flagged)
+        for clean in (
+            "db = 'oracle://localhost:1521/app'",
+            "db = 'oracle://user:pass@127.0.0.1:1521/app'",
+            "db = 'oracle://[::1]:1521/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Oracle connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
