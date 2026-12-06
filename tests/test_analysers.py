@@ -5232,6 +5232,48 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext TFTP connection", titles, clean)
 
+    def test_source_plaintext_memcached_connection_flagged(self):
+        # A cache connection over
+        # memcached:// sends cached
+        # values in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "cache = 'memcached://cache.example.test:11211'",
+            "MEMCACHED_URL = 'memcached://cache.example.test'",
+            "cache = 'memcached://localhost.evil.test:11211'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Memcached connection", titles, flagged)
+        for clean in (
+            "cache = 'memcached://localhost:11211'",
+            "cache = 'memcached://user:pass@127.0.0.1:11211'",
+            "cache = 'memcached://[::1]:11211'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Memcached connection", titles, clean)
+
+    def test_source_plaintext_cassandra_connection_flagged(self):
+        # A database connection over
+        # cassandra:// sends queries and
+        # credentials in plaintext;
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "db = 'cassandra://db.example.test:9042/app'",
+            "CASSANDRA_URL = 'cassandra://db.example.test/app'",
+            "db = 'cassandra://localhost.evil.test:9042/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Cassandra connection", titles, flagged)
+        for clean in (
+            "db = 'cassandra://localhost:9042/app'",
+            "db = 'cassandra://user:pass@127.0.0.1/app'",
+            "db = 'cassandra://[::1]/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Cassandra connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

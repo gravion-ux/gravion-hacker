@@ -2199,6 +2199,58 @@ _PATTERNS = [
         "contents never cross the network without authentication "
         "or encryption.",
     ),
+    (
+        # A cache connection over
+        # memcached:// sends cached
+        # values and any authentication
+        # exchange without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Memcached connection",
+        re.compile(
+            r"(?i)\bmemcached://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Enable Memcached TLS (or tunnel the cache traffic over a "
+        "private network) so cached values and authentication "
+        "exchanges never cross the network in plaintext.",
+    ),
+    (
+        # A database connection over
+        # cassandra:// sends queries,
+        # results and credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Cassandra connection",
+        re.compile(
+            r"(?i)\bcassandra://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Enable client-to-node encryption with TLS for Cassandra "
+        "so queries, results and credentials never cross the "
+        "network in plaintext.",
+    ),
 ]
 
 
