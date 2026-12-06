@@ -2102,6 +2102,53 @@ _PATTERNS = [
         "Use SNMPv3 with authentication and privacy so community strings "
         "and device data never cross the network in plaintext.",
     ),
+    (
+        # A remote desktop connection
+        # over vnc:// sends screen
+        # contents and keystrokes without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext VNC connection",
+        re.compile(
+            r"(?i)\bvnc://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Tunnel VNC over SSH or use a TLS-secured remote desktop so screen "
+        "contents and keystrokes never cross the network in plaintext.",
+    ),
+    (
+        # A file sync connection over
+        # rsync:// sends file contents
+        # without encryption, so anyone
+        # on the network path can read
+        # or alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host
+        # such as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext rsync connection",
+        re.compile(
+            r"(?i)\brsync://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Sync over SSH (rsync -e ssh) so file contents never cross the "
+        "network in plaintext.",
+    ),
 ]
 
 

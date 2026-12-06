@@ -5145,6 +5145,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext SNMP connection", titles, clean)
 
+    def test_source_plaintext_vnc_connection_flagged(self):
+        # A remote desktop connection
+        # over vnc:// sends screen
+        # contents and keystrokes in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "desktop = 'vnc://desktop.example.test:5900'",
+            "VNC_URL = 'vnc://desktop.example.test'",
+            "desktop = 'vnc://localhost.evil.test:5900'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext VNC connection", titles, flagged)
+        for clean in (
+            "desktop = 'vnc://localhost:5900'",
+            "desktop = 'vnc://user:pass@127.0.0.1:5900'",
+            "desktop = 'vnc://[::1]:5900'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext VNC connection", titles, clean)
+
+    def test_source_plaintext_rsync_connection_flagged(self):
+        # A file sync connection over
+        # rsync:// sends file contents
+        # in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "mirror = 'rsync://mirror.example.test:873/data'",
+            "RSYNC_URL = 'rsync://mirror.example.test/data'",
+            "mirror = 'rsync://localhost.evil.test:873/data'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext rsync connection", titles, flagged)
+        for clean in (
+            "mirror = 'rsync://localhost:873/data'",
+            "mirror = 'rsync://user:pass@127.0.0.1/data'",
+            "mirror = 'rsync://[::1]/data'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext rsync connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
