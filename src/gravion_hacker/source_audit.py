@@ -2759,6 +2759,52 @@ _PATTERNS = [
         "medium",
         "Connect over pop3s:// so mail credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A file-transfer connection over
+        # ftp:// sends credentials and file
+        # contents without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # ftps://, sftp:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean, and
+        # a lookalike host such as
+        # localhost.evil.test is remote, so
+        # it flags.
+        "Plaintext FTP connection",
+        re.compile(
+            r"(?i)\bftp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over ftps:// or sftp:// so file-transfer credentials "
+        "and contents never cross the network in plaintext.",
+    ),
+    (
+        # A mail connection over imap://
+        # sends credentials and messages
+        # without encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: imaps:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext IMAP connection",
+        re.compile(
+            r"(?i)\bimap://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over imaps:// so mail credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 

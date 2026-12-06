@@ -5732,6 +5732,57 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext POP3 connection", titles, clean)
 
+    def test_source_plaintext_ftp_connection_flagged(self):
+        # A file-transfer connection over
+        # ftp:// sends credentials in
+        # plaintext; ftps://, sftp:// and
+        # loopback addresses stay clean, a
+        # lookalike host flags, and tftp://
+        # is not an FTP connection.
+        for flagged in (
+            "files = 'ftp://files.example.test'",
+            "FTP_URL = 'ftp://files.example.test:21/reports'",
+            "files = 'ftp://localhost.evil.test:21/reports'",
+            "files = 'ftp://user@files.example.test/reports'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext FTP connection", titles, flagged)
+        for clean in (
+            "files = 'ftps://files.example.test:990/reports'",
+            "files = 'sftp://files.example.test/reports'",
+            "files = 'ftp://localhost:21/reports'",
+            "files = 'ftp://127.0.0.1:21/reports'",
+            "files = 'ftp://user:pass@127.0.0.1/reports'",
+            "files = 'ftp://[::1]:21/reports'",
+            "firmware = 'tftp://boot.example.test/firmware.bin'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext FTP connection", titles, clean)
+
+    def test_source_plaintext_imap_connection_flagged(self):
+        # A mail connection over imap://
+        # sends credentials in plaintext;
+        # imaps:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "mailbox = 'imap://mail.example.test'",
+            "IMAP_URL = 'imap://mail.example.test:143'",
+            "mailbox = 'imap://localhost.evil.test:143'",
+            "mailbox = 'imap://user@mail.example.test'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext IMAP connection", titles, flagged)
+        for clean in (
+            "mailbox = 'imaps://mail.example.test:993'",
+            "mailbox = 'imap://localhost:143'",
+            "mailbox = 'imap://127.0.0.1:143'",
+            "mailbox = 'imap://user:pass@127.0.0.1:143'",
+            "mailbox = 'imap://[::1]:143'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext IMAP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
