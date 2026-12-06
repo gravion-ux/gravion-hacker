@@ -2993,6 +2993,52 @@ _PATTERNS = [
         "Connect over svn+ssh:// or https:// so repository contents and "
         "credentials never cross the network in plaintext.",
     ),
+    (
+        # A message relay connection over
+        # msrp:// sends session messages
+        # and file transfers without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: msrps:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext MSRP connection",
+        re.compile(
+            r"(?i)\bmsrp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over msrps:// so session messages and file contents never cross the network in plaintext.",
+    ),
+    (
+        # A Diameter connection over
+        # aaa:// sends authentication and
+        # accounting records without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: aaas:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Diameter connection",
+        re.compile(
+            r"(?i)\baaa://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over aaas:// so authentication and accounting records never cross the network in plaintext.",
+    ),
 ]
 
 

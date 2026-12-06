@@ -6049,6 +6049,59 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext SVN connection", titles, clean)
 
+    def test_source_plaintext_msrp_connection_flagged(self):
+        # A message relay connection over
+        # msrp:// sends session messages
+        # in plaintext; msrps:// and
+        # loopback addresses stay clean,
+        # a lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "relay = 'msrp://relay.example.test/session1'",
+            "MSRP_URL = 'msrp://relay.example.test:2855/session1'",
+            "relay = 'msrp://localhost.evil.test/session1'",
+            "relay = 'msrp://user@relay.example.test/session1'",
+            "relay = 'MSRP://relay.example.test/session1'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext MSRP connection", titles, flagged)
+        for clean in (
+            "relay = 'msrps://relay.example.test/session1'",
+            "relay = 'msrp://localhost/session1'",
+            "relay = 'msrp://127.0.0.1:2855/session1'",
+            "relay = 'msrp://user:pass@127.0.0.1/session1'",
+            "relay = 'msrp://[::1]/session1'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext MSRP connection", titles, clean)
+
+    def test_source_plaintext_diameter_connection_flagged(self):
+        # A Diameter connection over
+        # aaa:// sends authentication and
+        # accounting records in plaintext;
+        # aaas:// and loopback addresses
+        # stay clean, a lookalike host
+        # flags, and the scheme case does
+        # not matter.
+        for flagged in (
+            "diameter = 'aaa://aaa.example.test'",
+            "DIAMETER_URL = 'aaa://aaa.example.test:3868'",
+            "diameter = 'aaa://localhost.evil.test:3868'",
+            "diameter = 'aaa://user@aaa.example.test:3868'",
+            "diameter = 'AAA://aaa.example.test:3868'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Diameter connection", titles, flagged)
+        for clean in (
+            "diameter = 'aaas://aaa.example.test:5868'",
+            "diameter = 'aaa://localhost:3868'",
+            "diameter = 'aaa://127.0.0.1:3868'",
+            "diameter = 'aaa://user:pass@127.0.0.1:3868'",
+            "diameter = 'aaa://[::1]:3868'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Diameter connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
