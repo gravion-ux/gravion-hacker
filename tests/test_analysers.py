@@ -1747,6 +1747,30 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertNotIn("JWT cty header is not a non-empty string", titles)
         self.assertNotIn("JWT x5t header is not a non-empty string", titles)
 
+    def test_jwt_malformed_thumbprint_format_flagged(self):
+        # x5t carries the base64url SHA-1 thumbprint
+        # (20 bytes) and x5t#S256 the SHA-256 thumbprint
+        # (32 bytes): a value of any other shape names
+        # no certificate a verifier could pin, so it
+        # flags beside the empty/padded checks. Real
+        # thumbprints of the right length stay clean.
+        def thumbprint(byte_count):
+            return base64.urlsafe_b64encode(bytes(range(byte_count))).decode().rstrip("=")
+
+        payload = {"sub": "u", "iss": "lab", "aud": "lab", "exp": 300}
+        garbage = make_jwt({"alg": "RS256", "x5t": "not-a-thumbprint!!"}, payload)
+        titles = [f.title for f in audit_jwt(garbage, now=120)]
+        self.assertIn("JWT x5t header is not a valid certificate thumbprint", titles)
+        wrong_length = make_jwt({"alg": "RS256", "x5t#S256": thumbprint(20)}, payload)
+        titles = [f.title for f in audit_jwt(wrong_length, now=120)]
+        self.assertIn("JWT x5t#S256 header is not a valid certificate thumbprint", titles)
+        well_formed = make_jwt(
+            {"alg": "RS256", "x5t": thumbprint(20), "x5t#S256": thumbprint(32)}, payload
+        )
+        titles = [f.title for f in audit_jwt(well_formed, now=120)]
+        self.assertNotIn("JWT x5t header is not a valid certificate thumbprint", titles)
+        self.assertNotIn("JWT x5t#S256 header is not a valid certificate thumbprint", titles)
+
     def test_jwt_bad_jti_and_signature_encoding_flagged(self):
         # jti and signature encoding (30 Nov 2026 cycle):
         # jti is the replay handle, so empty or non-string
@@ -2245,6 +2269,30 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         exact = audit_manifest(
             "package.json",
             json.dumps({"dependencies": {"pinned": "1.2.3", "pre": "1.0.0-http.1"}}),
+        )
+        self.assertEqual(exact, [])
+
+    def test_package_json_dist_tags_flagged_unpinned(self):
+        # A bare word that is not a version is an npm
+        # dist-tag ("next", "beta"): npm resolves it to
+        # whatever release the tag points at today, so
+        # the installed release drifts exactly like
+        # "latest" while looking like a deliberate pin.
+        # Exact versions, including v-prefixed and
+        # prerelease spellings, name one release and
+        # stay unflagged.
+        tagged = [f.title for f in audit_manifest(
+            "package.json",
+            json.dumps({"dependencies": {"a": "next", "b": "beta", "c": "canary-2"}}),
+        )]
+        self.assertIn("Unpinned dependency: a", tagged)
+        self.assertIn("Unpinned dependency: b", tagged)
+        self.assertIn("Unpinned dependency: c", tagged)
+        exact = audit_manifest(
+            "package.json",
+            json.dumps(
+                {"dependencies": {"pinned": "1.2.3", "vpin": "v1.2.3", "pre": "1.2.3-beta.1"}}
+            ),
         )
         self.assertEqual(exact, [])
 

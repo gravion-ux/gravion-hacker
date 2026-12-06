@@ -444,6 +444,42 @@ def audit_jwt(token: str, *, now: int | None = None) -> list[Finding]:
                     "certificate exactly; reject whitespace-padded thumbprints.",
                 )
             )
+    # Thumbprint values name the certificate by hash:
+    # x5t carries the base64url SHA-1 thumbprint (20
+    # bytes) and x5t#S256 the SHA-256 thumbprint (32
+    # bytes), so a value that is not unpadded
+    # base64url of exactly that length names no
+    # certificate a verifier could pin, however
+    # present the header looks. Values already named
+    # above (non-string, empty, whitespace-padded)
+    # are not measured again.
+    for thumbprint_header, thumbprint_bytes in (("x5t", 20), ("x5t#S256", 32)):
+        thumbprint_value = header.get(thumbprint_header)
+        if not isinstance(thumbprint_value, str) or not thumbprint_value:
+            continue
+        if thumbprint_value != thumbprint_value.strip():
+            continue
+        decoded = None
+        if len(thumbprint_value) % 4 != 1 and all(
+            char
+            in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            for char in thumbprint_value
+        ):
+            decoded = base64.urlsafe_b64decode(
+                thumbprint_value + "=" * (-len(thumbprint_value) % 4)
+            )
+        if decoded is None or len(decoded) != thumbprint_bytes:
+            findings.append(
+                Finding(
+                    "jwt",
+                    f"JWT {thumbprint_header} header is not a valid certificate thumbprint",
+                    "medium",
+                    f"{thumbprint_header}={thumbprint_value!r}",
+                    "Require x5t to be the base64url SHA-1 thumbprint (20 bytes) and "
+                    "x5t#S256 the base64url SHA-256 thumbprint (32 bytes) of a pinned "
+                    "certificate; reject malformed thumbprints.",
+                )
+            )
     for claim in ("iss", "sub"):
         if claim in payload and (
             not isinstance(payload.get(claim), str) or not payload[claim].strip()

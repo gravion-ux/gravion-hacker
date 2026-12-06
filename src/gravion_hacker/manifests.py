@@ -84,6 +84,27 @@ def audit_package_json(text: str) -> list[Finding]:
                         "Prefer exact pins with a committed lockfile for reproducible builds.",
                     )
                 )
+            elif re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", version) and not re.fullmatch(
+                r"v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", version
+            ):
+                # A bare word that is not a version is a
+                # dist-tag ("next", "beta"): npm resolves
+                # it to whatever release the tag points at
+                # today, so the installed release drifts
+                # exactly like "latest" while looking like
+                # a deliberate pin. A v-prefixed exact
+                # version ("v1.2.3") names one release and
+                # stays clean, as does a prerelease
+                # version, which starts with a digit.
+                findings.append(
+                    Finding(
+                        "manifests",
+                        f"Unpinned dependency: {name}",
+                        "medium",
+                        f"{name}: {version}",
+                        "Pin dependencies to exact versions and use a lockfile.",
+                    )
+                )
             if (
                 "://" in version
                 or "git@" in version
