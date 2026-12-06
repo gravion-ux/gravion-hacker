@@ -6157,6 +6157,60 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext RADIUS connection", titles, clean)
 
+    def test_source_plaintext_smpp_connection_flagged(self):
+        # A messaging connection over
+        # smpp:// sends message bodies and
+        # bind credentials without transport
+        # encryption; smpps:// and loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "smpp = 'smpp://smsc.example.test'",
+            "SMPP_URL = 'smpp://smsc.example.test:2775'",
+            "smpp = 'smpp://localhost.evil.test:2775'",
+            "smpp = 'smpp://user@smsc.example.test:2775'",
+            "smpp = 'SMPP://smsc.example.test:2775'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext SMPP connection", titles, flagged)
+        for clean in (
+            "smpp = 'smpps://smsc.example.test:2776'",
+            "smpp = 'smpp://localhost:2775'",
+            "smpp = 'smpp://127.0.0.1:2775'",
+            "smpp = 'smpp://user:pass@127.0.0.1:2775'",
+            "smpp = 'smpp://[::1]:2775'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext SMPP connection", titles, clean)
+
+    def test_source_plaintext_bacnet_connection_flagged(self):
+        # A building-automation connection
+        # over bacnet:// sends device commands
+        # and readings without transport
+        # encryption; secure endpoints and
+        # loopback addresses stay clean, a
+        # lookalike host flags, and the scheme
+        # case does not matter.
+        for flagged in (
+            "bacnet = 'bacnet://ahu.example.test'",
+            "BACNET_URL = 'bacnet://ahu.example.test:47808'",
+            "bacnet = 'bacnet://localhost.evil.test:47808'",
+            "bacnet = 'bacnet://user@ahu.example.test:47808'",
+            "bacnet = 'BACNET://ahu.example.test:47808'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext BACnet connection", titles, flagged)
+        for clean in (
+            "bacnet = 'wss://ahu.example.test/bacnet-sc'",
+            "bacnet = 'bacnet://localhost:47808'",
+            "bacnet = 'bacnet://127.0.0.1:47808'",
+            "bacnet = 'bacnet://user:pass@127.0.0.1:47808'",
+            "bacnet = 'bacnet://[::1]:47808'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext BACnet connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

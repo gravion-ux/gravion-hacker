@@ -3086,6 +3086,51 @@ _PATTERNS = [
         "Connect over radsec:// (RADIUS over TLS) so authentication and accounting "
         "records never cross the network in plaintext.",
     ),
+    (
+        # A messaging connection over
+        # smpp:// sends message bodies and
+        # bind credentials without transport
+        # encryption, so anyone on the network
+        # path can read them. Only remote
+        # plaintext connections flag: smpps://
+        # and loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext SMPP connection",
+        re.compile(
+            r"(?i)\bsmpp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over smpps:// (SMPP over TLS) so message bodies and bind credentials never cross the network in plaintext.",
+    ),
+    (
+        # A building-automation connection
+        # over bacnet:// sends device commands
+        # and readings without transport
+        # encryption, so anyone on the network
+        # path can read or alter them. Only
+        # remote plaintext connections flag:
+        # secure BACnet/SC endpoints and
+        # loopback development addresses, with
+        # or without userinfo, stay clean, and
+        # a lookalike host such as
+        # localhost.evil.test is remote, so it
+        # flags.
+        "Plaintext BACnet connection",
+        re.compile(
+            r"(?i)\bbacnet://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use a secure BACnet/SC endpoint over wss:// so device commands and readings never cross the network in plaintext.",
+    ),
 ]
 
 
