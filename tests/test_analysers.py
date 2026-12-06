@@ -5320,6 +5320,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Pulsar connection", titles, clean)
 
+    def test_source_plaintext_git_connection_flagged(self):
+        # A repository connection over
+        # git:// sends source code in
+        # plaintext; SSH/HTTPS remotes
+        # and loopback addresses stay
+        # clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "remote = 'git://git.example.test/repo.git'",
+            "GIT_URL = 'git://git.example.test:9418/repo.git'",
+            "remote = 'git://localhost.evil.test/repo.git'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Git connection", titles, flagged)
+        for clean in (
+            "remote = 'git@git.example.test:repo.git'",
+            "remote = 'https://git.example.test/repo.git'",
+            "remote = 'git://localhost/repo.git'",
+            "remote = 'git://user@127.0.0.1/repo.git'",
+            "remote = 'git://[::1]/repo.git'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Git connection", titles, clean)
+
+    def test_source_plaintext_clickhouse_connection_flagged(self):
+        # A database connection over
+        # clickhouse:// sends queries
+        # and credentials in plaintext;
+        # clickhouses:// and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "db = 'clickhouse://db.example.test:9000/app'",
+            "CLICKHOUSE_URL = 'clickhouse://db.example.test/app'",
+            "db = 'clickhouse://localhost.evil.test:9000/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext ClickHouse connection", titles, flagged)
+        for clean in (
+            "db = 'clickhouses://db.example.test:9440/app'",
+            "db = 'clickhouse://localhost:9000/app'",
+            "db = 'clickhouse://user:pass@127.0.0.1/app'",
+            "db = 'clickhouse://[::1]/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext ClickHouse connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

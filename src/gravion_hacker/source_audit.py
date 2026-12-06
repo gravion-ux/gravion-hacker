@@ -2300,6 +2300,57 @@ _PATTERNS = [
         "Connect over pulsar+ssl:// so messaging credentials and "
         "messages never cross the network in plaintext.",
     ),
+    (
+        # A repository connection over
+        # git:// sends source code and
+        # any credentials without
+        # encryption or server
+        # authentication, so anyone on
+        # the network path can read or
+        # alter the transfer. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Git connection",
+        re.compile(
+            r"(?i)\bgit://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Clone and fetch over SSH or HTTPS so source code and "
+        "credentials never cross the network in plaintext.",
+    ),
+    (
+        # A database connection over
+        # clickhouse:// sends queries,
+        # results and credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext ClickHouse connection",
+        re.compile(
+            r"(?i)\bclickhouse://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over clickhouses:// so database credentials and "
+        "queries never cross the network in plaintext.",
+    ),
 ]
 
 
