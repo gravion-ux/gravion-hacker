@@ -3133,6 +3133,54 @@ _PATTERNS = [
         "Use a secure BACnet/SC endpoint over wss:// so device commands "
         "and readings never cross the network in plaintext.",
     ),
+    (
+        # A document connection over
+        # gopher:// sends selectors and
+        # document bodies without transport
+        # encryption, so anyone on the network
+        # path can read or alter them. Only
+        # remote plaintext connections flag:
+        # gophers:// and loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote, so it
+        # flags.
+        "Plaintext Gopher connection",
+        re.compile(
+            r"(?i)\bgopher://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over gophers:// (Gopher over TLS) so selectors and "
+        "document bodies never cross the network in plaintext.",
+    ),
+    (
+        # A dictionary connection over
+        # dict:// sends lookup terms and
+        # definitions without transport
+        # encryption, so anyone on the network
+        # path can read or alter them. Only
+        # remote plaintext connections flag:
+        # dicts:// and loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote, so it
+        # flags.
+        "Plaintext DICT connection",
+        re.compile(
+            r"(?i)\bdict://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over dicts:// (DICT over TLS) so lookup terms and "
+        "definitions never cross the network in plaintext.",
+    ),
 ]
 
 

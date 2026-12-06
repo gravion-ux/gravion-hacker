@@ -6211,6 +6211,60 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext BACnet connection", titles, clean)
 
+    def test_source_plaintext_gopher_connection_flagged(self):
+        # A document connection over
+        # gopher:// sends selectors and
+        # document bodies without transport
+        # encryption; gophers:// and loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "gopher = 'gopher://docs.example.test'",
+            "GOPHER_URL = 'gopher://docs.example.test:70'",
+            "gopher = 'gopher://localhost.evil.test:70'",
+            "gopher = 'gopher://user@docs.example.test:70'",
+            "gopher = 'GOPHER://docs.example.test:70'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Gopher connection", titles, flagged)
+        for clean in (
+            "gopher = 'gophers://docs.example.test:70'",
+            "gopher = 'gopher://localhost:70'",
+            "gopher = 'gopher://127.0.0.1:70'",
+            "gopher = 'gopher://user:pass@127.0.0.1:70'",
+            "gopher = 'gopher://[::1]:70'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Gopher connection", titles, clean)
+
+    def test_source_plaintext_dict_connection_flagged(self):
+        # A dictionary connection over
+        # dict:// sends lookup terms and
+        # definitions without transport
+        # encryption; dicts:// and loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "dict_srv = 'dict://words.example.test'",
+            "DICT_URL = 'dict://words.example.test:2628'",
+            "dict_srv = 'dict://localhost.evil.test:2628'",
+            "dict_srv = 'dict://user@words.example.test:2628'",
+            "dict_srv = 'DICT://words.example.test:2628'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext DICT connection", titles, flagged)
+        for clean in (
+            "dict_srv = 'dicts://words.example.test:2628'",
+            "dict_srv = 'dict://localhost:2628'",
+            "dict_srv = 'dict://127.0.0.1:2628'",
+            "dict_srv = 'dict://user:pass@127.0.0.1:2628'",
+            "dict_srv = 'dict://[::1]:2628'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext DICT connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
