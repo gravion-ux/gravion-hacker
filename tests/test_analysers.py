@@ -5413,6 +5413,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Syslog connection", titles, clean)
 
+    def test_source_plaintext_webhdfs_connection_flagged(self):
+        # A filesystem connection over
+        # webhdfs:// sends file contents
+        # and credentials in plaintext;
+        # swebhdfs:// and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "fs = 'webhdfs://namenode.example.test:9870'",
+            "WEBHDFS_URL = 'webhdfs://namenode.example.test'",
+            "fs = 'webhdfs://localhost.evil.test:9870'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext WebHDFS connection", titles, flagged)
+        for clean in (
+            "fs = 'swebhdfs://namenode.example.test:9871'",
+            "fs = 'webhdfs://localhost:9870'",
+            "fs = 'webhdfs://user:pass@127.0.0.1:9870'",
+            "fs = 'webhdfs://[::1]:9870'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext WebHDFS connection", titles, clean)
+
+    def test_source_plaintext_dns_connection_flagged(self):
+        # A resolver connection over
+        # dns:// sends lookup queries and
+        # answers in plaintext; tls://,
+        # https:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "resolver = 'dns://resolver.example.test:53'",
+            "DNS_URL = 'dns://resolver.example.test'",
+            "resolver = 'dns://localhost.evil.test:53'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext DNS connection", titles, flagged)
+        for clean in (
+            "resolver = 'tls://resolver.example.test:853'",
+            "resolver = 'https://resolver.example.test/dns-query'",
+            "resolver = 'dns://localhost:53'",
+            "resolver = 'dns://user:pass@127.0.0.1:53'",
+            "resolver = 'dns://[::1]:53'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext DNS connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

@@ -2400,6 +2400,54 @@ _PATTERNS = [
         "Connect over syslog+tls:// so log messages never "
         "cross the network in plaintext.",
     ),
+    (
+        # A filesystem connection over
+        # webhdfs:// sends file contents
+        # and any credentials without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext WebHDFS connection",
+        re.compile(
+            r"(?i)\bwebhdfs://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over swebhdfs:// so file contents and "
+        "credentials never cross the network in plaintext.",
+    ),
+    (
+        # A resolver connection over
+        # dns:// sends lookup queries and
+        # answers without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext DNS connection",
+        re.compile(
+            r"(?i)\bdns://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Resolve over tls:// or https:// so lookup queries "
+        "and answers never cross the network in plaintext.",
+    ),
 ]
 
 
