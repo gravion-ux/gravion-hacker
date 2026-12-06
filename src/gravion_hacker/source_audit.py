@@ -2805,6 +2805,52 @@ _PATTERNS = [
         "medium",
         "Connect over imaps:// so mail credentials and messages never cross the network in plaintext.",
     ),
+    (
+        # A stream connection over
+        # rtmp:// sends stream keys and
+        # media without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # rtmps:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext RTMP connection",
+        re.compile(
+            r"(?i)\brtmp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over rtmps:// so stream keys and media never cross the network in plaintext.",
+    ),
+    (
+        # A print connection over ipp://
+        # sends credentials and document
+        # contents without encryption, so
+        # anyone on the network path can
+        # read or alter them. Only remote
+        # plaintext connections flag:
+        # ipps:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext IPP connection",
+        re.compile(
+            r"(?i)\bipp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over ipps:// so print credentials and documents never cross the network in plaintext.",
+    ),
 ]
 
 

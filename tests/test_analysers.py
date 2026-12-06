@@ -5783,6 +5783,58 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext IMAP connection", titles, clean)
 
+    def test_source_plaintext_rtmp_connection_flagged(self):
+        # A stream connection over
+        # rtmp:// sends stream keys in
+        # plaintext; rtmps:// and
+        # loopback addresses stay clean,
+        # a lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "stream = 'rtmp://live.example.test/app'",
+            "RTMP_URL = 'rtmp://live.example.test:1935/app/stream'",
+            "stream = 'rtmp://localhost.evil.test/app'",
+            "stream = 'rtmp://user@live.example.test/app'",
+            "stream = 'RTMP://live.example.test/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext RTMP connection", titles, flagged)
+        for clean in (
+            "stream = 'rtmps://live.example.test:443/app'",
+            "stream = 'rtmp://localhost:1935/app'",
+            "stream = 'rtmp://127.0.0.1:1935/app'",
+            "stream = 'rtmp://user:pass@127.0.0.1/app'",
+            "stream = 'rtmp://[::1]:1935/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext RTMP connection", titles, clean)
+
+    def test_source_plaintext_ipp_connection_flagged(self):
+        # A print connection over ipp://
+        # sends documents in plaintext;
+        # ipps:// and loopback addresses
+        # stay clean, a lookalike host
+        # flags, and the scheme case does
+        # not matter.
+        for flagged in (
+            "printer = 'ipp://print.example.test/ipp/print'",
+            "IPP_URL = 'ipp://print.example.test:631/printers/office'",
+            "printer = 'ipp://localhost.evil.test/printers/office'",
+            "printer = 'ipp://user@print.example.test/printers/office'",
+            "printer = 'IPP://print.example.test/printers/office'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext IPP connection", titles, flagged)
+        for clean in (
+            "printer = 'ipps://print.example.test:631/printers/office'",
+            "printer = 'ipp://localhost:631/printers/office'",
+            "printer = 'ipp://127.0.0.1:631/printers/office'",
+            "printer = 'ipp://user:pass@127.0.0.1/printers/office'",
+            "printer = 'ipp://[::1]:631/printers/office'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext IPP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
