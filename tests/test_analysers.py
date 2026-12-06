@@ -5503,6 +5503,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext ZooKeeper connection", titles, clean)
 
+    def test_source_plaintext_etcd_connection_flagged(self):
+        # A key-value store connection
+        # over etcd:// sends stored
+        # values and credentials in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "kv = 'etcd://store.example.test:2379'",
+            "ETCD_URL = 'etcd://store.example.test'",
+            "kv = 'etcd://localhost.evil.test:2379'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext etcd connection", titles, flagged)
+        for clean in (
+            "kv = 'etcd://localhost:2379'",
+            "kv = 'etcd://user:pass@127.0.0.1:2379'",
+            "kv = 'etcd://[::1]:2379'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext etcd connection", titles, clean)
+
+    def test_source_plaintext_consul_connection_flagged(self):
+        # A service discovery connection
+        # over consul:// sends catalog
+        # data and credentials in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "sd = 'consul://catalog.example.test:8500'",
+            "CONSUL_URL = 'consul://catalog.example.test'",
+            "sd = 'consul://localhost.evil.test:8500'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Consul connection", titles, flagged)
+        for clean in (
+            "sd = 'consul://localhost:8500'",
+            "sd = 'consul://user:pass@127.0.0.1:8500'",
+            "sd = 'consul://[::1]:8500'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Consul connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

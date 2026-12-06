@@ -2500,6 +2500,58 @@ _PATTERNS = [
         "ensemble data and credentials never cross the "
         "network in plaintext.",
     ),
+    (
+        # A key-value store connection
+        # over etcd:// sends stored
+        # values and any credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext etcd connection",
+        re.compile(
+            r"(?i)\betcd://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over the secure client port with TLS so "
+        "stored values and credentials never cross the "
+        "network in plaintext.",
+    ),
+    (
+        # A service discovery connection
+        # over consul:// sends catalog
+        # data and any credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Consul connection",
+        re.compile(
+            r"(?i)\bconsul://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over the secure port with TLS so catalog "
+        "data and credentials never cross the network in "
+        "plaintext.",
+    ),
 ]
 
 
