@@ -5598,6 +5598,50 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext PostgreSQL connection", titles, clean)
 
+    def test_source_plaintext_nfs_connection_flagged(self):
+        # A file sharing connection over
+        # nfs:// sends file contents and
+        # identity assertions in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "share = 'nfs://files.example.test/export'",
+            "NFS_URL = 'nfs://files.example.test'",
+            "share = 'nfs://localhost.evil.test/export'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext NFS connection", titles, flagged)
+        for clean in (
+            "share = 'nfs://localhost/export'",
+            "share = 'nfs://user:pass@127.0.0.1/export'",
+            "share = 'nfs://[::1]/export'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext NFS connection", titles, clean)
+
+    def test_source_plaintext_rdp_connection_flagged(self):
+        # A remote desktop connection
+        # over rdp:// sends screen
+        # contents and keystrokes in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "desktop = 'rdp://host.example.test:3389'",
+            "RDP_URL = 'rdp://host.example.test'",
+            "desktop = 'rdp://localhost.evil.test:3389'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext RDP connection", titles, flagged)
+        for clean in (
+            "desktop = 'rdp://localhost:3389'",
+            "desktop = 'rdp://user:pass@127.0.0.1:3389'",
+            "desktop = 'rdp://[::1]:3389'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext RDP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

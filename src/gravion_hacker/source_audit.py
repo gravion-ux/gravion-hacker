@@ -2615,6 +2615,56 @@ _PATTERNS = [
         "database credentials and queries never cross the "
         "network in plaintext.",
     ),
+    (
+        # A file sharing connection over
+        # nfs:// sends file contents and
+        # identity assertions without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext NFS connection",
+        re.compile(
+            r"(?i)\bnfs://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Mount with Kerberos privacy (sec=krb5p) or tunnel "
+        "over a VPN so file contents and identity assertions "
+        "never cross the network in plaintext.",
+    ),
+    (
+        # A remote desktop connection
+        # over rdp:// sends screen
+        # contents and keystrokes without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext RDP connection",
+        re.compile(
+            r"(?i)\brdp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Require TLS with Network Level Authentication, or "
+        "tunnel the session over a VPN, so screen contents "
+        "and keystrokes never cross the network in plaintext.",
+    ),
 ]
 
 
