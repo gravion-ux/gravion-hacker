@@ -5942,6 +5942,59 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Modbus connection", titles, clean)
 
+    def test_source_plaintext_stun_connection_flagged(self):
+        # A NAT discovery connection over
+        # stun:// sends binding responses
+        # in plaintext; stuns:// and
+        # loopback addresses stay clean,
+        # a lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "ice = 'stun://stun.example.test'",
+            "STUN_URL = 'stun://stun.example.test:3478'",
+            "ice = 'stun://localhost.evil.test:3478'",
+            "ice = 'stun://user@stun.example.test:3478'",
+            "ice = 'STUN://stun.example.test:3478'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext STUN connection", titles, flagged)
+        for clean in (
+            "ice = 'stuns://stun.example.test:5349'",
+            "ice = 'stun://localhost:3478'",
+            "ice = 'stun://127.0.0.1:3478'",
+            "ice = 'stun://user:pass@127.0.0.1:3478'",
+            "ice = 'stun://[::1]:3478'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext STUN connection", titles, clean)
+
+    def test_source_plaintext_icap_connection_flagged(self):
+        # A content adaptation connection
+        # over icap:// sends encapsulated
+        # content in plaintext; icaps://
+        # and loopback addresses stay
+        # clean, a lookalike host flags,
+        # and the scheme case does not
+        # matter.
+        for flagged in (
+            "adapt = 'icap://adapt.example.test/reqmod'",
+            "ICAP_URL = 'icap://adapt.example.test:1344/respmod'",
+            "adapt = 'icap://localhost.evil.test:1344/reqmod'",
+            "adapt = 'icap://user@adapt.example.test:1344/reqmod'",
+            "adapt = 'ICAP://adapt.example.test:1344/reqmod'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext ICAP connection", titles, flagged)
+        for clean in (
+            "adapt = 'icaps://adapt.example.test:11344/reqmod'",
+            "adapt = 'icap://localhost:1344/reqmod'",
+            "adapt = 'icap://127.0.0.1:1344/reqmod'",
+            "adapt = 'icap://user:pass@127.0.0.1/reqmod'",
+            "adapt = 'icap://[::1]:1344/reqmod'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext ICAP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

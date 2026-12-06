@@ -2898,6 +2898,53 @@ _PATTERNS = [
         "Use Modbus over TLS or tunnel it over a VPN so device data and "
         "control commands never cross the network in plaintext.",
     ),
+    (
+        # A NAT discovery connection over
+        # stun:// sends binding requests
+        # and responses without
+        # authentication or encryption, so
+        # anyone on the network path can
+        # spoof or alter them. Only remote
+        # plaintext connections flag:
+        # stuns:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext STUN connection",
+        re.compile(
+            r"(?i)\bstun://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over stuns:// so NAT discovery responses are authenticated and cannot be spoofed in plaintext.",
+    ),
+    (
+        # A content adaptation connection
+        # over icap:// sends encapsulated
+        # requests and responses without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: icaps:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext ICAP connection",
+        re.compile(
+            r"(?i)\bicap://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over icaps:// so adapted content and credentials never cross the network in plaintext.",
+    ),
 ]
 
 
