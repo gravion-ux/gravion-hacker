@@ -1259,11 +1259,20 @@ _PATTERNS = [
         # A plaintext websocket carries every
         # message readable and changeable in
         # transit, exactly as plain HTTP does
-        # for requests. Loopback development
-        # addresses stay clean, as with the
-        # HTTP check.
+        # for requests. Only remote plaintext
+        # connections flag: wss:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
         "Plaintext websocket connection",
-        re.compile(r"\bws://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"),
+        re.compile(
+            r"(?i)\bws://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
         "medium",
         "Open websockets over wss://; use plain ws:// only for loopback development addresses.",
     ),
@@ -1492,14 +1501,17 @@ _PATTERNS = [
         # the network path can read or alter
         # them. Only remote plaintext
         # connections flag: ldaps:// and
-        # loopback development addresses
-        # stay clean, and a lookalike host
-        # such as localhost.evil.test is
-        # remote, so it flags.
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
         "Plaintext LDAP connection",
         re.compile(
-            r"(?i)\bldap://(?!localhost(?::|/|['\"]|$)"
-            r"|127\.0\.0\.1(?::|/|['\"]|$)|\[::1\])"
+            r"(?i)\bldap://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
         ),
         "medium",
         "Connect over LDAPS (ldaps://) so directory credentials never cross the network in plaintext.",
@@ -2551,6 +2563,57 @@ _PATTERNS = [
         "Connect over the secure port with TLS so catalog "
         "data and credentials never cross the network in "
         "plaintext.",
+    ),
+    (
+        # A database connection over
+        # mysql:// sends credentials and
+        # queries without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext MySQL connection",
+        re.compile(
+            r"(?i)\bmysql://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect with TLS required (ssl-mode=REQUIRED) so "
+        "database credentials and queries never cross the "
+        "network in plaintext.",
+    ),
+    (
+        # A database connection over
+        # postgres:// or postgresql://
+        # sends credentials and queries
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext PostgreSQL connection",
+        re.compile(
+            r"(?i)\bpostgres(?:ql)?://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect with sslmode=require or stricter so "
+        "database credentials and queries never cross the "
+        "network in plaintext.",
     ),
 ]
 

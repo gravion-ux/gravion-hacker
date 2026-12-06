@@ -4255,10 +4255,14 @@ class ManifestSourcePolicyTests(unittest.TestCase):
 
     def test_source_plaintext_websocket_flagged(self):
         # A plain ws:// connection is readable in
-        # transit; wss:// and loopback stay clean.
+        # transit; wss:// and loopback addresses,
+        # with or without userinfo, stay clean,
+        # and a lookalike host flags.
         for flagged in (
             "new WebSocket('ws://example.com/socket')",
             'connect("ws://api.example.com/live")',
+            "new WebSocket('ws://localhost.evil.test/socket')",
+            "new WebSocket('WS://example.com/socket')",
         ):
             titles = [f.title for f in audit_source(flagged)]
             self.assertIn("Plaintext websocket connection", titles, flagged)
@@ -4266,6 +4270,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "new WebSocket('wss://example.com/socket')",
             "new WebSocket('ws://localhost:8000/socket')",
             "new WebSocket('ws://127.0.0.1:8000/socket')",
+            "new WebSocket('ws://user@127.0.0.1:8000/socket')",
+            "new WebSocket('ws://[::1]:8000/socket')",
         ):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext websocket connection", titles, clean)
@@ -4524,6 +4530,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "conn = ldap.initialize('ldap://directory.example.test')",
             "LDAP_URI = 'ldap://ldap.example.test:389'",
             "conn = ldap.initialize('ldap://localhost.evil.test')",
+            "conn = ldap.initialize('ldap://user@directory.example.test')",
         ):
             titles = [f.title for f in audit_source(flagged)]
             self.assertIn("Plaintext LDAP connection", titles, flagged)
@@ -4531,6 +4538,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "conn = ldap.initialize('ldaps://directory.example.test')",
             "conn = ldap.initialize('ldap://localhost:389')",
             "conn = ldap.initialize('ldap://127.0.0.1:389')",
+            "conn = ldap.initialize('ldap://user@127.0.0.1:389')",
             "conn = ldap.initialize('ldap://[::1]:389')",
         ):
             titles = [f.title for f in audit_source(clean)]
@@ -5546,6 +5554,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Consul connection", titles, clean)
+
+    def test_source_plaintext_mysql_connection_flagged(self):
+        # A database connection over
+        # mysql:// sends credentials and
+        # queries in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "db = 'mysql://db.example.test:3306/app'",
+            "DATABASE_URL = 'mysql://db.example.test/app'",
+            "db = 'mysql://localhost.evil.test:3306/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext MySQL connection", titles, flagged)
+        for clean in (
+            "db = 'mysql://localhost:3306/app'",
+            "db = 'mysql://user:pass@127.0.0.1:3306/app'",
+            "db = 'mysql://[::1]:3306/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext MySQL connection", titles, clean)
+
+    def test_source_plaintext_postgresql_connection_flagged(self):
+        # A database connection over
+        # postgres:// or postgresql://
+        # sends credentials and queries
+        # in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "db = 'postgres://db.example.test:5432/app'",
+            "DATABASE_URL = 'postgresql://db.example.test/app'",
+            "db = 'postgres://localhost.evil.test:5432/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext PostgreSQL connection", titles, flagged)
+        for clean in (
+            "db = 'postgres://localhost:5432/app'",
+            "db = 'postgresql://user:pass@127.0.0.1:5432/app'",
+            "db = 'postgres://[::1]:5432/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext PostgreSQL connection", titles, clean)
 
 
 class TlsDnsScoringTests(unittest.TestCase):
