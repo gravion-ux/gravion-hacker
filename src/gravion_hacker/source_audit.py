@@ -2251,6 +2251,55 @@ _PATTERNS = [
         "so queries, results and credentials never cross the "
         "network in plaintext.",
     ),
+    (
+        # A database connection over
+        # couchbase:// sends queries,
+        # results and credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Couchbase connection",
+        re.compile(
+            r"(?i)\bcouchbase://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over couchbases:// so database credentials and "
+        "queries never cross the network in plaintext.",
+    ),
+    (
+        # A messaging connection over
+        # pulsar:// sends credentials
+        # and messages without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Pulsar connection",
+        re.compile(
+            r"(?i)\bpulsar://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over pulsar+ssl:// so messaging credentials and "
+        "messages never cross the network in plaintext.",
+    ),
 ]
 
 

@@ -5274,6 +5274,52 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Cassandra connection", titles, clean)
 
+    def test_source_plaintext_couchbase_connection_flagged(self):
+        # A database connection over
+        # couchbase:// sends queries and
+        # credentials in plaintext;
+        # couchbases:// and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "db = 'couchbase://db.example.test:8091/app'",
+            "COUCHBASE_URL = 'couchbase://db.example.test/app'",
+            "db = 'couchbase://localhost.evil.test:8091/app'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Couchbase connection", titles, flagged)
+        for clean in (
+            "db = 'couchbases://db.example.test:18091/app'",
+            "db = 'couchbase://localhost:8091/app'",
+            "db = 'couchbase://user:pass@127.0.0.1/app'",
+            "db = 'couchbase://[::1]/app'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Couchbase connection", titles, clean)
+
+    def test_source_plaintext_pulsar_connection_flagged(self):
+        # A messaging connection over
+        # pulsar:// sends credentials
+        # and messages in plaintext;
+        # pulsar+ssl:// and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "broker = 'pulsar://broker.example.test:6650'",
+            "PULSAR_URL = 'pulsar://broker.example.test'",
+            "broker = 'pulsar://localhost.evil.test:6650'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Pulsar connection", titles, flagged)
+        for clean in (
+            "broker = 'pulsar+ssl://broker.example.test:6651'",
+            "broker = 'pulsar://localhost:6650'",
+            "broker = 'pulsar://user:pass@127.0.0.1:6650'",
+            "broker = 'pulsar://[::1]:6650'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Pulsar connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
