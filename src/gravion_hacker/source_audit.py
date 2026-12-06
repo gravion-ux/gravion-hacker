@@ -3039,6 +3039,53 @@ _PATTERNS = [
         "medium",
         "Connect over aaas:// so authentication and accounting records never cross the network in plaintext.",
     ),
+    (
+        # A remote login connection over
+        # telnet:// sends credentials and
+        # session data without encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: ssh:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Telnet connection",
+        re.compile(
+            r"(?i)\btelnet://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over ssh:// so credentials and session data never cross the network in plaintext.",
+    ),
+    (
+        # A RADIUS connection over
+        # radius:// sends authentication
+        # and accounting records without
+        # transport encryption, so anyone
+        # on the network path can read
+        # them. Only remote plaintext
+        # connections flag: radsec:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext RADIUS connection",
+        re.compile(
+            r"(?i)\bradius://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over radsec:// (RADIUS over TLS) so authentication and accounting "
+        "records never cross the network in plaintext.",
+    ),
 ]
 
 

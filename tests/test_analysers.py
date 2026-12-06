@@ -6102,6 +6102,61 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Diameter connection", titles, clean)
 
+    def test_source_plaintext_telnet_connection_flagged(self):
+        # A remote login connection over
+        # telnet:// sends credentials and
+        # session data in plaintext;
+        # ssh:// and loopback addresses
+        # stay clean, a lookalike host
+        # flags, and the scheme case does
+        # not matter.
+        for flagged in (
+            "host = 'telnet://router.example.test'",
+            "TELNET_URL = 'telnet://router.example.test:23'",
+            "host = 'telnet://localhost.evil.test:23'",
+            "host = 'telnet://user@router.example.test:23'",
+            "host = 'TELNET://router.example.test:23'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Telnet connection", titles, flagged)
+        for clean in (
+            "host = 'ssh://router.example.test:22'",
+            "host = 'telnet://localhost:23'",
+            "host = 'telnet://127.0.0.1:23'",
+            "host = 'telnet://user:pass@127.0.0.1:23'",
+            "host = 'telnet://[::1]:23'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Telnet connection", titles, clean)
+
+    def test_source_plaintext_radius_connection_flagged(self):
+        # A RADIUS connection over
+        # radius:// sends authentication
+        # and accounting records without
+        # transport encryption; radsec://
+        # and loopback addresses stay
+        # clean, a lookalike host flags,
+        # and the scheme case does not
+        # matter.
+        for flagged in (
+            "radius = 'radius://aaa.example.test'",
+            "RADIUS_URL = 'radius://aaa.example.test:1812'",
+            "radius = 'radius://localhost.evil.test:1812'",
+            "radius = 'radius://user@aaa.example.test:1812'",
+            "radius = 'RADIUS://aaa.example.test:1812'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext RADIUS connection", titles, flagged)
+        for clean in (
+            "radius = 'radsec://aaa.example.test:2083'",
+            "radius = 'radius://localhost:1812'",
+            "radius = 'radius://127.0.0.1:1812'",
+            "radius = 'radius://user:pass@127.0.0.1:1812'",
+            "radius = 'radius://[::1]:1812'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext RADIUS connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
