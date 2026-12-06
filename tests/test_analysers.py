@@ -5102,6 +5102,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext CoAP connection", titles, clean)
 
+    def test_source_plaintext_turn_connection_flagged(self):
+        # A media relay connection over
+        # turn:// sends relay credentials
+        # in plaintext; turns:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "relay = 'turn://relay.example.test:3478'",
+            "TURN_URL = 'turn://relay.example.test'",
+            "relay = 'turn://localhost.evil.test:3478'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext TURN connection", titles, flagged)
+        for clean in (
+            "relay = 'turns://relay.example.test:5349'",
+            "relay = 'turn://localhost:3478'",
+            "relay = 'turn://user:pass@127.0.0.1:3478'",
+            "relay = 'turn://[::1]:3478'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext TURN connection", titles, clean)
+
+    def test_source_plaintext_snmp_connection_flagged(self):
+        # A device management connection
+        # over snmp:// sends community
+        # strings in plaintext; loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "device = 'snmp://device.example.test:161'",
+            "SNMP_URL = 'snmp://device.example.test'",
+            "device = 'snmp://localhost.evil.test:161'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext SNMP connection", titles, flagged)
+        for clean in (
+            "device = 'snmp://localhost:161'",
+            "device = 'snmp://user:pass@127.0.0.1:161'",
+            "device = 'snmp://[::1]:161'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext SNMP connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

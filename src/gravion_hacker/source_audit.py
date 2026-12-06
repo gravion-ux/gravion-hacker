@@ -2055,6 +2055,53 @@ _PATTERNS = [
         "medium",
         "Connect over coaps:// so device data and commands never cross the network in plaintext.",
     ),
+    (
+        # A media relay connection over
+        # turn:// sends relay credentials
+        # and session setup without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: turns:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host
+        # such as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext TURN connection",
+        re.compile(
+            r"(?i)\bturn://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over turns:// so relay credentials and session setup never cross the network in plaintext.",
+    ),
+    (
+        # A device management connection
+        # over snmp:// sends community
+        # strings and device data without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext SNMP connection",
+        re.compile(
+            r"(?i)\bsnmp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use SNMPv3 with authentication and privacy so community strings "
+        "and device data never cross the network in plaintext.",
+    ),
 ]
 
 
