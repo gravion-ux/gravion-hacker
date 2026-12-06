@@ -5883,6 +5883,65 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext IPP connection", titles, clean)
 
+    def test_source_cors_allow_all_enabled_flagged(self):
+        # An allow-all CORS switch trusts
+        # every origin without writing the
+        # wildcard literal; the switches
+        # set to False and builders naming
+        # a fixed origin stay clean.
+        for flagged in (
+            "CORS_ALLOW_ALL_ORIGINS = True",
+            "CORS_ORIGIN_ALLOW_ALL = True",
+            'settings["CORS_ALLOW_ALL_ORIGINS"] = True',
+            "cors_allow_all_origins = true",
+            'config.allowedOrigins("*")',
+            'config.allowedOriginPatterns("*")',
+            'config.setAllowedOrigins(List.of("*"))',
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("CORS allow-all enabled", titles, flagged)
+        for clean in (
+            "CORS_ALLOW_ALL_ORIGINS = False",
+            "CORS_ORIGIN_ALLOW_ALL = False",
+            'CORS_ALLOWED_ORIGINS = ["https://app.example.test"]',
+            'config.allowedOrigins("https://app.example.test")',
+            'config.setAllowedOrigins(List.of("https://app.example.test"))',
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("CORS allow-all enabled", titles, clean)
+
+    def test_source_plaintext_modbus_connection_flagged(self):
+        # Modbus TCP sends device data
+        # and control commands without
+        # encryption or authentication;
+        # the TLS client, modbus+tls://,
+        # a serial client and loopback
+        # addresses stay clean, and a
+        # lookalike host flags.
+        for flagged in (
+            "plc = 'modbus://plc.example.test:502'",
+            "MODBUS_URL = 'modbus://10.0.0.5:502/unit/1'",
+            "plc = 'modbus://localhost.evil.test:502'",
+            "plc = 'modbus://user@plc.example.test:502'",
+            "plc = 'MODBUS://plc.example.test:502'",
+            "client = ModbusTcpClient('plc.example.test', port=502)",
+            "client = ModbusTcpClient(host, port=502)",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Modbus connection", titles, flagged)
+        for clean in (
+            "plc = 'modbus+tls://plc.example.test:802'",
+            "plc = 'modbus://localhost:502'",
+            "plc = 'modbus://127.0.0.1:502'",
+            "plc = 'modbus://user:pass@127.0.0.1:502'",
+            "plc = 'modbus://[::1]:502'",
+            "client = ModbusTlsClient('plc.example.test', port=802)",
+            "client = ModbusSerialClient(port='/dev/ttyUSB0')",
+            "client = ModbusTcpClient('127.0.0.1', port=502)",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Modbus connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

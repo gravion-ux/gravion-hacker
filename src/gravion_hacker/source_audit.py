@@ -2851,6 +2851,53 @@ _PATTERNS = [
         "medium",
         "Connect over ipps:// so print credentials and documents never cross the network in plaintext.",
     ),
+    (
+        # An allow-all CORS switch answers
+        # every origin without ever writing
+        # the wildcard literal the wildcard
+        # check looks for: the settings
+        # switches (current and legacy
+        # spellings) and the builder calls
+        # handed "*" all trust every site
+        # that asks. The switches set to
+        # False and builders naming a fixed
+        # origin stay clean.
+        "CORS allow-all enabled",
+        re.compile(
+            r"(?i)\bCORS_(?:ALLOW_ALL_ORIGINS|ORIGIN_ALLOW_ALL)['\"]?\s*\]?\s*[:=]\s*(?:True|true)\b"
+            r"|\ballowedOrigin(?:s|Patterns)\s*\(\s*['\"]\*['\"]"
+            r"|\bsetAllowedOrigins\s*\([^)]*['\"]\*['\"]"
+        ),
+        "medium",
+        "Allow only the named origins the API serves; never switch on allow-all CORS.",
+    ),
+    (
+        # Modbus TCP carries no encryption
+        # or authentication, so anyone on
+        # the network path can read device
+        # data and issue control commands.
+        # The plaintext spellings are the
+        # modbus:// address and the TCP
+        # client constructor; the TLS
+        # client, a modbus+tls:// address,
+        # a serial client and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Modbus connection",
+        re.compile(
+            r"(?i)\bmodbus://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+            r"|\bModbusTcpClient\s*\((?!\s*['\"](?:localhost|127\.0\.0\.1|\[::1\])['\"])"
+        ),
+        "medium",
+        "Use Modbus over TLS or tunnel it over a VPN so device data and "
+        "control commands never cross the network in plaintext.",
+    ),
 ]
 
 
