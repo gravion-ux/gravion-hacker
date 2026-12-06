@@ -5685,6 +5685,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Oracle connection", titles, clean)
 
+    def test_source_plaintext_ntp_connection_flagged(self):
+        # A time connection over ntp://
+        # sends time in plaintext; nts://
+        # and loopback addresses stay
+        # clean, and a lookalike host flags.
+        for flagged in (
+            "ntp_server = 'ntp://time.example.test'",
+            "NTP_URL = 'ntp://ntp.example.test:123'",
+            "ntp_server = 'ntp://localhost.evil.test:123'",
+            "ntp_server = 'ntp://user@time.example.test'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext NTP connection", titles, flagged)
+        for clean in (
+            "ntp_server = 'nts://time.example.test'",
+            "ntp_server = 'ntp://localhost:123'",
+            "ntp_server = 'ntp://127.0.0.1:123'",
+            "ntp_server = 'ntp://user@127.0.0.1:123'",
+            "ntp_server = 'ntp://[::1]:123'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext NTP connection", titles, clean)
+
+    def test_source_plaintext_pop3_connection_flagged(self):
+        # A mail connection over pop3://
+        # sends credentials in plaintext;
+        # pop3s:// and loopback addresses
+        # stay clean, and a lookalike host
+        # flags.
+        for flagged in (
+            "mailbox = 'pop3://mail.example.test'",
+            "POP3_URL = 'pop3://mail.example.test:110'",
+            "mailbox = 'pop3://localhost.evil.test:110'",
+            "mailbox = 'pop3://user@mail.example.test'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext POP3 connection", titles, flagged)
+        for clean in (
+            "mailbox = 'pop3s://mail.example.test:995'",
+            "mailbox = 'pop3://localhost:110'",
+            "mailbox = 'pop3://127.0.0.1:110'",
+            "mailbox = 'pop3://user:pass@127.0.0.1:110'",
+            "mailbox = 'pop3://[::1]:110'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext POP3 connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

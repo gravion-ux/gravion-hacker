@@ -2714,6 +2714,51 @@ _PATTERNS = [
         "Connect over TCPS with TLS so database credentials "
         "and queries never cross the network in plaintext.",
     ),
+    (
+        # A time connection over ntp://
+        # sends time requests and
+        # responses without authentication
+        # or encryption, so anyone on the
+        # network path can spoof or alter
+        # them. Only remote plaintext
+        # connections flag: nts:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext NTP connection",
+        re.compile(
+            r"(?i)\bntp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use Network Time Security (NTS) so time responses are authenticated and cannot be spoofed in plaintext.",
+    ),
+    (
+        # A mail connection over pop3://
+        # sends credentials and messages
+        # without encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: pop3s:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext POP3 connection",
+        re.compile(
+            r"(?i)\bpop3://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over pop3s:// so mail credentials and messages never cross the network in plaintext.",
+    ),
 ]
 
 
