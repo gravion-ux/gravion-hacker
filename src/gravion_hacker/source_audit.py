@@ -3106,7 +3106,8 @@ _PATTERNS = [
             r"|\[::1\]))"
         ),
         "medium",
-        "Connect over smpps:// (SMPP over TLS) so message bodies and bind credentials never cross the network in plaintext.",
+        "Connect over smpps:// (SMPP over TLS) so message bodies and bind "
+        "credentials never cross the network in plaintext.",
     ),
     (
         # A building-automation connection
@@ -3129,7 +3130,8 @@ _PATTERNS = [
             r"|\[::1\]))"
         ),
         "medium",
-        "Use a secure BACnet/SC endpoint over wss:// so device commands and readings never cross the network in plaintext.",
+        "Use a secure BACnet/SC endpoint over wss:// so device commands "
+        "and readings never cross the network in plaintext.",
     ),
 ]
 
