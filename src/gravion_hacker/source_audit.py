@@ -2945,6 +2945,54 @@ _PATTERNS = [
         "medium",
         "Connect over icaps:// so adapted content and credentials never cross the network in plaintext.",
     ),
+    (
+        # A file-sharing connection over
+        # dav:// sends credentials and
+        # file contents without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: davs:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext WebDAV connection",
+        re.compile(
+            r"(?i)\bdav://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over davs:// so file contents and credentials never cross the network in plaintext.",
+    ),
+    (
+        # A version-control connection over
+        # svn:// sends credentials and
+        # repository contents without
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: svn+ssh://,
+        # https:// and loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext SVN connection",
+        re.compile(
+            r"(?i)\bsvn://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over svn+ssh:// or https:// so repository contents and "
+        "credentials never cross the network in plaintext.",
+    ),
 ]
 
 

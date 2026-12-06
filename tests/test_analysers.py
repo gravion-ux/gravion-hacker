@@ -5995,6 +5995,60 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext ICAP connection", titles, clean)
 
+    def test_source_plaintext_webdav_connection_flagged(self):
+        # A file-sharing connection over
+        # dav:// sends credentials and
+        # file contents in plaintext;
+        # davs:// and loopback addresses
+        # stay clean, a lookalike host
+        # flags, and the scheme case does
+        # not matter.
+        for flagged in (
+            "files = 'dav://files.example.test/share'",
+            "DAV_URL = 'dav://files.example.test:80/share'",
+            "files = 'dav://localhost.evil.test/share'",
+            "files = 'dav://user@files.example.test/share'",
+            "files = 'DAV://files.example.test/share'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext WebDAV connection", titles, flagged)
+        for clean in (
+            "files = 'davs://files.example.test/share'",
+            "files = 'dav://localhost/share'",
+            "files = 'dav://127.0.0.1:80/share'",
+            "files = 'dav://user:pass@127.0.0.1/share'",
+            "files = 'dav://[::1]/share'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext WebDAV connection", titles, clean)
+
+    def test_source_plaintext_svn_connection_flagged(self):
+        # A version-control connection
+        # over svn:// sends credentials
+        # and repository contents in
+        # plaintext; svn+ssh:// and
+        # loopback addresses stay clean,
+        # a lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "repo = 'svn://svn.example.test/repo'",
+            "SVN_URL = 'svn://svn.example.test:3690/repo'",
+            "repo = 'svn://localhost.evil.test/repo'",
+            "repo = 'svn://user@svn.example.test/repo'",
+            "repo = 'SVN://svn.example.test/repo'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext SVN connection", titles, flagged)
+        for clean in (
+            "repo = 'svn+ssh://svn.example.test/repo'",
+            "repo = 'svn://localhost/repo'",
+            "repo = 'svn://127.0.0.1:3690/repo'",
+            "repo = 'svn://user:pass@127.0.0.1/repo'",
+            "repo = 'svn://[::1]/repo'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext SVN connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
