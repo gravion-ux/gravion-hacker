@@ -5367,6 +5367,52 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext ClickHouse connection", titles, clean)
 
+    def test_source_plaintext_neo4j_connection_flagged(self):
+        # A graph database connection over
+        # neo4j:// sends queries and
+        # credentials in plaintext;
+        # neo4j+s://, bolt+s:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "db = 'neo4j://db.example.test:7687'",
+            "NEO4J_URL = 'neo4j://db.example.test'",
+            "db = 'neo4j://localhost.evil.test:7687'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Neo4j connection", titles, flagged)
+        for clean in (
+            "db = 'neo4j+s://db.example.test:7687'",
+            "db = 'bolt+s://db.example.test:7687'",
+            "db = 'neo4j://localhost:7687'",
+            "db = 'neo4j://user:pass@127.0.0.1:7687'",
+            "db = 'neo4j://[::1]:7687'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Neo4j connection", titles, clean)
+
+    def test_source_plaintext_syslog_connection_flagged(self):
+        # A logging connection over
+        # syslog:// sends log messages in
+        # plaintext; syslog+tls:// and
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "log = 'syslog://logs.example.test:514'",
+            "SYSLOG_URL = 'syslog://logs.example.test'",
+            "log = 'syslog://localhost.evil.test:514'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Syslog connection", titles, flagged)
+        for clean in (
+            "log = 'syslog+tls://logs.example.test:6514'",
+            "log = 'syslog://localhost:514'",
+            "log = 'syslog://user:pass@127.0.0.1:514'",
+            "log = 'syslog://[::1]:514'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Syslog connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

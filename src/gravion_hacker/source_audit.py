@@ -2351,6 +2351,55 @@ _PATTERNS = [
         "Connect over clickhouses:// so database credentials and "
         "queries never cross the network in plaintext.",
     ),
+    (
+        # A graph database connection over
+        # neo4j:// sends queries, results
+        # and credentials without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote
+        # plaintext connections flag:
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is
+        # remote, so it flags.
+        "Plaintext Neo4j connection",
+        re.compile(
+            r"(?i)\bneo4j://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over neo4j+s:// or bolt+s:// so database "
+        "credentials and queries never cross the network in "
+        "plaintext.",
+    ),
+    (
+        # A logging connection over
+        # syslog:// sends log messages
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Syslog connection",
+        re.compile(
+            r"(?i)\bsyslog://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over syslog+tls:// so log messages never "
+        "cross the network in plaintext.",
+    ),
 ]
 
 
