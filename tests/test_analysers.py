@@ -5460,6 +5460,49 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext DNS connection", titles, clean)
 
+    def test_source_plaintext_thrift_connection_flagged(self):
+        # A service connection over
+        # thrift:// sends RPC payloads
+        # and credentials in plaintext;
+        # loopback addresses stay clean,
+        # and a lookalike host flags.
+        for flagged in (
+            "rpc = 'thrift://service.example.test:9090'",
+            "THRIFT_URL = 'thrift://service.example.test'",
+            "rpc = 'thrift://localhost.evil.test:9090'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Thrift connection", titles, flagged)
+        for clean in (
+            "rpc = 'thrift://localhost:9090'",
+            "rpc = 'thrift://user:pass@127.0.0.1:9090'",
+            "rpc = 'thrift://[::1]:9090'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Thrift connection", titles, clean)
+
+    def test_source_plaintext_zookeeper_connection_flagged(self):
+        # A coordination connection over
+        # zookeeper:// sends ensemble
+        # data and credentials in
+        # plaintext; loopback addresses
+        # stay clean, and a lookalike
+        # host flags.
+        for flagged in (
+            "zk = 'zookeeper://ensemble.example.test:2181'",
+            "ZK_URL = 'zookeeper://ensemble.example.test'",
+            "zk = 'zookeeper://localhost.evil.test:2181'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext ZooKeeper connection", titles, flagged)
+        for clean in (
+            "zk = 'zookeeper://localhost:2181'",
+            "zk = 'zookeeper://user:pass@127.0.0.1:2181'",
+            "zk = 'zookeeper://[::1]:2181'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext ZooKeeper connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
