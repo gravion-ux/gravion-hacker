@@ -319,6 +319,56 @@ _PATTERNS = [
         "Prefer textContent or a sanitizer to prevent XSS.",
     ),
     (
+        # The same reflected XSS wears server-side
+        # spellings the JS sink never sees: PHP
+        # echoes a superglobal straight to the page
+        # (echo, print, or the <?= short tag, with
+        # concatenation joining it to fixed text),
+        # and Java writes a request parameter to the
+        # response writer (response.getWriter() or a
+        # JSP out.print). An echo of a fixed string
+        # or a bare variable stays clean, and the
+        # escaped spellings — htmlspecialchars in
+        # PHP, Encode.forHtml / escapeHtml in Java —
+        # stay clean too, because the value is
+        # encoded before it reaches the page.
+        "Reflected XSS in PHP output",
+        re.compile(
+            r"\becho\s+(?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
+            r"|\bprint\s+(?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
+            r"|<\?=\s*(?![^?]*htmlspecialchars\s*\()[^?]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
+        ),
+        "medium",
+        "Escape request values with htmlspecialchars before echoing them.",
+    ),
+    (
+        "Reflected XSS in Java output",
+        re.compile(
+            r"(?:\bgetWriter\s*\(\)\s*\.\s*(?:write|print|println)|\bout\s*\.\s*(?:print|println))"
+            r"\s*\((?![^)]*(?:Encode\.forHtml|escapeHtml)\s*\()[^)]*(?:getParameter|getParameterValues|getHeader|getQueryString)\s*\("
+        ),
+        "medium",
+        "Escape request values before writing them to the response.",
+    ),
+    (
+        # Marking a value trusted bypasses the
+        # template engine's escaping entirely, so
+        # the same unescaped write rides other
+        # engines: Jinja2/Django's |safe filter,
+        # Django's mark_safe() helper, and Rails'
+        # html_safe. A fixed literal marked safe is
+        # the developer's own markup and stays
+        # clean — only a variable or expression
+        # value flags, exactly as template.HTML
+        # treats fixed markup in the Go taint pass.
+        "Trusted markup bypass",
+        re.compile(
+            r"\|\s*safe\b|\bmark_safe\s*\(\s*(?!['\"])|(?<![\"'])\.html_safe\b"
+        ),
+        "medium",
+        "Escape user input; mark only fixed markup you wrote as safe.",
+    ),
+    (
         "Disabled TLS verification",
         # CERT_NONE and the unverified-context factory
         # switch verification off just as surely as
@@ -4121,6 +4171,14 @@ _GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.(?:HTML|HTMLAttr|JS|CSS|URL)\s
 _GO_LOG_SINK = re.compile(
     r"\blog\.(?:Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)\s*\("
 )
+# Writing request data to the response with
+# fmt.Fprintf / Fprint / Fprintln sends it to the
+# browser unescaped — the Go spelling of the
+# reflected XSS the PHP and Java patterns flag.
+# The first argument is the writer, so only the
+# arguments after it are inspected; a fixed
+# format string with fixed values stays clean.
+_GO_WRITE_SINK = re.compile(r"\bfmt\.(?:Fprintf|Fprint|Fprintln)\s*\(")
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
 )
@@ -4595,6 +4653,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "Never log request data as-is; log a fixed "
                             "event and redact or hash any value you "
                             "must record.",
+                        )
+                    )
+        for match in _GO_WRITE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(
+                _go_arg_request_derived(arg, tainted) for arg in args[1:]
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
                         )
                     )
         append_match = _GO_APPEND_ASSIGN.match(line)

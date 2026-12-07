@@ -966,3 +966,50 @@ only, so a fast hash on a password in Go, PHP, C# or Java audited clean.
 
 Rule: a password-hashing check must follow the password argument, not the
 library name — same risk, different spelling.
+
+## 2026-12-08 — Reflected-XSS sink covered JS/TS only
+
+The `Unsafe HTML sink` pattern knew `innerHTML`, `outerHTML`,
+`document.write`, `dangerouslySetInnerHTML`, `.html()`, `v-html` and
+`bypassSecurityTrust*` only, so the same reflected XSS in PHP, Java and
+Go audited clean even though the request value reaches the page as raw
+markup exactly like the JS spellings.
+
+- Rejected: `echo $_GET['q'];`, `<?= $_GET['x'] ?>`,
+  `response.getWriter().write(request.getParameter("q"));`,
+  `out.print(request.getParameter("q"));` and
+  `fmt.Fprintf(w, r.FormValue("x"))` produced no finding.
+- Corrected: new `Reflected XSS in PHP output` and `Reflected XSS in
+  Java output` patterns flag `echo` / `print` / `<?=` of the `$_GET`,
+  `$_POST`, `$_REQUEST` and `$_COOKIE` superglobals and
+  `getWriter().write/print/println` / `out.print/println` of
+  `getParameter`, `getParameterValues`, `getHeader` and `getQueryString`;
+  the Go taint pass now flags `fmt.Fprintf` / `Fprint` / `Fprintln`
+  with a request-derived argument after the writer, inline or via a
+  tainted variable. Fixed strings, bare variables and the escaped
+  spellings (`htmlspecialchars`, `Encode.forHtml` / `escapeHtml`) stay
+  clean. Pinned by `test_source_reflected_xss_in_php_and_java_flagged`
+  and `test_source_go_fprintf_request_data_flagged`.
+
+Rule: when a sink check is extended to a new language, cover that
+language's output entry points too — the same unescaped write under a
+different function name is still the same XSS.
+
+## 2026-12-08 — Trusted-markup bypasses had no check
+
+No pattern flagged a value marked trusted for the template engine, so
+Jinja2/Django `|safe`, Django `mark_safe()` and Rails `html_safe`
+audited clean even though each disables escaping exactly like Go's
+`template.HTML` — which the taint pass already flags as
+`Request data marked as safe HTML`.
+
+- Rejected: `{{ user_input|safe }}`, `return mark_safe(user_input)` and
+  `<%= user_input.html_safe %>` produced no finding.
+- Corrected: a new `Trusted markup bypass` pattern flags the `|safe`
+  filter (with or without spaces), `mark_safe()` with a non-literal
+  argument, and `.html_safe` on a non-literal receiver, with a fixed
+  literal marked safe and a plain interpolation staying clean. Pinned by
+  `test_source_trusted_markup_bypass_flagged`.
+
+Rule: a bypass of the escaper is a sink in every engine — if one
+engine's trusted-type conversion is flagged, the others must be too.

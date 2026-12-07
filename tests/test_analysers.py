@@ -2977,6 +2977,72 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Unsafe HTML sink", titles, code)
 
+    def test_source_reflected_xss_in_php_and_java_flagged(self):
+        # The reflected XSS sink is JS/TS-only no
+        # longer: PHP echoes a superglobal straight
+        # to the page, and Java writes a request
+        # parameter to the response writer. A fixed
+        # string, a bare variable and the escaped
+        # spellings (htmlspecialchars, Encode.forHtml
+        # / escapeHtml) stay clean.
+        for code in (
+            "echo $_GET['q'];",
+            'echo "Hello " . $_GET[\'name\'];',
+            "print $_POST['x'];",
+            "<?= $_GET['x'] ?>",
+            "echo $_REQUEST['q'];",
+            "echo $_COOKIE['theme'];",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in PHP output", titles, code)
+        for code in (
+            'response.getWriter().write(request.getParameter("q"));',
+            'response.getWriter().println(request.getParameterValues("q")[0]);',
+            'out.print(request.getParameter("q"));',
+            'response.getWriter().write(request.getHeader("X-Foo"));',
+            'response.getWriter().print(request.getQueryString());',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Java output", titles, code)
+        for code in (
+            'echo "Hello";',
+            "echo $name;",
+            "echo htmlspecialchars($_GET['q']);",
+            "echo $_SERVER['REMOTE_ADDR'];",
+            'response.getWriter().write("Hello");',
+            "out.println(escaped);",
+            'response.getWriter().write(Encode.forHtml(request.getParameter("q")));',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in PHP output", titles, code)
+            self.assertNotIn("Reflected XSS in Java output", titles, code)
+
+    def test_source_trusted_markup_bypass_flagged(self):
+        # Marking a value trusted bypasses the
+        # template engine's escaping: Jinja2/Django
+        # |safe, Django mark_safe() and Rails
+        # html_safe all write the value out as raw
+        # markup. A fixed literal marked safe is the
+        # developer's own markup and stays clean,
+        # and a plain interpolation escapes.
+        for code in (
+            "{{ user_input|safe }}",
+            "{{ user_input | safe }}",
+            "return mark_safe(user_input)",
+            "return mark_safe(comment.body)",
+            "<%= user_input.html_safe %>",
+            "html = name.html_safe",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Trusted markup bypass", titles, code)
+        for code in (
+            "{{ user_input }}",
+            "return mark_safe('<b>hi</b>')",
+            '<%= "fixed".html_safe %>',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Trusted markup bypass", titles, code)
+
     def test_yaml_safe_loader_spellings_not_flagged(self):
         # The safe YAML loaders keep their protection
         # under module-qualified spellings, so
@@ -3829,6 +3895,54 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertNotIn(
                 "Request data marked as safe HTML", titles, code
             )
+
+    def test_source_go_fprintf_request_data_flagged(self):
+        # Writing request data to the response with
+        # fmt.Fprintf / Fprint / Fprintln sends it to
+        # the browser unescaped — reflected XSS in
+        # the Go spelling. The writer is the first
+        # argument, so a request value in any later
+        # argument flags, inline or via a tainted
+        # variable (including an index read). A fixed
+        # format string with fixed or unknown plain
+        # values stays clean.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintf(w, r.FormValue("x"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintf(w, "%s", r.URL.Query().Get("x"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    fmt.Fprintf(w, "hi %s", x)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.URL.Query()["x"][0]\n'
+            '    fmt.Fprint(w, x)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintln(w, r.PostFormValue("x"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in Go output"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintf(w, "Hello")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintf(w, "%d", count)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    fmt.Fprintf(w, "%s", name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in Go output", titles, code)
 
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
