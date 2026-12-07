@@ -2992,6 +2992,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "<?= $_GET['x'] ?>",
             "echo $_REQUEST['q'];",
             "echo $_COOKIE['theme'];",
+            "printf(\"%s\", $_GET['q']);",
+            "printf($_GET['q']);",
+            "vprintf(\"%s\", array($_POST['x']));",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Reflected XSS in PHP output", titles, code)
@@ -3008,6 +3011,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'echo "Hello";',
             "echo $name;",
             "echo htmlspecialchars($_GET['q']);",
+            "printf(\"%s\", htmlspecialchars($_GET['q']));",
+            "vprintf(\"%s\", array(htmlspecialchars($_POST['x'])));",
             "echo $_SERVER['REMOTE_ADDR'];",
             'response.getWriter().write("Hello");',
             "out.println(escaped);",
@@ -3056,6 +3061,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '$msg = "Hello $_GET[name]";\n'
             '$greeting = $msg;\n'
             'echo $greeting;',
+            "$msg = $_GET['q'];\n"
+            'printf("%s", $msg);',
+            "$msg = $_GET['q'];\n"
+            'vprintf("%s", array($msg));',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Reflected XSS in PHP output", titles, code)
@@ -3075,6 +3084,40 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '$msg = "Hello $_GET[name]";\n'
             '$msg = htmlspecialchars($msg);\n'
             'echo $msg;',
+            "$msg = $_GET['q'];\n"
+            'printf("%s", htmlspecialchars($msg));',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in PHP output", titles, code)
+
+    def test_source_php_single_line_assign_and_echo_flagged(self):
+        # The taint pass read one statement per
+        # line, so an assignment and its echo on
+        # the same line — $msg = $_GET['q'];
+        # echo $msg; — audited clean: the
+        # assignment swallowed the echo for the
+        # whole line. Statements are now split on
+        # semicolons and seen in order, so the
+        # echo flags, a clean reassignment before
+        # the echo stays clean, and a semicolon
+        # inside a string literal does not split
+        # the statement.
+        for code in (
+            "$msg = $_GET['q']; echo $msg;",
+            "$msg = \"Hello \" . $_GET['q']; echo $msg;",
+            "$msg = $_GET['q']; print $msg;",
+            "$msg = $_GET['q']; printf(\"%s\", $msg);",
+            "<?php $msg = $_GET['q']; echo $msg;",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in PHP output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in PHP output"), 1, code
+            )
+        for code in (
+            "$msg = $_GET['q']; $msg = \"fixed\"; echo $msg;",
+            "$msg = \"a;b\"; echo $msg;",
+            "$msg = $_GET['q']; echo \"fixed\";",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Reflected XSS in PHP output", titles, code)
@@ -4059,6 +4102,17 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '    x := r.FormValue("x")\n'
             '    io.WriteString(w, x)\n'
             '}',
+            'func handler(c *gin.Context, r *http.Request) {\n'
+            '    c.Writer.Write([]byte(r.FormValue("x")))\n'
+            '}',
+            'func handler(c *gin.Context, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    c.Writer.Write([]byte(x))\n'
+            '}',
+            'func handler(ctx *gin.Context, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    ctx.Writer.Write([]byte("Hello " + x))\n'
+            '}',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Reflected XSS in Go output", titles, code)
@@ -4080,6 +4134,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    f.Write([]byte(r.FormValue("x")))\n'
+            '}',
+            'func handler(c *gin.Context, r *http.Request) {\n'
+            '    c.Writer.Write([]byte("Hello"))\n'
+            '}',
+            'func handler(c *gin.Context, r *http.Request) {\n'
+            '    c.Writer.Write([]byte(name))\n'
             '}',
         ):
             titles = [f.title for f in audit_source(code)]

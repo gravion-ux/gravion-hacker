@@ -3,6 +3,76 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — gin-style c.Writer.Write reflected output audited clean
+
+The `Reflected XSS in Go output` check knew the plain-writer spelling
+(`w.Write`, `rw.Write`, ...) and the `fmt.Fprintf` / `io.WriteString`
+spellings, but framework handlers write through a nested writer —
+`c.Writer.Write([]byte(name))` in gin-style code — so the same
+unescaped write audited clean: the response-writer receiver list
+never matched a `.Writer` field.
+
+- Rejected: `c.Writer.Write([]byte(r.FormValue("x")))` and
+  `x := r.FormValue("x"); c.Writer.Write([]byte(x))` (and the
+  `ctx.Writer` spelling) produced no finding.
+- Corrected: the response-write sink also matches
+  `<ident>.Writer.Write(`, so any receiver's `.Writer` field flags
+  exactly like the plain-writer spelling. A fixed byte slice, an
+  untainted variable and a file or buffer Write stay clean. Pinned by
+  `test_source_go_response_write_request_data_flagged`.
+
+Rule: when a sink check lists receiver names, cover the nested
+spelling too — the same unescaped write under a framework's writer
+field is still the same XSS.
+
+## 2026-12-08 — PHP printf / vprintf of request data audited clean
+
+The `Reflected XSS in PHP output` pattern knew `echo`, `print` and
+`<?=`, but not `printf` / `vprintf`, so `printf("%s", $_GET['name'])`
+audited clean even though the request value reaches the page
+unescaped exactly like an echo — and the PHP taint pass only knew
+the same three output spellings, so `printf("%s", $msg)` of a
+tainted variable audited clean too.
+
+- Rejected: `printf("%s", $_GET['name'])`, `printf($_GET['q'])`,
+  `vprintf("%s", array($_POST['x']))` and `printf("%s", $msg)` /
+  `vprintf("%s", array($msg))` with `$msg` tainted by a superglobal
+  produced no finding.
+- Corrected: the direct pattern flags `printf` / `vprintf` of a
+  superglobal (with the same htmlspecialchars lookahead as echo /
+  print), and the taint pass treats both as output sinks. An
+  `htmlspecialchars()` wrap stays clean in both spellings. Pinned by
+  `test_source_reflected_xss_in_php_and_java_flagged` and
+  `test_source_php_interpolated_superglobal_echoed_via_variable_flagged`.
+
+Rule: when an output check lists output spellings, cover the
+formatting family too — printf is echo with a format string, not a
+different sink.
+
+## 2026-12-08 — PHP assign-and-echo on one line skipped by the taint pass
+
+The PHP taint pass read one statement per line, so an assignment and
+its echo on the same line — `$msg = $_GET['q']; echo $msg;` —
+audited clean: the assignment regex consumed the whole line and the
+`continue` skipped the output check for that line, even though the
+same two statements on separate lines flagged.
+
+- Rejected: `$msg = $_GET['q']; echo $msg;`,
+  `$msg = "Hello " . $_GET['q']; echo $msg;` and
+  `$msg = $_GET['q']; printf("%s", $msg);` produced no finding.
+- Corrected: each line is split into `;`-separated statements
+  (semicolons inside quotes and parentheses kept intact, so a `for`
+  header and a `;` inside a string literal never split) and the
+  statements are processed in order, so the echo on the same line
+  sees the taint the assignment just set. A clean reassignment
+  before the echo, a fixed echo and a `;` inside a string literal
+  stay clean. Pinned by
+  `test_source_php_single_line_assign_and_echo_flagged`.
+
+Rule: a line-based pass that stops at the first statement misses
+every statement after the first semicolon — split the line into
+statements and walk them in order.
+
 ## 2026-12-08 — Go cookies set with http.SetCookie missed the Secure check
 
 The `Cookie without Secure` check only knew the Python

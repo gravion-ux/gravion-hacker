@@ -322,20 +322,23 @@ _PATTERNS = [
         # The same reflected XSS wears server-side
         # spellings the JS sink never sees: PHP
         # echoes a superglobal straight to the page
-        # (echo, print, or the <?= short tag, with
-        # concatenation joining it to fixed text),
-        # and Java writes a request parameter to the
-        # response writer (response.getWriter() or a
-        # JSP out.print). An echo of a fixed string
-        # or a bare variable stays clean, and the
-        # escaped spellings — htmlspecialchars in
-        # PHP, Encode.forHtml / escapeHtml in Java —
+        # (echo, print, printf / vprintf, or the
+        # <?= short tag, with concatenation joining
+        # it to fixed text), and Java writes a
+        # request parameter to the response writer
+        # (response.getWriter() or a JSP out.print).
+        # An echo of a fixed string or a bare
+        # variable stays clean, and the escaped
+        # spellings — htmlspecialchars in PHP,
+        # Encode.forHtml / escapeHtml in Java —
         # stay clean too, because the value is
         # encoded before it reaches the page.
         "Reflected XSS in PHP output",
         re.compile(
             r"\becho\s+(?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
             r"|\bprint\s+(?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
+            r"|\bprintf\s*\((?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
+            r"|\bvprintf\s*\((?![^;\n]*htmlspecialchars\s*\()[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
             r"|<\?=\s*(?![^?]*htmlspecialchars\s*\()[^?]*\$_(?:GET|POST|REQUEST|COOKIE)\b"
         ),
         "medium",
@@ -4198,9 +4201,15 @@ _GO_WRITE_SINK = re.compile(r"\bfmt\.(?:Fprintf|Fprint|Fprintln)\s*\(")
 # response-writer receivers flag (w, rw, res,
 # resp, writer) — a file or buffer Write of the
 # same value is a different issue, not a
-# reflected write to the page.
+# reflected write to the page. Framework
+# handlers write through a nested writer
+# instead — c.Writer.Write(...) in gin-style
+# code — so the same Write off any .Writer
+# field flags too, while a plain .Write on
+# any other receiver stays clean.
 _GO_RESPONSE_WRITE_SINK = re.compile(
     r"\b(?:w|rw|res|resp|writer)\.Write\s*\("
+    r"|\b[A-Za-z_]\w*\.Writer\.Write\s*\("
 )
 _GO_WRITE_STRING_SINK = re.compile(r"\bio\.WriteString\s*\(")
 _GO_COOKIE_LITERAL = re.compile(
@@ -4816,36 +4825,85 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
 
 # A PHP superglobal interpolated into a
 # double-quoted string is only half the story:
-# the echo / print branches flag the superglobal
-# on the same line as the output call, so a value
-# first assigned to a variable — $msg = "Hello
-# $_GET['name']" — and echoed later audited
-# clean. This light intra-procedural taint pass
-# mirrors the Go one: a variable assigned a
-# right-hand side carrying a superglobal read
-# (direct, interpolated, or concatenated) is
-# tainted, taint flows through plain assignments
-# and .= appends, a reassignment to a clean
-# value or an htmlspecialchars() wrap clears it,
-# and an echo / print / <?= of a tainted variable
-# flags. Taint resets at a function boundary,
-# exactly as the Go pass resets on a func decl.
-# $_SERVER stays out, exactly as the echo
-# pattern leaves it clean.
+# the echo / print / printf branches flag the
+# superglobal on the same line as the output
+# call, so a value first assigned to a variable
+# — $msg = "Hello $_GET['name']" — and echoed
+# later audited clean. This light
+# intra-procedural taint pass mirrors the Go
+# one: a variable assigned a right-hand side
+# carrying a superglobal read (direct,
+# interpolated, or concatenated) is tainted,
+# taint flows through plain assignments and .=
+# appends, a reassignment to a clean value or
+# an htmlspecialchars() wrap clears it, and an
+# echo / print / printf / vprintf / <?= of a
+# tainted variable flags. Taint resets at a
+# function boundary, exactly as the Go pass
+# resets on a func decl. $_SERVER stays out,
+# exactly as the echo pattern leaves it clean.
+# Statements are split on semicolons (outside
+# quotes and parentheses), so an assignment
+# and its echo on one line — $msg =
+# $_GET['q']; echo $msg; — are seen in order
+# instead of the assignment swallowing the
+# echo for the whole line.
 _PHP_SUPERGLOBAL = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\b")
 _PHP_ASSIGN = re.compile(r"^\s*\$([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$")
 _PHP_APPEND_ASSIGN = re.compile(r"^\s*\$([A-Za-z_]\w*)\s*\.=\s*(.+)$")
 _PHP_FUNCTION_DECL = re.compile(r"^\s*function\b")
-_PHP_OUTPUT = re.compile(r"\becho\b|\bprint\b|<\?=")
+_PHP_OUTPUT = re.compile(
+    r"\becho\b|\bprint\b|\bprintf\b|\bvprintf\b|<\?="
+)
 _PHP_VAR = re.compile(r"\$([A-Za-z_]\w*)")
 _PHP_ESCAPED = re.compile(r"\bhtmlspecialchars\s*\(")
 
 
+def _php_statements(line: str) -> list[str]:
+    """Split a PHP line into `;`-separated statements, keeping
+    semicolons inside single/double-quoted strings and inside
+    parentheses (a for header) intact, so a statement's
+    semicolon is a real statement boundary."""
+    statements: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    escaped = False
+    depth = 0
+    for char in line:
+        if quote is not None:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'":
+            quote = char
+            current.append(char)
+        elif char == "(":
+            depth += 1
+            current.append(char)
+        elif char == ")":
+            depth = max(0, depth - 1)
+            current.append(char)
+        elif char == ";" and depth == 0:
+            statements.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    if current:
+        statements.append("".join(current))
+    return statements
+
+
 def _php_tainted_output_findings(text: str, *, source: str) -> list[Finding]:
-    """Flag echo / print / <?= of a variable tainted by a PHP request
-    superglobal. An interpolated superglobal on the output line itself
-    is already flagged by the Reflected XSS in PHP output pattern, so
-    this pass only ever fires on the variable spelling — the two never
+    """Flag echo / print / printf / vprintf / <?= of a variable
+    tainted by a PHP request superglobal. An interpolated
+    superglobal on the output line itself is already flagged
+    by the Reflected XSS in PHP output pattern, so this pass
+    only ever fires on the variable spelling — the two never
     double-report the same line."""
     findings: list[Finding] = []
     seen: set[int] = set()
@@ -4853,38 +4911,50 @@ def _php_tainted_output_findings(text: str, *, source: str) -> list[Finding]:
     for line_no, line in enumerate(text.split("\n"), start=1):
         if _PHP_FUNCTION_DECL.match(line):
             tainted = set()
-            continue
-        append_match = _PHP_APPEND_ASSIGN.match(line)
-        if append_match is not None:
-            name, rhs = append_match.group(1), append_match.group(2)
-            if _PHP_SUPERGLOBAL.search(rhs):
-                tainted.add(name)
-            continue
-        assign_match = _PHP_ASSIGN.match(line)
-        if assign_match is not None:
-            name, rhs = assign_match.group(1), assign_match.group(2)
-            if _PHP_ESCAPED.search(rhs):
-                tainted.discard(name)
-            elif _PHP_SUPERGLOBAL.search(rhs) or (
-                set(_PHP_VAR.findall(rhs)) & tainted
+        for statement in _php_statements(line):
+            statement = statement.strip()
+            if statement.startswith("<?php"):
+                statement = statement[len("<?php"):].strip()
+            if not statement:
+                continue
+            if _PHP_FUNCTION_DECL.match(statement):
+                tainted = set()
+                continue
+            append_match = _PHP_APPEND_ASSIGN.match(statement)
+            if append_match is not None:
+                name, rhs = append_match.group(1), append_match.group(2)
+                if _PHP_SUPERGLOBAL.search(rhs):
+                    tainted.add(name)
+                continue
+            assign_match = _PHP_ASSIGN.match(statement)
+            if assign_match is not None:
+                name, rhs = assign_match.group(1), assign_match.group(2)
+                if _PHP_ESCAPED.search(rhs):
+                    tainted.discard(name)
+                elif _PHP_SUPERGLOBAL.search(rhs) or (
+                    set(_PHP_VAR.findall(rhs)) & tainted
+                ):
+                    tainted.add(name)
+                else:
+                    tainted.discard(name)
+                continue
+            if _PHP_OUTPUT.search(statement) and not _PHP_ESCAPED.search(
+                statement
             ):
-                tainted.add(name)
-            else:
-                tainted.discard(name)
-            continue
-        if _PHP_OUTPUT.search(line) and not _PHP_ESCAPED.search(line):
-            if (set(_PHP_VAR.findall(line)) & tainted) and line_no not in seen:
-                seen.add(line_no)
-                findings.append(
-                    Finding(
-                        "source",
-                        "Reflected XSS in PHP output",
-                        "medium",
-                        f"{source}:{line_no}",
-                        "Escape request values with htmlspecialchars "
-                        "before echoing them.",
+                if (
+                    set(_PHP_VAR.findall(statement)) & tainted
+                ) and line_no not in seen:
+                    seen.add(line_no)
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in PHP output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values with htmlspecialchars "
+                            "before echoing them.",
+                        )
                     )
-                )
     return findings
 
 
