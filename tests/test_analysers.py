@@ -3429,6 +3429,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '    http.ServeFile(w, r, name)\n'
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.ServeFile(w, r, r.URL.Query().Get("file"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.ServeFile(w, r, r.FormValue("file"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    name := r.PostForm["file"][0]\n'
             '    data, _ := os.ReadFile(name)\n'
             '}',
@@ -3752,6 +3758,52 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
             self.assertNotIn(
                 "Server-side template injection", titles, code
+            )
+
+    def test_source_go_template_html_request_data(self):
+        # Wrapping request data in template.HTML
+        # marks it trusted, so the engine writes it
+        # out without escaping: the request value
+        # reaches the page as raw markup. A fixed
+        # markup literal and an unknown plain
+        # variable stay clean.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML(r.FormValue("x"))})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML(r.URL.Query().Get("x"))})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML(x)})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.URL.Query()["x"][0]\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML(x)})\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Request data marked as safe HTML", titles, code
+            )
+            self.assertEqual(
+                titles.count("Request data marked as safe HTML"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML("<b>hi</b>")})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTML(body)})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": x})\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Request data marked as safe HTML", titles, code
             )
 
     def test_source_go_setcookie_without_httponly(self):
@@ -4156,6 +4208,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'f, err := os.Open(r.URL.Query().Get("file"))',
             'data, err := os.ReadFile(r.FormValue("path"))',
             'p := filepath.Join(base, r.URL.Query().Get("name"))',
+            'http.ServeFile(w, r, r.URL.Query().Get("file"))',
+            'http.ServeFile(w, r, r.FormValue("file"))',
             "content = File.read(params[:file])",
             "content = File.open(request.params[:path])",
             "readfile($_GET['file']);",
@@ -4181,6 +4235,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'f, err := os.Open("/var/data/report.txt")',
             "f, err := os.Open(name)",
             'p := filepath.Join(base, "fixed.txt")',
+            'http.ServeFile(w, r, "index.html")',
             'File.read("config.yml")',
             "File.read(path)",
             'readfile("manual.pdf");',

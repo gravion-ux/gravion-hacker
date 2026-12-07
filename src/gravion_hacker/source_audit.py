@@ -750,7 +750,8 @@ _PATTERNS = [
         # The same path rides Go's file openers
         # (os.Open / os.OpenFile / os.ReadFile) and
         # filepath.Join from a request read
-        # (r.URL.Query().Get / r.FormValue), Ruby's
+        # (r.URL.Query().Get / r.FormValue), http.ServeFile from a
+        # request read (r.URL.Query().Get / r.FormValue), Ruby's
         # File.read / File.open from a params read,
         # and PHP's file readers (readfile,
         # file_get_contents, fopen) from a request
@@ -773,6 +774,7 @@ _PATTERNS = [
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
             r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
             r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\b(?:readfile|file_get_contents|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?!(?:url|uri|endpoint|remote|link)\b)[^'\"]*['\"]"
@@ -4068,6 +4070,13 @@ _GO_TEMPLATE_FILE_SINK = re.compile(
 _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
     r"\btemplate\.New\s*\([^)]*\)\.Parse\s*\("
 )
+# Wrapping request data in template.HTML marks
+# it trusted, so the template engine writes it
+# out without escaping: the request value reaches
+# the page as raw markup (stored/reflected XSS).
+# Fixed markup stays clean — only a request-derived
+# argument flags, inline or via a tainted variable.
+_GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.HTML\s*\(")
 # A Go cookie is a struct literal, not a call
 # argument list, so the generic set_cookie check
 # never sees it: http.SetCookie(w,
@@ -4497,6 +4506,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 "source from input.",
                             )
                         )
+        for match in _GO_TEMPLATE_HTML_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if args and any(
+                _go_arg_request_derived(arg, tainted) for arg in args
+            ):
+                if (
+                    "Request data marked as safe HTML",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Request data marked as safe HTML", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Request data marked as safe HTML",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Pass request data as plain strings so the "
+                            "template escapes it; use template.HTML "
+                            "only for fixed markup you wrote.",
+                        )
+                    )
         for match in _GO_LOG_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if any(

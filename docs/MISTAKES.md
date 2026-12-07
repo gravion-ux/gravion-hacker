@@ -3,6 +3,52 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — http.ServeFile with an inline request read audited clean
+
+The `Path traversal from request input` call-site pattern knew the inline
+request read (`r.URL.Query().Get` / `r.FormValue`) for `os.Open`,
+`os.OpenFile`, `os.ReadFile` and `filepath.Join`, but not for
+`http.ServeFile` — and the taint pass deliberately excludes inline call
+spellings there because the call-site patterns are supposed to flag them.
+So `http.ServeFile(w, r, r.URL.Query().Get("file"))` audited clean while
+the same read handed to `os.Open` flagged.
+
+- Rejected: `http.ServeFile(w, r, r.URL.Query().Get("file"))` and
+  `http.ServeFile(w, r, r.FormValue("file"))` produced no finding.
+- Corrected: the call-site pattern now also covers `http.ServeFile`
+  with an inline request read, alongside the openers and the join.
+  `http.ServeFile(w, r, "index.html")` stays clean, and the tainted
+  variable spelling still reports exactly once — the taint pass and
+  the call-site pattern each own one spelling, so nothing
+  double-reports. Pinned by `test_source_path_traversal_from_request_input`
+  and `test_source_go_taint_tracks_request_values_to_file_sinks`.
+
+Rule: when a sink family is covered, cover every member of the family —
+a missing member is a hole the other members' tests never see.
+
+## 2026-12-08 — template.HTML wrapping request data audited clean
+
+The Go taint pass knew template sources built from request data
+(`template.ParseFiles` / `Parse` — server-side template injection), but
+nothing knew `template.HTML(...)`: wrapping a request value in it marks
+the value trusted, so the engine writes it out without escaping and the
+request value reaches the page as raw markup (XSS). Both the inline
+spelling and a tainted variable audited clean.
+
+- Rejected: `template.HTML(r.FormValue("x"))`,
+  `template.HTML(r.URL.Query().Get("x"))` and a tainted variable
+  `template.HTML(x)` produced no finding.
+- Corrected: a new taint-pass sink flags `template.HTML` with any
+  request-derived argument (inline call, index read, or tainted
+  variable) as `Request data marked as safe HTML`, high severity.
+  `template.HTML("<b>hi</b>")` and `template.HTML(body)` for an
+  untracked variable stay clean. Pinned by
+  `test_source_go_template_html_request_data`.
+
+Rule: a trusted-type constructor is a sink like any other — flagging the
+source (Parse) without the escape bypass (template.HTML) leaves the
+same request value one call away from the page.
+
 ## 2026-12-07 — Go listener constructors binding every interface audited clean
 
 The `Binding to all network interfaces` check knew `ListenAndServe`
