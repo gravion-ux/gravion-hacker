@@ -3017,6 +3017,68 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertNotIn("Reflected XSS in PHP output", titles, code)
             self.assertNotIn("Reflected XSS in Java output", titles, code)
 
+    def test_source_php_interpolated_superglobal_echoed_via_variable_flagged(
+        self,
+    ):
+        # The echo / print branches only see a
+        # superglobal on the same line as the output
+        # call, so a value interpolated into a
+        # double-quoted string, assigned to a
+        # variable and echoed later audited clean
+        # even though the same request value reaches
+        # the page. Taint flows through the
+        # assignment (interpolation, concatenation
+        # or a direct read), through a plain
+        # reassignment and through .= appends, and
+        # an echo / print / <?= of the tainted
+        # variable flags. A value never echoed, a
+        # value reassigned to a fixed string, and a
+        # value wrapped in htmlspecialchars stay
+        # clean.
+        for code in (
+            '$msg = "Hello $_GET[\'name\']";\n'
+            'echo $msg;',
+            '$msg = "Hello {$_GET[\'name\']}";\n'
+            'echo $msg;',
+            '$msg = "Hello $_GET[name]";\n'
+            'print $msg;',
+            '$msg = "Hello $_POST[\'x\']";\n'
+            '<?= $msg ?>',
+            '$msg = "Hello " . $_GET[\'name\'];\n'
+            'echo $msg;',
+            "$name = $_GET['q'];\n"
+            'echo $name;',
+            '$msg = "Hello $_GET[name]";\n'
+            'echo "Hi " . $msg;',
+            '$msg = "Hello $_GET[name]";\n'
+            '$msg .= " bye";\n'
+            'echo $msg;',
+            '$msg = "Hello $_GET[name]";\n'
+            '$greeting = $msg;\n'
+            'echo $greeting;',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in PHP output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in PHP output"), 1, code
+            )
+        for code in (
+            '$msg = "Hello $name";\n'
+            'echo $msg;',
+            '$msg = htmlspecialchars($_GET[\'q\']);\n'
+            'echo $msg;',
+            '$msg = "Hello $_GET[name]";\n'
+            'echo "fixed";',
+            '$msg = "Hello $_GET[name]";\n'
+            '$msg = "fixed";\n'
+            'echo $msg;',
+            '$msg = "Hello $_GET[name]";\n'
+            '$msg = htmlspecialchars($msg);\n'
+            'echo $msg;',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in PHP output", titles, code)
+
     def test_source_trusted_markup_bypass_flagged(self):
         # Marking a value trusted bypasses the
         # template engine's escaping: Jinja2/Django
@@ -3939,6 +4001,75 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    fmt.Fprintf(w, "%s", name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in Go output", titles, code)
+
+    def test_source_go_response_write_request_data_flagged(self):
+        # The same unescaped write wears the plain
+        # writer spelling the Fprintf check never
+        # saw: w.Write([]byte(r.FormValue("x")))
+        # sends the request value straight to the
+        # browser, and io.WriteString(w, ...) the
+        # string. A tainted variable flags inside
+        # the []byte conversion and inside a
+        # concatenation, inline or via an index
+        # read, and another response-writer name
+        # (rw) flags the same way. A fixed byte
+        # slice, an untainted variable and a file
+        # or buffer Write stay clean — the sink is
+        # the response writer, not any Write.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Write([]byte(r.FormValue("x")))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Write([]byte(r.URL.Query().Get("x")))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    w.Write([]byte(x))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.URL.Query()["x"][0]\n'
+            '    w.Write([]byte(x))\n'
+            '}',
+            'func handler(rw http.ResponseWriter, r *http.Request) {\n'
+            '    rw.Write([]byte(r.PostFormValue("x")))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    w.Write([]byte("Hello " + x))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    io.WriteString(w, r.FormValue("x"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x")\n'
+            '    io.WriteString(w, x)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in Go output"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Write([]byte("Hello"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Write([]byte(name))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    io.WriteString(w, "Hello")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    io.WriteString(w, name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    f.Write([]byte(r.FormValue("x")))\n'
             '}',
         ):
             titles = [f.title for f in audit_source(code)]

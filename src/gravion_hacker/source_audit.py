@@ -4179,6 +4179,18 @@ _GO_LOG_SINK = re.compile(
 # arguments after it are inspected; a fixed
 # format string with fixed values stays clean.
 _GO_WRITE_SINK = re.compile(r"\bfmt\.(?:Fprintf|Fprint|Fprintln)\s*\(")
+# The same unescaped write wears the plain
+# writer spelling: w.Write([]byte(...)) sends
+# the bytes straight to the browser, and
+# io.WriteString(w, ...) the string. Only the
+# response-writer receivers flag (w, rw, res,
+# resp, writer) — a file or buffer Write of the
+# same value is a different issue, not a
+# reflected write to the page.
+_GO_RESPONSE_WRITE_SINK = re.compile(
+    r"\b(?:w|rw|res|resp|writer)\.Write\s*\("
+)
+_GO_WRITE_STRING_SINK = re.compile(r"\bio\.WriteString\s*\(")
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
 )
@@ -4282,6 +4294,19 @@ def _go_arg_request_derived(arg: str, tainted: set[str]) -> bool:
     if re.fullmatch(r"[A-Za-z_]\w*", bare) is not None:
         return bare in tainted
     return bool(_GO_REQUEST_READ.search(arg))
+
+
+def _go_arg_output_tainted(arg: str, tainted: set[str]) -> bool:
+    """True when a response-write argument carries request data: an inline
+    request read (call or index spelling), a tainted bare variable, or a
+    tainted variable inside a conversion or concatenation such as
+    []byte(x) or "Hello " + x. The plain Write sinks take a []byte or a
+    built string rather than a bare argument, so the bare-variable check
+    the other sinks use never sees the tainted name inside them."""
+    if _GO_REQUEST_READ.search(arg):
+        return True
+    words = set(re.findall(r"[A-Za-z_]\w*", arg))
+    return bool(words & tainted)
 
 
 def _go_rhs_taint(
@@ -4676,6 +4701,46 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "data into HTML.",
                         )
                     )
+        for match in _GO_RESPONSE_WRITE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(_go_arg_output_tainted(arg, tainted) for arg in args):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
+        for match in _GO_WRITE_STRING_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(
+                _go_arg_output_tainted(arg, tainted) for arg in args[1:]
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)
@@ -4700,6 +4765,80 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     return findings
 
 
+# A PHP superglobal interpolated into a
+# double-quoted string is only half the story:
+# the echo / print branches flag the superglobal
+# on the same line as the output call, so a value
+# first assigned to a variable — $msg = "Hello
+# $_GET['name']" — and echoed later audited
+# clean. This light intra-procedural taint pass
+# mirrors the Go one: a variable assigned a
+# right-hand side carrying a superglobal read
+# (direct, interpolated, or concatenated) is
+# tainted, taint flows through plain assignments
+# and .= appends, a reassignment to a clean
+# value or an htmlspecialchars() wrap clears it,
+# and an echo / print / <?= of a tainted variable
+# flags. Taint resets at a function boundary,
+# exactly as the Go pass resets on a func decl.
+# $_SERVER stays out, exactly as the echo
+# pattern leaves it clean.
+_PHP_SUPERGLOBAL = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\b")
+_PHP_ASSIGN = re.compile(r"^\s*\$([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$")
+_PHP_APPEND_ASSIGN = re.compile(r"^\s*\$([A-Za-z_]\w*)\s*\.=\s*(.+)$")
+_PHP_FUNCTION_DECL = re.compile(r"^\s*function\b")
+_PHP_OUTPUT = re.compile(r"\becho\b|\bprint\b|<\?=")
+_PHP_VAR = re.compile(r"\$([A-Za-z_]\w*)")
+_PHP_ESCAPED = re.compile(r"\bhtmlspecialchars\s*\(")
+
+
+def _php_tainted_output_findings(text: str, *, source: str) -> list[Finding]:
+    """Flag echo / print / <?= of a variable tainted by a PHP request
+    superglobal. An interpolated superglobal on the output line itself
+    is already flagged by the Reflected XSS in PHP output pattern, so
+    this pass only ever fires on the variable spelling — the two never
+    double-report the same line."""
+    findings: list[Finding] = []
+    seen: set[int] = set()
+    tainted: set[str] = set()
+    for line_no, line in enumerate(text.split("\n"), start=1):
+        if _PHP_FUNCTION_DECL.match(line):
+            tainted = set()
+            continue
+        append_match = _PHP_APPEND_ASSIGN.match(line)
+        if append_match is not None:
+            name, rhs = append_match.group(1), append_match.group(2)
+            if _PHP_SUPERGLOBAL.search(rhs):
+                tainted.add(name)
+            continue
+        assign_match = _PHP_ASSIGN.match(line)
+        if assign_match is not None:
+            name, rhs = assign_match.group(1), assign_match.group(2)
+            if _PHP_ESCAPED.search(rhs):
+                tainted.discard(name)
+            elif _PHP_SUPERGLOBAL.search(rhs) or (
+                set(_PHP_VAR.findall(rhs)) & tainted
+            ):
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+            continue
+        if _PHP_OUTPUT.search(line) and not _PHP_ESCAPED.search(line):
+            if (set(_PHP_VAR.findall(line)) & tainted) and line_no not in seen:
+                seen.add(line_no)
+                findings.append(
+                    Finding(
+                        "source",
+                        "Reflected XSS in PHP output",
+                        "medium",
+                        f"{source}:{line_no}",
+                        "Escape request values with htmlspecialchars "
+                        "before echoing them.",
+                    )
+                )
+    return findings
+
+
 def audit_source(text: str, *, source: str = "input") -> list[Finding]:
     findings: list[Finding] = []
     for label, pattern, severity, fix in _PATTERNS:
@@ -4707,6 +4846,7 @@ def audit_source(text: str, *, source: str = "input") -> list[Finding]:
             line_no = text.count("\n", 0, match.start()) + 1
             findings.append(Finding("source", label, severity, f"{source}:{line_no}", fix))
     findings.extend(_go_tainted_sink_findings(text, source=source))
+    findings.extend(_php_tainted_output_findings(text, source=source))
     findings.extend(_go_cookie_findings(text, source=source))
     findings.extend(scan_secrets(text, source=source))
     return findings

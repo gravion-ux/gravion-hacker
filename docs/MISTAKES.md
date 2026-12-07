@@ -1013,3 +1013,51 @@ audited clean even though each disables escaping exactly like Go's
 
 Rule: a bypass of the escaper is a sink in every engine — if one
 engine's trusted-type conversion is flagged, the others must be too.
+
+## 2026-12-08 — Go w.Write reflected output had no check
+
+The Go taint pass knew `fmt.Fprintf` / `Fprint` / `Fprintln` as the
+reflected-XSS output spellings, so the plain writer spelling
+`w.Write([]byte(r.FormValue("x")))` audited clean even though the
+request value reaches the browser unescaped exactly like the Fprintf
+spelling — and `io.WriteString(w, ...)` the same way.
+
+- Rejected: `w.Write([]byte(r.FormValue("x")))`,
+  `w.Write([]byte(r.URL.Query().Get("x")))` and
+  `io.WriteString(w, r.FormValue("x"))` produced no finding.
+- Corrected: the taint pass now flags `w.Write` / `rw.Write` / `res` /
+  `resp` / `writer` `.Write(...)` and `io.WriteString(w, ...)` with a
+  request-derived argument — inline, via a tainted variable (including
+  inside `[]byte(...)` and a concatenation), or via an index read. A
+  fixed byte slice, an untainted variable and a file or buffer Write
+  stay clean. Pinned by
+  `test_source_go_response_write_request_data_flagged`.
+
+Rule: when a sink check is extended to a new output spelling, cover
+the plain-writer spelling too — the same unescaped write under a
+method call is still the same XSS.
+
+## 2026-12-08 — PHP superglobal interpolated into a variable audited clean
+
+The `Reflected XSS in PHP output` pattern only saw a superglobal on
+the same line as the `echo` / `print` / `<?=` call, so a value first
+interpolated into a double-quoted string and assigned to a variable —
+`$msg = "Hello $_GET['name']"; echo $msg;` — audited clean even
+though the same request value reaches the page.
+
+- Rejected: `$msg = "Hello $_GET['name']"; echo $msg;`,
+  `$msg = "Hello " . $_GET['name']; echo $msg;` and
+  `$name = $_GET['q']; echo $name;` produced no finding.
+- Corrected: a PHP taint pass mirroring the Go one tracks variables
+  assigned a right-hand side carrying a superglobal read (direct,
+  interpolated, or concatenated), flows taint through plain
+  reassignment and `.=` appends, clears it on a clean reassignment or
+  an `htmlspecialchars()` wrap, resets at a function boundary, and
+  flags `echo` / `print` / `<?=` of a tainted variable. A value never
+  echoed, a value reassigned to a fixed string and an escaped value
+  stay clean. Pinned by
+  `test_source_php_interpolated_superglobal_echoed_via_variable_flagged`.
+
+Rule: an output check that only reads one line misses every value
+that travels through a variable — when a sink exists, the taint that
+feeds it must be tracked to the output line.
