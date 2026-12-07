@@ -2501,6 +2501,31 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "aes.Mode = CipherMode.ECB;",
             "var aes = new AesManaged { Mode = CipherMode.ECB, Padding = PaddingMode.PKCS7 };",
             "using var aes = Aes.Create(); aes.Mode = CipherMode.ECB;",
+            # DES, RC4 and Blowfish stay broken in every
+            # mode, so the weak algorithm name flags
+            # wherever it is chosen, not only in ECB:
+            # Node createCipher/createCipheriv, Java
+            # getInstance with DESede (3DES) and
+            # Blowfish, PHP openssl_encrypt/decrypt,
+            # Go des/rc4 NewCipher, Ruby
+            # OpenSSL::Cipher.new, PyCryptodome
+            # Blowfish.new.
+            "crypto.createCipheriv('des', key, iv)",
+            "crypto.createCipheriv('des-ede3-cbc', key, iv)",
+            "crypto.createCipheriv('rc4', key, iv)",
+            "crypto.createCipheriv('blowfish', key, iv)",
+            'Cipher.getInstance("DESede")',
+            'Cipher.getInstance("DESede/CBC/PKCS5Padding")',
+            'Cipher.getInstance("Blowfish")',
+            'openssl_encrypt($data, "DES-ECB", $key)',
+            'openssl_decrypt($data, "RC4", $key)',
+            'openssl_encrypt($data, "BF-CBC", $key)',
+            'block, _ := des.NewCipher(key)',
+            'block, _ := des.NewTripleDESCipher(key)',
+            'c, _ := rc4.NewCipher(key)',
+            "cipher = OpenSSL::Cipher.new('DES-EDE3-CBC')",
+            "cipher = OpenSSL::Cipher.new('BF-CBC')",
+            "cipher = Blowfish.new(key, Blowfish.MODE_CBC)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak cipher mode", titles, code)
@@ -2510,6 +2535,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "crypto.createCipheriv('aes-256-gcm', key, iv)",
             "aes.Mode = CipherMode.CBC;",
             "using var aes = Aes.Create(); aes.Mode = CipherMode.GCM;",
+            'openssl_encrypt($data, "AES-256-GCM", $key)',
+            'block, _ := aes.NewCipher(key)',
+            "cipher = OpenSSL::Cipher.new('AES-256-GCM')",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak cipher mode", titles, code)
@@ -2595,6 +2623,25 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'curl_setopt($ch, CURLOPT_URL, "https://api.example.com/" . $id)',
             "fopen($url, 'r')",
             "readfile($targetUrl)",
+            # Ruby open-uri and Net::HTTP, C#
+            # HttpClient/WebClient, and Java
+            # RestTemplate/URI.create build the same
+            # dynamic URL in their own clients.
+            'data = URI.open("https://api.example.com/" + user_id)',
+            'data = URI.open(params[:url])',
+            'data = URI.open("https://api.example.com/#{user_id}")',
+            'resp = Net::HTTP.get(URI("https://api.example.com/" + id))',
+            'resp = Net::HTTP.get(URI(params[:url]))',
+            'data = open("https://api.example.com/" + id)',
+            'var r = await client.GetAsync("https://api.example.com/" + id);',
+            'var s = await httpClient.GetStringAsync($"https://api.example.com/{id}");',
+            'var r = await client.PostAsync("https://api.example.com/" + path, content);',
+            'var s = new WebClient().DownloadString("https://api.example.com/" + id);',
+            'restTemplate.getForObject("https://api.example.com/" + id, String.class);',
+            'restTemplate.getForObject(String.format("https://api.example.com/%s", id), String.class);',
+            'URI.create("https://api.example.com/" + id);',
+            'client.send(HttpRequest.newBuilder(URI.create(request.getParameter("url")))'
+            '.build(), BodyHandlers.ofString());',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SSRF-prone dynamic URL", titles, code)
@@ -2622,6 +2669,17 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "file_get_contents(sprintf('/var/www/%s.json', $name))",
             'file_get_contents(sprintf("https://api.example.com/%s", "static"))',
             'file_get_contents(sprintf("https://api.example.com/100%%"))',
+            'data = URI.open("https://api.example.com/data")',
+            'resp = Net::HTTP.get(URI("https://api.example.com/data"))',
+            'data = open("file-" + name)',
+            'data = URI.open("file-" + name)',
+            'var r = await client.GetAsync("https://api.example.com/data");',
+            'var r = await client.GetAsync(url);',
+            'restTemplate.getForObject("https://api.example.com/data", String.class);',
+            'URI.create("https://api.example.com/data");',
+            'URI.create("urn:example:" + id);',
+            'window.open("https://example.com/" + id);',
+            'File.open("report-" + name);',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)

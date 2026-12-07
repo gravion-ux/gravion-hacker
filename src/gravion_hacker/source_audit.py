@@ -40,6 +40,39 @@ _PHP_DYNAMIC_URL = (
     r"(?:" + _PHP_URL_VAR + r"|" + _PHP_URL_INPUT + r"|" + _PHP_BUILT_URL
     + r"|" + _PHP_SPRINTF_URL + r")"
 )
+# A dynamic URL argument for the Ruby request clients: a string
+# literal carrying an http(s) URL joined to a value with +, a
+# double-quoted URL interpolating a value with #{}, or a request
+# parameter read. Ruby's URI.open and open double as file openers,
+# so the scheme must ride in the literal — a joined local path is
+# a file read, not a request — while a params read is URL-shaped
+# by name, as the PHP superglobal reads are.
+_RUBY_DYNAMIC_URL = (
+    r"(?:['\"][^'\"]*https?://[^'\"]*['\"]\s*\+|\"[^\"]*https?://[^\"]*#\{"
+    r"|params\s*\[|request\.params\s*\[)"
+)
+# A dynamic URL argument for the C# request clients: a string
+# literal joined to a value with +, an interpolated $"..." string,
+# a Request value read, or a new Uri built from a joined string.
+_CSHARP_DYNAMIC_URL = (
+    r"(?:['\"][^'\"]*['\"]\s*\+|\$\"[^\"]*\{|Request(?:\.Query)?\s*\["
+    r"|new\s+Uri\s*\(\s*['\"][^'\"]*['\"]\s*\+)"
+)
+# A dynamic URL argument for the Java request clients: a string
+# literal joined to a value with +, a String.format call, a new
+# URI built from a joined string, or a request parameter read.
+# URI.create is generic, so its own fragment requires the http(s)
+# scheme in the literal — a joined non-URL string builds some
+# other kind of URI, not a request.
+_JAVA_CLIENT_DYNAMIC_URL = (
+    r"(?:['\"][^'\"]*['\"]\s*\+|String\.format\s*\(|new\s+URI\s*\(\s*['\"][^'\"]*['\"]\s*\+"
+    r"|request\.getParameter\s*\()"
+)
+_JAVA_URI_CREATE_DYNAMIC_URL = (
+    r"(?:['\"][^'\"]*https?://[^'\"]*['\"]\s*\+"
+    r"|String\.format\s*\(\s*['\"][^'\"]*https?://[^'\"]*['\"]"
+    r"|request\.getParameter\s*\()"
+)
 
 _PATTERNS = [
     (
@@ -327,11 +360,19 @@ _PATTERNS = [
         # with broken key strength: all three ride as
         # mode or algorithm strings the hash check
         # never sees. The same ECB choice rides the
-        # C# CipherMode.ECB property spelling.
-        # Authenticated modes stay clean.
+        # C# CipherMode.ECB property spelling. DES,
+        # RC4 and Blowfish stay broken in every mode,
+        # so the weak algorithm name flags wherever
+        # it is chosen, not only in ECB: Node
+        # createCipher/createCipheriv, Java
+        # getInstance with DESede (3DES) and
+        # Blowfish, PHP openssl_encrypt/decrypt,
+        # Go des/rc4 NewCipher, Ruby
+        # OpenSSL::Cipher.new, and PyCryptodome
+        # Blowfish.new. Authenticated modes stay clean.
         "Weak cipher mode",
         re.compile(
-            r"\bMODE_ECB\b|\bCipherMode\.ECB\b|['\"][A-Za-z0-9]+/ECB(?:/[A-Za-z0-9]+)?['\"]|createCipher(?:iv)?\s*\(\s*['\"][^'\"]*-ecb['\"]|getInstance\s*\(\s*['\"](?:DES|RC4|ARCFOUR)(?:/[^'\"]*)?['\"]|\b(?:DES|ARC4)\.new\s*\("
+            r"\bMODE_ECB\b|\bCipherMode\.ECB\b|['\"][A-Za-z0-9]+/ECB(?:/[A-Za-z0-9]+)?['\"]|createCipher(?:iv)?\s*\(\s*['\"][^'\"]*-ecb['\"]|createCipher(?:iv)?\s*\(\s*['\"](?i:des(?:-ede3?)?|3des|rc4|arcfour|arc4|blowfish|bf)[^'\"]*['\"]|getInstance\s*\(\s*['\"](?:DES|DESede|TripleDES|3DES|RC4|ARCFOUR|Blowfish)(?:/[^'\"]*)?['\"]|\b(?:DES|ARC4|Blowfish)\.new\s*\(|\bopenssl_(?:en|de)crypt\s*\([^,]+,\s*['\"](?i:des(?:-ede3?)?|3des|rc4|arcfour|blowfish|bf)[^'\"]*['\"]|\bdes\.New(?:TripleDES)?Cipher\s*\(|\brc4\.NewCipher\s*\(|\bOpenSSL::Cipher\.new\s*\(\s*['\"](?i:des(?:-ede3?)?|3des|rc4|arcfour|blowfish|bf)[^'\"]*['\"]"
         ),
         "medium",
         "Use an authenticated cipher mode with a modern algorithm and a fresh nonce.",
@@ -434,7 +475,17 @@ _PATTERNS = [
         # argument, so a URL-ish variable, a request
         # superglobal, a string-built URL or a
         # sprintf/vsprintf-built URL in any of those
-        # sinks flags too. A literal URL stays
+        # sinks flags too. The same dynamic URL rides
+        # Ruby's open-uri and Net::HTTP clients
+        # (URI.open, Net::HTTP.get over a URI, and
+        # bare open with a built http URL — a bare
+        # open not preceded by a dot, so window.open
+        # and File.open stay out), the C# clients
+        # (HttpClient's *Async methods and WebClient's
+        # Download*/OpenRead/UploadString), and the
+        # Java clients (RestTemplate's getForObject and
+        # friends, and URI.create feeding HttpClient).
+        # A literal URL stays
         # clean, and a bare variable is left alone
         # because its origin cannot be seen at the
         # call site — except in the PHP sinks, where
@@ -450,6 +501,17 @@ _PATTERNS = [
             r"|\bfile_get_contents\s*\(\s*" + _PHP_DYNAMIC_URL
             + r"|\b(?:curl_init|fopen|readfile)\s*\(\s*" + _PHP_DYNAMIC_URL
             + r"|\bcurl_setopt\s*\([^,]+,\s*CURLOPT_URL\s*,\s*" + _PHP_DYNAMIC_URL
+            + r"|\bURI\.open\s*\(\s*" + _RUBY_DYNAMIC_URL
+            + r"|\bNet::HTTP\.(?:get|post|head|put|delete|patch|get_response|request)"
+            + r"\s*\(\s*URI\s*\(\s*" + _RUBY_DYNAMIC_URL
+            + r"|(?<!\.)\bopen\s*\(\s*(?:['\"][^'\"]*https?://[^'\"]*['\"]\s*\+|params\s*\[)"
+            + r"|\b(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|SendAsync"
+            + r"|GetStringAsync|GetStreamAsync|GetByteArrayAsync)\s*\(\s*" + _CSHARP_DYNAMIC_URL
+            + r"|\b(?:DownloadString|DownloadData|DownloadFile|DownloadStringTaskAsync"
+            + r"|OpenRead|UploadString)\s*\(\s*" + _CSHARP_DYNAMIC_URL
+            + r"|\b(?:getForObject|postForObject|getForEntity|postForEntity|exchange"
+            + r"|headForHeaders|optionsForAllow)\s*\(\s*" + _JAVA_CLIENT_DYNAMIC_URL
+            + r"|\bURI\.create\s*\(\s*" + _JAVA_URI_CREATE_DYNAMIC_URL
         ),
         "high",
         "Build request URLs from validated parts; never interpolate untrusted input into the URL.",

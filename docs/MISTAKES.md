@@ -3,6 +3,69 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — SSRF check missed Ruby, C# and Java request clients
+
+The `SSRF-prone dynamic URL` pattern knew the Python, Node, Go, Java
+`URL` and PHP fetch clients, but the same dynamic URL in Ruby
+(`URI.open`, `Net::HTTP.get` over a `URI`, bare `open`), C#
+(`HttpClient` `*Async` methods, `WebClient` `Download*`) and Java
+(`RestTemplate` `getForObject` and friends, `URI.create` feeding
+`HttpClient`) audited clean: the call site saw a different client
+name, so `restTemplate.getForObject("https://api.example.com/" + id,
+String.class)` and `URI.open(params[:url])` produced no finding even
+though the fetched host is chosen by the same dynamic value as the
+flagged `requests.get` spelling.
+
+- Rejected: `URI.open("https://api.example.com/" + user_id)`,
+  `URI.open(params[:url])`, `Net::HTTP.get(URI("https://api.example.com/"
+  + id))`, `client.GetAsync("https://api.example.com/" + id)`,
+  `restTemplate.getForObject("https://api.example.com/" + id,
+  String.class)` and `URI.create("https://api.example.com/" + id)`
+  produced no finding.
+- Corrected: the pattern now also covers those clients with the same
+  dynamic-URL shapes (concatenation, `#{}`/`$""` interpolation,
+  `String.format`, `new Uri`/`new URI`, request-parameter reads).
+  Ruby's `URI.open`/`open` double as file openers, so their
+  concatenation and interpolation shapes require the http(s) scheme
+  in the literal, and bare `open` must not be preceded by a dot so
+  `window.open` and `File.open` stay out; `URI.create` likewise
+  requires the scheme. A literal URL and a bare variable stay clean.
+  Pinned by `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: a client-side check must follow the client, not the language —
+the same dynamic URL rides every language's request entry points.
+
+## 2026-12-07 — Weak-cipher check named DES/RC4 only in ECB and Java
+
+The `Weak cipher mode` pattern flagged ECB everywhere and DES/RC4
+only in Java `getInstance` and PyCryptodome `.new()`, but DES, RC4
+and Blowfish are broken in every mode, so the same weak algorithm
+chosen in another spelling audited clean:
+`crypto.createCipheriv('des', key, iv)`,
+`Cipher.getInstance("DESede")`, `openssl_encrypt($data, "DES-ECB",
+$key)`, `des.NewCipher(key)` and `OpenSSL::Cipher.new('DES')`
+produced no finding even though the cipher is the same broken one
+as the flagged `Cipher.getInstance("DES")` spelling.
+
+- Rejected: `crypto.createCipheriv('des', key, iv)`,
+  `crypto.createCipheriv('des-ede3-cbc', key, iv)`,
+  `Cipher.getInstance("DESede")`, `Cipher.getInstance("Blowfish")`,
+  `openssl_encrypt($data, "DES-ECB", $key)`,
+  `openssl_decrypt($data, "RC4", $key)`,
+  `des.NewCipher(key)`, `des.NewTripleDESCipher(key)`,
+  `rc4.NewCipher(key)`, `OpenSSL::Cipher.new('BF-CBC')` and
+  `Blowfish.new(key, Blowfish.MODE_CBC)` produced no finding.
+- Corrected: the pattern now also covers the weak algorithm name
+  wherever it is chosen — Node `createCipher`/`createCipheriv`,
+  Java `getInstance` with `DESede`/`TripleDES`/`3DES`/`Blowfish`,
+  PHP `openssl_encrypt`/`openssl_decrypt`, Go `des`/`rc4`
+  `NewCipher`, Ruby `OpenSSL::Cipher.new`, and PyCryptodome
+  `Blowfish.new` — with AES-GCM and the other authenticated modes
+  staying clean. Pinned by `test_source_weak_cipher_mode_flagged`.
+
+Rule: a broken cipher is broken in every mode — flag the algorithm
+name, not just the mode string.
+
 ## 2026-12-07 — sprintf-built PHP URLs missed by the SSRF check
 
 The `SSRF-prone dynamic URL` pattern knew the PHP fetch sinks
