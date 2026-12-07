@@ -3,6 +3,69 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — sprintf-built PHP URLs missed by the SSRF check
+
+The `SSRF-prone dynamic URL` pattern knew the PHP fetch sinks
+(`file_get_contents`, `curl_init`, `fopen`, `readfile`,
+`curl_setopt` with `CURLOPT_URL`) and the string-built URL shapes
+(concatenation, `%` formatting, interpolation), but a URL assembled
+by `sprintf`/`vsprintf` audited clean: the call site saw a function
+call, not a string, so
+`file_get_contents(sprintf("https://api.example.com/%s", $id))`
+produced no finding even though the fetched host is chosen by the
+same dynamic value as the flagged concatenation spelling.
+
+- Rejected: `file_get_contents(sprintf("https://api.example.com/%s", $id))`,
+  `curl_init(sprintf("https://api.example.com/users/%d", $uid))`,
+  `curl_setopt($ch, CURLOPT_URL, sprintf("https://api.example.com/%s", $path))`,
+  `fopen(sprintf('https://example.com/%s', $file), 'r')` and
+  `readfile(vsprintf('https://example.com/%s', $args))` produced no finding.
+- Corrected: the pattern now also covers a `sprintf`/`vsprintf`
+  argument whose format string carries an http(s) URL and a real `%`
+  placeholder with a variable argument, or a double-quoted format
+  string interpolating a variable, in all five PHP sinks. A sprintf
+  with no placeholder, a literal-only argument, a local-path format
+  string or an escaped `%%` stays clean. Pinned by
+  `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: a check that follows string building must follow every way the
+language builds strings — a formatter call hides the same dynamic
+value a concatenation shows.
+
+## 2026-12-07 — sprintf-built SQL queries missed by the SQL formatting check
+
+The `SQL string formatting` pattern knew the f-string, `%` operator,
+concatenation and `.format()` shapes, but a query assembled by
+`sprintf` audited clean: `mysqli_query($conn, sprintf("SELECT * FROM
+users WHERE id = %s", $id))` produced no finding even though sprintf
+merges the value into the query before it runs — unlike the
+parameterized form, no separate-values argument exists. Probing the
+same family also showed the pattern never saw PHP at all:
+`mysqli_query` carries the connection as its first argument, so the
+query string is the second argument, and PHP concatenates with `.`,
+not `+`, so `mysqli_query($conn, "SELECT ..." . $id)` audited clean
+too.
+
+- Rejected: `mysqli_query($conn, sprintf("SELECT * FROM users WHERE id = %s", $id))`,
+  `cursor.execute(sprintf('SELECT * FROM t WHERE name = \'%s\'', $name))`,
+  `db.query(sprintf("SELECT * FROM users WHERE id = %d", $id))`,
+  `cursor.execute(vsprintf("SELECT * FROM t WHERE id = %s", $args))`,
+  `cursor.execute(sprintf("SELECT * FROM t WHERE id = $id"))` and
+  `mysqli_query($conn, "SELECT * FROM t WHERE id=" . $id)` produced no finding.
+- Corrected: the pattern now also covers a `sprintf`/`vsprintf`
+  query argument with a real `%` placeholder and a variable argument
+  (escaped quotes inside the format string included) or a
+  double-quoted format string interpolating a variable, allows one
+  leading argument before the query string, and flags a query string
+  joined to a variable with PHP's `.`. The parameterized form
+  `cursor.execute("SELECT ... %s", (uid,))`, a placeholder-free
+  sprintf, a literal-only sprintf argument and an escaped `%%` stay
+  clean. Pinned by `test_source_sql_formatting_vs_parameterized`.
+
+Rule: when a check is extended to a new language, cover that
+language's argument order and its own concatenation operator — a
+query built the PHP way is still a built query.
+
 ## 2026-12-07 — PHP file_get_contents SSRF audited clean
 
 The `SSRF-prone dynamic URL` pattern knew the request-client spellings

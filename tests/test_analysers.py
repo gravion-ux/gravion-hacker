@@ -2581,6 +2581,14 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'file_get_contents("https://api.example.com/" . $id)',
             'file_get_contents("https://api.example.com/$id")',
             'file_get_contents("https://api.example.com/{$id}")',
+            'file_get_contents(sprintf("https://api.example.com/%s", $id))',
+            "file_get_contents(sprintf('https://api.example.com/%s', $_GET['id']))",
+            'file_get_contents(sprintf("https://api.example.com/$id"))',
+            "file_get_contents(vsprintf('https://api.example.com/%s', $args))",
+            'curl_init(sprintf("https://api.example.com/users/%d", $uid))',
+            'curl_setopt($ch, CURLOPT_URL, sprintf("https://api.example.com/%s", $path))',
+            "fopen(sprintf('https://example.com/%s', $file), 'r')",
+            "readfile(vsprintf('https://example.com/%s', $args))",
             "curl_init($url)",
             "curl_setopt($ch, CURLOPT_URL, $url)",
             'curl_init("https://api.example.com/" . $id)',
@@ -2610,6 +2618,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "fopen('/var/log/app.log', 'r')",
             "fopen($path, 'r')",
             "readfile('/var/www/report.pdf')",
+            'file_get_contents(sprintf("https://api.example.com/data"))',
+            "file_get_contents(sprintf('/var/www/%s.json', $name))",
+            'file_get_contents(sprintf("https://api.example.com/%s", "static"))',
+            'file_get_contents(sprintf("https://api.example.com/100%%"))',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)
@@ -3104,6 +3116,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cursor.execute("SELECT * FROM t WHERE id=?", (uid,))',
             "cursor.execute(query, (uid,))",
             'cursor.execute("SELECT * FROM t")',
+            'cursor.execute(sprintf("SELECT * FROM t"))',
+            'cursor.execute(sprintf("SELECT * FROM t WHERE id = %s", 5))',
+            'cursor.execute(sprintf("SELECT * FROM t WHERE pct = 100%%"))',
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]
@@ -3114,6 +3129,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cursor.execute("SELECT * FROM t WHERE id=" + uid)',
             'cursor.execute("SELECT * FROM t WHERE id={}".format(uid))',
             'cursor.executemany("INSERT INTO t VALUES (%s)" % row)',
+            'mysqli_query($conn, sprintf("SELECT * FROM users WHERE id = %s", $id))',
+            "cursor.execute(sprintf('SELECT * FROM t WHERE name = \\'%s\\'', $name))",
+            'db.query(sprintf("SELECT * FROM users WHERE id = %d", $id))',
+            'cursor.execute(vsprintf("SELECT * FROM t WHERE id = %s", $args))',
+            'cursor.execute(sprintf("SELECT * FROM t WHERE id = $id"))',
+            'mysqli_query($conn, "SELECT * FROM t WHERE id=" . $id)',
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]

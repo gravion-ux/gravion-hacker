@@ -23,8 +23,22 @@ _PHP_BUILT_URL = (
     r"(?:['\"][^'\"]*https?://[^'\"]*['\"]\s*(?:\.|%)"
     r"|\"[^\"]*https?://[^\"]*\$(?:\{)?[A-Za-z_]\w*)"
 )
+# A URL built by sprintf/vsprintf: the format string carries the
+# http(s) URL and a % placeholder whose value rides in a later
+# argument (a variable — a literal value would make the URL fixed),
+# or a double-quoted format string interpolating a variable. A
+# sprintf with no placeholder, a literal-only argument, or a local
+# path format string builds no dynamic URL and stays clean. %% is
+# an escaped literal percent, not a placeholder, so it must not
+# match: the placeholder is a % neither preceded nor followed by %.
+_PHP_SPRINTF_URL = (
+    r"(?:sprintf|vsprintf)\s*\(\s*"
+    r"(?:['\"][^'\"]*https?://[^'\"]*(?<!%)%(?!%)[^'\"]*['\"]\s*,\s*[^)]*\$"
+    r"|\"[^\"]*https?://[^\"]*\$(?:\{)?[A-Za-z_]\w*[^\"]*\")"
+)
 _PHP_DYNAMIC_URL = (
-    r"(?:" + _PHP_URL_VAR + r"|" + _PHP_URL_INPUT + r"|" + _PHP_BUILT_URL + r")"
+    r"(?:" + _PHP_URL_VAR + r"|" + _PHP_URL_INPUT + r"|" + _PHP_BUILT_URL
+    + r"|" + _PHP_SPRINTF_URL + r")"
 )
 
 _PATTERNS = [
@@ -157,10 +171,27 @@ _PATTERNS = [
         # alone must not flag; only string-building
         # shapes flag: an f-string, or a string literal
         # fed through the % operator, concatenation or
-        # .format().
+        # .format(). The same substitution rides
+        # sprintf/vsprintf: the values are merged into
+        # the string before the query runs, so a
+        # sprintf-built query with a % placeholder and
+        # a variable argument flags too — unlike the
+        # parameterized form, no separate-values
+        # argument exists. A sprintf with no
+        # placeholder, a literal-only argument, or a
+        # double-quoted format string with no variable
+        # builds a fixed query and stays clean. PHP
+        # concatenates with `.`, not `+`, so a query
+        # string joined to a variable with `.` flags
+        # too; and mysqli_query carries the connection
+        # as its first argument, so one leading
+        # argument before the query string is allowed.
         re.compile(
             r"(?i)(?:executemany|execute|query)\s*\(\s*"
-            r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\())"
+            r"(?:[^,]+,\s*)?(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\(|\.\s*\$))"
+            r"|(?:executemany|execute|query)\s*\(\s*(?:[^,]+,\s*)?(?:sprintf|vsprintf)\s*\(\s*"
+            r"(?:['\"](?:\\.|[^'\"\\])*(?<!%)%(?!%)(?:\\.|[^'\"\\])*['\"]\s*,\s*[^)]*\$"
+            r"|\"[^\"]*\$(?:\{)?[A-Za-z_]\w*[^\"]*\")"
         ),
         "high",
         "Use parameterized queries; never build SQL by string formatting.",
@@ -401,8 +432,9 @@ _PATTERNS = [
         # readfile instead of a request client, and
         # curl_setopt sets the URL as its third
         # argument, so a URL-ish variable, a request
-        # superglobal or a string-built URL in any of
-        # those sinks flags too. A literal URL stays
+        # superglobal, a string-built URL or a
+        # sprintf/vsprintf-built URL in any of those
+        # sinks flags too. A literal URL stays
         # clean, and a bare variable is left alone
         # because its origin cannot be seen at the
         # call site — except in the PHP sinks, where
