@@ -3,6 +3,71 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go listener constructors binding every interface audited clean
+
+The `Binding to all network interfaces` check knew `ListenAndServe`
+and the `http.Server{Addr: ...}` literal, but a server whose
+binding is decided in a listener constructor audited clean:
+`net.Listen("tcp", ":8080")`, `tls.Listen("tcp", ":443", config)`,
+a `ListenConfig` receiver's `Listen(ctx, "tcp", ":8080")`,
+`net.ListenTCP("tcp", &net.TCPAddr{Port: 8080})` (a missing IP is
+nil, and a nil IP binds every interface exactly like ":8080"),
+and an `Addr` assigned after construction (`srv.Addr = ":8080"`).
+
+- Rejected: `net.Listen("tcp", ":8080")`,
+  `net.Listen("tcp4", ":8080")`, `net.Listen("tcp6", "[::]:8080")`,
+  `net.Listen("tcp", "0.0.0.0:8080")`, `net.Listen("tcp", "")`,
+  `tls.Listen("tcp", ":443", config)`,
+  `lc.Listen(ctx, "tcp", ":8080")`,
+  `net.ListenConfig{}.Listen(ctx, "tcp", ":8080")`,
+  `net.ListenTCP("tcp", &net.TCPAddr{Port: 8080})`,
+  `net.ListenTCP("tcp", &net.TCPAddr{IP: nil, Port: 8080})`,
+  `net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4zero, Port: 8080})`,
+  `net.ListenUDP("udp", &net.UDPAddr{Port: 53})` and
+  `srv.Addr = ":8080"` produced no finding.
+- Corrected: the check now also covers `net.Listen` / `tls.Listen`
+  (network, address), `ListenConfig.Listen` (context, network,
+  address), `net.ListenTCP` / `net.ListenUDP` with an address
+  literal whose IP is missing, nil, `ParseIP("0.0.0.0")` /
+  `ParseIP("::")`, `IPv4zero` / `IPv6zero` / `IPv6unspecified`,
+  and an `Addr` assignment — all under "Binding to all network
+  interfaces" (medium), exactly once per call. A unix-socket
+  network, a loopback or hostname address, a client `net.Dial`,
+  a variable address, a loopback `ParseIP`, and an `Addr`
+  comparison stay clean. Pinned by
+  `test_source_go_net_listen_all_interfaces`.
+
+Rule: a binding is decided wherever the listener is created, not
+just where the server starts — cover every constructor that takes
+the address, including the struct-literal form where a missing
+field is itself the wildcard.
+
+## 2026-12-07 — World-writable permissions check missed the Go spellings
+
+The `World-writable permissions` check knew Python's `os.chmod`
+and the shell spelling, but the same 0777 mode in Go audited
+clean: `os.Chmod` differs only by a capital C, and the mode rides
+as the last argument of `os.OpenFile`, `os.WriteFile`, `os.Mkdir`
+and `os.MkdirAll` — a file created 0777 can be rewritten by any
+local account, exactly like a chmod 777.
+
+- Rejected: `os.Chmod(path, 0777)`, `f.Chmod(0777)`,
+  `os.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0777)`,
+  `os.WriteFile(name, data, 0o777)`, `os.Mkdir(dir, 0777)`,
+  `os.MkdirAll(dir, 0777)`, `ioutil.WriteFile(name, data, 0777)`
+  and `os.WriteFile(filepath.Join(dir, name), data, 0777)`
+  produced no finding.
+- Corrected: the check now matches `Chmod` in either case and
+  the mode argument of `os.OpenFile`, `os.WriteFile`, `os.Mkdir`,
+  `os.MkdirAll` and `ioutil.WriteFile`, under "World-writable
+  permissions" (medium). Owner-only modes (0644, 0600, 0755)
+  stay clean. Pinned by
+  `test_source_world_writable_permissions_flagged`.
+
+Rule: when a check is extended to a new language, cover that
+language's call shapes too — a mode is a mode whatever the
+spelling of the call that sets it.
+
 ## 2026-12-07 — Go request data written to logs audited clean
 
 No check followed request data into the log stream, so

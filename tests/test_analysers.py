@@ -2545,12 +2545,24 @@ class ManifestSourcePolicyTests(unittest.TestCase):
     def test_source_world_writable_permissions_flagged(self):
         # A world-writable mode lets any local account
         # rewrite the file. Owner-only modes stay clean.
+        # The same mode rides Go's os.Chmod and the
+        # os.File.Chmod method (capital C), and the
+        # mode argument of os.OpenFile, os.WriteFile,
+        # os.Mkdir and os.MkdirAll.
         for code in (
             "os.chmod(path, 0o777)",
             "os.chmod(path, 0777)",
             "target.chmod(0o777)",
             "chmod 777 uploads",
             "os.makedirs(path, mode=0o777)",
+            "os.Chmod(path, 0777)",
+            "f.Chmod(0777)",
+            "f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0777)",
+            "err := os.WriteFile(name, data, 0o777)",
+            "err := os.Mkdir(dir, 0777)",
+            "err := os.MkdirAll(dir, 0777)",
+            "err := ioutil.WriteFile(name, data, 0777)",
+            "err := os.WriteFile(filepath.Join(dir, name), data, 0777)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("World-writable permissions", titles, code)
@@ -2558,6 +2570,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "os.chmod(path, 0o600)",
             "target.chmod(0o640)",
             "chmod 750 uploads",
+            "os.Chmod(path, 0644)",
+            "f.Chmod(0600)",
+            "f, err := os.OpenFile(name, os.O_RDONLY, 0644)",
+            "err := os.WriteFile(name, data, 0600)",
+            "err := os.Mkdir(dir, 0755)",
+            "err := os.MkdirAll(dir, 0755)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("World-writable permissions", titles, code)
@@ -3823,6 +3841,88 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.ListenAndServe(addr, nil)',
             'srv := &http.Server{Addr: "127.0.0.1:8080"}\nsrv.ListenAndServe()',
             'srv := &http.Server{Addr: addr}\nsrv.ListenAndServe()',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Binding to all network interfaces", titles, code
+            )
+
+    def test_source_go_net_listen_all_interfaces(self):
+        # The same all-interface binding rides the
+        # listener constructors, not just
+        # ListenAndServe: net.Listen and tls.Listen
+        # take (network, address), a ListenConfig
+        # receiver's Listen takes (context, network,
+        # address), and net.ListenTCP / ListenUDP
+        # take an address literal whose IP is
+        # missing, nil or a wildcard — a nil IP
+        # binds every interface exactly like
+        # ":8080". An Addr assigned after
+        # construction binds the same way. All of
+        # these audited clean before the fix. A
+        # unix-socket network, a loopback or
+        # hostname address, a client dial, a
+        # variable address, or a comparison
+        # against Addr stays clean.
+        for code in (
+            'ln, err := net.Listen("tcp", ":8080")',
+            'ln, err := net.Listen("tcp4", ":8080")',
+            'ln, err := net.Listen("tcp6", "[::]:8080")',
+            'ln, err := net.Listen("tcp", "0.0.0.0:8080")',
+            'ln, err := net.Listen("tcp", "")',
+            'ln, err := net.Listen(`tcp`, ":8080")',
+            'ln, err := tls.Listen("tcp", ":443", config)',
+            'ln, err := tls.Listen("tcp", "0.0.0.0:443", config)',
+            'lc := net.ListenConfig{}\n'
+            'ln, err := lc.Listen(ctx, "tcp", ":8080")',
+            'ln, err := net.ListenConfig{}.Listen(ctx, "tcp", ":8080")',
+            'ln, err := net.ListenConfig{KeepAlive: time.Minute}.Listen('
+            'ctx, "tcp4", "0.0.0.0:9000")',
+            'ln, err := net.ListenConfig{}.Listen('
+            'context.Background(), "tcp", ":8080")',
+            'ln, err := net.ListenTCP("tcp", &net.TCPAddr{Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", '
+            '&net.TCPAddr{IP: nil, Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", '
+            '&net.TCPAddr{IP: net.IPv4zero, Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", '
+            '&net.TCPAddr{IP: net.IPv6zero, Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", &net.TCPAddr{'
+            'IP: net.ParseIP("0.0.0.0"), Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", &net.TCPAddr{'
+            'IP: net.ParseIP("::"), Port: 8080})',
+            'ln, err := net.ListenUDP("udp", &net.UDPAddr{Port: 53})',
+            'ln, err := net.ListenUDP("udp6", &net.UDPAddr{'
+            'IP: net.IPv6unspecified, Port: 53})',
+            'srv := &http.Server{}\nsrv.Addr = ":8080"\n'
+            'srv.ListenAndServe()',
+            'srv := &http.Server{}\nsrv.Addr = "0.0.0.0:8080"',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Binding to all network interfaces", titles, code
+            )
+            self.assertEqual(
+                titles.count("Binding to all network interfaces"), 1, code
+            )
+        for code in (
+            'ln, err := net.Listen("unix", "/tmp/sock")',
+            'ln, err := net.Listen("tcp", "127.0.0.1:8080")',
+            'ln, err := net.Listen("tcp", "example.com:8080")',
+            'ln, err := net.Listen("tcp", "[::1]:8080")',
+            'ln, err := net.Listen("tcp", addr)',
+            'conn, err := net.Dial("tcp", ":8080")',
+            'ln, err := net.ListenTCP("tcp", &net.TCPAddr{'
+            'IP: net.ParseIP("127.0.0.1"), Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", '
+            '&net.TCPAddr{IP: ip, Port: 8080})',
+            'ln, err := net.ListenTCP("tcp", laddr)',
+            'ln, err := net.ListenUDP("udp", &net.UDPAddr{'
+            'IP: net.ParseIP("127.0.0.1"), Port: 53})',
+            'ln, err := net.ListenConfig{}.Listen('
+            'ctx, "tcp", "localhost:8080")',
+            'srv := &http.Server{}\nsrv.Addr = "127.0.0.1:8080"',
+            'srv := &http.Server{}\nif srv.Addr == ":8080" { }',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn(

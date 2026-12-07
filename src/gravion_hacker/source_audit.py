@@ -73,6 +73,22 @@ _JAVA_URI_CREATE_DYNAMIC_URL = (
     r"|String\.format\s*\(\s*['\"][^'\"]*https?://[^'\"]*['\"]"
     r"|request\.getParameter\s*\()"
 )
+# A Go address that binds every interface: ":8080", "",
+# "0.0.0.0:8080" or "[::]:8080", as a double-quoted or
+# back-quoted literal. A loopback, hostname or variable
+# address is not one of these, so it stays clean.
+_GO_WILDCARD_ADDR = (
+    r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
+    r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
+)
+# A Go stream network for a listener: tcp, tcp4, tcp6,
+# udp, udp4 or udp6, as a double-quoted or back-quoted
+# literal. A unix-socket network is not one of these,
+# so a socket path stays clean.
+_GO_LISTEN_NETWORK = (
+    r"(?:\"(?:tcp4|tcp6|tcp|udp4|udp6|udp)\""
+    r"|`(?:tcp4|tcp6|tcp|udp4|udp6|udp)`)"
+)
 
 _PATTERNS = [
     (
@@ -431,10 +447,17 @@ _PATTERNS = [
         # the host. The mode rides as an octal literal
         # (0o777), a legacy octal (0777) or a shell
         # argument (chmod 777); owner-only modes such
-        # as 0o600 stay clean.
+        # as 0o600 stay clean. The same mode rides
+        # Go's os.Chmod and the os.File.Chmod
+        # method (capital C), and the mode argument
+        # of os.OpenFile, os.WriteFile, os.Mkdir
+        # and os.MkdirAll — the mode is the last
+        # argument, and one level of nested call is
+        # allowed before it.
         "World-writable permissions",
         re.compile(
-            r"\bchmod\s*\(\s*[^,()]+,\s*0o?777\b|\.chmod\s*\(\s*0o?777\b|\bchmod\s+777\b|mode\s*=\s*0o?777\b"
+            r"\b[Cc]hmod\s*\(\s*[^,()]+,\s*0o?777\b|\.[Cc]hmod\s*\(\s*0o?777\b|\bchmod\s+777\b|mode\s*=\s*0o?777\b"
+            r"|\b(?:os|ioutil)\.(?:OpenFile|WriteFile|Mkdir|MkdirAll)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*,\s*0o?777\b"
         ),
         "medium",
         "Grant the narrowest permissions the owner needs; never make files world-writable.",
@@ -621,19 +644,49 @@ _PATTERNS = [
         # server is started later with
         # srv.ListenAndServe(). The Addr field may
         # sit after other fields, and one level of
-        # nested literal is allowed before it. A
-        # loopback or hostname address
-        # ("127.0.0.1:8080", "localhost:8080") or an
-        # address read from configuration stays
-        # clean.
+        # nested literal is allowed before it. The
+        # same binding rides net.Listen and
+        # tls.Listen (network, address, ...), a
+        # ListenConfig receiver's Listen (context,
+        # network, address), and net.ListenTCP /
+        # net.ListenUDP handed an address literal
+        # whose IP is missing, nil or a wildcard
+        # (ParseIP("0.0.0.0"), IPv4zero) — a nil
+        # IP binds every interface exactly like
+        # ":8080" does. An Addr assigned after
+        # construction (srv.Addr = ":8080") binds
+        # the same way. A loopback or hostname
+        # address ("127.0.0.1:8080",
+        # "localhost:8080"), a unix-socket network,
+        # or an address read from configuration
+        # stays clean.
         "Binding to all network interfaces",
         re.compile(
             r"\b(?:http\.)?ListenAndServe(?:TLS)?\s*\(\s*"
-            r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
-            r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
-            r"|\bhttp\.Server\s*\{(?:[^{}]|\{[^{}]*\})*?Addr\s*:\s*"
-            r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
-            r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
+            + _GO_WILDCARD_ADDR
+            + r"|\bhttp\.Server\s*\{(?:[^{}]|\{[^{}]*\})*?Addr\s*:\s*"
+            + _GO_WILDCARD_ADDR
+            + r"|\b(?:(?:net|tls)\.)?Listen\s*\(\s*"
+            + _GO_LISTEN_NETWORK
+            + r"\s*,\s*"
+            + _GO_WILDCARD_ADDR
+            + r"|\bListen\s*\(\s*(?:[^(),]|\([^()]*\))+\s*,\s*"
+            + _GO_LISTEN_NETWORK
+            + r"\s*,\s*"
+            + _GO_WILDCARD_ADDR
+            + r"|\bnet\.Listen(?:TCP|UDP)\s*\(\s*"
+            + _GO_LISTEN_NETWORK
+            + r"\s*,\s*&\s*net\.(?:TCP|UDP)Addr\s*"
+            + r"\{(?:(?!\bIP\s*:)[^{}])*\}"
+            + r"|\bnet\.Listen(?:TCP|UDP)\s*\(\s*"
+            + _GO_LISTEN_NETWORK
+            + r"\s*,\s*&\s*net\.(?:TCP|UDP)Addr\s*"
+            + r"\{(?:[^{}]|\{[^{}]*\})*?IP\s*:\s*(?:nil"
+            + r"|net\.ParseIP\s*\(\s*(?:\"(?:0\.0\.0\.0|::)\""
+            + r"|`(?:0\.0\.0\.0|::)`)\s*\)"
+            + r"|net\.IPv[46]zero|net\.IPv6unspecified)"
+            + r"|\b[A-Za-z_]\w*\.Addr\s*=(?!=)\s*"
+            + _GO_WILDCARD_ADDR
         ),
         "medium",
         "Bind the server to localhost (127.0.0.1) unless it must be reachable from the network.",
