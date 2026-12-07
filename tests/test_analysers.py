@@ -3567,6 +3567,175 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 "Open redirect from request input", titles, code
             )
 
+    def test_source_go_taint_inline_index_reads_reach_sinks(self):
+        # The taint pass only saw request values that
+        # landed in a variable, so a request value
+        # read by index and handed straight to a sink
+        # audited clean: os.Open(r.URL.Query()["f"][0])
+        # and http.Redirect(w, r, r.URL.Query()["u"][0],
+        # 302) produced no finding, and an inline
+        # index URL only earned the unrelated timeout
+        # finding from http.Get. The call-site patterns
+        # already flag the inline call spellings, so
+        # those must still report exactly once — the
+        # inline extension matches the index spelling
+        # only. Fixed literals stay clean.
+        for code, title in (
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    f, _ := os.Open(r.URL.Query()["f"][0])\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    resp, _ := http.Get(r.URL.Query()["u"][0])\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    req, _ := http.NewRequest("GET", r.URL.Query()["u"][0], nil)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    req, _ := http.NewRequestWithContext(ctx, "GET", r.Form["u"][0], nil)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    http.Redirect(w, r, r.URL.Query()["u"][0], 302)\n'
+                '}',
+                "Open redirect from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    out, _ := exec.Command("sh", "-c", r.URL.Query()["c"][0]).Output()\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := filepath.Join("/data", r.URL.Query()["f"][0])\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    http.ServeFile(w, r, r.URL.Query()["f"][0])\n'
+                '}',
+                "Path traversal from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code, title in (
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    f, _ := os.Open(r.FormValue("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    resp, _ := http.Get(r.FormValue("u"))\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    f, _ := os.Open("/data/fixed.txt")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.Redirect(w, r, "/dashboard", 302)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Path traversal from request input", titles, code)
+            self.assertNotIn("Open redirect from request input", titles, code)
+
+    def test_source_go_taint_header_injection_and_template_ssti(self):
+        # A response header value copied from request
+        # data and a Go template parsed from request
+        # data both audited clean: the taint pass had
+        # no header or template sink, so
+        # w.Header().Set("X-Foo", v) with v from
+        # r.FormValue and template.ParseFiles(v) with
+        # v from r.URL.Query().Get produced no finding.
+        # Fixed headers, fixed template files and
+        # unknown plain variables stay clean.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.URL.Query().Get("x")\n'
+            '    w.Header().Set("X-Foo", v)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Header().Set("X-Foo", r.URL.Query().Get("x"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("x")\n'
+            '    w.Header().Add("X-Foo", v)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.URL.Query().Get("n")\n'
+            '    w.Header().Set(name, "fixed")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Response header injection from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Response header injection from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    src := r.FormValue("tpl")\n'
+            '    t, _ := template.New("t").Parse(src)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    t, _ := template.ParseFiles(r.URL.Query().Get("tpl"))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    src := r.URL.Query().Get("g")\n'
+            '    t, _ := template.ParseGlob(src)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Server-side template injection", titles, code
+            )
+            self.assertEqual(
+                titles.count("Server-side template injection"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Header().Set("Content-Type", "text/html")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Header().Set("X-Foo", name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    t, _ := template.ParseFiles("base.html")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Response header injection from request input", titles, code
+            )
+            self.assertNotIn(
+                "Server-side template injection", titles, code
+            )
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

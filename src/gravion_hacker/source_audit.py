@@ -3942,6 +3942,74 @@ _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 # mirroring the request-read rule.
 _GO_REDIRECT_SINK = re.compile(r"\bhttp\.Redirect\s*\(")
 _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
+# An index read handed straight to a sink
+# (os.Open(r.URL.Query()["f"][0])) never lands
+# in a variable, so the taint sets never see it
+# — but the call-site regexes only know the call
+# spellings (r.FormValue("f")), not the index
+# spelling, so the inline index read audited
+# clean at every sink. Only the index spelling
+# is matched here: an inline call spelling is
+# already flagged by the call-site pattern, and
+# matching it again would double-report.
+_GO_INDEX_READ = re.compile(
+    r"\br\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
+)
+# http.Get and friends take the URL as their
+# first argument; the bare-variable regex above
+# cannot see an inline index read there, so the
+# call spelling is matched separately and the
+# first argument is inspected directly.
+_GO_HTTP_SINK_CALL = re.compile(
+    r"\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\("
+)
+_GO_NEW_REQUEST_CALL = re.compile(r"\bhttp\.NewRequest\s*\(")
+_GO_NEW_REQUEST_CTX_CALL = re.compile(r"\bhttp\.NewRequestWithContext\s*\(")
+# A response header value copied from request
+# data lets the caller steer response headers
+# (cache poisoning, reflected header values):
+# the header name is the first argument and the
+# value the second, on the writer's Header().
+_GO_HEADER_SINK = re.compile(
+    r"\b[A-Za-z_]\w*\.Header\(\)\.(?:Set|Add)\s*\("
+)
+# A Go template parsed from request data is
+# server-side template injection: the source is
+# the first argument of ParseFiles / ParseGlob,
+# or of Parse chained off template.New. A fixed
+# template file stays clean.
+_GO_TEMPLATE_FILE_SINK = re.compile(
+    r"\btemplate\.(?:ParseFiles|ParseGlob)\s*\("
+)
+_GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
+    r"\btemplate\.New\s*\([^)]*\)\.Parse\s*\("
+)
+
+
+def _go_arg_tainted(arg: str, tainted: set[str]) -> bool:
+    """True when a sink argument is a tainted bare variable or an inline
+    request value read by index (r.URL.Query()["f"][0]). An inline call
+    spelling (r.FormValue("f")) is deliberately excluded: the call-site
+    patterns already flag it, and matching it here would double-report."""
+    bare = arg.strip()
+    if bare.endswith("..."):
+        bare = bare[:-3].strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", bare) is not None:
+        return bare in tainted
+    return bool(_GO_INDEX_READ.search(arg))
+
+
+def _go_arg_request_derived(arg: str, tainted: set[str]) -> bool:
+    """True when a sink argument is a tainted bare variable or any inline
+    request read, call spelling or index spelling. Only used by sinks no
+    call-site pattern covers (response headers, Go templates), so there
+    is nothing to double-report against."""
+    bare = arg.strip()
+    if bare.endswith("..."):
+        bare = bare[:-3].strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", bare) is not None:
+        return bare in tainted
+    return bool(_GO_REQUEST_READ.search(arg))
 
 
 def _go_rhs_taint(
@@ -4035,6 +4103,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "never interpolate untrusted input into the URL.",
                     )
                 )
+        for match in _GO_HTTP_SINK_CALL.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if args and _go_arg_tainted(args[0], url_tainted) and (
+                "SSRF-prone dynamic URL",
+                line_no,
+            ) not in seen:
+                seen.add(("SSRF-prone dynamic URL", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "SSRF-prone dynamic URL",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Build request URLs from validated parts; "
+                        "never interpolate untrusted input into the URL.",
+                    )
+                )
         for pattern in (_GO_NEW_REQUEST_SINK, _GO_NEW_REQUEST_CTX_SINK):
             for match in pattern.finditer(line):
                 if match.group(1) in url_tainted and (
@@ -4052,15 +4137,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "never interpolate untrusted input into the URL.",
                         )
                     )
+        for pattern, url_index in (
+            (_GO_NEW_REQUEST_CALL, 1),
+            (_GO_NEW_REQUEST_CTX_CALL, 2),
+        ):
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    len(args) > url_index
+                    and _go_arg_tainted(args[url_index], url_tainted)
+                    and ("SSRF-prone dynamic URL", line_no) not in seen
+                ):
+                    seen.add(("SSRF-prone dynamic URL", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "SSRF-prone dynamic URL",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Build request URLs from validated parts; "
+                            "never interpolate untrusted input into the URL.",
+                        )
+                    )
         for match in _GO_EXEC_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
-                bare = arg.strip()
-                if bare.endswith("..."):
-                    bare = bare[:-3].strip()
-                if (
-                    re.fullmatch(r"[A-Za-z_]\w*", bare) is not None
-                    and bare in tainted
-                ):
+                if _go_arg_tainted(arg, tainted):
                     if (
                         "Command execution from request input",
                         line_no,
@@ -4085,8 +4186,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if args:
                 first = args[0].strip()
                 if (
-                    re.fullmatch(r"[A-Za-z_]\w*", first) is not None
-                    and first in tainted
+                    _go_arg_tainted(first, tainted)
                     and ("Path traversal from request input", line_no)
                     not in seen
                 ):
@@ -4104,11 +4204,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         for match in _GO_FILE_JOIN_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
-                bare = arg.strip()
-                if (
-                    re.fullmatch(r"[A-Za-z_]\w*", bare) is not None
-                    and bare in tainted
-                ):
+                if _go_arg_tainted(arg, tainted):
                     if (
                         "Path traversal from request input",
                         line_no,
@@ -4133,8 +4229,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if len(args) >= 3:
                 third = args[2].strip()
                 if (
-                    re.fullmatch(r"[A-Za-z_]\w*", third) is not None
-                    and third in tainted
+                    _go_arg_tainted(third, tainted)
                     and ("Path traversal from request input", line_no)
                     not in seen
                 ):
@@ -4155,8 +4250,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if len(args) >= 3:
                 third = args[2].strip()
                 if (
-                    re.fullmatch(r"[A-Za-z_]\w*", third) is not None
-                    and third in url_tainted
+                    _go_arg_tainted(third, url_tainted)
                     and ("Open redirect from request input", line_no)
                     not in seen
                 ):
@@ -4171,6 +4265,57 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "allow-listed set of targets.",
                         )
                     )
+        for match in _GO_HEADER_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 2 and any(
+                _go_arg_request_derived(arg, tainted) for arg in args[:2]
+            ):
+                if (
+                    "Response header injection from request input",
+                    line_no,
+                ) not in seen:
+                    seen.add(
+                        (
+                            "Response header injection from request input",
+                            line_no,
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Response header injection from request input",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Never copy request data into response "
+                            "headers; validate values against an "
+                            "allow-list first.",
+                        )
+                    )
+        for pattern in (
+            _GO_TEMPLATE_FILE_SINK,
+            _GO_TEMPLATE_NEW_PARSE_SINK,
+        ):
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if args and _go_arg_request_derived(args[0], tainted):
+                    if (
+                        "Server-side template injection",
+                        line_no,
+                    ) not in seen:
+                        seen.add(
+                            ("Server-side template injection", line_no)
+                        )
+                        findings.append(
+                            Finding(
+                                "source",
+                                "Server-side template injection",
+                                "high",
+                                f"{source}:{line_no}",
+                                "Render fixed templates with user data "
+                                "as context values; never build template "
+                                "source from input.",
+                            )
+                        )
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)

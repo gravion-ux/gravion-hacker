@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go response headers and templates missed tainted values
+
+The taint pass had no header or template sink, so a response header
+value copied from request data and a Go template parsed from request
+data both audited clean: `v := r.URL.Query().Get("x")` then
+`w.Header().Set("X-Foo", v)` produced no finding, and `src :=
+r.FormValue("tpl")` then `template.New("t").Parse(src)` or
+`template.ParseFiles(src)` produced none either — even though the
+caller steers the header and the template source exactly like the
+flagged file, SSRF and exec sinks.
+
+- Rejected: `w.Header().Set("X-Foo", v)` / `w.Header().Add("X-Foo",
+  v)` with `v` from `r.FormValue` / `r.URL.Query().Get`, an inline
+  `w.Header().Set("X-Foo", r.URL.Query().Get("x"))`, and a tainted
+  header name, plus `template.New("t").Parse(src)`,
+  `template.ParseFiles(src)` and `template.ParseGlob(src)` with `src`
+  from request data, produced no finding.
+- Corrected: the taint pass now flags `Header().Set` / `Add` on a
+  tainted bare variable or an inline request read in either the name
+  or the value argument under "Response header injection from request
+  input" (medium), and `template.ParseFiles` / `ParseGlob` / chained
+  `template.New(…).Parse` on a tainted bare variable or an inline
+  request read under "Server-side template injection" (high), each
+  exactly once per line. A fixed header value, a fixed template file
+  and an unknown plain variable stay clean. Pinned by
+  `test_source_go_taint_header_injection_and_template_ssti`.
+
+## 2026-12-07 — Inline index reads handed straight to Go sinks audited clean
+
+The taint pass only saw request values that landed in a variable, so
+a request value read by index and handed straight to a sink audited
+clean: `os.Open(r.URL.Query()["f"][0])` and `http.Redirect(w, r,
+r.URL.Query()["u"][0], 302)` produced no finding, and an inline index
+URL in `http.Get` only earned the unrelated timeout finding — even
+though the previous run had taught the pass the index spelling for
+assignments. The call-site patterns already flag the inline call
+spellings (`r.FormValue("f")`), so matching those again would
+double-report.
+
+- Rejected: `os.Open(r.URL.Query()["f"][0])`,
+  `http.Get(r.URL.Query()["u"][0])`,
+  `http.NewRequest("GET", r.URL.Query()["u"][0], nil)`,
+  `http.NewRequestWithContext(ctx, "GET", r.Form["u"][0], nil)`,
+  `http.Redirect(w, r, r.URL.Query()["u"][0], 302)`,
+  `exec.Command("sh", "-c", r.URL.Query()["c"][0])`,
+  `filepath.Join("/data", r.URL.Query()["f"][0])` and
+  `http.ServeFile(w, r, r.URL.Query()["f"][0])` produced no finding
+  (or only the timeout finding).
+- Corrected: sink arguments now also match an inline index read
+  (`r.URL.Query()[…]` / `r.Form[…]` / `r.PostForm[…]` / `r.Header[…]`), so
+  the file, SSRF, redirect, exec, join and ServeFile sinks flag it
+  exactly once per line, while the inline call spellings still report
+  exactly once through the call-site patterns. A fixed literal path
+  and a fixed redirect target stay clean. Pinned by
+  `test_source_go_taint_inline_index_reads_reach_sinks`.
+
 ## 2026-12-07 — Go file openers missed when the path rides a bare variable
 
 The taint pass followed request values to request and exec sinks only,
