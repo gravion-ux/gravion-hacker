@@ -3177,6 +3177,11 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cursor.execute(sprintf("SELECT * FROM t"))',
             'cursor.execute(sprintf("SELECT * FROM t WHERE id = %s", 5))',
             'cursor.execute(sprintf("SELECT * FROM t WHERE pct = 100%%"))',
+            'rows, _ := db.Query("SELECT * FROM users WHERE id = $1", userID)',
+            'rows, _ := db.Query(fmt.Sprintf("SELECT * FROM t WHERE pct = 100%%"), 5)',
+            'var cmd = new SqlCommand("SELECT * FROM users WHERE id = @id", conn);',
+            'PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE id = ?");',
+            'var q = $"SELECT * FROM t";',
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]
@@ -3193,6 +3198,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cursor.execute(vsprintf("SELECT * FROM t WHERE id = %s", $args))',
             'cursor.execute(sprintf("SELECT * FROM t WHERE id = $id"))',
             'mysqli_query($conn, "SELECT * FROM t WHERE id=" . $id)',
+            'q := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userID)',
+            'q := fmt.Sprintf(`SELECT * FROM users WHERE id = %d`, userID)',
+            'var q = $"SELECT * FROM users WHERE id = {userId}";',
+            'var q = string.Format("SELECT * FROM users WHERE id = {0}", userId);',
+            'String q = String.format("SELECT * FROM users WHERE id = %s", userId);',
+            'String q = "SELECT * FROM users WHERE id = " + userId;',
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
@@ -4121,6 +4132,16 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "key = rsa.generate_private_key(public_exponent=65537, key_size=1024)",
             "key = rsa.generate_private_key(key_size=512, public_exponent=65537)",
             "key = RSA.generate(1024)",
+            "key, err := rsa.GenerateKey(rand.Reader, 1024)",
+            "key, err := rsa.GenerateKey(rand.Reader, 512)",
+            "key, err := rsa.GenerateMultiPrimeKey(rand.Reader, 2, 1024)",
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\nkpg.initialize(1024);',
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\nkpg.initialize(1024, new SecureRandom());',
+            "var rsa = new RSACryptoServiceProvider(1024);",
+            "$key = openssl_pkey_new(['private_key_bits' => 1024]);",
+            "$key = openssl_pkey_new(array('private_key_bits' => 512));",
+            "const { publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });",
+            "crypto.generateKeyPair('rsa', { modulusLength: 512 }, (err, pub, priv) => {});",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak RSA key size", titles, code)
@@ -4128,6 +4149,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)",
             "key = rsa.generate_private_key(public_exponent=65537, key_size=4096)",
             "key = RSA.generate(3072)",
+            "key, err := rsa.GenerateKey(rand.Reader, 2048)",
+            "key, err := rsa.GenerateMultiPrimeKey(rand.Reader, 2, 2048)",
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\nkpg.initialize(2048);',
+            "var rsa = new RSACryptoServiceProvider(2048);",
+            "$key = openssl_pkey_new(['private_key_bits' => 2048]);",
+            "const { publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak RSA key size", titles, code)

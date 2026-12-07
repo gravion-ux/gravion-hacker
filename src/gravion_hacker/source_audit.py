@@ -219,12 +219,30 @@ _PATTERNS = [
         # too; and mysqli_query carries the connection
         # as its first argument, so one leading
         # argument before the query string is allowed.
+        # The same string-building rides other stacks:
+        # Go's fmt.Sprintf (double-quoted or raw
+        # backtick format string) with a SQL keyword
+        # and a % placeholder feeding a variable, C#'s
+        # $"..." interpolation and string.Format with
+        # a {0} placeholder, Java's String.format, and
+        # a SQL string literal concatenated with a
+        # variable at the assignment site. A SQL
+        # keyword must ride in the literal, so
+        # non-SQL formatting stays clean, and the
+        # parameterized spellings (Go $1, C# @param,
+        # Java ?) carry no built string and stay clean.
         re.compile(
             r"(?i)(?:executemany|execute|query)\s*\(\s*"
             r"(?:[^,]+,\s*)?(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\(|\.\s*\$))"
             r"|(?:executemany|execute|query)\s*\(\s*(?:[^,]+,\s*)?(?:sprintf|vsprintf)\s*\(\s*"
             r"(?:['\"](?:\\.|[^'\"\\])*(?<!%)%(?!%)(?:\\.|[^'\"\\])*['\"]\s*,\s*[^)]*\$"
             r"|\"[^\"]*\$(?:\{)?[A-Za-z_]\w*[^\"]*\")"
+            r"|\bfmt\.Sprintf\s*\(\s*\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*(?<!%)%(?!%)[^\"]*\"\s*,\s*[A-Za-z_$]"
+            r"|\bfmt\.Sprintf\s*\(\s*`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*(?<!%)%(?!%)[^`]*`\s*,\s*[A-Za-z_$]"
+            r"|\$\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*(?<!\{)\{(?!\{)[A-Za-z_]"
+            r"|\bstring\.Format\s*\(\s*\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*\{\d+[^\"]*\"\s*,"
+            r"|\bString\.format\s*\(\s*\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*(?<!%)%(?!%)[^\"]*\"\s*,\s*[A-Za-z_$]"
+            r"|\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*\"\s*\+\s*[A-Za-z_$][\w.]*"
         ),
         "high",
         "Use parameterized queries; never build SQL by string formatting.",
@@ -1055,13 +1073,29 @@ _PATTERNS = [
     (
         # An RSA key below 2048 bits can be factored
         # with effort an attacker can buy, so the
-        # private key stops being private. Only the
+        # private key stops being private. The weak
+        # size rides as the key_size argument of the
+        # Python constructors, as the second argument
+        # of Go's rsa.GenerateKey (and the third of
+        # GenerateMultiPrimeKey), as the argument of
+        # Java's KeyPairGenerator.initialize bridged
+        # from a getInstance("RSA") call, as the
+        # argument of C#'s RSACryptoServiceProvider,
+        # as the private_key_bits option of PHP's
+        # openssl_pkey_new, and as the modulusLength
+        # option of Node's generateKeyPair. Only the
         # weak sizes flag: 2048 bits and above stay
         # clean.
         "Weak RSA key size",
         re.compile(
             r"\bgenerate_private_key\s*\([^)]*key_size\s*=\s*(?:512|1024)\b"
             r"|\bRSA\.generate\s*\(\s*(?:512|1024)\b"
+            r"|\brsa\.GenerateKey\s*\([^,]+,\s*(?:512|1024)\b"
+            r"|\brsa\.GenerateMultiPrimeKey\s*\([^,]+,\s*[^,]+,\s*(?:512|1024)\b"
+            r"|\bgetInstance\s*\(\s*['\"]RSA['\"]\s*\)[\s\S]{0,300}?\.initialize\s*\(\s*(?:512|1024)\b"
+            r"|\bRSACryptoServiceProvider\s*\(\s*(?:512|1024)\b"
+            r"|\bopenssl_pkey_new\s*\([^)]*['\"]?private_key_bits['\"]?\s*=>\s*(?:512|1024)\b"
+            r"|\bgenerateKeyPair(?:Sync)?\s*\([^)]*['\"]rsa['\"][^)]*modulusLength\s*:\s*(?:512|1024)\b"
         ),
         "medium",
         "Generate RSA keys of at least 2048 bits; never use 512- or 1024-bit keys.",

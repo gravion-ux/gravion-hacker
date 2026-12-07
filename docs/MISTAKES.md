@@ -3,6 +3,57 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — RSA key-size check covered Python only
+
+The `Weak RSA key size` pattern knew `generate_private_key(key_size=…)`
+and `RSA.generate(…)` only, so a 1024-bit key generated in Go, Java, C#,
+PHP or Node audited clean even though it factors with the same
+purchasable effort as the flagged Python spelling.
+
+- Rejected: `rsa.GenerateKey(rand.Reader, 1024)`,
+  `KeyPairGenerator.getInstance("RSA"); kpg.initialize(1024);`,
+  `new RSACryptoServiceProvider(1024)`,
+  `openssl_pkey_new(['private_key_bits' => 1024])` and
+  `crypto.generateKeyPairSync('rsa', { modulusLength: 1024 })`
+  produced no finding.
+- Corrected: the pattern now also covers Go `GenerateKey` (second
+  argument) and `GenerateMultiPrimeKey` (third argument), Java
+  `initialize` bridged from a `getInstance("RSA")` call, C#
+  `RSACryptoServiceProvider`, PHP `openssl_pkey_new` `private_key_bits`,
+  and Node `generateKeyPair`/`generateKeyPairSync` `modulusLength`,
+  with 2048-bit and larger spellings staying clean. Pinned by
+  `test_source_weak_rsa_key_size_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+key-generation entry points too — a key-size floor is language-independent.
+
+## 2026-12-07 — SQL string-building check missed Go, C# and Java spellings
+
+The `SQL string formatting` pattern knew the Python `%`/concatenation/
+`.format()`/f-string shapes and the PHP `sprintf` shape, but the same
+string-built query in Go (`fmt.Sprintf`), C# (`$"…{…}"` interpolation,
+`string.Format`) and Java (`String.format`, `"…" + var` at the
+assignment site) audited clean even though the values are merged into
+the string before the query runs exactly like the flagged PHP sprintf
+spelling.
+
+- Rejected: `q := fmt.Sprintf("SELECT * FROM users WHERE id = %s",
+  userID)`, `` fmt.Sprintf(`SELECT … %d`, userID) ``,
+  `var q = $"SELECT * FROM users WHERE id = {userId}";`,
+  `string.Format("SELECT … {0}", userId)`,
+  `String.format("SELECT … %s", userId)` and
+  `String q = "SELECT …" + userId;` produced no finding.
+- Corrected: the pattern now also covers those shapes, requiring a SQL
+  keyword inside the literal so non-SQL formatting stays clean, with
+  `%%` treated as an escaped literal percent and literal-only
+  `Sprintf` arguments staying clean. The parameterized spellings
+  (`$1`, `@id`, `?`) carry no built string and stay clean. Pinned by
+  `test_source_sql_formatting_vs_parameterized`.
+
+Rule: a query-building check must follow the string construction, not
+the execute call — other stacks build the query at the assignment
+site, before any execute verb appears.
+
 ## 2026-12-07 — SSRF check missed Ruby, C# and Java request clients
 
 The `SSRF-prone dynamic URL` pattern knew the Python, Node, Go, Java
