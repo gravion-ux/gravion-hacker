@@ -798,14 +798,18 @@ _PATTERNS = [
         # open/send_file/FileResponse, a path join
         # or the Node sendFile/readFile spellings.
         # The same path rides Go's file openers
-        # (os.Open / os.OpenFile / os.ReadFile) and
-        # its write sinks (os.Create / os.WriteFile /
+        # (os.Open / os.OpenFile / os.ReadFile /
+        # ioutil.ReadFile) and its write sinks
+        # (os.Create / os.WriteFile /
         # ioutil.WriteFile — a request-named write
         # overwrites files outside the directory
         # just as a request-named read leaks them)
         # and filepath.Join from a request read
-        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), http.ServeFile from a
-        # request read (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), Ruby's
+        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), http.ServeFile and
+        # http.ServeContent from a request read
+        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get — ServeContent serves
+        # the file its name argument names, so a request-named file leaks exactly like ServeFile),
+        # Ruby's
         # File.read / File.open from a params read,
         # and PHP's file readers (readfile,
         # file_get_contents, fopen) from a request
@@ -828,8 +832,10 @@ _PATTERNS = [
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\bioutil\.ReadFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\b(?:os|ioutil)\.(?:Create|WriteFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\bhttp\.ServeContent\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\b(?:readfile|file_get_contents|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?!(?:url|uri|endpoint|remote|link)\b)[^'\"]*['\"]"
@@ -4072,11 +4078,13 @@ _GO_NEW_REQUEST_CTX_SINK = re.compile(
 # whatever path the request named: the path is
 # the first argument for the os/ioutil openers,
 # any argument for filepath.Join, and the third
-# argument for http.ServeFile. A request value
-# read by index (r.URL.Query()["f"][0]) hands
-# the caller the same value as r.FormValue("f"),
-# so the index spelling taints exactly like the
-# call spelling.
+# argument for http.ServeFile and http.ServeContent
+# (ServeContent serves the file its name argument
+# names, so a request-named file leaks exactly
+# like ServeFile). A request value read by index
+# (r.URL.Query()["f"][0]) hands the caller the
+# same value as r.FormValue("f"), so the index
+# spelling taints exactly like the call spelling.
 _GO_FILE_SINK = re.compile(
     r"\b(?:os|ioutil)\.(?:Open|OpenFile|ReadFile|WriteFile|Create)\s*\("
 )
@@ -4091,6 +4099,7 @@ _GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
 # already excludes to avoid double-reporting.
 _GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
+_GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
 # A redirect target handed to http.Redirect is
 # the third argument, after the writer and the
 # request; only a URL-tainted variable flags,
@@ -4158,9 +4167,12 @@ _GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.(?:HTML|HTMLAttr|JS|CSS|URL)\s
 # its flags as struct fields, and a cookie
 # literal with no HttpOnly field (or an explicit
 # HttpOnly: false) is script-readable exactly
-# like the Python set_cookie case. The literal
-# may ride inline in the SetCookie call or in a
-# variable assigned earlier in the same file.
+# like the Python set_cookie case — and one
+# with no Secure field (or Secure: false) is
+# sent over plain HTTP exactly like the Python
+# case. The literal may ride inline in the
+# SetCookie call or in a variable assigned
+# earlier in the same file.
 # Request data written to a log leaks whatever
 # the request carried — passwords, tokens, PII —
 # into log files that are rarely treated as
@@ -4196,6 +4208,7 @@ _GO_COOKIE_LITERAL = re.compile(
 )
 _GO_SET_COOKIE = re.compile(r"\bhttp\.SetCookie\s*\(")
 _GO_COOKIE_HTTPONLY = re.compile(r"\bHttpOnly\s*:\s*true\b")
+_GO_COOKIE_SECURE = re.compile(r"\bSecure\s*:\s*true\b")
 
 
 def _go_balanced(text: str, start: int, open_ch: str, close_ch: str) -> str:
@@ -4227,36 +4240,40 @@ def _go_balanced(text: str, start: int, open_ch: str, close_ch: str) -> str:
 
 
 def _go_cookie_findings(text: str, *, source: str) -> list[Finding]:
-    """Flag Go cookies set without HttpOnly. A cookie literal assigned
-    to a variable is remembered with its HttpOnly state (a later
-    assignment overwrites it); a SetCookie call flags when its cookie
-    argument is an inline literal without HttpOnly: true, or a variable
-    whose literal lacks it. A literal with HttpOnly: true, and a
-    cookie from an untracked source, stay clean."""
+    """Flag Go cookies set without HttpOnly or without Secure. A cookie
+    literal assigned to a variable is remembered with its HttpOnly and
+    Secure state (a later assignment overwrites it); a SetCookie call
+    flags when its cookie argument is an inline literal without
+    HttpOnly: true or without Secure: true, or a variable whose literal
+    lacks either flag. A literal with both flags true, and a cookie
+    from an untracked source, stay clean."""
     findings: list[Finding] = []
-    cookie_vars: dict[str, bool] = {}
+    cookie_vars: dict[str, tuple[bool, bool]] = {}
     for match in _GO_COOKIE_LITERAL.finditer(text):
         literal = _go_balanced(text, match.end() - 1, "{", "}")
-        cookie_vars[match.group(1)] = bool(
-            _GO_COOKIE_HTTPONLY.search(literal)
+        cookie_vars[match.group(1)] = (
+            bool(_GO_COOKIE_HTTPONLY.search(literal)),
+            bool(_GO_COOKIE_SECURE.search(literal)),
         )
     for match in _GO_SET_COOKIE.finditer(text):
         args = _go_split_args(text[match.end():])
         if len(args) < 2:
             continue
         second = args[1].strip()
-        flagged = False
+        missing_httponly = False
+        missing_secure = False
         if "&http.Cookie" in second:
-            flagged = not _GO_COOKIE_HTTPONLY.search(second)
+            missing_httponly = not _GO_COOKIE_HTTPONLY.search(second)
+            missing_secure = not _GO_COOKIE_SECURE.search(second)
         else:
             name = second.lstrip("&").strip()
-            if (
-                re.fullmatch(r"[A-Za-z_]\w*", name) is not None
-                and cookie_vars.get(name) is False
-            ):
-                flagged = True
-        if flagged:
-            line_no = text.count("\n", 0, match.start()) + 1
+            if re.fullmatch(r"[A-Za-z_]\w*", name) is not None:
+                flags = cookie_vars.get(name)
+                if flags is not None:
+                    missing_httponly = not flags[0]
+                    missing_secure = not flags[1]
+        line_no = text.count("\n", 0, match.start()) + 1
+        if missing_httponly:
             findings.append(
                 Finding(
                     "source",
@@ -4265,6 +4282,17 @@ def _go_cookie_findings(text: str, *, source: str) -> list[Finding]:
                     f"{source}:{line_no}",
                     "Set session cookies with HttpOnly (and Secure) "
                     "so scripts cannot read them.",
+                )
+            )
+        if missing_secure:
+            findings.append(
+                Finding(
+                    "source",
+                    "Cookie without Secure",
+                    "medium",
+                    f"{source}:{line_no}",
+                    "Set cookies with Secure so they only travel "
+                    "over HTTPS.",
                 )
             )
     return findings
@@ -4547,6 +4575,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         )
                     break
         for match in _GO_SERVE_FILE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 3:
+                third = args[2].strip()
+                if (
+                    _go_arg_tainted(third, tainted)
+                    and ("Path traversal from request input", line_no)
+                    not in seen
+                ):
+                    seen.add(("Path traversal from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Path traversal from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Resolve request-supplied names inside a "
+                            "fixed directory and reject paths that "
+                            "escape it.",
+                        )
+                    )
+        for match in _GO_SERVE_CONTENT_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if len(args) >= 3:
                 third = args[2].strip()

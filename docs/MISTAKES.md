@@ -3,6 +3,65 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Go cookies set with http.SetCookie missed the Secure check
+
+The `Cookie without Secure` check only knew the Python
+`set_cookie(..., secure=True)` spelling, so a Go session cookie set
+with `http.SetCookie(w, &http.Cookie{Name: "session", Value: token,
+HttpOnly: true})` audited clean on Secure even though the cookie
+still travels over plain HTTP exactly like the Python case — the Go
+cookie pass only ever tracked the HttpOnly field.
+
+- Rejected: `http.SetCookie(w, &http.Cookie{Name: "session", Value:
+  token})`, the same literal with `Secure: false` or with only
+  `HttpOnly: true`, a variable `c := &http.Cookie{...}` with
+  `HttpOnly: true` but no Secure passed to `http.SetCookie(w, c)`
+  (including a multi-line literal, and `c := http.Cookie{...}`
+  passed as `&c`) produced no finding.
+- Corrected: the Go cookie pass now tracks both the HttpOnly and the
+  Secure state of each cookie literal (a later assignment overwrites
+  the remembered state) and flags `http.SetCookie` with "Cookie
+  without Secure" (medium) when its cookie argument is an inline
+  literal or a tracked variable without `Secure: true`, alongside
+  the existing HttpOnly finding. A literal with `Secure: true`, a
+  variable reassigned to a safe literal before the call, and a
+  cookie from an untracked source stay clean. Pinned by
+  `test_source_go_setcookie_without_secure`.
+
+Rule: when a flag check is extended to a new language, cover every
+flag the original check knows — a cookie that is HttpOnly but not
+Secure is still sent in the clear.
+
+## 2026-12-08 — http.ServeContent and ioutil.ReadFile request paths audited clean
+
+The `Path traversal from request input` check knew Go's file openers
+(`os.Open` / `os.OpenFile` / `os.ReadFile`), its write sinks and
+`http.ServeFile`, but not `http.ServeContent` — whose third argument
+names the file it serves, so a request-named file leaks exactly like
+ServeFile — and not the `ioutil.ReadFile` inline spelling, even
+though the taint pass already knew `ioutil.ReadFile` for a tainted
+variable. Both spellings audited clean while the same value handed
+to `os.Open` or `http.ServeFile` flagged.
+
+- Rejected: `http.ServeContent(w, r, r.URL.Query().Get("file"),
+  time.Now(), nil)`, `http.ServeContent(w, r,
+  r.Header.Get("X-File"), time.Now(), nil)`, a tainted variable
+  handed to `http.ServeContent` as its name argument, and
+  `ioutil.ReadFile(r.FormValue("file"))` produced no finding.
+- Corrected: the call-site pattern now also covers
+  `http.ServeContent` and `ioutil.ReadFile` with the full
+  request-read family, and a new `_GO_SERVE_CONTENT_SINK` in the
+  taint pass flags a tainted variable handed as ServeContent's
+  name argument (third argument, mirroring ServeFile). Fixed names
+  stay clean, and the inline spelling reports exactly once — the
+  taint pass and the call-site pattern each own one spelling.
+  Pinned by `test_source_path_traversal_from_request_input` and
+  `test_source_go_taint_tracks_request_values_to_file_sinks`.
+
+Rule: when a sink family is covered, cover every member of the
+family — a missing member is a hole the other members' tests
+never see.
+
 ## 2026-12-08 — Go file deletion and rename from request input audited clean
 
 The `File deletion or rename from request input` check knew Python

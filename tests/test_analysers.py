@@ -3559,6 +3559,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '    http.ServeFile(w, r, name)\n'
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    http.ServeContent(w, r, name, time.Now(), nil)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.ServeContent(w, r, r.URL.Query().Get("file"), time.Now(), nil)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    http.ServeFile(w, r, r.URL.Query().Get("file"))\n'
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
@@ -3637,6 +3644,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    http.ServeFile(w, r, "index.html")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.ServeContent(w, r, "index.html", time.Now(), nil)\n'
             '}',
         ):
             titles = [f.title for f in audit_source(code)]
@@ -4121,6 +4131,53 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Cookie without HttpOnly", titles, code)
 
+    def test_source_go_setcookie_without_secure(self):
+        # A Go session cookie set with http.SetCookie
+        # audited clean on the Secure flag: the Go
+        # cookie pass only tracked HttpOnly, while
+        # the Python set_cookie check already flags
+        # a cookie without Secure — a cookie with
+        # HttpOnly but no Secure still travels over
+        # plain HTTP. The flag rides as a struct
+        # field, inline in the call or in a variable
+        # assigned earlier. A cookie with Secure:
+        # true, a cookie reassigned to a safe literal
+        # before the call, and a cookie from an
+        # untracked source stay clean.
+        for code in (
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, Secure: false})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: true})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: true, Secure: false})',
+            'c := &http.Cookie{Name: "session", Value: token, HttpOnly: true}\n'
+            'http.SetCookie(w, c)',
+            'c := &http.Cookie{\n'
+            '    Name: "session",\n'
+            '    Value: token,\n'
+            '    HttpOnly: true,\n'
+            '}\n'
+            'http.SetCookie(w, c)',
+            'c := http.Cookie{Name: "session", Value: token}\n'
+            'http.SetCookie(w, &c)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Cookie without Secure", titles, code)
+            self.assertEqual(
+                titles.count("Cookie without Secure"), 1, code
+            )
+        for code in (
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, Secure: true})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: true, Secure: true})',
+            'c := &http.Cookie{Name: "session", Value: token, Secure: true}\n'
+            'http.SetCookie(w, c)',
+            'c := &http.Cookie{Name: "session", Value: token}\n'
+            'c = &http.Cookie{Name: "session", Value: token, Secure: true}\n'
+            'http.SetCookie(w, c)',
+            'http.SetCookie(w, c)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Cookie without Secure", titles, code)
+
     def test_source_go_listen_and_serve_all_interfaces(self):
         # A Go server started with ListenAndServe on
         # ":8080", "0.0.0.0:8080", "[::]:8080" or ""
@@ -4483,6 +4540,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.ServeFile(w, r, r.FormValue("file"))',
             'f, err := os.Open(r.PostFormValue("file"))',
             'data, err := os.ReadFile(r.Header.Get("X-Path"))',
+            'data, err := ioutil.ReadFile(r.FormValue("file"))',
+            'http.ServeContent(w, r, r.URL.Query().Get("file"), time.Now(), nil)',
+            'http.ServeContent(w, r, r.Header.Get("X-File"), time.Now(), nil)',
             'f, err := os.Create(r.FormValue("file"))',
             'os.WriteFile(r.URL.Query().Get("file"), []byte("x"), 0644)',
             'ioutil.WriteFile(r.FormValue("file"), []byte("x"), 0644)',
@@ -4522,6 +4582,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'f, err := os.Create(name)',
             'p := filepath.Join(base, "fixed.txt")',
             'http.ServeFile(w, r, "index.html")',
+            'http.ServeContent(w, r, "index.html", time.Now(), nil)',
             'File.read("config.yml")',
             "File.read(path)",
             'readfile("manual.pdf");',
