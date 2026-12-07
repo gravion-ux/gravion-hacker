@@ -2671,6 +2671,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'resp, err := httpClient.Post(fmt.Sprintf("https://api.example.com/%s", id), "application/json", body)',
             'resp, err := http.Get(r.URL.Query().Get("url"))',
             'resp, err := client.Get(r.FormValue("endpoint"))',
+            'resp, err := http.Get(r.PostFormValue("endpoint"))',
+            'resp, err := client.Get(r.Header.Get("X-Endpoint"))',
             'req, err := http.NewRequest("GET", "https://api.example.com/" + id, nil)',
             'req, err := http.NewRequest("GET", fmt.Sprintf("https://api.example.com/%s", id), nil)',
             'req, err := http.NewRequestWithContext(ctx, "GET", r.URL.Query().Get("url"), nil)',
@@ -3764,8 +3766,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         # Wrapping request data in template.HTML
         # marks it trusted, so the engine writes it
         # out without escaping: the request value
-        # reaches the page as raw markup. A fixed
-        # markup literal and an unknown plain
+        # reaches the page as raw markup. The
+        # siblings do the same in their contexts —
+        # HTMLAttr in an attribute, JS in a script,
+        # CSS in a style block, URL as a link target
+        # — so a request value in any of them flags.
+        # A fixed markup literal and an unknown plain
         # variable stay clean.
         for code in (
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
@@ -3782,6 +3788,18 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '    x := r.URL.Query()["x"][0]\n'
             '    tmpl.Execute(w, map[string]any{"x": template.HTML(x)})\n'
             '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.HTMLAttr(r.FormValue("x"))})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.JS(r.URL.Query().Get("x"))})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.CSS(r.PostFormValue("x"))})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.URL(r.Header.Get("x"))})\n'
+            '}',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn(
@@ -3796,6 +3814,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    tmpl.Execute(w, map[string]any{"x": template.HTML(body)})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.JS("alert(1)")})\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    tmpl.Execute(w, map[string]any{"x": template.URL(body)})\n'
             '}',
             'func handler(w http.ResponseWriter, r *http.Request) {\n'
             '    tmpl.Execute(w, map[string]any{"x": x})\n'
@@ -4142,6 +4166,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "res.redirect(req.query.next)",
             'http.Redirect(w, r, r.URL.Query().Get("next"), http.StatusFound)',
             'http.Redirect(w, r, r.FormValue("url"), 302)',
+            'http.Redirect(w, r, r.PostFormValue("next"), 302)',
+            'http.Redirect(w, r, r.Header.Get("X-Next"), 302)',
             "redirect_to params[:next]",
             "redirect_to request.params[:url]",
             'header("Location: " . $_GET["next"]);',
@@ -4210,6 +4236,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'p := filepath.Join(base, r.URL.Query().Get("name"))',
             'http.ServeFile(w, r, r.URL.Query().Get("file"))',
             'http.ServeFile(w, r, r.FormValue("file"))',
+            'f, err := os.Open(r.PostFormValue("file"))',
+            'data, err := os.ReadFile(r.Header.Get("X-Path"))',
+            'p := filepath.Join(base, r.PostFormValue("name"))',
+            'http.ServeFile(w, r, r.Header.Get("X-File"))',
             "content = File.read(params[:file])",
             "content = File.open(request.params[:path])",
             "readfile($_GET['file']);",

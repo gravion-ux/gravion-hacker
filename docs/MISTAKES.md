@@ -3,6 +3,49 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — template.HTML siblings audited clean
+
+The Go trusted-type sink knew `template.HTML` only, so request data wrapped
+in `template.HTMLAttr`, `template.JS`, `template.CSS` or `template.URL`
+audited clean while the same value in `template.HTML` flagged — yet each
+sibling bypasses escaping in its own context (attribute, script, style,
+link target).
+
+- Rejected: `template.HTMLAttr(r.FormValue("x"))`,
+  `template.JS(r.URL.Query().Get("x"))`, `template.CSS(r.PostFormValue("x"))`
+  and `template.URL(r.Header.Get("x"))` produced no finding.
+- Corrected: `_GO_TEMPLATE_HTML_SINK` now covers `HTML`, `HTMLAttr`, `JS`,
+  `CSS` and `URL`, with fixed-markup literals and unknown plain variables
+  staying clean. Pinned by `test_source_go_template_html_request_data`.
+
+Rule: when a sink is a trusted-type family, cover the whole family — the
+same tainted value bypasses escaping in every context, not just the first
+spelling found.
+
+## 2026-12-08 — PostFormValue / Header.Get reads audited clean at Go call sites
+
+The Go call-site patterns knew only `r.URL.Query().Get` and `r.FormValue`
+as inline request reads, so a path, URL, redirect or command built from
+`r.PostFormValue` or `r.Header.Get` audited clean — while the intra-procedural
+taint pass already knew both spellings, so the same value assigned to a
+variable first did flag.
+
+- Rejected: `os.Open(r.PostFormValue("file"))`,
+  `http.ServeFile(w, r, r.Header.Get("X-File"))`,
+  `http.Redirect(w, r, r.PostFormValue("next"), 302)` and
+  `http.Get(r.Header.Get("X-Endpoint"))` produced no finding.
+- Corrected: all seven Go call-site patterns (traversal openers / ServeFile /
+  Join, SSRF client calls / NewRequest, open redirect, exec) now accept the
+  full request-read family `URL.Query().Get | FormValue | PostFormValue |
+  Header.Get`, matching the taint pass. Fixed paths and bare variables stay
+  clean. Pinned by `test_source_path_traversal_from_request_input`,
+  `test_source_open_redirect_from_request_input` and
+  `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: the call-site read family and the taint-pass read family must match —
+a read the taint pass knows is tainted must also flag inline, or the same
+value flags only when assigned first.
+
 ## 2026-12-08 — http.ServeFile with an inline request read audited clean
 
 The `Path traversal from request input` call-site pattern knew the inline

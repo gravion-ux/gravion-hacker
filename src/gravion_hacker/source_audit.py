@@ -232,7 +232,7 @@ _PATTERNS = [
             r"|\bexecFile(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
             r"|\bsystem\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bparams\s*\["
-            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\(|params\s*\[)"
+            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\(|params\s*\[)"
             r"|\b(?:system|shell_exec|passthru|popen|proc_open)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\$_"
             r"(?:GET|POST|REQUEST|COOKIE)\s*\["
             r"|`[^`]*\$_(?:GET|POST|REQUEST|COOKIE)\s*\["
@@ -568,7 +568,7 @@ _PATTERNS = [
         # or raw backtick format string) handed to
         # http.Get or a named client, a URL read
         # straight from the request
-        # (r.URL.Query().Get / r.FormValue) as the
+        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get) as the
         # whole URL argument, or a NewRequest built
         # from either shape — and C#'s string.Format
         # builds the same dynamic URL for the *Async
@@ -600,11 +600,11 @@ _PATTERNS = [
             + r"|\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\(\s*"
             r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
             r"|string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
-            r"|r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\()"
+            r"|r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\()"
             + r"|\bhttp\.NewRequest(?:WithContext)?\s*\((?:[^,]*,){1,2}\s*"
             r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
             r"|['\"][^'\"]*https?://[^'\"]*['\"]\s*\+"
-            r"|r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\()"
+            r"|r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\()"
             + r"|\b(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|SendAsync"
             r"|GetStringAsync|GetStreamAsync|GetByteArrayAsync)\s*\(\s*"
             r"string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
@@ -700,7 +700,7 @@ _PATTERNS = [
         # GET/POST lookup or the Node req.query
         # spelling. The same target rides Go's
         # http.Redirect from a request read
-        # (r.URL.Query().Get / r.FormValue), Ruby's
+        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), Ruby's
         # redirect_to from a params read, and PHP's
         # header("Location: ...") built from a
         # request superglobal by concatenation or by
@@ -716,7 +716,7 @@ _PATTERNS = [
             r"\b(?:redirect|HttpResponseRedirect)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST)\b"
             r"|\bRedirectResponse\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\."
             r"|\bres\.redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bhttp\.Redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bhttp\.Redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bredirect_to\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\bheader\s*\(\s*['\"]Location:\s*['\"]\s*\.\s*\$_(?:GET|POST|REQUEST)\s*\["
             r"|\bheader\s*\(\s*\"Location:[^\"]*\$_(?:GET|POST|REQUEST)\s*\["
@@ -750,8 +750,8 @@ _PATTERNS = [
         # The same path rides Go's file openers
         # (os.Open / os.OpenFile / os.ReadFile) and
         # filepath.Join from a request read
-        # (r.URL.Query().Get / r.FormValue), http.ServeFile from a
-        # request read (r.URL.Query().Get / r.FormValue), Ruby's
+        # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), http.ServeFile from a
+        # request read (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), Ruby's
         # File.read / File.open from a params read,
         # and PHP's file readers (readfile,
         # file_get_contents, fopen) from a request
@@ -773,9 +773,9 @@ _PATTERNS = [
             r"\b(?:open|send_file|FileResponse)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
-            r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
-            r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\b(?:readfile|file_get_contents|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?!(?:url|uri|endpoint|remote|link)\b)[^'\"]*['\"]"
         ),
@@ -4074,9 +4074,14 @@ _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
 # it trusted, so the template engine writes it
 # out without escaping: the request value reaches
 # the page as raw markup (stored/reflected XSS).
-# Fixed markup stays clean — only a request-derived
-# argument flags, inline or via a tainted variable.
-_GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.HTML\s*\(")
+# The siblings mark it trusted in the other
+# contexts — HTMLAttr in an attribute, JS in a
+# script, CSS in a style block, URL as a link
+# target — so the same request value bypasses
+# escaping there too. Fixed markup stays clean
+# — only a request-derived argument flags,
+# inline or via a tainted variable.
+_GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.(?:HTML|HTMLAttr|JS|CSS|URL)\s*\(")
 # A Go cookie is a struct literal, not a call
 # argument list, so the generic set_cookie check
 # never sees it: http.SetCookie(w,
@@ -4523,8 +4528,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "high",
                             f"{source}:{line_no}",
                             "Pass request data as plain strings so the "
-                            "template escapes it; use template.HTML "
-                            "only for fixed markup you wrote.",
+                            "template escapes it; use these trusted-type "
+                            "conversions only for fixed markup you wrote.",
                         )
                     )
         for match in _GO_LOG_SINK.finditer(line):
