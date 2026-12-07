@@ -304,14 +304,16 @@ _PATTERNS = [
         # an f-string, concatenation, % formatting or
         # .format() inside the fetch call is the
         # string-building shape, exactly as with SQL.
-        # A literal URL stays clean, and a bare variable
+        # The same shape rides axios, Go http/https and
+        # got calls, so those clients flag too. A
+        # literal URL stays clean, and a bare variable
         # is left alone because its origin cannot be
         # seen at the call site.
         "SSRF-prone dynamic URL",
         re.compile(
-            r"(?i)\b(?:(?:requests|httpx|session|client)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch)\s*\(\s*"
+            r"(?i)\b(?:(?:requests|httpx|session|client|axios|https?)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch|got)\s*\(\s*"
             r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
-            r"|\bfetch\s*\(\s*`[^`]*\$\{"
+            r"|\b(?:fetch|(?:axios|https?)\.(?:get|post|put|patch|delete|head|request))\s*\(\s*`[^`]*\$\{"
         ),
         "high",
         "Build request URLs from validated parts; never interpolate untrusted input into the URL.",
@@ -869,19 +871,28 @@ _PATTERNS = [
     ),
     (
         # A password KDF only slows guessing by its
-        # work factor: PBKDF2 under 100,000 iterations
-        # or bcrypt under 12 rounds falls to offline
-        # cracking at fast-hash speed. Only the weak
-        # counts flag: 600,000 PBKDF2 iterations and
-        # the bcrypt default stay clean.
+        # work factor: PBKDF2 under 100,000 iterations,
+        # bcrypt under 12 rounds, scrypt with n under
+        # 16,384, or Argon2 with time_cost 1 or under
+        # 12 MiB of memory falls to offline cracking at
+        # fast-hash speed. Only the weak counts flag:
+        # 600,000 PBKDF2 iterations, the bcrypt default,
+        # scrypt n of 16,384 or more (including the
+        # 2**14 spelling), and Argon2 at time_cost 2+
+        # with 12 MiB+ of memory stay clean.
         "Weak password KDF work factor",
         re.compile(
             r"\bpbkdf2_hmac\s*\((?:[^()]|\([^()]*\))*,\s*[1-9]\d{0,4}\s*\)"
             r"|\bPBKDF2HMAC\s*\((?:[^()]|\([^()]*\))*iterations\s*=\s*[1-9]\d{0,4}\b"
             r"|\bgensalt\s*\(\s*(?:rounds\s*=\s*)?(?:[4-9]|1[01])\b"
+            r"|\b[Ss]crypt\s*\((?:[^()]|\([^()]*\))*n\s*=\s*(?:[1-9]\d{0,3}|1[0-5]\d{3})(?![\d*])"
+            r"|\b(?:argon2\.low_level\.hash_secret|PasswordHasher|hash_secret)\s*\((?:[^()]|\([^()]*\))*time_cost\s*=\s*1\b"
+            r"|\b(?:argon2\.low_level\.hash_secret|PasswordHasher|hash_secret)\s*\((?:[^()]|\([^()]*\))*memory_cost\s*=\s*(?:[1-9]\d{0,3}|1[01]\d{3}|12[01]\d{2}|122[0-7]\d|1228[0-7])(?![\d*])"
         ),
         "medium",
-        "Raise the password KDF work factor: at least 100,000 PBKDF2 iterations or 12 bcrypt rounds.",
+        "Raise the password KDF work factor: at least 100,000 PBKDF2 iterations, "
+        "12 bcrypt rounds, scrypt n of 16,384+, or Argon2 with time_cost 2+ and "
+        "memory_cost 12 MiB+.",
     ),
     (
         # An IV or nonce written into the source is

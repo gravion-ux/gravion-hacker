@@ -2558,6 +2558,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'httpx.get("https://api.example.com/%s" % target)',
             'urlopen("https://api.example.com/{}".format(target))',
             "fetch(`https://api.example.com/${target}`)",
+            'axios.get(f"https://internal/{host}/admin")',
+            'axios.post("https://api.example.com/" + path)',
+            'http.Get("https://api.example.com/" + target)',
+            'https.get("https://api.example.com/%s" % target)',
+            'got(f"https://internal/{host}")',
+            "axios.get(`https://api.example.com/${target}`)",
+            "https.get(`https://api.example.com/${target}`)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SSRF-prone dynamic URL", titles, code)
@@ -2565,6 +2572,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'requests.get("https://api.example.com/v1/status")',
             "requests.get(url, verify=False)",
             "fetch('https://api.example.com/v1/status')",
+            'axios.get("https://api.example.com/v1/status")',
+            'http.Get("https://api.example.com/v1/status")',
+            'got("https://api.example.com/v1/status")',
+            "axios.get(`https://api.example.com/v1/status`)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)
@@ -3910,6 +3921,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=10000)",
             "salt = bcrypt.gensalt(rounds=4)",
             "salt = bcrypt.gensalt(10)",
+            "dk = hashlib.scrypt(password, salt=salt, n=1024, r=8, p=1)",
+            "kdf = Scrypt(salt=salt, length=32, n=8192, r=8, p=1)",
+            "ph = PasswordHasher(time_cost=1, memory_cost=1024)",
+            "digest = argon2.low_level.hash_secret("
+            "password, salt, time_cost=1, memory_cost=8192, "
+            "parallelism=1, hash_len=32, type=argon2.low_level.Type.ID)",
+            "ph = PasswordHasher(memory_cost=4096)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak password KDF work factor", titles, code)
@@ -3918,6 +3936,11 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=600000)",
             "salt = bcrypt.gensalt()",
             "salt = bcrypt.gensalt(rounds=12)",
+            "dk = hashlib.scrypt(password, salt=salt, n=32768, r=8, p=1)",
+            "dk = hashlib.scrypt(password, salt=salt, n=2**14, r=8, p=1)",
+            "kdf = Scrypt(salt=salt, length=32, n=16384, r=8, p=1)",
+            "ph = PasswordHasher(time_cost=3, memory_cost=12288)",
+            "ph = PasswordHasher(time_cost=2, memory_cost=19456)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak password KDF work factor", titles, code)
