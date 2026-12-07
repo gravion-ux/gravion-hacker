@@ -3,6 +3,25 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — No-timeout check covered Python clients only
+
+The `HTTP request without timeout` pattern knew `requests`, `httpx` and
+`urlopen` only, so a timeout-less `axios.get`, `fetch`, `got`, Node
+`https.get` or Go `http.Get` call audited clean even though each waits
+forever on a stalled peer exactly like the Python spellings.
+
+- Rejected: `await axios.get(url)`, `await fetch(url)`, `await got(url)` and
+  `resp, err := http.Get(url)` produced no finding.
+- Corrected: the pattern now also covers the axios, fetch, got and Node
+  https spellings, with their `timeout:` / `AbortSignal.timeout` forms
+  staying clean, and Go's bare `http.Get` (DefaultClient carries no
+  timeout), while a method call on a named Go client stays clean because
+  the client may carry its own Timeout. Pinned by
+  `test_source_http_request_without_timeout_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+client entry points too — a missing timeout is language-independent.
+
 ## 2026-12-07 — Duplicate timing-comparison pattern double-reported findings
 
 A second `Timing-unsafe secret comparison` pattern was added alongside the

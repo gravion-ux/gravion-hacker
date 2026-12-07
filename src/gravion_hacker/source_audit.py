@@ -695,9 +695,26 @@ _PATTERNS = [
         # so the argument scan allows nested groups
         # before timeout=, as the shell check does.
         # A call that names its timeout stays clean.
+        # The same wait rides the Node clients: an
+        # axios call names its timeout in the options
+        # object, a fetch call bounds the wait only
+        # through AbortSignal.timeout, a got call
+        # names timeout in its options, and Node's
+        # https.get/request take a timeout option too,
+        # so those spellings flag the same way and
+        # stay clean under the same shapes. Go's
+        # DefaultClient carries no timeout, so a bare
+        # http.Get call flags; a method call on a
+        # named client is left alone because the
+        # client may carry its own Timeout.
         "HTTP request without timeout",
         re.compile(
             r"\b(?:(?:requests|httpx)\.(?:get|post|put|patch|delete|head|request)|urlopen)\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*timeout\s*=)"
+            r"|\baxios\.(?:get|post|put|patch|delete|head|request)\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:timeout\s*:|AbortSignal\.timeout))"
+            r"|\b(?:https?)\.(?:get|request)\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:timeout\s*:|AbortSignal\.timeout))"
+            r"|\bfetch\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:timeout\s*:|AbortSignal\.timeout))"
+            r"|\bgot\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*timeout\s*:)"
+            r"|\bhttp\.Get\s*\("
         ),
         "medium",
         "Pass an explicit timeout to every HTTP request so a stalled peer cannot hang the caller.",

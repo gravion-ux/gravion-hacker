@@ -3438,11 +3438,21 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         # An HTTP call with no timeout hangs on a
         # stalled peer; a call naming its timeout,
         # even behind a nested call, stays clean.
+        # The same wait rides the Node clients and
+        # Go's DefaultClient, so those spellings
+        # flag too; a named Go client is left alone
+        # because it may carry its own Timeout.
         for code in (
             "response = requests.get(url)",
             "requests.post(endpoint, json=payload)",
             "httpx.get(build_url(path))",
             "page = urlopen(address).read()",
+            "const data = await axios.get(url)",
+            "axios.post(endpoint, payload)",
+            "const res = await fetch(url)",
+            "const body = await got(url)",
+            "https.get(url, callback)",
+            "resp, err := http.Get(url)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("HTTP request without timeout", titles, code)
@@ -3451,6 +3461,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "requests.post(endpoint, json=payload, timeout=(3, 10))",
             "httpx.get(build_url(path), timeout=2.5)",
             "page = urlopen(address, timeout=5).read()",
+            "const data = await axios.get(url, {timeout: 5000})",
+            "axios.post(endpoint, payload, {timeout: 3000})",
+            "const res = await fetch(url, {signal: AbortSignal.timeout(5000)})",
+            "const body = await got(url, {timeout: {request: 5000}})",
+            "https.get(url, {timeout: 5000}, callback)",
+            "resp, err := client.Get(url)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("HTTP request without timeout", titles, code)
