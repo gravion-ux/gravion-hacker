@@ -275,10 +275,12 @@ _PATTERNS = [
         # and the DES and RC4 spellings name ciphers
         # with broken key strength: all three ride as
         # mode or algorithm strings the hash check
-        # never sees. Authenticated modes stay clean.
+        # never sees. The same ECB choice rides the
+        # C# CipherMode.ECB property spelling.
+        # Authenticated modes stay clean.
         "Weak cipher mode",
         re.compile(
-            r"\bMODE_ECB\b|['\"][A-Za-z0-9]+/ECB(?:/[A-Za-z0-9]+)?['\"]|createCipher(?:iv)?\s*\(\s*['\"][^'\"]*-ecb['\"]|getInstance\s*\(\s*['\"](?:DES|RC4|ARCFOUR)(?:/[^'\"]*)?['\"]|\b(?:DES|ARC4)\.new\s*\("
+            r"\bMODE_ECB\b|\bCipherMode\.ECB\b|['\"][A-Za-z0-9]+/ECB(?:/[A-Za-z0-9]+)?['\"]|createCipher(?:iv)?\s*\(\s*['\"][^'\"]*-ecb['\"]|getInstance\s*\(\s*['\"](?:DES|RC4|ARCFOUR)(?:/[^'\"]*)?['\"]|\b(?:DES|ARC4)\.new\s*\("
         ),
         "medium",
         "Use an authenticated cipher mode with a modern algorithm and a fresh nonce.",
@@ -369,15 +371,20 @@ _PATTERNS = [
         # .format() inside the fetch call is the
         # string-building shape, exactly as with SQL.
         # The same shape rides axios, Go http/https and
-        # got calls, so those clients flag too. A
-        # literal URL stays clean, and a bare variable
-        # is left alone because its origin cannot be
-        # seen at the call site.
+        # got calls, so those clients flag too. Java
+        # builds the request the other way round: a
+        # URL object made from a variable or a
+        # concatenated string and then opened with
+        # openConnection/openStream, so that shape
+        # flags too. A literal URL stays clean, and a
+        # bare variable is left alone because its
+        # origin cannot be seen at the call site.
         "SSRF-prone dynamic URL",
         re.compile(
             r"(?i)\b(?:(?:requests|httpx|session|client|axios|https?)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch|got)\s*\(\s*"
             r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
             r"|\b(?:fetch|(?:axios|https?)\.(?:get|post|put|patch|delete|head|request))\s*\(\s*`[^`]*\$\{"
+            r"|\bnew\s+URL\s*\(\s*(?!['\"][^'\"]*['\"]\s*\))(?:[^()]|\([^()]*\))*\)\s*\.(?:openConnection|openStream)\s*\("
         ),
         "high",
         "Build request URLs from validated parts; never interpolate untrusted input into the URL.",

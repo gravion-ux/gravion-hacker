@@ -3,6 +3,41 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — C# CipherMode.ECB audited clean
+
+The `Weak cipher mode` pattern knew Python `MODE_ECB`, the Java
+`AES/ECB/...` transformation string, Node `createCipher` with an `-ecb`
+algorithm and the DES/RC4 spellings, but no C# spelling, so
+`aes.Mode = CipherMode.ECB` audited clean even though it selects exactly
+the same block-leaking mode as the Python spelling.
+
+- Rejected: `aes.Mode = CipherMode.ECB;` and
+  `new AesManaged { Mode = CipherMode.ECB }` produced no finding.
+- Corrected: the pattern now also covers the `CipherMode.ECB` property
+  spelling, with `CipherMode.CBC` and `CipherMode.GCM` staying clean.
+  Pinned by `test_source_weak_cipher_mode_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+cipher-mode entry points too — a mode is a mode, whatever the API calls it.
+
+## 2026-12-07 — Java URL.openConnection SSRF audited clean
+
+The `SSRF-prone dynamic URL` pattern knew the request-client spellings
+(`requests`, `httpx`, `axios`, `fetch`, `got`, Go `http.Get`) only, so a
+Java request built the other way round — a `URL` object made from
+untrusted input and then opened — audited clean even though the fetched
+host is chosen by the same interpolated value.
+
+- Rejected: `new URL(userInput).openConnection()` and
+  `new URL(request.getParameter("url")).openConnection()` produced no
+  finding.
+- Corrected: the pattern now also covers `new URL(<dynamic>).openConnection()`
+  and `.openStream()`, where a lone string-literal URL stays clean. Pinned
+  by `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: an SSRF check must follow the request, not the client library — the
+same dynamic URL opened through a constructor is still the same risk.
+
 ## 2026-12-07 — .NET binary formatters audited clean
 
 The deserialization checks knew Python `pickle`, PHP `unserialize`, Java

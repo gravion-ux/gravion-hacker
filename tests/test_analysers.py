@@ -2498,6 +2498,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'Cipher.getInstance("RC4")',
             "cipher = DES.new(key, DES.MODE_CBC)",
             "cipher = ARC4.new(key)",
+            "aes.Mode = CipherMode.ECB;",
+            "var aes = new AesManaged { Mode = CipherMode.ECB, Padding = PaddingMode.PKCS7 };",
+            "using var aes = Aes.Create(); aes.Mode = CipherMode.ECB;",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak cipher mode", titles, code)
@@ -2505,6 +2508,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "cipher = AES.new(key, AES.MODE_GCM)",
             'Cipher.getInstance("AES/GCM/NoPadding")',
             "crypto.createCipheriv('aes-256-gcm', key, iv)",
+            "aes.Mode = CipherMode.CBC;",
+            "using var aes = Aes.Create(); aes.Mode = CipherMode.GCM;",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak cipher mode", titles, code)
@@ -2565,6 +2570,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'got(f"https://internal/{host}")',
             "axios.get(`https://api.example.com/${target}`)",
             "https.get(`https://api.example.com/${target}`)",
+            "new URL(userInput).openConnection()",
+            'new URL("https://api.example.com/" + id).openConnection()',
+            'new URL(request.getParameter("url")).openConnection()',
+            "new URL(target).openStream()",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SSRF-prone dynamic URL", titles, code)
@@ -2576,6 +2585,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.Get("https://api.example.com/v1/status")',
             'got("https://api.example.com/v1/status")',
             "axios.get(`https://api.example.com/v1/status`)",
+            'new URL("https://api.example.com/data").openConnection()',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)
