@@ -2642,6 +2642,23 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'URI.create("https://api.example.com/" + id);',
             'client.send(HttpRequest.newBuilder(URI.create(request.getParameter("url")))'
             '.build(), BodyHandlers.ofString());',
+            # Go builds the same dynamic URL with
+            # fmt.Sprintf, a request-param URL, or a
+            # NewRequest from either shape; C# builds
+            # it with string.Format for the *Async
+            # clients.
+            'resp, err := http.Get(fmt.Sprintf("https://api.example.com/%s", id))',
+            'resp, err := client.Get(fmt.Sprintf("https://api.example.com/users/%d", uid))',
+            'resp, err := http.Get(fmt.Sprintf(`https://api.example.com/%s`, id))',
+            'resp, err := httpClient.Post(fmt.Sprintf("https://api.example.com/%s", id), "application/json", body)',
+            'resp, err := http.Get(r.URL.Query().Get("url"))',
+            'resp, err := client.Get(r.FormValue("endpoint"))',
+            'req, err := http.NewRequest("GET", "https://api.example.com/" + id, nil)',
+            'req, err := http.NewRequest("GET", fmt.Sprintf("https://api.example.com/%s", id), nil)',
+            'req, err := http.NewRequestWithContext(ctx, "GET", r.URL.Query().Get("url"), nil)',
+            'var r = await client.GetAsync(string.Format("https://api.example.com/{0}", id));',
+            'var r = await client.PostAsync(string.Format("https://api.example.com/{0}", path), content);',
+            'var s = await httpClient.GetStringAsync(String.Format("https://api.example.com/{0}", id));',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SSRF-prone dynamic URL", titles, code)
@@ -2680,6 +2697,17 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'URI.create("urn:example:" + id);',
             'window.open("https://example.com/" + id);',
             'File.open("report-" + name);',
+            # A fmt.Sprintf with no placeholder, a
+            # literal-only argument, or a local path
+            # format string builds no dynamic URL, and
+            # a string.Format with no {0} placeholder
+            # builds a fixed one; a literal NewRequest
+            # URL stays clean too.
+            'resp, err := http.Get(fmt.Sprintf("https://api.example.com/100%%"))',
+            'resp, err := http.Get(fmt.Sprintf("/var/www/%s.json", name))',
+            'resp, err := http.Get(fmt.Sprintf("https://api.example.com/%s", "static"))',
+            'var r = await client.GetAsync(string.Format("https://api.example.com/data", id));',
+            'req, err := http.NewRequest("GET", "https://api.example.com/data", nil)',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)
@@ -3133,6 +3161,16 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "child_process.spawn(req.query.cmd, [])",
             "execFile(req.body.tool, [])",
             "child_process.spawn(build_cmd(req.query.cmd), [])",
+            # Ruby's system() and Go's exec.Command run
+            # request data the same way under names the
+            # Python/Node spellings never see.
+            "system(params[:cmd])",
+            'system("ls " + params[:dir])',
+            'system("ls #{params[:dir]}")',
+            'cmd := exec.Command("sh", "-c", r.URL.Query().Get("cmd"))',
+            'cmd := exec.Command("sh", "-c", "ls " + r.FormValue("dir"))',
+            'cmd := exec.Command(r.URL.Query().Get("bin"), "-la")',
+            'cmd := exec.CommandContext(ctx, "sh", "-c", r.URL.Query().Get("cmd"))',
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
@@ -3145,6 +3183,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "child_process.spawnSync('git', ['status'])",
             "spawn('ls', ['-la'])",
             "run(cmd)",
+            'system("ls", "-la")',
+            'cmd := exec.Command("ls", "-la")',
+            'cmd := exec.Command("sh", "-c", "ls -la")',
+            'cmd := exec.Command("sh", "-c", buildCmd(x))',
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]

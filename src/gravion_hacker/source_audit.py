@@ -183,6 +183,15 @@ _PATTERNS = [
         # arguments stays clean, and a bare
         # variable is left alone because its
         # origin cannot be seen at the call site.
+        # The same request data reaches a command
+        # in Ruby and Go under names the Python /
+        # Node spellings never see: Ruby's system
+        # runs a single-string argument through a
+        # shell, and Go's exec.Command runs
+        # whatever program — or "sh -c" command
+        # string — its arguments name, so a request
+        # value anywhere in those argument lists
+        # flags the same way.
         "Command execution from request input",
         re.compile(
             r"\bsubprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)\b"
@@ -191,6 +200,8 @@ _PATTERNS = [
             r"|\bchild_process\.(?:spawn|spawnSync|execFile|execFileSync)\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
             r"|\bexecFile(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
+            r"|\bsystem\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bparams\s*\["
+            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\(|params\s*\[)"
         ),
         "high",
         "Never pass request data to a command; use a fixed command "
@@ -510,6 +521,21 @@ _PATTERNS = [
         # a URL-named variable is the sink's whole
         # argument and a local-path variable stays
         # clean by name.
+        # The same dynamic URL rides Go's clients
+        # under spellings the generic branch never
+        # sees: a fmt.Sprintf-built URL (double-quoted
+        # or raw backtick format string) handed to
+        # http.Get or a named client, a URL read
+        # straight from the request
+        # (r.URL.Query().Get / r.FormValue) as the
+        # whole URL argument, or a NewRequest built
+        # from either shape — and C#'s string.Format
+        # builds the same dynamic URL for the *Async
+        # clients. A fmt.Sprintf with no placeholder,
+        # a literal-only argument, or a local path
+        # format string builds no dynamic URL and
+        # stays clean, exactly as the PHP sprintf
+        # spelling does.
         "SSRF-prone dynamic URL",
         re.compile(
             r"(?i)\b(?:(?:requests|httpx|session|client|axios|https?)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch|got)\s*\(\s*"
@@ -530,6 +556,17 @@ _PATTERNS = [
             + r"|\b(?:getForObject|postForObject|getForEntity|postForEntity|exchange"
             + r"|headForHeaders|optionsForAllow)\s*\(\s*" + _JAVA_CLIENT_DYNAMIC_URL
             + r"|\bURI\.create\s*\(\s*" + _JAVA_URI_CREATE_DYNAMIC_URL
+            + r"|\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\(\s*"
+            r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
+            r"|string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
+            r"|r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\()"
+            + r"|\bhttp\.NewRequest(?:WithContext)?\s*\((?:[^,]*,){1,2}\s*"
+            r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
+            r"|['\"][^'\"]*https?://[^'\"]*['\"]\s*\+"
+            r"|r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\()"
+            + r"|\b(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|SendAsync"
+            r"|GetStringAsync|GetStreamAsync|GetByteArrayAsync)\s*\(\s*"
+            r"string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
         ),
         "high",
         "Build request URLs from validated parts; never interpolate untrusted input into the URL.",

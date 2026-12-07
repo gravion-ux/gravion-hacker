@@ -3,6 +3,56 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — SSRF check missed Go/C# sprintf-built and request-param URLs
+
+The `SSRF-prone dynamic URL` pattern knew the PHP `sprintf`/`vsprintf`
+shape (added 2026-12-07) and the Go concatenation shape, but the same
+string-built URL in Go (`fmt.Sprintf("https://…/%s", id)` into `http.Get`,
+a named client, or `http.NewRequest`) and C# (`string.Format("https://…/{0}",
+id)` into a `*Async` client) audited clean — and a URL read straight
+from the request (`http.Get(r.URL.Query().Get("url"))`) audited clean too,
+even though the attacker steers the request exactly like the flagged
+concatenation spelling.
+
+- Rejected: `http.Get(fmt.Sprintf("https://api.example.com/%s", id))`,
+  `client.Get(fmt.Sprintf("https://api.example.com/users/%d", uid))`,
+  `http.Get(r.URL.Query().Get("url"))`,
+  `http.NewRequest("GET", fmt.Sprintf("https://api.example.com/%s", id), nil)`
+  and `client.GetAsync(string.Format("https://api.example.com/{0}", id))`
+  produced no finding.
+- Corrected: the pattern now also covers Go `fmt.Sprintf` URLs (double-quoted
+  and raw backtick format strings) into `http.Get`/`Post`/`Head` and named
+  clients, request-param URLs (`r.URL.Query().Get` / `r.FormValue`) as the
+  whole URL argument, `http.NewRequest`/`NewRequestWithContext` built from
+  either shape, and C# `string.Format` URLs into the `*Async` clients,
+  with literal URLs, `%%`-only / literal-only `fmt.Sprintf` calls, local
+  path format strings and placeholder-free `string.Format` calls staying
+  clean. Pinned by the extended `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: when a check learns a string-building shape in one language, carry
+that shape to every other language's client entry points — a built URL is
+a built URL, whatever builds it.
+
+## 2026-12-07 — Command-execution check covered Python and Node only
+
+The `Command execution from request input` pattern knew the Python
+`subprocess` list form and the Node `spawn`/`execFile` spellings, but the
+same request data reaching a command in Ruby (`system(params[:cmd])`) or
+Go (`exec.Command("sh", "-c", r.URL.Query().Get("cmd"))`) audited clean
+even though the caller hands the command the same way.
+
+- Rejected: `system(params[:cmd])`, `system("ls " + params[:dir])` and
+  `exec.Command("sh", "-c", r.URL.Query().Get("cmd"))` produced no finding.
+- Corrected: the pattern now also covers Ruby `system()` with a `params[…]`
+  reference anywhere in its argument list and Go `exec.Command` /
+  `exec.CommandContext` with a request reference (`r.URL.Query().Get` /
+  `r.FormValue`) anywhere in its argument list, with fixed commands,
+  fixed `sh -c` strings and bare variables staying clean. Pinned by the
+  extended `test_command_execution_from_request_input_flagged`.
+
+Rule: a request-to-command check must follow the request value, not the
+library name — same risk, different spelling.
+
 ## 2026-12-07 — RSA key-size check covered Python only
 
 The `Weak RSA key size` pattern knew `generate_private_key(key_size=…)`
