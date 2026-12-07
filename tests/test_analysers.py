@@ -6424,6 +6424,66 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext RMI connection", titles, clean)
 
+    def test_source_plaintext_couchdb_connection_flagged(self):
+        # A database connection over
+        # couchdb:// sends documents,
+        # queries and credentials without
+        # transport encryption; https://
+        # and loopback addresses stay
+        # clean, a lookalike host flags,
+        # and the scheme case does not
+        # matter.
+        for flagged in (
+            "db = 'couchdb://db.example.test:5984/mydb'",
+            "COUCH_URL = 'couchdb://db.example.test/mydb'",
+            "db = 'couchdb://localhost.evil.test:5984/mydb'",
+            "db = 'couchdb://user@db.example.test:5984/mydb'",
+            "db = 'COUCHDB://db.example.test:5984/mydb'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext CouchDB connection", titles, flagged)
+        for clean in (
+            "db = 'https://db.example.test:6984/mydb'",
+            "db = 'couchdb://localhost:5984/mydb'",
+            "db = 'couchdb://127.0.0.1:5984/mydb'",
+            "db = 'couchdb://user:pass@127.0.0.1:5984/mydb'",
+            "db = 'couchdb://[::1]:5984/mydb'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext CouchDB connection", titles, clean)
+
+    def test_source_plaintext_corba_connection_flagged(self):
+        # A remote call over iiop:// or
+        # corbaloc:iiop: (CORBA) sends
+        # calls and credentials without
+        # transport encryption; SSLIOP
+        # and loopback addresses stay
+        # clean, a lookalike host flags,
+        # and the scheme case does not
+        # matter.
+        for flagged in (
+            "orb = 'iiop://app.example.test:2809/service'",
+            "ORB_URL = 'iiop://app.example.test/service'",
+            "orb = 'iiop://localhost.evil.test:2809/service'",
+            "orb = 'iiop://user@app.example.test:2809/service'",
+            "orb = 'IIOP://app.example.test:2809/service'",
+            "orb = 'corbaloc:iiop:app.example.test:2809/service'",
+            "orb = 'corbaloc:iiop:localhost.evil.test:2809/service'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext CORBA connection", titles, flagged)
+        for clean in (
+            "orb = 'iiops://app.example.test:2809/service'",
+            "orb = 'corbaloc:ssliop:app.example.test:2809/service'",
+            "orb = 'iiop://localhost:2809/service'",
+            "orb = 'iiop://127.0.0.1:2809/service'",
+            "orb = 'iiop://user:pass@127.0.0.1:2809/service'",
+            "orb = 'iiop://[::1]:2809/service'",
+            "orb = 'corbaloc:iiop:localhost:2809/service'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext CORBA connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

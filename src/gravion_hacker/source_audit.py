@@ -3329,6 +3329,59 @@ _PATTERNS = [
         "so remote calls and credentials never cross the network "
         "in plaintext.",
     ),
+    (
+        # A database connection over
+        # couchdb:// sends documents,
+        # queries and credentials without
+        # transport encryption, so anyone
+        # on the network path can read or
+        # alter them. Only remote plaintext
+        # connections flag: https:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext CouchDB connection",
+        re.compile(
+            r"(?i)\bcouchdb://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over https:// (CouchDB over TLS) so documents, "
+        "queries and credentials never cross the network in plaintext.",
+    ),
+    (
+        # A remote call over iiop:// or
+        # corbaloc:iiop: (CORBA) sends
+        # method calls, return values and
+        # credentials without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: SSLIOP
+        # (iiops://, corbaloc:ssliop:)
+        # and loopback development
+        # addresses, with or without
+        # userinfo, stay clean, and a
+        # lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext CORBA connection",
+        re.compile(
+            r"(?i)\b(?:iiop://|corbaloc:iiop:)"
+            r"(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use SSLIOP (iiops:// or corbaloc:ssliop:), or tunnel "
+        "CORBA over TLS or SSH, so remote calls and credentials "
+        "never cross the network in plaintext.",
+    ),
 ]
 
 
