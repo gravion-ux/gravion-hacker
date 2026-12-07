@@ -3,6 +3,48 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — PHP file_get_contents SSRF audited clean
+
+The `SSRF-prone dynamic URL` pattern knew the request-client spellings
+(`requests`, `httpx`, `axios`, `fetch`, `got`, Go `http.Get`) and the Java
+`new URL(...).openConnection()` shape, but no PHP spelling, so
+`file_get_contents($url)` — the canonical PHP way to fetch a remote URL —
+audited clean even though the fetched host is chosen by the same dynamic
+value as in the flagged clients.
+
+- Rejected: `file_get_contents($url)`,
+  `file_get_contents($_GET['url'])` and
+  `file_get_contents("https://api.example.com/" . $id)` produced no finding.
+- Corrected: the pattern now also covers `file_get_contents` with a
+  URL-named variable, a request superglobal read with a URL-ish key, or a
+  string-built http(s) URL (concatenation or interpolation), with a
+  literal URL, a local file path and a local-path variable such as
+  `file_get_contents($path)` staying clean. Pinned by
+  `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: an SSRF check must follow the request, not the client library — a
+language whose fetch primitive is a file function still fetches URLs.
+
+## 2026-12-07 — PHP curl_init / fopen / readfile SSRF audited clean
+
+Mining the `file_get_contents` gap showed its siblings audited clean too:
+`curl_init($url)`, `curl_setopt($ch, CURLOPT_URL, $url)`,
+`fopen($url, 'r')` and `readfile($url)` all fetch a remote URL from a
+dynamic value and produced no finding, even though they are the same
+request through a different PHP spelling.
+
+- Rejected: `curl_init($url)`, `curl_setopt($ch, CURLOPT_URL, $url)`,
+  `fopen($url, 'r')` and `readfile($url)` produced no finding.
+- Corrected: the pattern now also covers `curl_init`, `fopen` and
+  `readfile` with the same dynamic-URL argument shapes, and `curl_setopt`
+  with a dynamic URL as its third argument, with literal URLs and
+  local-path arguments staying clean. Pinned by
+  `test_source_ssrf_dynamic_url_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+fetch sinks too — one sink fixed while its siblings stay silent is a
+false sense of coverage.
+
 ## 2026-12-07 — C# CipherMode.ECB audited clean
 
 The `Weak cipher mode` pattern knew Python `MODE_ECB`, the Java

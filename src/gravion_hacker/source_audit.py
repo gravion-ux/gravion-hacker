@@ -7,6 +7,26 @@ import re
 from .findings import Finding
 from .secrets import scan_secrets
 
+# A PHP value that holds a URL rather than a local path: a variable whose
+# name says so ($url, $targetUrl, $remoteUri, $endpoint and friends), a
+# request superglobal read with a URL-ish key ($_GET['url']), or a string
+# built from an http(s) URL plus concatenation, % formatting or
+# interpolation. A bare variable with any other name stays clean — a
+# local file read such as file_get_contents($path) is not a request —
+# exactly as a bare variable stays clean for the other request clients.
+_PHP_URL_VAR = r"\$[\w]*(?:url|uri|endpoint|remote|link)[\w]*"
+_PHP_URL_INPUT = (
+    r"\$_(?:GET|POST|REQUEST|COOKIE)\s*\[\s*['\"][^'\"]*"
+    r"(?:url|uri|endpoint|remote|link)[^'\"]*['\"]"
+)
+_PHP_BUILT_URL = (
+    r"(?:['\"][^'\"]*https?://[^'\"]*['\"]\s*(?:\.|%)"
+    r"|\"[^\"]*https?://[^\"]*\$(?:\{)?[A-Za-z_]\w*)"
+)
+_PHP_DYNAMIC_URL = (
+    r"(?:" + _PHP_URL_VAR + r"|" + _PHP_URL_INPUT + r"|" + _PHP_BUILT_URL + r")"
+)
+
 _PATTERNS = [
     (
         "eval/exec usage",
@@ -376,15 +396,28 @@ _PATTERNS = [
         # URL object made from a variable or a
         # concatenated string and then opened with
         # openConnection/openStream, so that shape
-        # flags too. A literal URL stays clean, and a
-        # bare variable is left alone because its
-        # origin cannot be seen at the call site.
+        # flags too. PHP fetches URLs through
+        # file_get_contents, curl_init, fopen and
+        # readfile instead of a request client, and
+        # curl_setopt sets the URL as its third
+        # argument, so a URL-ish variable, a request
+        # superglobal or a string-built URL in any of
+        # those sinks flags too. A literal URL stays
+        # clean, and a bare variable is left alone
+        # because its origin cannot be seen at the
+        # call site — except in the PHP sinks, where
+        # a URL-named variable is the sink's whole
+        # argument and a local-path variable stays
+        # clean by name.
         "SSRF-prone dynamic URL",
         re.compile(
             r"(?i)\b(?:(?:requests|httpx|session|client|axios|https?)\.(?:get|post|put|patch|delete|head|request)|urlopen|fetch|got)\s*\(\s*"
             r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:\+|%|\.\s*format\s*\())"
             r"|\b(?:fetch|(?:axios|https?)\.(?:get|post|put|patch|delete|head|request))\s*\(\s*`[^`]*\$\{"
             r"|\bnew\s+URL\s*\(\s*(?!['\"][^'\"]*['\"]\s*\))(?:[^()]|\([^()]*\))*\)\s*\.(?:openConnection|openStream)\s*\("
+            r"|\bfile_get_contents\s*\(\s*" + _PHP_DYNAMIC_URL
+            + r"|\b(?:curl_init|fopen|readfile)\s*\(\s*" + _PHP_DYNAMIC_URL
+            + r"|\bcurl_setopt\s*\([^,]+,\s*CURLOPT_URL\s*,\s*" + _PHP_DYNAMIC_URL
         ),
         "high",
         "Build request URLs from validated parts; never interpolate untrusted input into the URL.",

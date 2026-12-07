@@ -2574,6 +2574,19 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'new URL("https://api.example.com/" + id).openConnection()',
             'new URL(request.getParameter("url")).openConnection()',
             "new URL(target).openStream()",
+            "file_get_contents($url)",
+            "file_get_contents($targetUrl)",
+            "file_get_contents($_GET['url'])",
+            'file_get_contents($_REQUEST["endpoint"])',
+            'file_get_contents("https://api.example.com/" . $id)',
+            'file_get_contents("https://api.example.com/$id")',
+            'file_get_contents("https://api.example.com/{$id}")',
+            "curl_init($url)",
+            "curl_setopt($ch, CURLOPT_URL, $url)",
+            'curl_init("https://api.example.com/" . $id)',
+            'curl_setopt($ch, CURLOPT_URL, "https://api.example.com/" . $id)',
+            "fopen($url, 'r')",
+            "readfile($targetUrl)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SSRF-prone dynamic URL", titles, code)
@@ -2586,6 +2599,17 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'got("https://api.example.com/v1/status")',
             "axios.get(`https://api.example.com/v1/status`)",
             'new URL("https://api.example.com/data").openConnection()',
+            'file_get_contents("https://api.example.com/data")',
+            "file_get_contents('/var/www/data.json')",
+            "file_get_contents($path)",
+            "file_get_contents($localFile)",
+            "file_get_contents($_GET['file'])",
+            "curl_init()",
+            'curl_init("https://api.example.com/data")',
+            'curl_setopt($ch, CURLOPT_URL, "https://api.example.com/data")',
+            "fopen('/var/log/app.log', 'r')",
+            "fopen($path, 'r')",
+            "readfile('/var/www/report.pdf')",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("SSRF-prone dynamic URL", titles, code)
