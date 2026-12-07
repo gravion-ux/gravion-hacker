@@ -3,6 +3,59 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Open-redirect check covered Python and Node only
+
+The `Open redirect from request input` pattern knew the Python
+`redirect` / `HttpResponseRedirect` / `RedirectResponse` and Node
+`res.redirect` spellings, but the same request-steered redirect in
+Go (`http.Redirect(w, r, r.URL.Query().Get("next"), …)`),
+Ruby (`redirect_to params[:next]`) and PHP
+(`header("Location: " . $_GET["next"])`) audited clean.
+
+- Rejected: `http.Redirect(w, r, r.URL.Query().Get("next"),
+  http.StatusFound)`, `redirect_to params[:next]` and
+  `header("Location: " . $_GET["next"]);` produced no finding.
+- Corrected: the pattern now also covers Go `http.Redirect` from
+  `r.URL.Query().Get` / `r.FormValue`, Ruby `redirect_to` from
+  `params[…]` / `request.params[…]`, and PHP `header("Location: …")`
+  built from a request superglobal by concatenation or by
+  interpolation, with fixed paths, `url_for` targets, bare variables
+  and `redirect_to root_path` staying clean. Pinned by the extended
+  `test_source_open_redirect_from_request_input`.
+
+Rule: when a check is extended to a new language, cover that
+language's redirect entry points too — a redirect target taken from
+the request is an open redirect in every language.
+
+## 2026-12-07 — Path-traversal check covered Python and Node only
+
+The `Path traversal from request input` pattern knew Python
+`open` / `send_file` / `FileResponse` / `os.path.join` and the Node
+`sendFile` / `fs.readFile` spellings, but the same request-steered
+file path in Go (`os.Open(r.URL.Query().Get("file"))`,
+`filepath.Join(base, r.URL.Query().Get("name"))`), Ruby
+(`File.read(params[:file])`) and PHP
+(`readfile($_GET['file'])`) audited clean.
+
+- Rejected: `os.Open(r.URL.Query().Get("file"))`,
+  `filepath.Join(base, r.URL.Query().Get("name"))`,
+  `File.read(params[:file])` and `readfile($_GET['file']);`
+  produced no finding.
+- Corrected: the pattern now also covers Go `os.Open` /
+  `os.OpenFile` / `os.ReadFile` and `filepath.Join` from
+  `r.URL.Query().Get` / `r.FormValue`, Ruby `File.read` / `File.open`
+  from `params[…]` / `request.params[…]`, and PHP `readfile` /
+  `file_get_contents` / `fopen` from a request superglobal — except
+  a superglobal read whose key names a URL, which the SSRF rule
+  already flags as a request, so it reports once instead of twice —
+  with fixed paths, bare variables and `send_from_directory` staying
+  clean. Pinned by the extended
+  `test_source_path_traversal_from_request_input`.
+
+Rule: a file-path check must follow the path argument, not the
+library name — same risk, different spelling; and one input must
+not report under two titles when the other rule already owns it.
+
 ## 2026-12-07 — SSRF check missed Go/C# sprintf-built and request-param URLs
 
 The `SSRF-prone dynamic URL` pattern knew the PHP `sprintf`/`vsprintf`

@@ -596,7 +596,14 @@ _PATTERNS = [
         # under this site's name (open redirect): the
         # target rides as request.args/form/values, a
         # GET/POST lookup or the Node req.query
-        # spelling. The scan allows nested
+        # spelling. The same target rides Go's
+        # http.Redirect from a request read
+        # (r.URL.Query().Get / r.FormValue), Ruby's
+        # redirect_to from a params read, and PHP's
+        # header("Location: ...") built from a
+        # request superglobal by concatenation or by
+        # interpolation inside the double-quoted
+        # string. The scan allows nested
         # parenthesised groups before the request
         # reference, as the shell check does. A fixed
         # path or a url_for-built target stays clean,
@@ -607,6 +614,10 @@ _PATTERNS = [
             r"\b(?:redirect|HttpResponseRedirect)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST)\b"
             r"|\bRedirectResponse\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\."
             r"|\bres\.redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+            r"|\bhttp\.Redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bredirect_to\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
+            r"|\bheader\s*\(\s*['\"]Location:\s*['\"]\s*\.\s*\$_(?:GET|POST|REQUEST)\s*\["
+            r"|\bheader\s*\(\s*\"Location:[^\"]*\$_(?:GET|POST|REQUEST)\s*\["
         ),
         "medium",
         "Redirect only to fixed paths or an allow-listed set of targets.",
@@ -634,6 +645,18 @@ _PATTERNS = [
         # (path traversal): the path rides into
         # open/send_file/FileResponse, a path join
         # or the Node sendFile/readFile spellings.
+        # The same path rides Go's file openers
+        # (os.Open / os.OpenFile / os.ReadFile) and
+        # filepath.Join from a request read
+        # (r.URL.Query().Get / r.FormValue), Ruby's
+        # File.read / File.open from a params read,
+        # and PHP's file readers (readfile,
+        # file_get_contents, fopen) from a request
+        # superglobal. A superglobal read whose key
+        # names a URL stays out of this rule — the
+        # SSRF rule already flags that read as a
+        # request — so a URL-shaped read reports
+        # once, as a request, not as a file read.
         # The scan allows nested parenthesised
         # groups before the request reference, as
         # the shell check does. A fixed path stays
@@ -647,6 +670,10 @@ _PATTERNS = [
             r"\b(?:open|send_file|FileResponse)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+            r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue)\s*\("
+            r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
+            r"|\b(?:readfile|file_get_contents|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?!(?:url|uri|endpoint|remote|link)\b)[^'\"]*['\"]"
         ),
         "high",
         "Resolve request-supplied names inside a fixed directory and reject paths that escape it.",

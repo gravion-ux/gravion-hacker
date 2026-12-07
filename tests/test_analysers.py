@@ -3296,6 +3296,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'return HttpResponseRedirect(request.GET.get("next"))',
             'return RedirectResponse(request.query_params["next"])',
             "res.redirect(req.query.next)",
+            'http.Redirect(w, r, r.URL.Query().Get("next"), http.StatusFound)',
+            'http.Redirect(w, r, r.FormValue("url"), 302)',
+            "redirect_to params[:next]",
+            "redirect_to request.params[:url]",
+            'header("Location: " . $_GET["next"]);',
+            'header("Location: " . $_POST["return"]);',
+            "header(\"Location: $_GET['next']\");",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Open redirect from request input", titles, code)
@@ -3304,6 +3311,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'return redirect("/dashboard")',
             "return redirect(next_url)",
             "res.redirect('/login')",
+            'http.Redirect(w, r, "/home", http.StatusFound)',
+            "http.Redirect(w, r, target, http.StatusFound)",
+            "redirect_to root_path",
+            "redirect_to @user",
+            'header("Location: /home");',
+            'header("Location: " . $target);',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Open redirect from request input", titles, code)
@@ -3348,9 +3361,24 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'path = os.path.join(BASE, request.args.get("f"))',
             "res.sendFile(req.query.path)",
             "fs.readFile(req.params.name, cb)",
+            'f, err := os.Open(r.URL.Query().Get("file"))',
+            'data, err := os.ReadFile(r.FormValue("path"))',
+            'p := filepath.Join(base, r.URL.Query().Get("name"))',
+            "content = File.read(params[:file])",
+            "content = File.open(request.params[:path])",
+            "readfile($_GET['file']);",
+            "readfile($_POST['doc']);",
+            "file_get_contents($_GET['file']);",
+            "fopen($_GET['file'], 'r');",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Path traversal from request input", titles, code)
+        # A URL-shaped superglobal read is a request,
+        # not a file read: the SSRF rule flags it and
+        # this rule must not double-report it.
+        titles = [f.title for f in audit_source("file_get_contents($_GET['url']);")]
+        self.assertIn("SSRF-prone dynamic URL", titles)
+        self.assertNotIn("Path traversal from request input", titles)
         for code in (
             'return send_from_directory("static", request.args.get("f"))',
             'open("/srv/data/fixed.txt")',
@@ -3358,6 +3386,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'open(os.path.join(BASE, "fixed.txt"))',
             "res.sendFile('/srv/static/logo.png')",
             "fs.readFile(path, cb)",
+            'f, err := os.Open("/var/data/report.txt")',
+            "f, err := os.Open(name)",
+            'p := filepath.Join(base, "fixed.txt")',
+            'File.read("config.yml")',
+            "File.read(path)",
+            'readfile("manual.pdf");',
+            "readfile($path);",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Path traversal from request input", titles, code)
