@@ -3171,6 +3171,18 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cmd := exec.Command("sh", "-c", "ls " + r.FormValue("dir"))',
             'cmd := exec.Command(r.URL.Query().Get("bin"), "-la")',
             'cmd := exec.CommandContext(ctx, "sh", "-c", r.URL.Query().Get("cmd"))',
+            # PHP's shell functions run their first
+            # argument through a shell the same way,
+            # and a backtick string does too.
+            "shell_exec($_GET['cmd']);",
+            "system($_GET['cmd']);",
+            "passthru($_POST['cmd']);",
+            "popen($_GET['cmd'], 'r');",
+            "proc_open($_GET['cmd'], $descriptors, $pipes);",
+            'system("ls " . $_GET["dir"]);',
+            'shell_exec("id " . $_POST["u"]);',
+            'shell_exec("ls {$_GET["dir"]}");',
+            "$out = `$_GET['cmd']`;",
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
@@ -3187,12 +3199,170 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'cmd := exec.Command("ls", "-la")',
             'cmd := exec.Command("sh", "-c", "ls -la")',
             'cmd := exec.Command("sh", "-c", buildCmd(x))',
+            # A fixed PHP command stays clean, and a
+            # bare variable is left alone because its
+            # origin cannot be seen at the call site.
+            'system("ls -la");',
+            'shell_exec("id");',
+            "system($cmd);",
+            "passthru($cmd);",
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn(
                 "Command execution from request input", titles, code
             )
+
+    def test_source_go_taint_tracks_request_values_to_sinks(self):
+        # A bare variable built from request data on
+        # an earlier line still reaches the sink: the
+        # taint pass follows the assignment, so the
+        # request value flags at the call even though
+        # the call site only sees a variable name. A
+        # variable built from a fixed value, a local
+        # path, or an unknown plain parameter stays
+        # clean, taint does not cross functions, and
+        # a reassignment to a fixed value clears it.
+        # The PHP bare-variable redirect stays clean
+        # on purpose: the bare-variable convention is
+        # kept for header("Location: " . $url).
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    id := r.URL.Query().Get("id")\n'
+            '    url := fmt.Sprintf("https://api.example.com/%s", id)\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := r.URL.Query().Get("url")\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    target := r.FormValue("endpoint")\n'
+            '    url := "https://api.example.com/" + target\n'
+            '    resp, err := client.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := fmt.Sprintf("https://api.example.com/%s", id)\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := "https://api.example.com/" + id\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    u := r.URL.Query().Get("u")\n'
+            '    v := u\n'
+            '    resp, err := http.Get(v)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := r.FormValue("endpoint")\n'
+            '    req, err := http.NewRequest("GET", url, nil)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := r.FormValue("endpoint")\n'
+            '    req, err := http.NewRequestWithContext(ctx, "GET", url, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SSRF-prone dynamic URL", titles, code)
+            self.assertEqual(
+                titles.count("SSRF-prone dynamic URL"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmd := r.URL.Query().Get("cmd")\n'
+            '    out, err := exec.Command("sh", "-c", cmd).Output()\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    q := r.FormValue("q")\n'
+            '    cmdStr := fmt.Sprintf("ls %s", q)\n'
+            '    out, err := exec.Command("sh", "-c", cmdStr).Output()\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    bin := r.URL.Query().Get("bin")\n'
+            '    cmd := exec.Command(bin, "-la")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmd := r.URL.Query().Get("cmd")\n'
+            '    out, err := exec.CommandContext(ctx, "sh", "-c", cmd).Output()\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dir := r.URL.Query().Get("dir")\n'
+            '    cmd := exec.Command("ls", dir)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Command execution from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Command execution from request input"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := "https://api.example.com/data"\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    path := fmt.Sprintf("/var/www/%s.json", name)\n'
+            '    resp, err := http.Get(path)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := fmt.Sprintf("https://api.example.com/%s", "static")\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := r.URL.Query().Get("url")\n'
+            '    url = "https://api.example.com/data"\n'
+            '    resp, err := http.Get(url)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    out, err := exec.Command("sh", "-c", "ls -la").Output()\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    out, err := exec.Command("sh", "-c", userInput).Output()\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmdStr := fmt.Sprintf("ls %s", name)\n'
+            '    out, err := exec.Command("sh", "-c", cmdStr).Output()\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("SSRF-prone dynamic URL", titles, code)
+            self.assertNotIn(
+                "Command execution from request input", titles, code
+            )
+        php_redirect = (
+            "<?php\n"
+            "$url = $_GET['next'];\n"
+            'header("Location: " . $url);\n'
+        )
+        titles = [f.title for f in audit_source(php_redirect)]
+        self.assertNotIn("Open redirect from request input", titles)
+        # Taint does not cross functions: the same
+        # name tainted in one handler must not flag
+        # a fixed value under that name in the next
+        # handler — exactly one SSRF finding, on the
+        # first handler's http.Get line.
+        two_funcs = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := r.URL.Query().Get("url")\n'
+            '    resp, err := http.Get(url)\n'
+            '}\n'
+            'func other(w http.ResponseWriter, r *http.Request) {\n'
+            '    url := "https://api.example.com/data"\n'
+            '    resp, err := http.Get(url)\n'
+            '}'
+        )
+        ssrf = [
+            f for f in audit_source(two_funcs)
+            if f.title == "SSRF-prone dynamic URL"
+        ]
+        self.assertEqual(len(ssrf), 1)
+        self.assertEqual(ssrf[0].evidence, "input:3")
 
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a

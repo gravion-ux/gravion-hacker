@@ -191,7 +191,22 @@ _PATTERNS = [
         # whatever program — or "sh -c" command
         # string — its arguments name, so a request
         # value anywhere in those argument lists
-        # flags the same way.
+        # flags the same way. The same request data
+        # reaches a command in PHP under names the
+        # other spellings never see: system,
+        # shell_exec, passthru, popen and proc_open
+        # all run their first argument through a
+        # shell, so a request superglobal anywhere
+        # in those argument lists flags too — direct,
+        # concatenated or interpolated — and a
+        # backtick string carrying a superglobal read
+        # runs through a shell the same way. A fixed
+        # command stays clean, and a bare variable
+        # is left alone because its origin cannot be
+        # seen at the call site. Plain exec() is not
+        # listed here because the generic eval/exec
+        # check already flags it; listing it again
+        # would report the same line twice.
         "Command execution from request input",
         re.compile(
             r"\bsubprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)\b"
@@ -202,6 +217,9 @@ _PATTERNS = [
             r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
             r"|\bsystem\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bparams\s*\["
             r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:r\.(?:URL\.Query\(\)\.Get|FormValue)\s*\(|params\s*\[)"
+            r"|\b(?:system|shell_exec|passthru|popen|proc_open)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\$_"
+            r"(?:GET|POST|REQUEST|COOKIE)\s*\["
+            r"|`[^`]*\$_(?:GET|POST|REQUEST|COOKIE)\s*\["
         ),
         "high",
         "Never pass request data to a command; use a fixed command "
@@ -3853,11 +3871,225 @@ _PATTERNS = [
 ]
 
 
+# A bare variable handed to a Go request client or
+# exec.Command hides where its value came from, so
+# the call-site regexes leave it alone — but the
+# value's origin is visible a few lines earlier, in
+# the same function: a request read
+# (r.URL.Query().Get / r.FormValue and the same
+# net/http family), a fmt.Sprintf built from a
+# tainted value, or a string built by joining a
+# tainted value. This light intra-procedural taint
+# pass follows those assignments line by line, so
+# http.Get(url), client.Get(url) and
+# exec.Command("sh", "-c", cmd) flag when url/cmd
+# was built from request data on an earlier line.
+# Taint resets at each func declaration, so a name
+# reused in another function does not carry taint
+# across, and a reassignment to a fixed value
+# clears it. A variable built from an unknown
+# plain parameter stays clean, exactly as a bare
+# variable does at the call site: only request
+# reads and Sprintf/concatenation of tainted
+# values taint — except that a fmt.Sprintf or a
+# concatenation that builds an https:// URL from
+# any variable argument is URL-tainted, mirroring
+# the inline Sprintf rule which flags the same
+# build at the call site. A local-path Sprintf
+# ("/var/www/%s.json") is not URL-tainted, so a
+# file path handed to http.Get stays clean, and a
+# PHP bare-variable redirect stays clean too: the
+# bare-variable convention is deliberately kept
+# for PHP header("Location: " . $url).
+_GO_REQUEST_READ = re.compile(
+    r"\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+)
+_GO_FUNC_DECL = re.compile(r"^\s*func\b")
+_GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
+_GO_APPEND_ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*\+=\s*(.+)$")
+_GO_STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
+_GO_FORMAT_LITERAL = re.compile(
+    r"\bfmt\.Sprintf\s*\(\s*(\"(?:\\.|[^\"\\])*\"|`[^`]*`)"
+)
+_GO_HTTPS_LITERAL = re.compile(r'"[^"]*https?://[^"]*"|`[^`]*https?://[^`]*`')
+_GO_HTTP_SINK = re.compile(
+    r"\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\(\s*([A-Za-z_]\w*)\s*[,)]"
+)
+_GO_NEW_REQUEST_SINK = re.compile(
+    r"\bhttp\.NewRequest\s*\(\s*[^,]*,\s*([A-Za-z_]\w*)\s*,"
+)
+_GO_NEW_REQUEST_CTX_SINK = re.compile(
+    r"\bhttp\.NewRequestWithContext\s*\(\s*[^,]*,[^,]*,\s*([A-Za-z_]\w*)\s*,"
+)
+_GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
+
+
+def _go_rhs_taint(
+    rhs: str, tainted: set[str], url_tainted: set[str]
+) -> tuple[bool, bool]:
+    stripped = _GO_STRING_LITERAL.sub('""', rhs)
+    words = set(re.findall(r"[A-Za-z_]\w*", stripped))
+    has_request = bool(_GO_REQUEST_READ.search(rhs))
+    taint = has_request or bool(words & tainted)
+    url_taint = has_request or bool(words & url_tainted)
+    format_match = _GO_FORMAT_LITERAL.search(rhs)
+    if format_match is not None:
+        fmt = format_match.group(1)
+        if re.search(r"(?<!%)%(?!%)", fmt):
+            arg_words = set(
+                re.findall(
+                    r"[A-Za-z_]\w*",
+                    _GO_STRING_LITERAL.sub('""', rhs[format_match.end():]),
+                )
+            )
+            if arg_words and ("https://" in fmt or "http://" in fmt):
+                url_taint = True
+    if _GO_HTTPS_LITERAL.search(rhs):
+        if re.search(r"\+\s*[A-Za-z_]", stripped) or re.search(
+            r"[A-Za-z_]\w*\s*\+", stripped
+        ):
+            url_taint = True
+    return taint, url_taint
+
+
+def _go_split_args(text: str) -> list[str]:
+    """Split a Go call's argument text on top-level commas."""
+    args: list[str] = []
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    current: list[str] = []
+    for char in text:
+        if quote is not None:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'`":
+            quote = char
+            current.append(char)
+        elif char in "([{":
+            depth += 1
+            current.append(char)
+        elif char in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+            current.append(char)
+        elif char == "," and depth == 0:
+            args.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    args.append("".join(current))
+    return args
+
+
+def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
+    findings: list[Finding] = []
+    seen: set[tuple[str, int]] = set()
+    tainted: set[str] = set()
+    url_tainted: set[str] = set()
+    for line_no, line in enumerate(text.split("\n"), start=1):
+        if _GO_FUNC_DECL.match(line):
+            tainted = set()
+            url_tainted = set()
+            continue
+        for match in _GO_HTTP_SINK.finditer(line):
+            if match.group(1) in url_tainted and (
+                "SSRF-prone dynamic URL",
+                line_no,
+            ) not in seen:
+                seen.add(("SSRF-prone dynamic URL", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "SSRF-prone dynamic URL",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Build request URLs from validated parts; "
+                        "never interpolate untrusted input into the URL.",
+                    )
+                )
+        for pattern in (_GO_NEW_REQUEST_SINK, _GO_NEW_REQUEST_CTX_SINK):
+            for match in pattern.finditer(line):
+                if match.group(1) in url_tainted and (
+                    "SSRF-prone dynamic URL",
+                    line_no,
+                ) not in seen:
+                    seen.add(("SSRF-prone dynamic URL", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "SSRF-prone dynamic URL",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Build request URLs from validated parts; "
+                            "never interpolate untrusted input into the URL.",
+                        )
+                    )
+        for match in _GO_EXEC_SINK.finditer(line):
+            for arg in _go_split_args(line[match.end():]):
+                bare = arg.strip()
+                if bare.endswith("..."):
+                    bare = bare[:-3].strip()
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", bare) is not None
+                    and bare in tainted
+                ):
+                    if (
+                        "Command execution from request input",
+                        line_no,
+                    ) not in seen:
+                        seen.add(
+                            ("Command execution from request input", line_no)
+                        )
+                        findings.append(
+                            Finding(
+                                "source",
+                                "Command execution from request input",
+                                "high",
+                                f"{source}:{line_no}",
+                                "Never pass request data to a command; "
+                                "use a fixed command and validate request "
+                                "values against an allow-list first.",
+                            )
+                        )
+                    break
+        append_match = _GO_APPEND_ASSIGN.match(line)
+        if append_match is not None:
+            name, rhs = append_match.group(1), append_match.group(2)
+            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted)
+            if taint or name in tainted:
+                tainted.add(name)
+            if url_taint or name in url_tainted:
+                url_tainted.add(name)
+            continue
+        assign_match = _GO_ASSIGN.match(line)
+        if assign_match is not None:
+            name, rhs = assign_match.group(1), assign_match.group(2)
+            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted)
+            if taint:
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+            if url_taint:
+                url_tainted.add(name)
+            else:
+                url_tainted.discard(name)
+    return findings
+
+
 def audit_source(text: str, *, source: str = "input") -> list[Finding]:
     findings: list[Finding] = []
     for label, pattern, severity, fix in _PATTERNS:
         for match in pattern.finditer(text):
             line_no = text.count("\n", 0, match.start()) + 1
             findings.append(Finding("source", label, severity, f"{source}:{line_no}", fix))
+    findings.extend(_go_tainted_sink_findings(text, source=source))
     findings.extend(scan_secrets(text, source=source))
     return findings

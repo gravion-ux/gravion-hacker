@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go SSRF and exec.Command missed when the value rides a bare variable
+
+The call-site regexes only saw values built inline, so a Go URL or
+command built from request data on an earlier line and handed to the
+sink as a bare variable audited clean: the origin was visible, just
+not on the sink's line.
+
+- Rejected: `id := r.URL.Query().Get("id")` then
+  `url := fmt.Sprintf("https://api.example.com/%s", id)` then
+  `http.Get(url)`, and `cmd := r.URL.Query().Get("cmd")` then
+  `exec.Command("sh", "-c", cmd)` produced no finding.
+- Corrected: a light intra-procedural taint pass follows assignments
+  within each function — request reads, fmt.Sprintf of tainted
+  values and string joins taint a variable, and an https://
+  Sprintf/concatenation with any variable argument is URL-tainted,
+  mirroring the inline rule — so `http.Get(url)`,
+  `client.Get(url)`, `http.NewRequest("GET", url, nil)` and
+  `exec.Command("sh", "-c", cmd)` now flag with exactly the same
+  titles ("SSRF-prone dynamic URL", "Command execution from request
+  input") and exactly once per line. A fixed literal, a local-path
+  Sprintf, a literal-only Sprintf argument, an unknown plain
+  parameter and a reassignment to a fixed value stay clean, and
+  taint resets at each func declaration. The PHP
+  `header("Location: " . $url)` bare-variable redirect is
+  DELIBERATELY left clean under the same bare-variable convention.
+  Pinned by `test_source_go_taint_tracks_request_values_to_sinks`.
+
+Rule: when a sink's argument is a bare variable, follow the
+assignment — the origin is usually a few lines up, not absent.
+
+## 2026-12-07 — Command-execution check covered Python, Node, Ruby and Go only
+
+The `Command execution from request input` pattern knew the Python,
+Node, Ruby and Go spellings, but the same request-steered command
+in PHP audited clean: `system`, `shell_exec`, `passthru`, `popen`
+and `proc_open` all run their first argument through a shell, and
+a backtick string does too.
+
+- Rejected: `shell_exec($_GET['cmd'])`, `system($_GET['cmd'])`,
+  `passthru($_POST['cmd'])`, `popen($_GET['cmd'], 'r')`,
+  `proc_open($_GET['cmd'], $d, $p)` and `` `$_GET['cmd']` ``
+  produced no finding.
+- Corrected: the pattern now also covers those five PHP shell
+  functions fed a request superglobal (direct, concatenated or
+  interpolated) and backtick strings carrying a superglobal read,
+  with fixed commands and bare variables staying clean. Plain
+  `exec()` is not listed here because the generic eval/exec check
+  already flags it — listing it again would report the same line
+  twice. Pinned by the extended
+  `test_command_execution_from_request_input_flagged`.
+
+Rule: when a check is extended to a new language, cover that
+language's shell entry points too — a shell is a shell in every
+language, and never add a second pattern for a line one already
+flags.
+
 ## 2026-12-07 — Open-redirect check covered Python and Node only
 
 The `Open redirect from request input` pattern knew the Python
