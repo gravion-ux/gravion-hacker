@@ -3,6 +3,61 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go request data written to logs audited clean
+
+No check followed request data into the log stream, so
+`log.Printf("user=%s", r.URL.Query().Get("user"))`, a tainted
+variable printed with `log.Printf`, `log.Println` or `log.Panic`,
+and a `fmt.Sprintf`-built tainted value handed to `log.Printf`
+all audited clean even though the request can carry passwords,
+tokens or PII straight into log files that are rarely treated as
+sensitive — and a crafted value can forge log lines.
+
+- Rejected: `log.Printf("user=%s", r.URL.Query().Get("user"))`,
+  `pw := r.FormValue("password")` then `log.Printf("login attempt:
+  %s", pw)`, `tok := r.Header.Get("Authorization")` then
+  `log.Println("auth:", tok)`, `log.Fatalf("bad token %s",
+  r.URL.Query()["t"][0])`, and a Sprintf-built tainted value
+  logged with `log.Printf` produced no finding.
+- Corrected: the Go taint pass now treats the `log` package's
+  Print, Fatal and Panic variants as one sink and flags any
+  argument that is a tainted variable or an inline request read,
+  under "Request data written to logs" (medium), exactly once
+  per call. A fixed message, a fixed value, a tainted variable
+  reassigned to a fixed value before the call, and `fmt.Printf`
+  (stdout, not the log package) stay clean. Pinned by
+  `test_source_go_log_request_data`.
+
+Rule: a sink is defined by where the data ends up, not by the
+call's shape — log output is a destination like any other, so
+taint must be followed into it.
+
+## 2026-12-07 — http.Server struct-literal binding audited clean
+
+The `Binding to all network interfaces` check only knew the
+`ListenAndServe` call spelling, so a server whose binding is
+decided in its struct literal — `srv := &http.Server{Addr:
+":8080", Handler: mux}` followed later by `srv.ListenAndServe()`
+— audited clean even though it listens on every interface
+exactly like `http.ListenAndServe(":8080", nil)`.
+
+- Rejected: `srv := &http.Server{Addr: ":8080", Handler: mux}`,
+  `srv := http.Server{Addr: "0.0.0.0:8080"}`, the same literal
+  with `Addr` after other fields, `Addr: ""`, and a multi-line
+  literal with `Addr: "[::]:8080"` produced no finding.
+- Corrected: the binding pattern now also matches an
+  `http.Server{...}` composite literal whose `Addr` field
+  carries `:port`, `0.0.0.0`, `[::]` or an empty address, with
+  the field allowed after other fields and one level of nested
+  literal before it, under "Binding to all network interfaces"
+  (medium), exactly once per literal. A loopback address and an
+  address read from configuration stay clean. Pinned by
+  `test_source_go_listen_and_serve_all_interfaces`.
+
+Rule: when a check covers a call-site spelling, cover the
+configuration spelling too — the same risk decided in a struct
+field is the same risk.
+
 ## 2026-12-07 — Go cookies set with http.SetCookie missed the HttpOnly check
 
 The `Cookie without HttpOnly` check only knew the Python

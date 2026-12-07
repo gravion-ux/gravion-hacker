@@ -614,13 +614,24 @@ _PATTERNS = [
         # is reachable from the whole network, not
         # just the local machine. The same holds for
         # ListenAndServeTLS, whose first argument is
-        # the same address. A loopback or hostname
-        # address ("127.0.0.1:8080", "localhost:8080")
-        # or an address read from configuration stays
+        # the same address, and for an http.Server
+        # composite literal whose Addr field carries
+        # one of those addresses — the literal is
+        # where the binding is decided when the
+        # server is started later with
+        # srv.ListenAndServe(). The Addr field may
+        # sit after other fields, and one level of
+        # nested literal is allowed before it. A
+        # loopback or hostname address
+        # ("127.0.0.1:8080", "localhost:8080") or an
+        # address read from configuration stays
         # clean.
         "Binding to all network interfaces",
         re.compile(
             r"\b(?:http\.)?ListenAndServe(?:TLS)?\s*\(\s*"
+            r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
+            r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
+            r"|\bhttp\.Server\s*\{(?:[^{}]|\{[^{}]*\})*?Addr\s*:\s*"
             r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
             r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
         ),
@@ -4014,6 +4025,16 @@ _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
 # like the Python set_cookie case. The literal
 # may ride inline in the SetCookie call or in a
 # variable assigned earlier in the same file.
+# Request data written to a log leaks whatever
+# the request carried — passwords, tokens, PII —
+# into log files that are rarely treated as
+# sensitive, and a crafted value can forge log
+# lines. The log package's Print and Fatal and
+# Panic variants all write the same stream, so
+# the whole family is one sink.
+_GO_LOG_SINK = re.compile(
+    r"\blog\.(?:Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)\s*\("
+)
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
 )
@@ -4423,6 +4444,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 "source from input.",
                             )
                         )
+        for match in _GO_LOG_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(
+                _go_arg_request_derived(arg, tainted) for arg in args
+            ):
+                if (
+                    "Request data written to logs",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Request data written to logs", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Request data written to logs",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Never log request data as-is; log a fixed "
+                            "event and redact or hash any value you "
+                            "must record.",
+                        )
+                    )
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)

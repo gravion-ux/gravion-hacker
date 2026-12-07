@@ -3799,6 +3799,15 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.ListenAndServe("", nil)',
             'http.ListenAndServeTLS(":8443", "cert.pem", "key.pem", nil)',
             'ListenAndServe(":8080", nil)',
+            'srv := &http.Server{Addr: ":8080", Handler: mux}\n'
+            'srv.ListenAndServe()',
+            'srv := http.Server{Addr: "0.0.0.0:8080"}\n'
+            'srv.ListenAndServe()',
+            'srv := &http.Server{Handler: mux, Addr: ":8080"}\n'
+            'srv.ListenAndServe()',
+            'srv := &http.Server{Addr: ""}\nsrv.ListenAndServe()',
+            'srv := &http.Server{\nAddr: "[::]:8080",\nHandler: mux,\n}\n'
+            'srv.ListenAndServe()',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn(
@@ -3812,10 +3821,69 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.ListenAndServe("localhost:8080", nil)',
             'http.ListenAndServe(os.Getenv("ADDR"), nil)',
             'http.ListenAndServe(addr, nil)',
+            'srv := &http.Server{Addr: "127.0.0.1:8080"}\nsrv.ListenAndServe()',
+            'srv := &http.Server{Addr: addr}\nsrv.ListenAndServe()',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn(
                 "Binding to all network interfaces", titles, code
+            )
+
+    def test_source_go_log_request_data(self):
+        # Request data written to a log leaks
+        # whatever the request carried — passwords,
+        # tokens, PII — into log files that are
+        # rarely treated as sensitive, and a
+        # crafted value can forge log lines. The
+        # log package's Print, Fatal and Panic
+        # variants all write the same stream, so
+        # the whole family is one sink. A fixed
+        # message, a fixed value, or a tainted
+        # variable reassigned to a fixed value
+        # before the call stays clean, and
+        # fmt.Printf is stdout, not the log
+        # package, so it stays clean too.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'log.Printf("user=%s", r.URL.Query().Get("user"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'pw := r.FormValue("password")\n'
+            'log.Printf("login attempt: %s", pw)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'tok := r.Header.Get("Authorization")\n'
+            'log.Println("auth:", tok)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'log.Fatalf("bad token %s", r.URL.Query()["t"][0])\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'msg := fmt.Sprintf("user %s", r.FormValue("u"))\n'
+            'log.Printf("%s", msg)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'tok := r.FormValue("token")\n'
+            'log.Panic("token:", tok)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Request data written to logs", titles, code)
+            self.assertEqual(
+                titles.count("Request data written to logs"), 1, code
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'log.Printf("server started")\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'msg := "handler entered"\n'
+            'log.Println(msg)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'pw := r.FormValue("password")\n'
+            'pw = "redacted"\n'
+            'log.Printf("login attempt: %s", pw)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'log.Printf("id=%s", id)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'fmt.Printf("user=%s", r.URL.Query().Get("user"))\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Request data written to logs", titles, code
             )
 
     def test_package_json_oversized_number_not_a_crash(self):
