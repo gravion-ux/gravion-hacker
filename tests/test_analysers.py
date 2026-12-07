@@ -6265,6 +6265,60 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext DICT connection", titles, clean)
 
+    def test_source_plaintext_elasticsearch_connection_flagged(self):
+        # A search connection over
+        # elasticsearch:// sends queries,
+        # documents and credentials without
+        # transport encryption; https:// and
+        # loopback addresses stay clean, a
+        # lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "es = 'elasticsearch://search.example.test'",
+            "ES_URL = 'elasticsearch://search.example.test:9200'",
+            "es = 'elasticsearch://localhost.evil.test:9200'",
+            "es = 'elasticsearch://user@search.example.test:9200'",
+            "es = 'ELASTICSEARCH://search.example.test:9200'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Elasticsearch connection", titles, flagged)
+        for clean in (
+            "es = 'https://search.example.test:9200'",
+            "es = 'elasticsearch://localhost:9200'",
+            "es = 'elasticsearch://127.0.0.1:9200'",
+            "es = 'elasticsearch://user:pass@127.0.0.1:9200'",
+            "es = 'elasticsearch://[::1]:9200'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Elasticsearch connection", titles, clean)
+
+    def test_source_plaintext_opensearch_connection_flagged(self):
+        # A search connection over
+        # opensearch:// sends queries,
+        # documents and credentials without
+        # transport encryption; https:// and
+        # loopback addresses stay clean, a
+        # lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "os = 'opensearch://search.example.test'",
+            "OS_URL = 'opensearch://search.example.test:9200'",
+            "os = 'opensearch://localhost.evil.test:9200'",
+            "os = 'opensearch://user@search.example.test:9200'",
+            "os = 'OPENSEARCH://search.example.test:9200'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext OpenSearch connection", titles, flagged)
+        for clean in (
+            "os = 'https://search.example.test:9200'",
+            "os = 'opensearch://localhost:9200'",
+            "os = 'opensearch://127.0.0.1:9200'",
+            "os = 'opensearch://user:pass@127.0.0.1:9200'",
+            "os = 'opensearch://[::1]:9200'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext OpenSearch connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
