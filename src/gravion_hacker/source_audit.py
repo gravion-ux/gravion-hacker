@@ -608,6 +608,26 @@ _PATTERNS = [
         "Set session cookies with HttpOnly (and Secure) so scripts cannot read them.",
     ),
     (
+        # A Go server started with ListenAndServe on
+        # ":8080", "0.0.0.0:8080", "[::]:8080" or ""
+        # listens on every interface, so the service
+        # is reachable from the whole network, not
+        # just the local machine. The same holds for
+        # ListenAndServeTLS, whose first argument is
+        # the same address. A loopback or hostname
+        # address ("127.0.0.1:8080", "localhost:8080")
+        # or an address read from configuration stays
+        # clean.
+        "Binding to all network interfaces",
+        re.compile(
+            r"\b(?:http\.)?ListenAndServe(?:TLS)?\s*\(\s*"
+            r"(?:\"(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)\""
+            r"|`(?:(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[::\](?::\d+)?)`)"
+        ),
+        "medium",
+        "Bind the server to localhost (127.0.0.1) unless it must be reachable from the network.",
+    ),
+    (
         # A redirect target taken straight from the
         # request lets a crafted link bounce a
         # signed-in visitor to an attacker's site
@@ -3984,6 +4004,93 @@ _GO_TEMPLATE_FILE_SINK = re.compile(
 _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
     r"\btemplate\.New\s*\([^)]*\)\.Parse\s*\("
 )
+# A Go cookie is a struct literal, not a call
+# argument list, so the generic set_cookie check
+# never sees it: http.SetCookie(w,
+# &http.Cookie{Name: ..., Value: ...}) carries
+# its flags as struct fields, and a cookie
+# literal with no HttpOnly field (or an explicit
+# HttpOnly: false) is script-readable exactly
+# like the Python set_cookie case. The literal
+# may ride inline in the SetCookie call or in a
+# variable assigned earlier in the same file.
+_GO_COOKIE_LITERAL = re.compile(
+    r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
+)
+_GO_SET_COOKIE = re.compile(r"\bhttp\.SetCookie\s*\(")
+_GO_COOKIE_HTTPONLY = re.compile(r"\bHttpOnly\s*:\s*true\b")
+
+
+def _go_balanced(text: str, start: int, open_ch: str, close_ch: str) -> str:
+    """Return the balanced span starting at the opening character at
+    ``start`` (quote-aware, so braces inside string literals do not
+    count); the whole remainder when the span never closes."""
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'`":
+            quote = char
+        elif char == open_ch:
+            depth += 1
+        elif char == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    return text[start:]
+
+
+def _go_cookie_findings(text: str, *, source: str) -> list[Finding]:
+    """Flag Go cookies set without HttpOnly. A cookie literal assigned
+    to a variable is remembered with its HttpOnly state (a later
+    assignment overwrites it); a SetCookie call flags when its cookie
+    argument is an inline literal without HttpOnly: true, or a variable
+    whose literal lacks it. A literal with HttpOnly: true, and a
+    cookie from an untracked source, stay clean."""
+    findings: list[Finding] = []
+    cookie_vars: dict[str, bool] = {}
+    for match in _GO_COOKIE_LITERAL.finditer(text):
+        literal = _go_balanced(text, match.end() - 1, "{", "}")
+        cookie_vars[match.group(1)] = bool(
+            _GO_COOKIE_HTTPONLY.search(literal)
+        )
+    for match in _GO_SET_COOKIE.finditer(text):
+        args = _go_split_args(text[match.end():])
+        if len(args) < 2:
+            continue
+        second = args[1].strip()
+        flagged = False
+        if "&http.Cookie" in second:
+            flagged = not _GO_COOKIE_HTTPONLY.search(second)
+        else:
+            name = second.lstrip("&").strip()
+            if (
+                re.fullmatch(r"[A-Za-z_]\w*", name) is not None
+                and cookie_vars.get(name) is False
+            ):
+                flagged = True
+        if flagged:
+            line_no = text.count("\n", 0, match.start()) + 1
+            findings.append(
+                Finding(
+                    "source",
+                    "Cookie without HttpOnly",
+                    "medium",
+                    f"{source}:{line_no}",
+                    "Set session cookies with HttpOnly (and Secure) "
+                    "so scripts cannot read them.",
+                )
+            )
+    return findings
 
 
 def _go_arg_tainted(arg: str, tainted: set[str]) -> bool:
@@ -4347,5 +4454,6 @@ def audit_source(text: str, *, source: str = "input") -> list[Finding]:
             line_no = text.count("\n", 0, match.start()) + 1
             findings.append(Finding("source", label, severity, f"{source}:{line_no}", fix))
     findings.extend(_go_tainted_sink_findings(text, source=source))
+    findings.extend(_go_cookie_findings(text, source=source))
     findings.extend(scan_secrets(text, source=source))
     return findings

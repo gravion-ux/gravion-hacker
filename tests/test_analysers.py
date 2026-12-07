@@ -3736,6 +3736,88 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 "Server-side template injection", titles, code
             )
 
+    def test_source_go_setcookie_without_httponly(self):
+        # A Go session cookie set with http.SetCookie
+        # audited clean: the cookie check only knew
+        # the Python set_cookie spelling, and a Go
+        # cookie carries its flags as struct fields,
+        # inline in the call or in a variable assigned
+        # earlier. A cookie with HttpOnly: true, a
+        # cookie reassigned to a safe literal before
+        # the call, and a cookie from an untracked
+        # source stay clean.
+        for code in (
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: false})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, Secure: true})',
+            'c := &http.Cookie{Name: "session", Value: token}\n'
+            'http.SetCookie(w, c)',
+            'c := &http.Cookie{\n'
+            '    Name: "session",\n'
+            '    Value: token,\n'
+            '}\n'
+            'http.SetCookie(w, c)',
+            'http.SetCookie(w, &http.Cookie{\n'
+            '    Name: "session",\n'
+            '    Value: token,\n'
+            '})',
+            'c := http.Cookie{Name: "session", Value: token}\n'
+            'http.SetCookie(w, &c)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Cookie without HttpOnly", titles, code)
+            self.assertEqual(
+                titles.count("Cookie without HttpOnly"), 1, code
+            )
+        for code in (
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: true})',
+            'http.SetCookie(w, &http.Cookie{Name: "session", Value: token, HttpOnly: true, Secure: true})',
+            'c := &http.Cookie{Name: "session", Value: token, HttpOnly: true}\n'
+            'http.SetCookie(w, c)',
+            'c := &http.Cookie{Name: "session", Value: token}\n'
+            'c = &http.Cookie{Name: "session", Value: token, HttpOnly: true}\n'
+            'http.SetCookie(w, c)',
+            'http.SetCookie(w, c)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Cookie without HttpOnly", titles, code)
+
+    def test_source_go_listen_and_serve_all_interfaces(self):
+        # A Go server started with ListenAndServe on
+        # ":8080", "0.0.0.0:8080", "[::]:8080" or ""
+        # audited clean: no check knew the binding
+        # spellings, so a service reachable from the
+        # whole network looked like a local one. The
+        # same holds for ListenAndServeTLS. A loopback
+        # or hostname address, or an address read from
+        # configuration, stays clean.
+        for code in (
+            'http.ListenAndServe(":8080", nil)',
+            'http.ListenAndServe("0.0.0.0:8080", nil)',
+            'http.ListenAndServe("0.0.0.0", nil)',
+            'http.ListenAndServe("[::]:8080", nil)',
+            'http.ListenAndServe("", nil)',
+            'http.ListenAndServeTLS(":8443", "cert.pem", "key.pem", nil)',
+            'ListenAndServe(":8080", nil)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Binding to all network interfaces", titles, code
+            )
+            self.assertEqual(
+                titles.count("Binding to all network interfaces"), 1, code
+            )
+        for code in (
+            'http.ListenAndServe("127.0.0.1:8080", nil)',
+            'http.ListenAndServe("localhost:8080", nil)',
+            'http.ListenAndServe(os.Getenv("ADDR"), nil)',
+            'http.ListenAndServe(addr, nil)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Binding to all network interfaces", titles, code
+            )
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

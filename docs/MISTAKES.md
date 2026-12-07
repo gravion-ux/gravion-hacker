@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go cookies set with http.SetCookie missed the HttpOnly check
+
+The `Cookie without HttpOnly` check only knew the Python
+`set_cookie(...)` spelling, so a Go session cookie set with
+`http.SetCookie(w, &http.Cookie{Name: "session", Value: token})`
+audited clean even though the cookie is script-readable exactly
+like the Python case — a Go cookie carries its flags as struct
+fields, inline in the call or in a variable assigned earlier, and
+no check ever looked at the struct.
+
+- Rejected: `http.SetCookie(w, &http.Cookie{Name: "session", Value:
+  token})`, the same literal with `HttpOnly: false` or with only
+  `Secure: true`, a variable `c := &http.Cookie{...}` without the
+  flag passed to `http.SetCookie(w, c)` (including a multi-line
+  literal, a multi-line call, and `c := http.Cookie{...}` passed as
+  `&c`), produced no finding.
+- Corrected: a Go cookie pass now tracks `http.Cookie{...}`
+  literals assigned to variables (a later assignment overwrites
+  the remembered flag state) and flags `http.SetCookie` when its
+  cookie argument is an inline literal or a tracked variable
+  without `HttpOnly: true`, under "Cookie without HttpOnly"
+  (medium), exactly once per call. A literal with `HttpOnly:
+  true`, a variable reassigned to a safe literal before the call,
+  and a cookie from an untracked source stay clean. Pinned by
+  `test_source_go_setcookie_without_httponly`.
+
+Rule: a flag check must follow the flag's spelling in each
+language — a struct field is not a call argument.
+
+## 2026-12-07 — Go ListenAndServe on :8080 / 0.0.0.0:8080 audited clean
+
+No check knew the Go server-binding spellings, so
+`http.ListenAndServe(":8080", nil)` and
+`http.ListenAndServe("0.0.0.0:8080", nil)` audited clean even
+though both listen on every interface and expose the service to
+the whole network, not just the local machine.
+
+- Rejected: `http.ListenAndServe(":8080", nil)`,
+  `http.ListenAndServe("0.0.0.0:8080", nil)`,
+  `http.ListenAndServe("0.0.0.0", nil)`,
+  `http.ListenAndServe("[::]:8080", nil)`,
+  `http.ListenAndServe("", nil)` (empty address also binds every
+  interface), `http.ListenAndServeTLS(":8443", ...)` and a bare
+  `ListenAndServe(":8080", nil)` produced no finding.
+- Corrected: a pattern now flags `ListenAndServe` /
+  `ListenAndServeTLS` with a literal all-interfaces address under
+  "Binding to all network interfaces" (medium), exactly once per
+  call. A loopback or hostname address (`127.0.0.1:8080`,
+  `localhost:8080`) and an address read from configuration or a
+  variable stay clean. Pinned by
+  `test_source_go_listen_and_serve_all_interfaces`.
+
+Rule: a binding check must cover the address spellings that mean
+"every interface" — `:port`, `0.0.0.0`, `[::]` and empty — not
+just a hostname.
+
 ## 2026-12-07 — Go response headers and templates missed tainted values
 
 The taint pass had no header or template sink, so a response header
