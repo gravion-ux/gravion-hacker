@@ -6372,6 +6372,58 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext Solr connection", titles, clean)
 
+    def test_source_plaintext_opcua_connection_flagged(self):
+        # An industrial connection over
+        # opc.tcp:// talks OPC UA without
+        # a security policy; loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "opc = 'opc.tcp://plc.example.test:4840'",
+            "OPC_URL = 'opc.tcp://plc.example.test'",
+            "opc = 'opc.tcp://localhost.evil.test:4840'",
+            "opc = 'opc.tcp://user@plc.example.test:4840'",
+            "opc = 'OPC.TCP://plc.example.test:4840'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext OPC UA connection", titles, flagged)
+        for clean in (
+            "opc = 'opc.tcp://localhost:4840'",
+            "opc = 'opc.tcp://127.0.0.1:4840'",
+            "opc = 'opc.tcp://user:pass@127.0.0.1:4840'",
+            "opc = 'opc.tcp://[::1]:4840'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext OPC UA connection", titles, clean)
+
+    def test_source_plaintext_rmi_connection_flagged(self):
+        # A remote call over rmi:// (Java
+        # RMI, including JMX over RMI)
+        # sends calls and credentials
+        # without transport encryption;
+        # loopback addresses stay clean,
+        # a lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "rmi = 'rmi://app.example.test:1099/service'",
+            "RMI_URL = 'rmi://app.example.test/service'",
+            "rmi = 'rmi://localhost.evil.test:1099/service'",
+            "rmi = 'rmi://user@app.example.test:1099/service'",
+            "rmi = 'RMI://app.example.test:1099/service'",
+            "jmx = 'service:jmx:rmi:///jndi/rmi://app.example.test:1099/jmxrmi'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext RMI connection", titles, flagged)
+        for clean in (
+            "rmi = 'rmi://localhost:1099/service'",
+            "rmi = 'rmi://127.0.0.1:1099/service'",
+            "rmi = 'rmi://user:pass@127.0.0.1:1099/service'",
+            "rmi = 'rmi://[::1]:1099/service'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext RMI connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

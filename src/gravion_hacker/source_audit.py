@@ -3278,6 +3278,57 @@ _PATTERNS = [
         "Connect over solrs:// (Solr over TLS) so queries and "
         "documents never cross the network in plaintext.",
     ),
+    (
+        # An industrial connection over
+        # opc.tcp:// talks OPC UA without
+        # a security policy, so process
+        # data and credentials cross the
+        # network readable and writable.
+        # Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext OPC UA connection",
+        re.compile(
+            r"(?i)\bopc\.tcp://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use an OPC UA SecurityPolicy with SignAndEncrypt "
+        "(for example Basic256Sha256) so process data and "
+        "credentials never cross the network in plaintext.",
+    ),
+    (
+        # A remote call over rmi:// (Java
+        # RMI, including JMX over RMI)
+        # sends method calls, return values
+        # and credentials without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext RMI connection",
+        re.compile(
+            r"(?i)\brmi://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use JMXMP with TLS, or tunnel RMI/JMX over TLS or SSH, "
+        "so remote calls and credentials never cross the network "
+        "in plaintext.",
+    ),
 ]
 
 
