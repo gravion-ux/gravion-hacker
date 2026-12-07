@@ -3229,6 +3229,55 @@ _PATTERNS = [
         "Connect over https:// (OpenSearch over TLS) so queries and "
         "documents never cross the network in plaintext.",
     ),
+    (
+        # A cluster connection over
+        # spark:// submits jobs, code and
+        # data to the Spark master without
+        # transport encryption, so anyone on
+        # the network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean, and
+        # a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Spark connection",
+        re.compile(
+            r"(?i)\bspark://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Enable Spark RPC encryption and authentication "
+        "(spark.ssl.enabled, spark.authenticate) so jobs and "
+        "data never cross the network in plaintext.",
+    ),
+    (
+        # A search connection over solr://
+        # sends queries, documents and
+        # credentials without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: solrs:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Solr connection",
+        re.compile(
+            r"(?i)\bsolr://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over solrs:// (Solr over TLS) so queries and "
+        "documents never cross the network in plaintext.",
+    ),
 ]
 
 

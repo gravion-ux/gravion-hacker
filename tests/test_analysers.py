@@ -6319,6 +6319,59 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext OpenSearch connection", titles, clean)
 
+    def test_source_plaintext_spark_connection_flagged(self):
+        # A cluster connection over
+        # spark:// submits jobs, code and
+        # data to the Spark master without
+        # transport encryption; loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "master = 'spark://master.example.test:7077'",
+            "MASTER_URL = 'spark://master.example.test'",
+            "master = 'spark://localhost.evil.test:7077'",
+            "master = 'spark://user@master.example.test:7077'",
+            "master = 'SPARK://master.example.test:7077'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Spark connection", titles, flagged)
+        for clean in (
+            "master = 'spark://localhost:7077'",
+            "master = 'spark://127.0.0.1:7077'",
+            "master = 'spark://user:pass@127.0.0.1:7077'",
+            "master = 'spark://[::1]:7077'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Spark connection", titles, clean)
+
+    def test_source_plaintext_solr_connection_flagged(self):
+        # A search connection over solr://
+        # sends queries, documents and
+        # credentials without transport
+        # encryption; solrs:// and loopback
+        # addresses stay clean, a lookalike
+        # host flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "solr = 'solr://zk.example.test:2181/collection'",
+            "SOLR_URL = 'solr://zk.example.test/collection'",
+            "solr = 'solr://localhost.evil.test:2181/collection'",
+            "solr = 'solr://user@zk.example.test:2181/collection'",
+            "solr = 'SOLR://zk.example.test:2181/collection'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Solr connection", titles, flagged)
+        for clean in (
+            "solr = 'solrs://zk.example.test:2181/collection'",
+            "solr = 'solr://localhost:2181/collection'",
+            "solr = 'solr://127.0.0.1:2181/collection'",
+            "solr = 'solr://user:pass@127.0.0.1:2181/collection'",
+            "solr = 'solr://[::1]:2181/collection'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Solr connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
