@@ -3,6 +3,46 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — .NET binary formatters audited clean
+
+The deserialization checks knew Python `pickle`, PHP `unserialize`, Java
+`ObjectInputStream` and `torch.load`, but no .NET spelling, so a
+`BinaryFormatter` (or `SoapFormatter`, `LosFormatter`,
+`ObjectStateFormatter`, `NetDataContractSerializer`) on untrusted bytes
+audited clean even though the stream chooses the rebuilt types exactly like
+the Java spelling.
+
+- Rejected: `var formatter = new BinaryFormatter(); formatter.Deserialize(stream);`
+  and the `SoapFormatter` / `LosFormatter` spellings produced no finding.
+- Corrected: a new `.NET unsafe deserialization` pattern flags the
+  `new <Formatter>(` constructor for all five formatters, with
+  `JsonSerializer.Deserialize<T>` and `DataContractSerializer` staying clean.
+  Pinned by `test_source_dotnet_unsafe_deserialization_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+deserialization entry points too — the same risk under a different class
+name is still the same risk.
+
+## 2026-12-07 — Plaintext check covered Python clients only
+
+The `Plaintext HTTP request` pattern knew `requests`, `urlopen`, `fetch`,
+`axios` and `curl` only, so a plaintext Go `http.Get` or Node `http.get`
+call audited clean even though the payload crosses the network readable
+exactly like the Python spellings. (The timeout check did fire on those
+calls, which masked the gap — a second finding on the same line is not
+proof the first check covers it.)
+
+- Rejected: `http.Get("http://api.example.com/v1/users")` and
+  `http.get("http://api.example.com/v1/users", handler)` produced no
+  `Plaintext HTTP request` finding.
+- Corrected: the pattern now also covers Go `http`/`client`
+  `Get`/`Post`/`Head` and Node `http`/`https` `get`/`request` with a literal
+  `http://` URL, with `https://` and loopback addresses staying clean.
+  Pinned by `test_source_plaintext_http_request_flagged`.
+
+Rule: a plaintext check must follow the URL scheme, not the client library
+— and a finding from a neighbouring check never proves coverage.
+
 ## 2026-12-07 — No-timeout check covered Python clients only
 
 The `HTTP request without timeout` pattern knew `requests`, `httpx` and

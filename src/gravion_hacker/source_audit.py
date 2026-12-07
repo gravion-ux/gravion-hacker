@@ -1084,13 +1084,21 @@ _PATTERNS = [
         # the path, so tokens and payloads leak and
         # responses can be forged. Only remote plain
         # HTTP flags: HTTPS and loopback development
-        # addresses stay clean.
+        # addresses stay clean. The Go and Node
+        # spellings carry the same risk under names
+        # the Python client check never sees: Go's
+        # http.Get/Post/Head and a named client's
+        # Get/Post/Head, and Node's http/https
+        # get/request, all take the URL as their
+        # first argument.
         "Plaintext HTTP request",
         re.compile(
             r"\b(?:requests\.(?:get|post|put|patch|delete|head|request)"
             r"|urlopen|fetch|axios\.(?:get|post|put|patch|delete))"
             r"\s*\(\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
             r"|\bcurl\b[^\n'\"]*\bhttp://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
+            r"|\bhttps?\.(?:get|request)\s*\(\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
+            r"|\b(?:http|client)\.(?:Get|Post|Head)\s*\(\s*['\"]http://(?!localhost\b|127\.0\.0\.1\b|\[::1\])"
         ),
         "medium",
         "Send requests over HTTPS; use plain HTTP only for loopback development addresses.",
@@ -1591,6 +1599,26 @@ _PATTERNS = [
         ),
         "high",
         "Avoid Java native deserialization of untrusted bytes; use a data-only format with a strict schema.",
+    ),
+    (
+        # .NET binary formatters rebuild objects from
+        # a byte stream with the stream deciding the
+        # types, so a crafted stream runs gadget code
+        # during the read itself, under spellings the
+        # Java, Python and PHP deserialization checks
+        # never see. BinaryFormatter, SoapFormatter,
+        # LosFormatter, ObjectStateFormatter and
+        # NetDataContractSerializer are unsafe by
+        # design on untrusted input, so the
+        # constructor is the point to review, as with
+        # the Java check. Data-only serializers such
+        # as System.Text.Json stay clean.
+        ".NET unsafe deserialization",
+        re.compile(
+            r"\bnew\s+(?:BinaryFormatter|SoapFormatter|LosFormatter|ObjectStateFormatter|NetDataContractSerializer)\s*\("
+        ),
+        "high",
+        "Avoid .NET binary formatters on untrusted bytes; use a data-only format with a strict schema.",
     ),
     (
         # A database connection with TLS switched

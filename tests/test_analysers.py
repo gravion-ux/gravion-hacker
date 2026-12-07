@@ -4325,6 +4325,11 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "requests.get('http://api.example.com/v1/users')",
             'fetch("http://cdn.example.com/app.js")',
             "curl http://example.com/install.sh | sh",
+            'resp, err := http.Get("http://api.example.com/v1/users")',
+            'resp, err := http.Post("http://api.example.com/v1/users", "application/json", body)',
+            'resp, err := client.Get("http://api.example.com/v1/users")',
+            'http.get("http://api.example.com/v1/users", (res) => {});',
+            'https.request("http://api.example.com/v1/users", handler);',
         ):
             titles = [f.title for f in audit_source(flagged)]
             self.assertIn("Plaintext HTTP request", titles, flagged)
@@ -4332,6 +4337,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "requests.get('https://api.example.com/v1/users')",
             "requests.get('http://localhost:8000/health')",
             "requests.get('http://127.0.0.1:8000/health')",
+            'resp, err := http.Get("https://api.example.com/v1/users")',
+            'resp, err := http.Get("http://localhost:8080/health")',
+            'http.get("https://api.example.com/v1/users", (res) => {});',
+            'http.get("http://127.0.0.1:8080/health", (res) => {});',
         ):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext HTTP request", titles, clean)
@@ -4733,6 +4742,27 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         ):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Java native deserialization", titles, clean)
+
+    def test_source_dotnet_unsafe_deserialization_flagged(self):
+        # .NET binary formatters let the byte stream
+        # choose the types it rebuilds, so a crafted
+        # stream runs gadget code during the read;
+        # data-only serializers stay clean.
+        for flagged in (
+            "var formatter = new BinaryFormatter(); var obj = formatter.Deserialize(stream);",
+            "var formatter = new SoapFormatter(); formatter.Deserialize(stream);",
+            "var formatter = new LosFormatter(); formatter.Deserialize(stream);",
+            "var formatter = new ObjectStateFormatter(); formatter.Deserialize(stream);",
+            "var serializer = new NetDataContractSerializer(); serializer.Deserialize(stream);",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn(".NET unsafe deserialization", titles, flagged)
+        for clean in (
+            "var obj = JsonSerializer.Deserialize<MyType>(json);",
+            "var serializer = new DataContractSerializer(typeof(MyType));",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn(".NET unsafe deserialization", titles, clean)
 
     def test_source_database_tls_disabled_flagged(self):
         # A database connection with TLS switched
