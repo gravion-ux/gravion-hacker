@@ -3,6 +3,55 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Go file deletion and rename from request input audited clean
+
+The `File deletion or rename from request input` check knew Python
+(`os.remove` / `os.rename` / `shutil.rmtree` / `Path.unlink`) and Node
+(`fs.unlink` / `fs.rm` / `fs.rename`) only, so a delete or rename aimed
+by a Go request read audited clean — while the same value handed to a
+Python `os.remove` flagged. The taint pass had no delete sink either,
+so even a tainted variable handed to `os.Remove` stayed silent.
+
+- Rejected: `os.Remove(r.FormValue("file"))`,
+  `os.RemoveAll(r.URL.Query().Get("dir"))`,
+  `os.Rename(r.FormValue("old"), "new")` and
+  `p := r.FormValue("file"); os.Remove(p)` produced no finding.
+- Corrected: the call-site pattern now covers Go `os.Remove` /
+  `os.RemoveAll` / `os.Rename` with the full request-read family
+  (`URL.Query().Get` / `FormValue` / `PostFormValue` / `Header.Get`),
+  and a new `_GO_DELETE_SINK` in the taint pass flags a tainted
+  variable handed to any of them (either argument of `Rename`). Fixed
+  paths and bare variables stay clean. Pinned by
+  `test_source_file_deletion_from_request_flagged`.
+
+Rule: when a check covers a destructive sink in one language, cover the
+same sink in every language the tool audits — a delete aimed by request
+input is the same risk in Go as in Python.
+
+## 2026-12-08 — Go file write sinks audited clean at call sites
+
+The `Path traversal from request input` call-site pattern knew the
+inline request read for Go's read openers (`os.Open` / `os.OpenFile` /
+`os.ReadFile`) but not for its write sinks (`os.Create` /
+`os.WriteFile` / `ioutil.WriteFile`), so a request-named write
+audited clean while the same read handed to `os.Open` flagged — and
+the taint pass already knew both spellings, so the same value assigned
+to a variable first did flag.
+
+- Rejected: `os.Create(r.FormValue("file"))`,
+  `os.WriteFile(r.URL.Query().Get("file"), []byte("x"), 0644)` and
+  `ioutil.WriteFile(r.FormValue("file"), []byte("x"), 0644)` produced
+  no finding.
+- Corrected: the call-site pattern now covers the write sinks with the
+  full request-read family, matching the taint pass (`_GO_FILE_SINK`
+  already listed `Create` / `WriteFile`). Fixed paths and bare
+  variables stay clean. Pinned by
+  `test_source_path_traversal_from_request_input`.
+
+Rule: a traversal check must cover write sinks as well as read sinks —
+a request-named path that overwrites files outside the directory is
+the same traversal, not a different bug.
+
 ## 2026-12-08 — template.HTML siblings audited clean
 
 The Go trusted-type sink knew `template.HTML` only, so request data wrapped

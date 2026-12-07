@@ -749,7 +749,11 @@ _PATTERNS = [
         # or the Node sendFile/readFile spellings.
         # The same path rides Go's file openers
         # (os.Open / os.OpenFile / os.ReadFile) and
-        # filepath.Join from a request read
+        # its write sinks (os.Create / os.WriteFile /
+        # ioutil.WriteFile — a request-named write
+        # overwrites files outside the directory
+        # just as a request-named read leaks them)
+        # and filepath.Join from a request read
         # (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), http.ServeFile from a
         # request read (r.URL.Query().Get / r.FormValue / r.PostFormValue / r.Header.Get), Ruby's
         # File.read / File.open from a params read,
@@ -774,6 +778,7 @@ _PATTERNS = [
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\b(?:os|ioutil)\.(?:Create|WriteFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
             r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
@@ -1866,7 +1871,11 @@ _PATTERNS = [
         # allows nested parenthesised groups
         # before the request reference, as the
         # shell check does, so a path join inside
-        # the call does not hide it. A fixed path
+        # the call does not hide it. Go's
+        # os.Remove / os.RemoveAll / os.Rename
+        # from a request read flag the same way,
+        # and a tainted variable handed to them
+        # flags in the taint pass. A fixed path
         # stays clean, and a bare variable is
         # left alone because its origin cannot
         # be seen at the call site.
@@ -1875,6 +1884,7 @@ _PATTERNS = [
             r"\b(?:os\.(?:remove|unlink|rename|replace|rmdir)|shutil\.rmtree)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bPath\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\.\s*(?:unlink|rename|replace|rmdir)\s*\("
             r"|\bfs\.(?:unlink|unlinkSync|rm|rmSync|rename|renameSync)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+            r"|\bos\.(?:Remove|RemoveAll|Rename)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
         ),
         "high",
         "Resolve request-supplied names inside a fixed directory and reject paths "
@@ -4021,6 +4031,15 @@ _GO_FILE_SINK = re.compile(
     r"\b(?:os|ioutil)\.(?:Open|OpenFile|ReadFile|WriteFile|Create)\s*\("
 )
 _GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
+# A delete or rename aimed by a tainted variable
+# removes or moves files the request named: the
+# destructive twin of the read-side file sink,
+# so the same tainted first argument (either
+# argument of Rename, old or new name) flags.
+# An inline call spelling is left to the
+# call-site pattern, which _go_arg_tainted
+# already excludes to avoid double-reporting.
+_GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 # A redirect target handed to http.Redirect is
 # the third argument, after the writer and the
@@ -4397,6 +4416,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "escape it.",
                         )
                     )
+        for match in _GO_DELETE_SINK.finditer(line):
+            for arg in _go_split_args(line[match.end():]):
+                if _go_arg_tainted(arg, tainted):
+                    if (
+                        "File deletion or rename from request input",
+                        line_no,
+                    ) not in seen:
+                        seen.add(
+                            (
+                                "File deletion or rename from request input",
+                                line_no,
+                            )
+                        )
+                        findings.append(
+                            Finding(
+                                "source",
+                                "File deletion or rename from request input",
+                                "high",
+                                f"{source}:{line_no}",
+                                "Resolve request-supplied names inside a "
+                                "fixed directory and reject paths that "
+                                "escape it before deleting or renaming.",
+                            )
+                        )
+                    break
         for match in _GO_FILE_JOIN_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
                 if _go_arg_tainted(arg, tainted):

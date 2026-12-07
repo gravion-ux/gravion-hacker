@@ -4238,6 +4238,14 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'http.ServeFile(w, r, r.FormValue("file"))',
             'f, err := os.Open(r.PostFormValue("file"))',
             'data, err := os.ReadFile(r.Header.Get("X-Path"))',
+            'f, err := os.Create(r.FormValue("file"))',
+            'os.WriteFile(r.URL.Query().Get("file"), []byte("x"), 0644)',
+            'ioutil.WriteFile(r.FormValue("file"), []byte("x"), 0644)',
+            'os.WriteFile(r.Header.Get("X-File"), []byte("x"), 0644)',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := r.FormValue("file")\n'
+            '    os.Create(p)\n'
+            '}',
             'p := filepath.Join(base, r.PostFormValue("name"))',
             'http.ServeFile(w, r, r.Header.Get("X-File"))',
             "content = File.read(params[:file])",
@@ -4264,6 +4272,9 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "fs.readFile(path, cb)",
             'f, err := os.Open("/var/data/report.txt")',
             "f, err := os.Open(name)",
+            'f, err := os.Create("/var/data/report.txt")',
+            'os.WriteFile("/var/data/report.txt", []byte("x"), 0644)',
+            'f, err := os.Create(name)',
             'p := filepath.Join(base, "fixed.txt")',
             'http.ServeFile(w, r, "index.html")',
             'File.read("config.yml")',
@@ -5747,6 +5758,14 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "os.remove(os.path.join(UPLOAD_DIR, request.args['name']))",
             "Path(request.args['name']).unlink()",
             "fs.unlink(req.query.path, callback)",
+            'os.Remove(r.FormValue("file"))',
+            'os.RemoveAll(r.URL.Query().Get("dir"))',
+            'os.Rename(r.FormValue("old"), "new")',
+            'os.Rename("old", r.PostFormValue("new"))',
+            'os.Remove(r.Header.Get("X-File"))',
+            'os.Remove(filepath.Join(base, r.FormValue("file")))',
+            'p := r.FormValue("file")\nos.Remove(p)',
+            'p := r.FormValue("new")\nos.Rename("old", p)',
         ):
             titles = [f.title for f in audit_source(flagged)]
             self.assertIn(
@@ -5758,6 +5777,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "os.rename(old_path, new_path)",
             "Path(local_path).unlink()",
             "fs.unlink(local_path, callback)",
+            'os.Remove("/tmp/cache/entry")',
+            "os.Remove(cached_path)",
+            "os.Rename(old_path, new_path)",
+            "os.RemoveAll(path)",
         ):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn(
