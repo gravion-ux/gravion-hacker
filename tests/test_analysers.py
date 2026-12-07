@@ -3364,6 +3364,209 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertEqual(len(ssrf), 1)
         self.assertEqual(ssrf[0].evidence, "input:3")
 
+    def test_source_go_taint_tracks_request_values_to_file_sinks(self):
+        # The taint pass stops at request and exec
+        # sinks, so a file path built from request
+        # data on an earlier line and handed to a
+        # file opener as a bare variable audited
+        # clean: the origin is visible, just not on
+        # the sink's line. A request value read by
+        # index (r.URL.Query()["f"][0]) was not a
+        # request read at all, so even the SSRF and
+        # exec sinks missed it. Fixed paths, literal
+        # joins, unknown plain variables and a
+        # reassignment to a fixed value stay clean,
+        # and taint does not cross functions.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.URL.Query().Get("f")\n'
+            '    f, _ := os.Open(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    f, _ := os.OpenFile(name, os.O_RDONLY, 0)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    os.WriteFile(name, data, 0644)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    f, _ := os.Create(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    data, _ := ioutil.ReadFile(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    p := filepath.Join("/data", name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    http.ServeFile(w, r, name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.PostForm["file"][0]\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"), 1, code
+            )
+        # A tainted path joined and then read flags
+        # on both lines: the join builds the path
+        # from the request value, and the read opens
+        # the joined path.
+        joined = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    p := filepath.Join("/data", name)\n'
+            '    data, _ := os.ReadFile(p)\n'
+            '}'
+        )
+        findings = [
+            f for f in audit_source(joined)
+            if f.title == "Path traversal from request input"
+        ]
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(
+            [f.evidence for f in findings], ["input:3", "input:4"]
+        )
+        # A request value read by index reaches the
+        # sinks the taint pass already knows, too.
+        indexed_ssrf = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    u := r.URL.Query()["u"][0]\n'
+            '    resp, err := http.Get(u)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(indexed_ssrf)]
+        self.assertEqual(titles.count("SSRF-prone dynamic URL"), 1)
+        indexed_exec = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmd := r.Form["cmd"][0]\n'
+            '    out, err := exec.Command("sh", "-c", cmd).Output()\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(indexed_exec)]
+        self.assertEqual(
+            titles.count("Command execution from request input"), 1
+        )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := "config.json"\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    name = "config.json"\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    data, _ := os.ReadFile("config.json")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    data, _ := os.ReadFile(path)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := filepath.Join("/data", "static.json")\n'
+            '    data, _ := os.ReadFile(p)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.ServeFile(w, r, "index.html")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Path traversal from request input", titles, code
+            )
+        # Taint does not cross functions for file
+        # sinks either: exactly one traversal
+        # finding, on the first handler's read line.
+        two_funcs = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := r.FormValue("file")\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}\n'
+            'func other(w http.ResponseWriter, r *http.Request) {\n'
+            '    name := "config.json"\n'
+            '    data, _ := os.ReadFile(name)\n'
+            '}'
+        )
+        traversal = [
+            f for f in audit_source(two_funcs)
+            if f.title == "Path traversal from request input"
+        ]
+        self.assertEqual(len(traversal), 1)
+        self.assertEqual(traversal[0].evidence, "input:3")
+
+    def test_source_go_taint_tracks_request_values_to_redirect(self):
+        # The taint pass stops at request and exec
+        # sinks, so a redirect target built from
+        # request data on an earlier line and handed
+        # to http.Redirect as a bare variable audited
+        # clean: the origin is visible, just not on
+        # the sink's line. A fixed target, an unknown
+        # plain variable and a reassignment to a fixed
+        # value stay clean.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := r.URL.Query().Get("next")\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := r.FormValue("next")\n'
+            '    http.Redirect(w, r, dest, http.StatusFound)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := fmt.Sprintf("https://example.com/%s", r.URL.Query().Get("next"))\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    next := r.URL.Query().Get("next")\n'
+            '    dest := next\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := r.URL.Query()["next"][0]\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Open redirect from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Open redirect from request input"), 1, code
+            )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := "/dashboard"\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    dest := r.URL.Query().Get("next")\n'
+            '    dest = "/dashboard"\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    http.Redirect(w, r, dest, 302)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Open redirect from request input", titles, code
+            )
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

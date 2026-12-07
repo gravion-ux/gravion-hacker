@@ -3903,6 +3903,7 @@ _PATTERNS = [
 # for PHP header("Location: " . $url).
 _GO_REQUEST_READ = re.compile(
     r"\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+    r"|\br\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
 _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
@@ -3921,6 +3922,25 @@ _GO_NEW_REQUEST_SINK = re.compile(
 _GO_NEW_REQUEST_CTX_SINK = re.compile(
     r"\bhttp\.NewRequestWithContext\s*\(\s*[^,]*,[^,]*,\s*([A-Za-z_]\w*)\s*,"
 )
+# A file opener handed a tainted variable reads
+# whatever path the request named: the path is
+# the first argument for the os/ioutil openers,
+# any argument for filepath.Join, and the third
+# argument for http.ServeFile. A request value
+# read by index (r.URL.Query()["f"][0]) hands
+# the caller the same value as r.FormValue("f"),
+# so the index spelling taints exactly like the
+# call spelling.
+_GO_FILE_SINK = re.compile(
+    r"\b(?:os|ioutil)\.(?:Open|OpenFile|ReadFile|WriteFile|Create)\s*\("
+)
+_GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
+_GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
+# A redirect target handed to http.Redirect is
+# the third argument, after the writer and the
+# request; only a URL-tainted variable flags,
+# mirroring the request-read rule.
+_GO_REDIRECT_SINK = re.compile(r"\bhttp\.Redirect\s*\(")
 _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
 
 
@@ -4060,6 +4080,97 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             )
                         )
                     break
+        for match in _GO_FILE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if args:
+                first = args[0].strip()
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", first) is not None
+                    and first in tainted
+                    and ("Path traversal from request input", line_no)
+                    not in seen
+                ):
+                    seen.add(("Path traversal from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Path traversal from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Resolve request-supplied names inside a "
+                            "fixed directory and reject paths that "
+                            "escape it.",
+                        )
+                    )
+        for match in _GO_FILE_JOIN_SINK.finditer(line):
+            for arg in _go_split_args(line[match.end():]):
+                bare = arg.strip()
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", bare) is not None
+                    and bare in tainted
+                ):
+                    if (
+                        "Path traversal from request input",
+                        line_no,
+                    ) not in seen:
+                        seen.add(
+                            ("Path traversal from request input", line_no)
+                        )
+                        findings.append(
+                            Finding(
+                                "source",
+                                "Path traversal from request input",
+                                "high",
+                                f"{source}:{line_no}",
+                                "Resolve request-supplied names inside "
+                                "a fixed directory and reject paths "
+                                "that escape it.",
+                            )
+                        )
+                    break
+        for match in _GO_SERVE_FILE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 3:
+                third = args[2].strip()
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", third) is not None
+                    and third in tainted
+                    and ("Path traversal from request input", line_no)
+                    not in seen
+                ):
+                    seen.add(("Path traversal from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Path traversal from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Resolve request-supplied names inside a "
+                            "fixed directory and reject paths that "
+                            "escape it.",
+                        )
+                    )
+        for match in _GO_REDIRECT_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 3:
+                third = args[2].strip()
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", third) is not None
+                    and third in url_tainted
+                    and ("Open redirect from request input", line_no)
+                    not in seen
+                ):
+                    seen.add(("Open redirect from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Open redirect from request input",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Redirect only to fixed paths or an "
+                            "allow-listed set of targets.",
+                        )
+                    )
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)

@@ -3,6 +3,71 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-07 — Go file openers missed when the path rides a bare variable
+
+The taint pass followed request values to request and exec sinks only,
+so a file path built from request data on an earlier line and handed
+to a file opener as a bare variable audited clean: `name :=
+r.FormValue("file")` then `os.ReadFile(name)` produced no finding,
+even though the caller steers the path exactly like the flagged
+inline `os.Open(r.URL.Query().Get("file"))` spelling. The same gap
+hid in `filepath.Join` (the join builds the path from the request
+value) and `http.ServeFile`, and a request value read by index
+(`r.URL.Query()["u"][0]`, `r.Form["cmd"][0]`) was not a request read
+at all, so even the SSRF and exec sinks missed it.
+
+- Rejected: `os.ReadFile(name)`, `os.Open(name)`,
+  `os.OpenFile(name, …)`, `os.WriteFile(name, …)`, `os.Create(name)`,
+  `ioutil.ReadFile(name)`, `filepath.Join("/data", name)` and
+  `http.ServeFile(w, r, name)` with `name` from `r.FormValue` /
+  `r.URL.Query().Get`, and `http.Get(u)` / `exec.Command("sh", "-c",
+  cmd)` with `u` / `cmd` read by index, produced no finding.
+- Corrected: the taint pass now also flags the file openers
+  (`os.Open` / `OpenFile` / `ReadFile` / `WriteFile` / `Create`,
+  `ioutil.ReadFile` / `WriteFile`) on a tainted bare variable as
+  their first argument, `filepath.Join` on any tainted bare
+  variable argument, and `http.ServeFile` on a tainted bare
+  variable as its third argument, all under "Path traversal from
+  request input" and exactly once per line — so a joined path that
+  is then read reports on both lines — and the request-read
+  definition now also matches the index spellings
+  (`r.URL.Query()[…]`, `r.Form[…]` / `r.PostForm[…]` /
+  `r.Header[…]`), which feeds the SSRF, exec, file and redirect
+  sinks alike. A fixed literal, a literal join, an unknown plain
+  variable, a reassignment to a fixed value and a cross-function
+  reuse stay clean. Pinned by
+  `test_source_go_taint_tracks_request_values_to_file_sinks`.
+
+Rule: when a taint pass learns a new sink family, teach it the
+request-read spellings that family uses too — an index read is the
+same value as the method call that reads it.
+
+## 2026-12-07 — Go http.Redirect missed when the target rides a bare variable
+
+The `Open redirect from request input` pattern knew Go's
+`http.Redirect` from an inline request read, but the same
+request-steered target built on an earlier line and handed to the
+redirect as a bare variable audited clean: `dest :=
+r.URL.Query().Get("next")` then `http.Redirect(w, r, dest, 302)`
+produced no finding.
+
+- Rejected: `http.Redirect(w, r, dest, 302)` with `dest` from
+  `r.URL.Query().Get("next")` / `r.FormValue("next")`, from an
+  `fmt.Sprintf` of a request read, from a propagated tainted
+  variable, and from an index read `r.URL.Query()["next"][0]`
+  produced no finding.
+- Corrected: the taint pass now also flags `http.Redirect` when its
+  third argument is a bare URL-tainted variable, under "Open
+  redirect from request input" and exactly once per line. A fixed
+  target, an unknown plain variable and a reassignment to a fixed
+  value stay clean, and the PHP `header("Location: " . $url)`
+  bare-variable redirect stays deliberately clean under the same
+  bare-variable convention. Pinned by
+  `test_source_go_taint_tracks_request_values_to_redirect`.
+
+Rule: a redirect check must follow the target variable, not just the
+call site — the target is usually assigned a few lines up.
+
 ## 2026-12-07 — Go SSRF and exec.Command missed when the value rides a bare variable
 
 The call-site regexes only saw values built inline, so a Go URL or
