@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — wildcard bind address held in a variable audited clean
+
+The `Binding to all network interfaces` check only matched a wildcard
+address literal at the call site, so a service bound through a variable
+— `addr := ":8080"` followed by `http.ListenAndServe(addr, nil)`,
+`net.Listen("tcp", addr)`, `&http.Server{Addr: addr}` or
+`srv.Addr = addr` — audited clean even though it listens on every
+interface exactly like the literal spelling.
+
+- Rejected: `addr := ":8080"; http.ListenAndServe(addr, nil)`,
+  `addr := ":8080"; net.Listen("tcp", addr)`,
+  `addr := ":8080"; srv := &http.Server{Addr: addr}` and
+  `addr := ":8080"; srv.Addr = addr` produced no finding.
+- Corrected: a wildcard-address pass tracks variables assigned a
+  wildcard address literal (`:=`, `var` / `const`, package-level
+  declarations carried into each function, cleared on a loopback
+  reassignment) and flags the binding sinks when they take a tracked
+  variable. A variable never assigned a wildcard literal, a
+  unix-socket listener, a client dial and a comparison against Addr
+  stay clean. Pinned by
+  `test_source_go_wildcard_address_in_variable`.
+
+Rule: a check that only reads literals misses every value that travels
+through a variable — when a sink exists, the value that feeds it must
+be tracked to the call site.
+
+## 2026-12-08 — request data logged through slog or a logger value audited clean
+
+The `Request data written to logs` sink only matched the package-level
+`log.Print*` / `Fatal*` / `Panic*` calls, so the same request value
+reached the log file unflagged through a logger value
+(`logger.Printf(...)` on a `*log.Logger`, `log.Default().Printf(...)`)
+and through the structured slog family (`slog.Info("req", "name",
+r.URL.Query().Get("name"))`, `logger.Error(...)` on a `*slog.Logger`).
+
+- Rejected: `logger.Printf("user %s", r.URL.Query().Get("user"))`,
+  `log.Default().Printf("user %s", r.FormValue("u"))`,
+  `slog.Info("request", "name", r.URL.Query().Get("name"))` and
+  `logger.Error("fail", "name", r.URL.Query().Get("name"))` produced
+  no finding.
+- Corrected: the log sink also matches the Print/Fatal/Panic family on
+  a `logger` receiver and on `log.Default()`, and the slog Debug/Info/
+  Warn/Error family package-level, on `slog.Default()` and on a
+  `logger` receiver. A fixed message, a fixed value and `fmt.Printf`
+  (stdout, not the log package) stay clean. Pinned by
+  `test_source_go_log_request_data_structured_and_logger`.
+
+Rule: when a sink check is extended to a new output spelling, cover
+the value-receiver and structured spellings too — the same secret in
+a key-value pair leaks exactly like the same secret in a Printf
+argument.
+
 ## 2026-12-08 — gin-style c.Writer.Write reflected output audited clean
 
 The `Reflected XSS in Go output` check knew the plain-writer spelling

@@ -4424,6 +4424,162 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 "Request data written to logs", titles, code
             )
 
+    def test_source_go_log_request_data_structured_and_logger(self):
+        # The log sink is not only the package-level
+        # log.Printf family: the same request value
+        # reaches the log file through a logger value
+        # (log.Default() or a variable holding a
+        # *log.Logger) and through the structured
+        # slog family, where the request value rides
+        # as a key-value pair. All of those audited
+        # clean before the fix. A fixed message, a
+        # fixed value, or fmt.Printf (stdout, not
+        # the log package) stays clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'logger := log.Default()\n'
+            'logger.Printf("user %s", r.URL.Query().Get("user"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'log.Default().Printf("user %s", r.FormValue("u"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'logger := log.New(os.Stderr, "", 0)\n'
+            'logger.Println("token:", r.FormValue("token"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'slog.Info("request", "name", r.URL.Query().Get("name"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'slog.Warn("bad token", "token", r.FormValue("token"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'slog.Default().Error("fail", "name", '
+            'r.URL.Query().Get("name"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'logger := slog.Default()\n'
+            'logger.Error("fail", "name", r.URL.Query().Get("name"))\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'name := r.FormValue("name")\n'
+            'slog.Info("request", "name", name)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Request data written to logs", titles, code)
+            self.assertEqual(
+                titles.count("Request data written to logs"), 1, code
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'slog.Info("request received")\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'slog.Info("request", "id", 42)\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'logger := log.Default()\n'
+            'logger.Println("server started")\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'logger := slog.Default()\n'
+            'logger.Info("request received")\n}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            'fmt.Printf("user=%s", r.URL.Query().Get("user"))\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Request data written to logs", titles, code
+            )
+
+    def test_source_go_wildcard_address_in_variable(self):
+        # A wildcard bind address held in a variable
+        # binds every interface exactly like the same
+        # literal at the call site, but the binding
+        # check only matched literals, so addr :=
+        # ":8080" followed by ListenAndServe(addr),
+        # net.Listen("tcp", addr), an http.Server
+        # Addr field or an .Addr assignment audited
+        # clean. A variable never assigned a wildcard
+        # literal, one assigned a loopback address,
+        # or one reassigned to a loopback address
+        # before the call stays clean, as does a
+        # unix-socket listener, a client dial, and a
+        # comparison against Addr.
+        for code in (
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            'addr := "0.0.0.0:8080"\n'
+            'http.ListenAndServeTLS(addr, "c", "k", nil)\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'ln, _ := net.Listen("tcp", addr)\n'
+            '_ = ln\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'ln, _ := tls.Listen("tcp", addr, config)\n'
+            '_ = ln\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'lc := net.ListenConfig{}\n'
+            'ln, _ := lc.Listen(ctx, "tcp", addr)\n'
+            '_ = ln\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'srv := &http.Server{Addr: addr}\n'
+            'srv.ListenAndServe()\n}',
+            'func main() {\n'
+            'addr := "[::]:8080"\n'
+            'srv := &http.Server{\n'
+            'Addr: addr,\n'
+            'Handler: nil,\n'
+            '}\n'
+            'srv.ListenAndServe()\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'srv := &http.Server{}\n'
+            'srv.Addr = addr\n'
+            'srv.ListenAndServe()\n}',
+            'func main() {\n'
+            'var addr string = ":8080"\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            'const addr = ":8080"\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'var addr = ":8080"\n'
+            'func main() {\n'
+            'http.ListenAndServe(addr, nil)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Binding to all network interfaces", titles, code
+            )
+            self.assertEqual(
+                titles.count("Binding to all network interfaces"), 1, code
+            )
+        for code in (
+            'func main() {\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            'srv := &http.Server{Addr: addr}\n'
+            'srv.ListenAndServe()\n}',
+            'func main() {\n'
+            'addr := "127.0.0.1:8080"\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'addr = "127.0.0.1:8080"\n'
+            'http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'ln, _ := net.Listen("unix", addr)\n'
+            '_ = ln\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'conn, _ := net.Dial("tcp", addr)\n'
+            '_ = conn\n}',
+            'func main() {\n'
+            'addr := ":8080"\n'
+            'srv := &http.Server{}\n'
+            'if srv.Addr == addr { }\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Binding to all network interfaces", titles, code
+            )
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

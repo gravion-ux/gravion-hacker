@@ -4103,6 +4103,32 @@ _GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
 _GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
+# A wildcard bind address held in a variable
+# (addr := ":8080", var addr = ":8080" or
+# const addr = ":8080") binds every interface
+# exactly like the same literal at the call
+# site, so the binding sinks below read the
+# variable's value back through the assignment
+# instead of only matching a literal. A field
+# assignment (srv.Addr = ":8080") is not a
+# variable declaration, so the lookbehind keeps
+# it out of the tracking set.
+_GO_WILDCARD_ASSIGN = re.compile(
+    r"(?<![\w.])([A-Za-z_]\w*)\s*(?::=|=)\s*(.+)$"
+)
+_GO_WILDCARD_VAR_DECL = re.compile(
+    r"^\s*(?:var|const)\s+([A-Za-z_]\w*)"
+    r"(?:\s+[A-Za-z_][\w.\[\]*]*)?\s*=\s*(.+)$"
+)
+_GO_LISTEN_AND_SERVE_VAR = re.compile(
+    r"\b(?:http\.)?ListenAndServe(?:TLS)?\s*\(\s*([A-Za-z_]\w*)\s*[,)]"
+)
+_GO_SERVER_LITERAL = re.compile(r"\bhttp\.Server\s*\{")
+_GO_SERVER_ADDR_FIELD = re.compile(r"\bAddr\s*:\s*([A-Za-z_]\w*)\b")
+_GO_LISTEN_VAR = re.compile(r"\b(?:(?:net|tls)\.)?Listen\s*\(")
+_GO_ADDR_FIELD_ASSIGN = re.compile(
+    r"\b[A-Za-z_]\w*\.Addr\s*=(?!=)\s*([A-Za-z_]\w*)\b"
+)
 # A redirect target handed to http.Redirect is
 # the third argument, after the writer and the
 # request; only a URL-tainted variable flags,
@@ -4182,9 +4208,22 @@ _GO_TEMPLATE_HTML_SINK = re.compile(r"\btemplate\.(?:HTML|HTMLAttr|JS|CSS|URL)\s
 # sensitive, and a crafted value can forge log
 # lines. The log package's Print and Fatal and
 # Panic variants all write the same stream, so
-# the whole family is one sink.
+# the whole family is one sink — and so do the
+# same calls on a logger value (log.Default()
+# or a variable holding a *log.Logger) and the
+# structured slog family (slog.Info and friends,
+# package-level or on a *slog.Logger value):
+# the key-value pairs carry the request value
+# just as directly as a Printf argument does.
+# fmt.Printf stays out — that is stdout, not
+# the log package.
 _GO_LOG_SINK = re.compile(
     r"\blog\.(?:Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)\s*\("
+    r"|\blog\.Default\(\)\.(?:Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)\s*\("
+    r"|\blogger\.(?:Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)\s*\("
+    r"|\bslog\.(?:Debug|Info|Warn|Error)\s*\("
+    r"|\bslog\.Default\(\)\.(?:Debug|Info|Warn|Error)\s*\("
+    r"|\blogger\.(?:Debug|Info|Warn|Error)\s*\("
 )
 # Writing request data to the response with
 # fmt.Fprintf / Fprint / Fprintln sends it to the
@@ -4304,6 +4343,118 @@ def _go_cookie_findings(text: str, *, source: str) -> list[Finding]:
                     "over HTTPS.",
                 )
             )
+    return findings
+
+
+def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
+    """Flag all-interface bindings whose address rides in a variable.
+    A variable assigned a wildcard address literal (\":8080\",
+    \"0.0.0.0:8080\", \"[::]:8080\" or \"\") binds every interface exactly
+    like the same literal at the call site, so the variable is tracked
+    per function — package-level var/const declarations carry into
+    every function — and the binding sinks (ListenAndServe, the
+    http.Server Addr field, net/tls/Listen and a ListenConfig
+    receiver's Listen, and an .Addr field assignment) flag when they
+    take a tracked variable. A reassignment to a loopback or hostname
+    literal clears the tracking, a variable never assigned a wildcard
+    literal stays clean, and a literal address is left to the
+    call-site pattern so nothing is reported twice."""
+    findings: list[Finding] = []
+    seen: set[tuple[str, int]] = set()
+    wildcard: set[str] = set()
+    pkg_wildcard: set[str] = set()
+    in_func = False
+
+    def wildcard_of(rhs: str) -> bool | None:
+        """True when rhs is exactly a wildcard address literal, False
+        when exactly some other string literal, None when it is not a
+        plain string literal (an unknown value leaves tracking alone)."""
+        stripped = rhs.strip()
+        match = _GO_STRING_LITERAL.match(stripped)
+        if match is None:
+            return None
+        rest = stripped[match.end():].strip()
+        if rest and not rest.startswith("//"):
+            return None
+        return (
+            re.fullmatch(_GO_WILDCARD_ADDR, match.group(0)) is not None
+        )
+
+    def flag(line_no: int) -> None:
+        if ("Binding to all network interfaces", line_no) not in seen:
+            seen.add(("Binding to all network interfaces", line_no))
+            findings.append(
+                Finding(
+                    "source",
+                    "Binding to all network interfaces",
+                    "medium",
+                    f"{source}:{line_no}",
+                    "Bind the server to localhost (127.0.0.1) unless "
+                    "it must be reachable from the network.",
+                )
+            )
+
+    lines = text.split("\n")
+    offset = 0
+    line_offsets = []
+    for line in lines:
+        line_offsets.append(offset)
+        offset += len(line) + 1
+    for line_no, line in enumerate(lines, start=1):
+        if _GO_FUNC_DECL.match(line):
+            wildcard = set(pkg_wildcard)
+            in_func = True
+            continue
+        for pattern in (_GO_WILDCARD_VAR_DECL, _GO_WILDCARD_ASSIGN):
+            match = pattern.search(line)
+            if match is None:
+                continue
+            value = wildcard_of(match.group(2))
+            if value is None:
+                continue
+            name = match.group(1)
+            if value:
+                wildcard.add(name)
+                if not in_func:
+                    pkg_wildcard.add(name)
+            else:
+                wildcard.discard(name)
+                if not in_func:
+                    pkg_wildcard.discard(name)
+        if not wildcard:
+            continue
+        match = _GO_LISTEN_AND_SERVE_VAR.search(line)
+        if match is not None and match.group(1) in wildcard:
+            flag(line_no)
+        match = _GO_ADDR_FIELD_ASSIGN.search(line)
+        if match is not None and match.group(1) in wildcard:
+            flag(line_no)
+        for match in _GO_LISTEN_VAR.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 2 and re.fullmatch(
+                _GO_LISTEN_NETWORK, args[0].strip()
+            ):
+                # net.Listen / tls.Listen: (network, address, ...)
+                addr = args[1].strip()
+            elif len(args) >= 3 and re.fullmatch(
+                _GO_LISTEN_NETWORK, args[1].strip()
+            ):
+                # A ListenConfig receiver's Listen:
+                # (context, network, address)
+                addr = args[2].strip()
+            else:
+                continue
+            if (
+                re.fullmatch(r"[A-Za-z_]\w*", addr) is not None
+                and addr in wildcard
+            ):
+                flag(line_no)
+        for match in _GO_SERVER_LITERAL.finditer(line):
+            brace = line_offsets[line_no - 1] + match.end() - 1
+            literal = _go_balanced(text, brace, "{", "}")
+            field = _GO_SERVER_ADDR_FIELD.search(literal)
+            if field is not None and field.group(1) in wildcard:
+                flag(text.count("\n", 0, brace + field.start()) + 1)
     return findings
 
 
@@ -4965,6 +5116,7 @@ def audit_source(text: str, *, source: str = "input") -> list[Finding]:
             line_no = text.count("\n", 0, match.start()) + 1
             findings.append(Finding("source", label, severity, f"{source}:{line_no}", fix))
     findings.extend(_go_tainted_sink_findings(text, source=source))
+    findings.extend(_go_wildcard_addr_findings(text, source=source))
     findings.extend(_php_tainted_output_findings(text, source=source))
     findings.extend(_go_cookie_findings(text, source=source))
     findings.extend(scan_secrets(text, source=source))
