@@ -3382,6 +3382,57 @@ _PATTERNS = [
         "CORBA over TLS or SSH, so remote calls and credentials "
         "never cross the network in plaintext.",
     ),
+    (
+        # A broker connection over
+        # kafka:// sends topics,
+        # messages and credentials
+        # without transport encryption,
+        # so anyone on the network path
+        # can read or alter them. Only
+        # remote plaintext connections
+        # flag: kafka+ssl:// and
+        # loopback development addresses,
+        # with or without userinfo, stay
+        # clean, and a lookalike host such
+        # as localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext Kafka connection",
+        re.compile(
+            r"(?i)\bkafka://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Connect over kafka+ssl:// (SSL listener with SASL_SSL) "
+        "so topics, messages and credentials never cross the "
+        "network in plaintext.",
+    ),
+    (
+        # A storage connection over
+        # iscsi:// sends block data and
+        # credentials without transport
+        # encryption, so anyone on the
+        # network path can read or alter
+        # them. Only remote plaintext
+        # connections flag: loopback
+        # development addresses, with or
+        # without userinfo, stay clean,
+        # and a lookalike host such as
+        # localhost.evil.test is remote,
+        # so it flags.
+        "Plaintext iSCSI connection",
+        re.compile(
+            r"(?i)\biscsi://(?!(?:[^/@\s'\"]+@)?"
+            r"(?:localhost(?::|/|['\"]|$)"
+            r"|127\.0\.0\.1(?::|/|['\"]|$)"
+            r"|\[::1\]))"
+        ),
+        "medium",
+        "Use iSCSI with CHAP authentication over IPsec, or "
+        "through a TLS-terminating gateway, so block data and "
+        "credentials never cross the network in plaintext.",
+    ),
 ]
 
 

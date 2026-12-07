@@ -6484,6 +6484,60 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(clean)]
             self.assertNotIn("Plaintext CORBA connection", titles, clean)
 
+    def test_source_plaintext_kafka_connection_flagged(self):
+        # A broker connection over
+        # kafka:// sends topics,
+        # messages and credentials
+        # without transport encryption;
+        # kafka+ssl:// and loopback
+        # addresses stay clean, a
+        # lookalike host flags, and the
+        # scheme case does not matter.
+        for flagged in (
+            "broker = 'kafka://broker.example.test:9092'",
+            "KAFKA_URL = 'kafka://broker.example.test/events'",
+            "broker = 'kafka://localhost.evil.test:9092'",
+            "broker = 'kafka://user@broker.example.test:9092'",
+            "broker = 'KAFKA://broker.example.test:9092'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext Kafka connection", titles, flagged)
+        for clean in (
+            "broker = 'kafka+ssl://broker.example.test:9093'",
+            "broker = 'kafka://localhost:9092'",
+            "broker = 'kafka://127.0.0.1:9092'",
+            "broker = 'kafka://user:pass@127.0.0.1:9092'",
+            "broker = 'kafka://[::1]:9092'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext Kafka connection", titles, clean)
+
+    def test_source_plaintext_iscsi_connection_flagged(self):
+        # A storage connection over
+        # iscsi:// sends block data and
+        # credentials without transport
+        # encryption; loopback addresses
+        # stay clean, a lookalike host
+        # flags, and the scheme case
+        # does not matter.
+        for flagged in (
+            "target = 'iscsi://storage.example.test:3260/iqn.2020-01.test:disk/0'",
+            "ISCSI_URL = 'iscsi://storage.example.test/iqn.2020-01.test:disk/0'",
+            "target = 'iscsi://localhost.evil.test:3260/iqn.2020-01.test:disk/0'",
+            "target = 'iscsi://user@storage.example.test:3260/iqn.2020-01.test:disk/0'",
+            "target = 'ISCSI://storage.example.test:3260/iqn.2020-01.test:disk/0'",
+        ):
+            titles = [f.title for f in audit_source(flagged)]
+            self.assertIn("Plaintext iSCSI connection", titles, flagged)
+        for clean in (
+            "target = 'iscsi://localhost:3260/iqn.2020-01.test:disk/0'",
+            "target = 'iscsi://127.0.0.1:3260/iqn.2020-01.test:disk/0'",
+            "target = 'iscsi://user:pass@127.0.0.1:3260/iqn.2020-01.test:disk/0'",
+            "target = 'iscsi://[::1]:3260/iqn.2020-01.test:disk/0'",
+        ):
+            titles = [f.title for f in audit_source(clean)]
+            self.assertNotIn("Plaintext iSCSI connection", titles, clean)
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
