@@ -2983,6 +2983,71 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Insecure randomness", titles, code)
 
+    def test_predictable_prng_seeding_flagged(self):
+        # A seeded generator replays its sequence
+        # from the seed, so a fixed or time-derived
+        # seed makes every value drawn after it
+        # guessable. An unseeded random.seed()
+        # draws from the operating system and stays
+        # clean, as does a seed drawn from a
+        # cryptographic source.
+        risky = [
+            "random.seed(42)",
+            "random.seed(time.time())",
+            "np.random.seed(0)",
+            "srand(time(NULL))",
+            "srandom(12345)",
+            "mt_srand(42)",
+            "Random.new(1234)",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Predictable PRNG seeding", titles, code)
+        safe = [
+            "random.seed()",
+            "random.seed(os.urandom(16))",
+            "random.seed(secrets.randbits(32))",
+            "rng = random.SystemRandom()",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Predictable PRNG seeding", titles, code)
+
+    def test_command_execution_from_request_input_flagged(self):
+        # shell=True is not the only way request data
+        # reaches a command: the list form of
+        # subprocess still executes whatever program
+        # the first element names, and the Node spawn
+        # and execFile spellings do the same. A fixed
+        # command with fixed arguments stays clean,
+        # and a bare variable stays clean because its
+        # origin cannot be seen at the call site.
+        risky = [
+            'subprocess.run([request.args["cmd"]])',
+            'subprocess.Popen(["ls", request.args["dir"]])',
+            "subprocess.check_output(build_cmd(request.form['x']))",
+            "child_process.spawn(req.query.cmd, [])",
+            "execFile(req.body.tool, [])",
+            "child_process.spawn(build_cmd(req.query.cmd), [])",
+        ]
+        for code in risky:
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Command execution from request input", titles, code
+            )
+        safe = [
+            'subprocess.run(["ls", "-la"], check=True)',
+            "subprocess.run(build_cmd(x), check=True)",
+            "child_process.spawnSync('git', ['status'])",
+            "spawn('ls', ['-la'])",
+            "run(cmd)",
+        ]
+        for code in safe:
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Command execution from request input", titles, code
+            )
+
     def test_package_json_oversized_number_not_a_crash(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: the

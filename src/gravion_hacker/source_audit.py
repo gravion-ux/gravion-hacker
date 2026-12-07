@@ -100,6 +100,36 @@ _PATTERNS = [
         "Avoid shell=True; pass argument arrays and validate input.",
     ),
     (
+        # shell=True is not the only way request
+        # data reaches a command: the list form
+        # of subprocess still executes whatever
+        # program the first element names, and
+        # the Node spawn and execFile spellings
+        # do the same, so a request value in the
+        # argument list hands the caller the
+        # command even with no shell involved.
+        # The scan allows nested parenthesised
+        # groups before the request reference,
+        # as the shell check does, and a request
+        # reference wrapped in one helper call
+        # flags too. A fixed command with fixed
+        # arguments stays clean, and a bare
+        # variable is left alone because its
+        # origin cannot be seen at the call site.
+        "Command execution from request input",
+        re.compile(
+            r"\bsubprocess\.(?:call|run|Popen|check_call|check_output)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)\b"
+            r"|\bsubprocess\.(?:call|run|Popen|check_call|check_output)\s*\([^()]*\([^()]*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params|data|json)\b"
+            r"|\bchild_process\.(?:spawn|spawnSync|execFile|execFileSync)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+            r"|\bchild_process\.(?:spawn|spawnSync|execFile|execFileSync)\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
+            r"|\bexecFile(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
+            r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
+        ),
+        "high",
+        "Never pass request data to a command; use a fixed command "
+        "and validate request values against an allow-list first.",
+    ),
+    (
         "SQL string formatting",
         # A %s placeholder inside the query string is
         # the parameterized form when the values ride
@@ -303,6 +333,33 @@ _PATTERNS = [
         ),
         "medium",
         "Use a cryptographic random generator for tokens, passwords and session identifiers.",
+    ),
+    (
+        # A seeded generator replays its whole
+        # sequence from the seed, so a token,
+        # password or session identifier drawn
+        # after seeding with a fixed or
+        # time-derived value can be guessed. The
+        # seed rides as an explicit argument to
+        # Python's random.seed, the C/PHP/Ruby
+        # srand and srandom calls, PHP's
+        # mt_srand and Ruby's Random.new; the
+        # Go rand.Seed spelling is already
+        # caught by the randomness check, and an
+        # unseeded random.seed() draws from the
+        # operating system and stays clean, as
+        # does a seed drawn from a cryptographic
+        # source.
+        "Predictable PRNG seeding",
+        re.compile(
+            r"\brandom\.seed\s*\((?!\s*(?:os\.urandom|secrets\.))[^)\s]"
+            r"|\bsrand\s*\("
+            r"|\bsrandom\s*\("
+            r"|\bmt_srand\s*\("
+            r"|\bRandom\.new\s*\([^)\s]"
+        ),
+        "medium",
+        "Seed generators only from a cryptographic random source; never use a fixed or time-derived seed.",
     ),
     (
         # A request URL built by string formatting lets
