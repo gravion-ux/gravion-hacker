@@ -2960,6 +2960,15 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "code = random.randint(100000, 999999)",
             "pick = random.choice(alphabet)",
             "bits = random.getrandbits(64)",
+            "pick = random.sample(alphabet, 8)",
+            "random.shuffle(deck)",
+            "rng = random.Random(42)",
+            "otp := rand.Intn(1000000)",
+            "f := rand.Float64()",
+            "rand.Seed(time.Now().UnixNano())",
+            "Random rng = new Random()",
+            "otp = rand(100000, 999999)",
+            "pin = mt_rand(1000, 9999)",
         ]
         for code in risky:
             titles = [f.title for f in audit_source(code)]
@@ -2968,6 +2977,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "token = secrets.token_hex(32)",
             "code = secrets.randbelow(1000000)",
             "raw = os.urandom(32)",
+            "rng = new SecureRandom()",
         ]
         for code in safe:
             titles = [f.title for f in audit_source(code)]
@@ -3928,6 +3938,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "password, salt, time_cost=1, memory_cost=8192, "
             "parallelism=1, hash_len=32, type=argon2.low_level.Type.ID)",
             "ph = PasswordHasher(memory_cost=4096)",
+            "key = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512')",
+            "crypto.pbkdf2(password, salt, 10000, 32, 'sha256', done)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak password KDF work factor", titles, code)
@@ -3941,6 +3953,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "kdf = Scrypt(salt=salt, length=32, n=16384, r=8, p=1)",
             "ph = PasswordHasher(time_cost=3, memory_cost=12288)",
             "ph = PasswordHasher(time_cost=2, memory_cost=19456)",
+            "key = crypto.pbkdf2Sync(password, salt, 600000, 64, 'sha512')",
+            "crypto.pbkdf2(password, salt, 100000, 64, 'sha512', done)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak password KDF work factor", titles, code)

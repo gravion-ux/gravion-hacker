@@ -287,12 +287,19 @@ _PATTERNS = [
         # their output can be reproduced from a seed
         # or a short run of values, so a token,
         # password or session identifier drawn from
-        # one can be guessed. The cryptographic
-        # spellings draw from the system generator
-        # and stay clean.
+        # one can be guessed. The same weakness rides
+        # Go's math/rand calls, Java's Random, and
+        # the C/PHP/Ruby rand and mt_rand calls; the
+        # cryptographic spellings draw from the system
+        # generator and stay clean. The shared
+        # crypto/rand Read and Int call spellings are
+        # left out because the call site cannot tell
+        # them from the insecure math/rand ones.
         "Insecure randomness",
         re.compile(
-            r"\bMath\.random\s*\(|\brandom\.(?:random|randint|randrange|choice|getrandbits)\s*\("
+            r"\bMath\.random\s*\(|\brandom\.(?:random|randint|randrange|choice|choices|getrandbits|shuffle|sample|Random)\s*\("
+            r"|\brand\.(?:Intn|Int63n|Int63|Int31|Uint32|Uint64|Float64|Float32|Seed|Shuffle|Perm|NormFloat64|ExpFloat64)\s*\("
+            r"|\bnew\s+Random\s*\(|\brand\s*\(|\bmt_rand\s*\("
         ),
         "medium",
         "Use a cryptographic random generator for tokens, passwords and session identifiers.",
@@ -875,15 +882,19 @@ _PATTERNS = [
         # bcrypt under 12 rounds, scrypt with n under
         # 16,384, or Argon2 with time_cost 1 or under
         # 12 MiB of memory falls to offline cracking at
-        # fast-hash speed. Only the weak counts flag:
-        # 600,000 PBKDF2 iterations, the bcrypt default,
-        # scrypt n of 16,384 or more (including the
-        # 2**14 spelling), and Argon2 at time_cost 2+
-        # with 12 MiB+ of memory stay clean.
+        # fast-hash speed. Node's crypto.pbkdf2 and
+        # pbkdf2Sync carry the count as the third
+        # argument, so the same floor applies there.
+        # Only the weak counts flag: 600,000 PBKDF2
+        # iterations, the bcrypt default, scrypt n of
+        # 16,384 or more (including the 2**14
+        # spelling), and Argon2 at time_cost 2+ with
+        # 12 MiB+ of memory stay clean.
         "Weak password KDF work factor",
         re.compile(
             r"\bpbkdf2_hmac\s*\((?:[^()]|\([^()]*\))*,\s*[1-9]\d{0,4}\s*\)"
             r"|\bPBKDF2HMAC\s*\((?:[^()]|\([^()]*\))*iterations\s*=\s*[1-9]\d{0,4}\b"
+            r"|\bpbkdf2(?:Sync)?\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*[1-9]\d{0,4}\b"
             r"|\bgensalt\s*\(\s*(?:rounds\s*=\s*)?(?:[4-9]|1[01])\b"
             r"|\b[Ss]crypt\s*\((?:[^()]|\([^()]*\))*n\s*=\s*(?:[1-9]\d{0,3}|1[0-5]\d{3})(?![\d*])"
             r"|\b(?:argon2\.low_level\.hash_secret|PasswordHasher|hash_secret)\s*\((?:[^()]|\([^()]*\))*time_cost\s*=\s*1\b"
