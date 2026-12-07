@@ -997,6 +997,58 @@ _PATTERNS = [
         "Generate a fresh random salt per password and store it beside the hash; never hardcode it.",
     ),
     (
+        # A cipher key written into the source is the
+        # same for every deployment, so anyone who
+        # reads the code can decrypt every message it
+        # protects. Only a literal key at the call
+        # site flags: a key loaded from the
+        # environment, a vault, or a key file stays
+        # clean. The literal rides as the first
+        # argument of the PyCryptodome constructors
+        # and Fernet, as the argument of the
+        # cryptography library's AES, as the second
+        # argument of Node's createCipheriv (directly
+        # or wrapped in Buffer.from), as Go's
+        # aes.NewCipher byte slice, and as the string
+        # behind Java's SecretKeySpec bytes.
+        "Hardcoded encryption key",
+        re.compile(
+            r"\b(?:AES|DES|DES3|ARC2|ARC4|Blowfish|ChaCha20)\.new\s*\(\s*b?['\"]"
+            r"|\bFernet\s*\(\s*b?['\"]"
+            r"|\balgorithms\.AES\s*\(\s*b?['\"]"
+            r"|\bcreateCipheriv\s*\((?:[^(),]|\([^()]*\))*,\s*(?:Buffer\.from\s*\(\s*)?b?['\"]"
+            r"|\baes\.NewCipher\s*\(\s*\[\]byte\s*\(\s*['\"]"
+            r"|\bSecretKeySpec\s*\(\s*['\"][^'\"]+['\"]\s*\.\s*getBytes\s*\("
+        ),
+        "high",
+        "Load the encryption key from the environment or a secret store; never hardcode it in source.",
+    ),
+    (
+        # A JWT signed with a key written into the
+        # source lets anyone who reads the code mint
+        # tokens for any identity, so the signature
+        # proves nothing. Only a literal secret at
+        # the call site flags: a secret loaded from
+        # the environment or a vault stays clean.
+        # The literal rides as the second argument
+        # of Python's jwt.encode and Node's
+        # jwt.sign, on either side of Java's
+        # signWith, as Go's SignedString bytes,
+        # and as the argument of JJWT's
+        # hmacShaKeyFor.
+        "Hardcoded JWT signing secret",
+        re.compile(
+            r"\bjwt\.encode\s*\((?:[^(),]|\([^()]*\))*,\s*b?['\"]"
+            r"|\b(?:jwt|jsonwebtoken)\.sign\s*\((?:[^(),]|\([^()]*\))*,\s*['\"]"
+            r"|\bsignWith\s*\(\s*['\"]"
+            r"|\bsignWith\s*\((?:[^(),]|\([^()]*\))*,\s*['\"]"
+            r"|\bSignedString\s*\(\s*(?:\[\]byte\s*\(\s*)?['\"]"
+            r"|\bhmacShaKeyFor\s*\(\s*['\"]"
+        ),
+        "high",
+        "Load the JWT signing secret from the environment or a secret store; never hardcode it in source.",
+    ),
+    (
         # Curves under 256 bits fall to discrete-log
         # attacks at practical cost, so keys on them
         # protect nothing for long. Only the small

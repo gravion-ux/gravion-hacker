@@ -4109,6 +4109,64 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Hardcoded password salt", titles, code)
 
+    def test_source_hardcoded_encryption_key_flagged(self):
+        # A literal cipher key is the same for every
+        # deployment; a key loaded from the
+        # environment or a key file stays clean.
+        for code in (
+            "cipher = AES.new(b'0123456789abcdef')",
+            "cipher = AES.new('0123456789abcdef', AES.MODE_GCM)",
+            "cipher = DES.new(b'12345678', DES.MODE_CBC)",
+            "cipher = Fernet(b'hardcoded-fernet-key-32-bytes-long')",
+            "cipher = Cipher(algorithms.AES(b'0123456789abcdef'), modes.GCM(iv))",
+            "crypto.createCipheriv('aes-256-gcm', 'hardcoded-key-32-bytes-long', iv)",
+            "crypto.createCipheriv('aes-256-gcm', Buffer.from('hardcoded-key'), iv)",
+            'key, _ := aes.NewCipher([]byte("hardcoded-key-16"))',
+            'new SecretKeySpec("hardcoded-key".getBytes(), "AES")',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Hardcoded encryption key", titles, code)
+        for code in (
+            "cipher = AES.new(key, AES.MODE_GCM)",
+            "cipher = AES.new(get_key(), AES.MODE_GCM)",
+            "key = os.environ['ENCRYPTION_KEY']",
+            "cipher = Fernet(load_key())",
+            "cipher = Cipher(algorithms.AES(key), modes.GCM(iv))",
+            "crypto.createCipheriv('aes-256-gcm', key, iv)",
+            "crypto.createCipheriv('aes-256-gcm', deriveKey(password), iv)",
+            'new SecretKeySpec(keyBytes, "AES")',
+            "key, _ := aes.NewCipher(key)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Hardcoded encryption key", titles, code)
+
+    def test_source_hardcoded_jwt_signing_secret_flagged(self):
+        # A literal JWT signing secret lets anyone
+        # who reads the code mint tokens; a secret
+        # loaded from the environment stays clean.
+        for code in (
+            'jwt.encode(payload, "hardcoded-secret", algorithm="HS256")',
+            "jwt.encode(payload, b'hardcoded-secret')",
+            'jwt.sign(payload, "hardcoded-secret")',
+            'jsonwebtoken.sign(payload, "hardcoded-secret")',
+            'Jwts.builder().signWith(SignatureAlgorithm.HS256, "hardcoded-secret")',
+            'Jwts.builder().signWith("hardcoded-secret", SignatureAlgorithm.HS256)',
+            'token.SignedString([]byte("hardcoded-secret"))',
+            'token.SignedString("hardcoded-secret")',
+            'Keys.hmacShaKeyFor("hardcoded-secret".getBytes())',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Hardcoded JWT signing secret", titles, code)
+        for code in (
+            'jwt.encode(payload, SECRET, algorithm="HS256")',
+            "jwt.sign(payload, process.env.JWT_SECRET)",
+            "token.SignedString([]byte(signingKey))",
+            "Jwts.builder().signWith(key, SignatureAlgorithm.HS256)",
+            "Keys.hmacShaKeyFor(secretBytes)",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Hardcoded JWT signing secret", titles, code)
+
     def test_source_weak_elliptic_curve_flagged(self):
         # Curves under 256 bits fall to discrete-log
         # attacks; 256-bit and stronger stay clean.
