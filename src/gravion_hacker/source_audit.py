@@ -417,11 +417,14 @@ _PATTERNS = [
         # from the name, and metadata names such
         # as token_type name no secret either.
         # A constant-time comparison call stays
-        # clean because it uses no operator.
+        # clean because it uses no operator. The
+        # pwd and hmac spellings name the same
+        # secret material, and a _status suffix
+        # names metadata rather than a secret.
         "Timing-unsafe secret comparison",
         re.compile(
-            r"(?i)\b\w*(?:password|passwd|token|secret|api_?key|signature)(?!(?:_type|_hint|_count|_len|_length|_id)\b)\w*\s*(?:===?|!==?)\s*(?!None\b|True\b|False\b)[A-Za-z_][\w.]*"
-            r"|\b[A-Za-z_][\w.]*\s*(?:===?|!==?)\s*\w*(?:password|passwd|token|secret|api_?key|signature)(?!(?:_type|_hint|_count|_len|_length|_id)\b)\w*\b"
+            r"(?i)\b\w*(?:password|passwd|pwd|token|secret|api_?key|signature|hmac)(?!(?:_type|_hint|_count|_len|_length|_id|_status)\b)\w*\s*(?:===?|!==?)\s*(?!None\b|True\b|False\b)[A-Za-z_][\w.]*"
+            r"|\b[A-Za-z_][\w.]*\s*(?:===?|!==?)\s*\w*(?:password|passwd|pwd|token|secret|api_?key|signature|hmac)(?!(?:_type|_hint|_count|_len|_length|_id|_status)\b)\w*\b"
         ),
         "medium",
         "Compare secrets with a constant-time comparison such as hmac.compare_digest.",
@@ -586,10 +589,26 @@ _PATTERNS = [
         # The slow password KDF spellings
         # (pbkdf2_hmac, bcrypt, argon2, scrypt) name
         # no fast hash and stay clean.
+        # The same fast hash on a password rides
+        # other spellings: Go's Sum helpers take the
+        # password bytes directly, PHP's hash() takes
+        # the algorithm name and the password, C#'s
+        # SHA.Create().ComputeHash() takes the encoded
+        # password, and Java's MessageDigest only
+        # names its algorithm at getInstance while
+        # the password reaches digest() a statement
+        # later, so the bridge between the two calls
+        # stays short. Only a password argument
+        # flags: hashing file bytes or other data
+        # with the same calls stays clean.
         "Fast hash for passwords",
         re.compile(
             r"(?i)\bhashlib\.(?:md5|sha1|sha224|sha256|sha384|sha512|new)\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
             r"|\bcreateHash\s*\(\s*['\"](?:md5|sha-?1|sha-?256|sha-?512)['\"]\s*\)\s*\.update\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
+            r"|\b(?:md5|sha1|sha256|sha512)\.Sum\d*\s*\(\s*\[\]byte\s*\(\s*\w*(?:password|passwd|pwd)\w*"
+            r"|\bhash\s*\(\s*['\"](?:md5|sha-?1|sha-?256|sha-?512)['\"]\s*,\s*\$?\w*(?:password|passwd|pwd)\w*"
+            r"|\bSHA(?:1|256|384|512)\.Create\s*\(\s*\)\s*\.ComputeHash\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
+            r"|\bMessageDigest\.getInstance\s*\(\s*['\"](?:SHA-?256|SHA-?512|SHA-?1|MD5)['\"]\s*\)[\s\S]{0,160}?\.digest\s*\([^)]*\b\w*(?:password|passwd|pwd)\w*"
         ),
         "medium",
         "Hash passwords with a slow password KDF such as Argon2, bcrypt or PBKDF2; never a fast general-purpose hash.",
@@ -793,29 +812,6 @@ _PATTERNS = [
         "Require TLS 1.2 or newer; never pin or floor the handshake at TLS 1.0, TLS 1.1 or SSLv3.",
     ),
     (
-        # Comparing a password, token or signature
-        # with == leaks how many leading characters
-        # matched through response timing, so an
-        # attacker can recover the secret byte by
-        # byte. Only a secret-named value compared
-        # against another value flags: comparisons
-        # against None or a literal, metadata such
-        # as token_type or token_count, and the
-        # constant-time helpers stay clean.
-        "Timing-unsafe secret comparison",
-        re.compile(
-            r"\b(?!\w*(?:_type|_hint|_count|_len|_length|_id|_status)\b)"
-            r"[A-Za-z_][\w.]*?(?i:password|passwd|pwd|token|secret|api_?key|signature|hmac)"
-            r"s?(?![a-z])\w*\s*(?:==|!=)\s*(?!(?:None|True|False)\b)[A-Za-z_][\w.]*"
-            r"|\b(?!(?:None|True|False)\b)[A-Za-z_][\w.]*\s*(?:==|!=)\s*"
-            r"(?!\w*(?:_type|_hint|_count|_len|_length|_id|_status)\b)"
-            r"[A-Za-z_][\w.]*?(?i:password|passwd|pwd|token|secret|api_?key|signature|hmac)"
-            r"s?(?![a-z])\w*\b"
-        ),
-        "medium",
-        "Compare passwords, tokens and signatures with a constant-time helper such as hmac.compare_digest.",
-    ),
-    (
         # Saving an upload under the name the
         # client sent lets that name carry path
         # separators or an executable extension
@@ -885,6 +881,13 @@ _PATTERNS = [
         # fast-hash speed. Node's crypto.pbkdf2 and
         # pbkdf2Sync carry the count as the third
         # argument, so the same floor applies there.
+        # The same count rides as the third argument
+        # of Java's PBEKeySpec, C#'s
+        # Rfc2898DeriveBytes (and its static Pbkdf2),
+        # and Go's pbkdf2.Key, as the fourth argument
+        # of PHP's hash_pbkdf2, as the cost of Go's
+        # bcrypt.GenerateFromPassword, and as the
+        # cost option of PHP's password_hash.
         # Only the weak counts flag: 600,000 PBKDF2
         # iterations, the bcrypt default, scrypt n of
         # 16,384 or more (including the 2**14
@@ -899,6 +902,12 @@ _PATTERNS = [
             r"|\b[Ss]crypt\s*\((?:[^()]|\([^()]*\))*n\s*=\s*(?:[1-9]\d{0,3}|1[0-5]\d{3})(?![\d*])"
             r"|\b(?:argon2\.low_level\.hash_secret|PasswordHasher|hash_secret)\s*\((?:[^()]|\([^()]*\))*time_cost\s*=\s*1\b"
             r"|\b(?:argon2\.low_level\.hash_secret|PasswordHasher|hash_secret)\s*\((?:[^()]|\([^()]*\))*memory_cost\s*=\s*(?:[1-9]\d{0,3}|1[01]\d{3}|12[01]\d{2}|122[0-7]\d|1228[0-7])(?![\d*])"
+            r"|\bPBEKeySpec\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*[1-9]\d{0,4}\b"
+            r"|\bRfc2898DeriveBytes(?:\.Pbkdf2)?\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*[1-9]\d{0,4}\b"
+            r"|\bbcrypt\.GenerateFromPassword\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[4-9]|1[01])\b"
+            r"|\bpbkdf2\.Key\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*[1-9]\d{0,4}\b"
+            r"|\bhash_pbkdf2\s*\((?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*(?:[^(),]|\([^()]*\))*,\s*[1-9]\d{0,4}\b"
+            r"|\bpassword_hash\s*\((?:[^()]|\([^()]*\))*['\"]cost['\"]\s*=>\s*(?:[4-9]|1[01])\b"
         ),
         "medium",
         "Raise the password KDF work factor: at least 100,000 PBKDF2 iterations, "

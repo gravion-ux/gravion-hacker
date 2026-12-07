@@ -3328,6 +3328,12 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "digest = hashlib.sha256(password.encode()).hexdigest()",
             "hashlib.md5(pwd.encode())",
             "createHash('sha256').update(password)",
+            "sum := sha256.Sum256([]byte(password))",
+            "sum := md5.Sum([]byte(userPassword))",
+            "h = hash('sha256', $password);",
+            "h = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(password));",
+            "MessageDigest md = MessageDigest.getInstance(\"SHA-256\");\n"
+            "byte[] h = md.digest(password.getBytes());",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Fast hash for passwords", titles, code)
@@ -3335,6 +3341,11 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "digest = hashlib.sha256(file_bytes).hexdigest()",
             "hashlib.pbkdf2_hmac('sha256', password, salt, 600000)",
             "bcrypt.hashpw(password, bcrypt.gensalt())",
+            "sum := sha256.Sum256([]byte(fileBytes))",
+            "h = hash('sha256', $data);",
+            "h = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(fileBytes));",
+            "MessageDigest md = MessageDigest.getInstance(\"SHA-256\");\n"
+            "byte[] h = md.digest(fileBytes);",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Fast hash for passwords", titles, code)
@@ -3843,6 +3854,30 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Timing-unsafe secret comparison", titles, code)
 
+    def test_source_timing_unsafe_secret_comparison_merged_spellings(self):
+        # The pwd and hmac spellings name the same
+        # secret material, so they flag; a _status
+        # suffix names metadata and a literal
+        # comparison names no secret, so both stay
+        # clean. These cases pin the single merged
+        # pattern after the shadowed duplicate was
+        # removed.
+        for code in (
+            "if stored_pwd == guess:",
+            "if expected_hmac == other:",
+            "if hmac_value == stored:",
+            "if pwd == stored_pwd:",
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Timing-unsafe secret comparison", titles, code)
+        for code in (
+            "if token_status == active:",
+            "if secret_status == ok:",
+            'if pwd == "/home/user":',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Timing-unsafe secret comparison", titles, code)
+
     def test_source_uploaded_file_client_name_flagged(self):
         # A client filename can carry path
         # separators or an executable extension;
@@ -3940,6 +3975,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "ph = PasswordHasher(memory_cost=4096)",
             "key = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512')",
             "crypto.pbkdf2(password, salt, 10000, 32, 'sha256', done)",
+            "spec = new PBEKeySpec(password, salt, 1000, 256)",
+            "kdf = new Rfc2898DeriveBytes(password, salt, 1000)",
+            "k = Rfc2898DeriveBytes.Pbkdf2(pw, salt, 10000, HashAlgorithmName.SHA256, 32)",
+            "hash, _ := bcrypt.GenerateFromPassword(password, 4)",
+            "key := pbkdf2.Key(password, salt, 1000, 32, sha256.New)",
+            "h = hash_pbkdf2('sha256', $pw, $salt, 1000)",
+            "h = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4])",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("Weak password KDF work factor", titles, code)
@@ -3955,6 +3997,13 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             "ph = PasswordHasher(time_cost=2, memory_cost=19456)",
             "key = crypto.pbkdf2Sync(password, salt, 600000, 64, 'sha512')",
             "crypto.pbkdf2(password, salt, 100000, 64, 'sha512', done)",
+            "spec = new PBEKeySpec(password, salt, 600000, 256)",
+            "kdf = new Rfc2898DeriveBytes(password, salt, 100000)",
+            "hash, _ := bcrypt.GenerateFromPassword(password, 12)",
+            "key := pbkdf2.Key(password, salt, 600000, 32, sha256.New)",
+            "h = hash_pbkdf2('sha256', $pw, $salt, 600000)",
+            "h = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 12])",
+            "h = password_hash($pw, PASSWORD_DEFAULT)",
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Weak password KDF work factor", titles, code)

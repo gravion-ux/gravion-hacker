@@ -1,0 +1,61 @@
+# Mistake log
+
+Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
+preference pairs so the same mistake is not repeated. Newest first.
+
+## 2026-12-07 — Duplicate timing-comparison pattern double-reported findings
+
+A second `Timing-unsafe secret comparison` pattern was added alongside the
+first instead of extending it. Its `[A-Za-z_][\w.]*?` prefix forced at least
+one character before the secret word, so it only ever fired on compound names
+(`stored_password`, `user_token`) — where the first pattern already fired —
+and it never suppressed the first pattern's `_status` false positive.
+
+- Rejected (two patterns, same title):
+  `stored_password == guess` produced the finding **twice**; `token_status
+  == active` still flagged even though the second pattern excluded `_status`.
+- Corrected (one merged pattern):
+  the duplicate was deleted; `pwd` and `hmac` were added to the surviving
+  pattern's secret words and `_status` to its exclusions. `stored_password
+  == guess` now reports exactly once, `stored_pwd == guess` and
+  `expected_hmac == other` still flag, and `token_status == active` stays
+  clean. Pinned by
+  `test_source_timing_unsafe_secret_comparison_merged_spellings`.
+
+Rule: never add a second pattern with an existing title — extend the one
+that is there, and check the finding count, not just its presence.
+
+## 2026-12-07 — KDF work-factor check covered Python and Node only
+
+The `Weak password KDF work factor` pattern knew `pbkdf2_hmac`,
+`PBKDF2HMAC`, Node `pbkdf2`/`pbkdf2Sync`, `gensalt`, scrypt and Argon2, but
+missed the same weak counts in the Java, C#, Go and PHP spellings, so weak
+iterations in those languages audited clean.
+
+- Rejected: `new PBEKeySpec(password, salt, 1000, 256)` and
+  `password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4])` produced no finding.
+- Corrected: the pattern now also covers `PBEKeySpec`,
+  `Rfc2898DeriveBytes` / `Rfc2898DeriveBytes.Pbkdf2`,
+  `bcrypt.GenerateFromPassword`, `pbkdf2.Key`, `hash_pbkdf2` and
+  `password_hash` cost, with 600,000-iteration / 12-round spellings staying
+  clean. Pinned by `test_source_weak_password_kdf_work_factor_flagged`.
+
+Rule: when a check is extended to a new language, cover that language's
+KDF entry points too — a work-factor floor is language-independent.
+
+## 2026-12-07 — Fast-hash check covered Python and Node only
+
+The `Fast hash for passwords` pattern knew `hashlib` and Node `createHash`
+only, so a fast hash on a password in Go, PHP, C# or Java audited clean.
+
+- Rejected: `sha256.Sum256([]byte(password))`,
+  `hash('sha256', $password)` and
+  `SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(password))` produced
+  no finding.
+- Corrected: the pattern now also covers Go `Sum` helpers, PHP `hash()`,
+  C# `SHA.Create().ComputeHash()`, and Java `MessageDigest.getInstance`
+  bridged to a nearby `.digest(password…)` call, with non-password data
+  staying clean. Pinned by `test_source_fast_hash_for_passwords_flagged`.
+
+Rule: a password-hashing check must follow the password argument, not the
+library name — same risk, different spelling.
