@@ -2240,3 +2240,52 @@ request data choose which template renders audited clean.
 
 Rule: choosing which template renders is a sink of its own,
 separate from parsing template source or passing render data.
+
+## 2026-12-09 — Zip entry range source audited clean
+
+A tar header name tainted, but ranging a zip reader's
+File slice bound each caller-packed entry with no
+taint, so the entry name reached a file sink clean.
+
+- Rejected: `data := c.GetRawData()` then
+  `zr, _ := zip.NewReader(bytes.NewReader(data), 10)`
+  and `for _, f := range zr.File { os.Open(f.Name) }`
+  produced no finding.
+- Corrected: a zip reader built over request bytes or
+  a request-named archive is remembered, and ranging
+  its File slice taints the entry, so the entry name
+  flags as `Path traversal from request input`. A
+  reader over fixed input, another value's File
+  slice, the range index and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_zip_entry_range_source_flagged`.
+
+Rule: an archive entry name is caller-chosen however
+it is bound — by a header read or by ranging the
+entry slice — not only by the tar spelling already
+covered.
+
+## 2026-12-09 — Connection target sinks audited clean
+
+Opening a database by a request-named connection
+string flagged, but the wrapper spellings connected
+wherever the caller named with no finding.
+
+- Rejected: `v := c.Query("v")` then a dialector
+  constructor handed `v`, a document-store options
+  chain applying `v` as its URI, and a cache client
+  built with `Addr: v` produced no finding.
+- Corrected: the dialector constructor argument, the
+  options-chain URI and host-list arguments, the
+  cache URL parse argument and the cache options
+  address fields now flag as `Database connection
+  string from request input`. A fixed target with
+  request data as a password, the same method on
+  another receiver and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_connection_target_sinks_flagged`.
+
+Rule: a connection sink is defined by who chooses
+the server — the caller naming it through any
+wrapper spelling — not only by the direct open
+already covered.

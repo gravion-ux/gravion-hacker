@@ -7597,6 +7597,164 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_zip_entry_range_source_flagged(self):
+        # A tar header name tainted, but ranging a
+        # zip reader's File slice bound each
+        # caller-packed entry with no taint, so the
+        # entry name reached a file sink clean. The
+        # entry now taints when the reader is built
+        # over request bytes or a request-named
+        # archive; a reader over fixed input,
+        # another value's File slice, the range
+        # index and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    for _, f := range zr.File { os.Open(f.Name) }\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    for _, f := range zr.File {\n'
+            '        os.Open(filepath.Join("/tmp", f.Name))\n'
+            '    }\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    data, _ := io.ReadAll(r.Body)\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    for i, f := range zr.File {\n'
+            '        _ = i\n'
+            '        os.Create(f.Name)\n'
+            '    }\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    rc, _ := zip.OpenReader(p)\n'
+            '    for _, f := range rc.File {\n'
+            '        os.Open(f.Name)\n'
+            '    }\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+        for code in (
+            'func h() {\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader([]byte("x")), 1)\n'
+            '    for _, f := range zr.File { os.Open(f.Name) }\n'
+            '    rc, _ := zip.OpenReader("/srv/a.zip")\n'
+            '    for _, f := range rc.File { os.Open(f.Name) }\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    for _, f := range other.File { os.Open(f.Name) }\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    zr, _ = zip.NewReader(bytes.NewReader([]byte("x")), 1)\n'
+            '    for _, f := range zr.File { os.Open(f.Name) }\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    zr, _ := zip.NewReader(bytes.NewReader(data), 10)\n'
+            '    for i, f := range zr.File {\n'
+            '        os.Open(strconv.Itoa(i))\n'
+            '        _ = f\n'
+            '    }\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_connection_target_sinks_flagged(self):
+        # Opening a database by a request-named
+        # connection string flagged, but the wrapper
+        # spellings — a dialector constructor, a
+        # document-store options chain and a cache
+        # client target — connected wherever the
+        # caller named with no finding. Each now
+        # flags; a fixed target with request data
+        # as a password, the same method on another
+        # receiver and a clean reassignment stay
+        # clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    gorm.Open(postgres.Open(v), &gorm.Config{})\n'
+            '}',
+            'func h(c *gin.Context) { '
+            'gorm.Open(mysql.Open(c.Query("v"))) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    gorm.Open(sqlite.Open(v))\n'
+            '    gorm.Open(sqlserver.Open(v))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    mongo.Connect(ctx, options.Client().ApplyURI(v))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    mongo.Connect(ctx, '
+            'options.Client().SetHosts([]string{v}))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.ParseURL(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClient(&redis.Options{Addr: v})\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClusterClient('
+            '&redis.ClusterOptions{Addrs: []string{v}})\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewFailoverClient('
+            '&redis.FailoverOptions{MasterName: v, '
+            'SentinelAddrs: []string{"a:26379"}})\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Database connection string from request input",
+                titles,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClient(&redis.Options{'
+            'Addr: "localhost:6379", Password: v})\n'
+            '    gorm.Open(postgres.Open("fixed"))\n'
+            '    mongo.Connect(ctx, '
+            'options.Client().ApplyURI("mongodb://localhost"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.Open(v)\n'
+            '    store.ApplyURI(v)\n'
+            '    cache.ParseURL(v)\n'
+            '    cache.NewClient(&cache.Options{Addr: v})\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "fixed"\n'
+            '    gorm.Open(postgres.Open(v))\n'
+            '    redis.ParseURL(v)\n'
+            '    redis.NewClient(&redis.Options{Addr: v})\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

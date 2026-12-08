@@ -4374,6 +4374,35 @@ _GO_SAVE_UPLOAD_SINK = re.compile(
 _GO_SQL_OPEN_SINK = re.compile(
     r"\b(?:sql\.Open|sqlx\.(?:Open|Connect|MustConnect))\s*\("
 )
+# The same connection target wears wrapper
+# spellings: a dialector constructor takes the
+# connection string the mapper then connects
+# with, a document-store client options chain
+# takes the connection URI or host list, and a
+# cache client takes a parsed URL or an options
+# literal whose address fields name the server.
+# Only the target argument or field is
+# inspected — a fixed target with request data
+# riding as a password or later option stays
+# clean, as does the same method on another
+# receiver.
+_GO_CONN_TARGET_SINKS = (
+    (
+        re.compile(
+            r"\b(?:postgres|mysql|sqlite|sqlserver)\.Open\s*\("
+        ),
+        0,
+    ),
+    (re.compile(r"\boptions\.Client\(\)\.ApplyURI\s*\("), 0),
+    (re.compile(r"\boptions\.Client\(\)\.SetHosts\s*\("), 0),
+    (re.compile(r"\bredis\.ParseURL\s*\("), 0),
+)
+_GO_CACHE_CLIENT_SINK = re.compile(
+    r"\bredis\.(?:NewClient|NewClusterClient|NewFailoverClient)\s*\("
+)
+_GO_CACHE_TARGET_FIELD = re.compile(
+    r"\b(?:Addr|Addrs|SentinelAddrs|MasterName)\s*:\s*([^,}]+)"
+)
 # A service client dialled at a request-named
 # target reaches whatever internal service the
 # caller names, exactly like a raw net.Dial:
@@ -4746,6 +4775,21 @@ _GO_CSV_READER = re.compile(r"\bcsv\.NewReader\s*\(")
 # stays clean.
 _GO_ARCHIVE_READER = re.compile(
     r"\b(?:tar|gzip|zlib|flate|bzip2)\.NewReader\s*\("
+)
+# A zip reader over caller-supplied bytes (or a
+# caller-named archive) hands back entries
+# whose names the caller packed, exactly like a
+# tar header: ranging over its File slice binds
+# each entry, and the entry name reaching a
+# file sink is the classic archive-extraction
+# traversal. The reader is remembered only
+# when its input is request data; a reader over
+# fixed bytes, ranging another value's File
+# slice, and the range index stay clean.
+_GO_ZIP_READER = re.compile(r"\bzip\.(?:NewReader|OpenReader)\s*\(")
+_GO_ZIP_RANGE = re.compile(
+    r"^\s*for\s+([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)"
+    r"\s*:?=\s*range\s+([A-Za-z_]\w*)\.File\b"
 )
 _GO_MULTIPART_READER = re.compile(r"\bmultipart\.NewReader\s*\(")
 _GO_MULTIPART_REQUEST_READER = re.compile(
@@ -5549,6 +5593,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     decoder_vars: set[str] = set()
     reader_vars: set[str] = set()
     template_vars: set[str] = set()
+    zip_vars: set[str] = set()
     # c.Get is a header read only under the import
     # gate described at _GO_FIBER_HEADER_GET.
     extra_read = (
@@ -5577,6 +5622,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             decoder_vars = set()
             reader_vars = set()
             template_vars = set()
+            zip_vars = set()
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5596,6 +5642,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             line = line[brace + 1:].strip()
             if not line:
                 continue
+        # Ranging a remembered zip reader's File
+        # slice binds each caller-packed entry, so
+        # the entry name taints before the sinks
+        # below read this statement — a sink riding
+        # on the range line itself must see it.
+        # The range index is not request data.
+        zip_range = _GO_ZIP_RANGE.match(line)
+        if zip_range is not None and zip_range.group(3) in zip_vars:
+            if zip_range.group(1) != "_":
+                tainted.discard(zip_range.group(1))
+                url_tainted.discard(zip_range.group(1))
+            if zip_range.group(2) != "_":
+                tainted.add(zip_range.group(2))
+                url_tainted.add(zip_range.group(2))
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and _go_arg_tainted(
@@ -6042,6 +6102,79 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         arg, tainted, reader_vars, extra_read
                     )
                     for arg in args[:2]
+                )
+                and (
+                    "Database connection string from request input",
+                    line_no,
+                )
+                not in seen
+            ):
+                seen.add(
+                    (
+                        "Database connection string from request input",
+                        line_no,
+                    )
+                )
+                findings.append(
+                    Finding(
+                        "source",
+                        "Database connection string from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Connect only with a fixed driver and "
+                        "connection string; never let request "
+                        "data name the database server.",
+                    )
+                )
+        for pattern, target_index in _GO_CONN_TARGET_SINKS:
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    len(args) > target_index
+                    and _go_arg_output_tainted(
+                        args[target_index],
+                        tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    and (
+                        "Database connection string from request input",
+                        line_no,
+                    )
+                    not in seen
+                ):
+                    seen.add(
+                        (
+                            "Database connection string from request input",
+                            line_no,
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Database connection string "
+                            "from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Connect only with a fixed driver and "
+                            "connection string; never let request "
+                            "data name the database server.",
+                        )
+                    )
+        for match in _GO_CACHE_CLIENT_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                args
+                and any(
+                    _go_arg_output_tainted(
+                        field.group(1),
+                        tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    for field in _GO_CACHE_TARGET_FIELD.finditer(
+                        args[0]
+                    )
                 )
                 and (
                     "Database connection string from request input",
@@ -6694,6 +6827,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 template_vars.discard(name)
                 reader_vars.discard(name)
                 decoder_vars.discard(name)
+                zip_vars.discard(name)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -6731,6 +6865,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 ):
                     reader_vars.add(names[0])
                 for name in names:
+                    tainted.discard(name)
+                    url_tainted.discard(name)
+            elif len(parts) == 1 and _GO_ZIP_READER.match(
+                parts[0].strip()
+            ):
+                # A zip reader over request bytes or a
+                # request-named archive is remembered
+                # so ranging its File slice taints the
+                # entry; over fixed input it is not,
+                # and the returned error stays clean.
+                zip_match = _GO_ZIP_READER.match(parts[0].strip())
+                zip_args = _go_split_args(
+                    parts[0].strip()[zip_match.end():]
+                )
+                zip_input = zip_args[0] if zip_args else ""
+                if names[0] != "_" and (
+                    _go_reader_over_request(
+                        zip_input, tainted, reader_vars, extra_read
+                    )
+                    or _go_arg_output_tainted(
+                        zip_input, tainted, reader_vars, extra_read
+                    )
+                ):
+                    zip_vars.add(names[0])
+                    tainted.add(names[0])
+                    url_tainted.add(names[0])
+                else:
+                    tainted.discard(names[0])
+                    url_tainted.discard(names[0])
+                for name in names[1:]:
                     tainted.discard(name)
                     url_tainted.discard(name)
             elif len(parts) == 1 and (
@@ -6797,6 +6961,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         assign_match = _GO_ASSIGN.match(line)
         if assign_match is not None:
             name, rhs = assign_match.group(1), assign_match.group(2)
+            zip_vars.discard(name)
             # A decoder built over the request body
             # or over tainted bytes is remembered, so
             # its Decode(&req) fills req with taint;
