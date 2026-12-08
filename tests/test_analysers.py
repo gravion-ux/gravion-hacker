@@ -4939,6 +4939,148 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_gin_collection_raw_and_bind_spellings_taint(self):
+        # The gin source list knew the single-value
+        # getters and the Get* family but not their
+        # collection twins — QueryArray, QueryMap,
+        # PostFormArray, PostFormMap — nor GetRawData,
+        # which hands back the whole body, nor the
+        # wider Bind family (the XML/YAML/TOML twins,
+        # the Bind-prefixed query form, and the
+        # body-with forms), so each audited clean at
+        # a sink. They now taint exactly like the
+        # spellings they twin; the error a raw read
+        # or bind returns stays clean, as do a
+        # reassigned collection and the same method
+        # name on a non-context receiver.
+        for code, title in (
+            (
+                'func h(c *gin.Context) { vals := c.QueryArray("cmd"); '
+                'exec.Command("sh", "-c", vals[0]) }',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) { m := c.QueryMap("q"); '
+                'os.Open(m["f"]) }',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) { '
+                'exec.Command(c.PostFormArray("cmd")[0]) }',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) { m := c.PostFormMap("q"); '
+                'http.Get(m["u"]) }',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    raw, _ := c.GetRawData()\n'
+                '    exec.Command("sh", "-c", string(raw))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Req\n'
+                '    c.ShouldBindYAML(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Req\n'
+                '    c.BindXML(&req)\n'
+                '    os.Open(req.Path)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Req\n'
+                '    c.ShouldBindBodyWithJSON(&req)\n'
+                '    http.Get(req.URL)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Req\n'
+                '    c.ShouldBindBodyWith(&req, binding.JSON)\n'
+                '    exec.Command(req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Req\n'
+                '    c.BindQuery(&req)\n'
+                '    exec.Command(req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) { raw, err := c.GetRawData(); '
+            'fmt.Fprintf(w, "%v", err) }',
+            'func h(c *gin.Context) { var req Q; '
+            'err := c.BindYAML(&req); fmt.Fprintf(w, "%v", err) }',
+            'func h(c *gin.Context) { vals := c.QueryArray("cmd"); '
+            'vals = []string{"ls"}; exec.Command(vals[0]) }',
+            'func h(c *gin.Context) { vals := db.QueryArray("x"); '
+            'exec.Command(vals[0]) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_gin_file_sink_request_path_flagged(self):
+        # A gin handler serves a file through its
+        # context — c.File(path) and
+        # c.FileAttachment(path, name) — but the
+        # taint pass only knew http.ServeFile, so a
+        # request-named path audited clean. The
+        # first argument now flags like the
+        # ServeFile path, inline or via a tainted
+        # variable; a fixed path, an untainted
+        # variable, and a File method on a
+        # non-context receiver stay clean.
+        for code in (
+            'func h(c *gin.Context) { f := c.Query("f"); c.File(f) }',
+            'func h(c *gin.Context) { c.File(c.Query("f")) }',
+            'func h(c *gin.Context) { f := c.Query("f"); '
+            'c.File("/var/www/" + f) }',
+            'func h(c *gin.Context) { f := c.Param("f"); '
+            'c.FileAttachment(f, "x.pdf") }',
+            'func h(c *gin.Context) { '
+            'c.File(c.Request.FormValue("f")) }',
+            'func h(c *gin.Context) { '
+            'c.File(c.Request.URL.Query()["f"][0]) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) { c.File("static/index.html") }',
+            'func h(c *gin.Context) { path := "static/a.txt"; '
+            'c.File(path) }',
+            'func h(c *gin.Context) { '
+            'c.FileAttachment("fixed.pdf", "report.pdf") }',
+            'func h(c *gin.Context) { f := c.Query("f"); srv.File(f) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_streaming_body_read_taints_destination(self):
         # A request body handed to a streaming
         # reader instead of ReadAll audited clean:

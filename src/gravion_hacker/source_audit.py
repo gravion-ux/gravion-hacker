@@ -4128,10 +4128,17 @@ _PATTERNS = [
 # GetCookie) — so the value they hand back is
 # the same request data as the single-value
 # getters, and it taints exactly the same way.
+# The collection getters (QueryArray, QueryMap,
+# PostFormArray, PostFormMap) hand back the same
+# values as a slice or map, and GetRawData hands
+# back the whole request body — each taints like
+# the single-value spelling it twins.
 _GO_REQUEST_READ = re.compile(
     r"\b" + _GO_REQUEST_READ_CALL
     + r"|\b" + _GO_REQUEST_READ_INDEX
-    + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
+    + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap|Query"
+    + r"|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie"
+    + r"|GetHeader|GetRawData)\s*\("
     + r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4159,15 +4166,6 @@ _GO_FORMAT_LITERAL = re.compile(
     r"\bfmt\.Sprintf\s*\(\s*(\"(?:\\.|[^\"\\])*\"|`[^`]*`)"
 )
 _GO_HTTPS_LITERAL = re.compile(r'"[^"]*https?://[^"]*"|`[^`]*https?://[^`]*`')
-_GO_HTTP_SINK = re.compile(
-    r"\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\(\s*([A-Za-z_]\w*)\s*[,)]"
-)
-_GO_NEW_REQUEST_SINK = re.compile(
-    r"\bhttp\.NewRequest\s*\(\s*[^,]*,\s*([A-Za-z_]\w*)\s*,"
-)
-_GO_NEW_REQUEST_CTX_SINK = re.compile(
-    r"\bhttp\.NewRequestWithContext\s*\(\s*[^,]*,[^,]*,\s*([A-Za-z_]\w*)\s*,"
-)
 # A file opener handed a tainted variable reads
 # whatever path the request named: the path is
 # the first argument for the os/ioutil openers,
@@ -4258,7 +4256,9 @@ _GO_INDEX_READ = re.compile(r"\b" + _GO_REQUEST_READ_INDEX)
 # double-report them.
 _GO_GIN_REQUEST_READ = re.compile(
     r"\b" + _GO_GIN_CONTEXT
-    + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
+    + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap|Query"
+    + r"|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie"
+    + r"|GetHeader|GetRawData)\s*\("
     r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4307,10 +4307,23 @@ _GO_CALL_READ = re.compile(r"\b" + _GO_REQUEST_READ_CALL)
 # response writer (io.Copy(w, r.Body)) the
 # bytes reach the browser unescaped, so that
 # spelling flags as reflected output instead.
+# The Bind family is wider than its JSON spelling:
+# the XML, YAML and TOML twins, the Bind-prefixed
+# query/uri/header forms, and the body-with forms
+# (ShouldBindBodyWith and its per-format twins,
+# whose binding argument rides second) all fill
+# the struct they are handed the same way, so the
+# whole family taints — longest names first, so
+# ShouldBindBodyWithJSON is not read as a prefix.
 _GO_GIN_BIND = re.compile(
     r"\b" + _GO_GIN_CONTEXT
-    + r"\.(?:ShouldBindJSON|BindJSON|ShouldBindQuery|ShouldBindUri"
-    + r"|ShouldBindHeader|ShouldBind|Bind|ShouldBindWith)"
+    + r"\.(?:ShouldBindBodyWithJSON|ShouldBindBodyWithXML"
+    + r"|ShouldBindBodyWithYAML|ShouldBindBodyWithTOML"
+    + r"|ShouldBindBodyWith|ShouldBindJSON|ShouldBindXML"
+    + r"|ShouldBindYAML|ShouldBindTOML|ShouldBindQuery"
+    + r"|ShouldBindUri|ShouldBindHeader|ShouldBindWith"
+    + r"|ShouldBind|BindJSON|BindXML|BindYAML|BindTOML"
+    + r"|BindQuery|BindUri|BindHeader|Bind)"
     + r"\s*\(\s*&?\s*([A-Za-z_]\w*)"
 )
 _GO_DECODE_BODY_BIND = re.compile(
@@ -4455,6 +4468,17 @@ _GO_GIN_DATA_SINK = re.compile(
 )
 _GO_GIN_REDIRECT_SINK = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.Redirect\s*\("
+)
+# A gin handler serves a file through its context
+# too: c.File(path) and c.FileAttachment(path,
+# name) send whatever file the first argument
+# names, so a request-named path leaks exactly
+# like http.ServeFile. Only the path argument is
+# inspected — the attachment name is a download
+# label, not a path — and only on the context
+# receiver, so a File method elsewhere stays out.
+_GO_GIN_FILE_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.(?:FileAttachment|File)\s*\("
 )
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
@@ -4913,22 +4937,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             line = line[brace + 1:].strip()
             if not line:
                 continue
-        for match in _GO_HTTP_SINK.finditer(line):
-            if match.group(1) in url_tainted and (
-                "SSRF-prone dynamic URL",
-                line_no,
-            ) not in seen:
-                seen.add(("SSRF-prone dynamic URL", line_no))
-                findings.append(
-                    Finding(
-                        "source",
-                        "SSRF-prone dynamic URL",
-                        "high",
-                        f"{source}:{line_no}",
-                        "Build request URLs from validated parts; "
-                        "never interpolate untrusted input into the URL.",
-                    )
-                )
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and _go_arg_tainted(
@@ -4948,23 +4956,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "never interpolate untrusted input into the URL.",
                     )
                 )
-        for pattern in (_GO_NEW_REQUEST_SINK, _GO_NEW_REQUEST_CTX_SINK):
-            for match in pattern.finditer(line):
-                if match.group(1) in url_tainted and (
-                    "SSRF-prone dynamic URL",
-                    line_no,
-                ) not in seen:
-                    seen.add(("SSRF-prone dynamic URL", line_no))
-                    findings.append(
-                        Finding(
-                            "source",
-                            "SSRF-prone dynamic URL",
-                            "high",
-                            f"{source}:{line_no}",
-                            "Build request URLs from validated parts; "
-                            "never interpolate untrusted input into the URL.",
-                        )
-                    )
         for pattern, url_index in (
             (_GO_NEW_REQUEST_CALL, 1),
             (_GO_NEW_REQUEST_CTX_CALL, 2),
@@ -5355,6 +5346,33 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             f"{source}:{line_no}",
                             "Redirect only to fixed paths or an "
                             "allow-listed set of targets.",
+                        )
+                    )
+        for match in _GO_GIN_FILE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            # No call-site pattern covers c.File, so
+            # an inline r.* / c.Request.* call read
+            # flags here too instead of standing down
+            # the way _go_arg_tainted does at sinks a
+            # call-site pattern already owns.
+            if args and (
+                _go_arg_tainted(args[0], tainted)
+                or _GO_CALL_READ.search(args[0])
+            ):
+                if (
+                    "Path traversal from request input",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Path traversal from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Path traversal from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Resolve request-supplied names inside a "
+                            "fixed directory and reject paths that "
+                            "escape it.",
                         )
                     )
         # A bind or body-decode call fills the struct

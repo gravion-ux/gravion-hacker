@@ -1519,3 +1519,46 @@ though the same request value reaches the page.
 Rule: an output check that only reads one line misses every value
 that travels through a variable — when a sink exists, the taint that
 feeds it must be tracked to the output line.
+
+## 2026-12-08 — Gin collection, raw-body and wider bind spellings audited clean
+
+The gin source list knew the single-value getters, the `Get*` family
+and the JSON/query bind forms, but not their twins: the collection
+getters (`QueryArray`, `QueryMap`, `PostFormArray`, `PostFormMap`),
+`GetRawData` (the whole request body), or the wider Bind family (the
+XML/YAML/TOML twins, `BindQuery` and friends, and the
+`ShouldBindBodyWith*` forms).
+
+- Rejected: `vals := c.QueryArray("cmd"); exec.Command(vals[0])`,
+  `raw, _ := c.GetRawData(); exec.Command(string(raw))` and
+  `c.ShouldBindYAML(&req); exec.Command(req.Cmd)` produced no finding.
+- Corrected: those spellings now taint exactly like the single-value
+  getters and JSON bind they twin, inline or via a variable, with the
+  returned error, a reassigned collection and the same method name on
+  a non-context receiver staying clean. Pinned by
+  `test_source_go_gin_collection_raw_and_bind_spellings_taint`.
+
+Rule: when a framework getter or bind form is a source, its whole
+family is — the same request data under a collection, raw-body or
+per-format spelling is still the same source.
+
+## 2026-12-08 — Gin c.File request path had no check
+
+The taint pass knew `http.ServeFile` as the file-serving sink, so a
+gin handler serving a request-named file through its context —
+`c.File(c.Query("f"))`, and `c.FileAttachment` the same way — audited
+clean even though the caller names the file exactly as with
+ServeFile.
+
+- Rejected: `f := c.Query("f"); c.File(f)`, `c.File(c.Query("f"))`
+  and `c.FileAttachment(f, "x.pdf")` produced no finding.
+- Corrected: the first argument of `c.File` / `c.FileAttachment` on a
+  context receiver now flags as `Path traversal from request input`
+  when request-derived — inline, via a tainted variable or
+  concatenation, or via an index or `c.Request.*` read. A fixed path,
+  an untainted variable and a `File` method on another receiver stay
+  clean. Pinned by `test_source_go_gin_file_sink_request_path_flagged`.
+
+Rule: when a sink check covers one framework's spelling, cover the
+other framework's spelling of the same operation too — serving a
+request-named file is the same traversal under either name.
