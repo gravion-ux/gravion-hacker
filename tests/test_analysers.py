@@ -4549,6 +4549,276 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 "Reflected XSS in Go output", titles, code
             )
 
+    def test_source_go_gin_inline_reads_at_exec_file_ssrf_sinks(self):
+        # An inline gin context read handed straight
+        # to an exec, file, delete, SSRF or redirect
+        # sink audited clean: the call-site patterns
+        # only know the r.* and c.Request.* call
+        # spellings, and the taint pass only accepted
+        # a bare tainted variable or an index read at
+        # those sinks — so exec.Command("sh", "-c",
+        # c.Query("cmd")), os.Open(c.Query("f")) and
+        # http.Get(c.Query("u")) flagged nothing
+        # while the same value via a variable, or
+        # read through r.* or c.Request.*, flagged.
+        # The sink-argument check now matches the
+        # gin call spellings directly, so the inline
+        # read flags at every sink it reaches, once,
+        # under the c, ctx and gctx receiver names
+        # and through a concatenation — while a
+        # GetQuery on any other receiver, a fixed
+        # value and a fixed URL stay clean, and an
+        # https:// URL built from a tainted variable
+        # still reports once: the call-site pattern
+        # owns that shape.
+        for code, title in (
+            (
+                'func handler(c *gin.Context) {\n'
+                '    exec.Command("sh", "-c", c.Query("cmd"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    exec.Command("sh", "-c", c.Param("cmd"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(ctx *gin.Context) {\n'
+                '    exec.Command("sh", "-c", ctx.GetQuery("cmd"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    os.Open(c.Query("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    os.Remove(c.PostForm("f"))\n'
+                '}',
+                "File deletion or rename from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    filepath.Join("/base", c.Query("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    http.Get(c.Query("u"))\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(gctx *gin.Context) {\n'
+                '    http.Get(gctx.PostForm("u"))\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    http.NewRequest("GET", c.Query("u"), nil)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func handler(c *gin.Context, w http.ResponseWriter, r *http.Request) {\n'
+                '    http.ServeFile(w, r, c.Query("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context, w http.ResponseWriter, r *http.Request) {\n'
+                '    http.Redirect(w, r, c.Query("next"), 302)\n'
+                '}',
+                "Open redirect from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    exec.Command("sh", "-c", "ls " + c.Query("d"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    exec.Command("sh", "-c", c.DefaultQuery("cmd", "ls"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    exec.Command("sh", "-c", c.Cookie("cmd"))\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func handler(db *sql.DB) {\n'
+            '    exec.Command("sh", "-c", db.Query("cmd"))\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    exec.Command("sh", "-c", "ls")\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    os.Open("/etc/passwd")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+        code = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    u := r.FormValue("u")\n'
+            '    http.Get(fmt.Sprintf("https://%s", u))\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertEqual(
+            titles.count("SSRF-prone dynamic URL"), 1, code
+        )
+        code = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    u := r.FormValue("u")\n'
+            '    http.Get("https://example.com/" + u)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertEqual(
+            titles.count("SSRF-prone dynamic URL"), 1, code
+        )
+
+    def test_source_go_tainted_value_through_conversion_and_body_read(self):
+        # A tainted value handed to a sink through a
+        # string conversion or a concatenation audited
+        # clean — string(cmd), "run " + cmd and
+        # "/var/" + f flagged nothing even though the
+        # same bare variable flagged — because the
+        # sink-argument check only saw a bare tainted
+        # variable or an index read. And a request
+        # body read whole (io.ReadAll(r.Body)) never
+        # tainted anything, so string(body) at a sink
+        # audited clean while the same bytes read
+        # through FormValue flagged. The check now
+        # sees a tainted variable inside a conversion
+        # or concatenation (literals stripped first,
+        # so a word riding only inside a literal
+        # cannot match), and a whole-body read taints
+        # the variable it lands in exactly like a
+        # FormValue read — inline or via a variable,
+        # under r.Body and c.Request.Body. A decoder
+        # built over the body hands back a decoder or
+        # an error, never the body bytes, so it stays
+        # clean, as does a fixed body read, a fixed
+        # value at the sink, and a tainted variable
+        # reassigned to a fixed value.
+        for code, title in (
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    cmd := r.FormValue("cmd")\n'
+                '    exec.Command("sh", "-c", string(cmd))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    cmd := r.FormValue("cmd")\n'
+                '    exec.Command("sh", "-c", "run " + cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    cmd := r.FormValue("cmd")\n'
+                '    exec.Command("sh", "-c", fmt.Sprintf("ls %s", cmd))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    f := r.FormValue("f")\n'
+                '    os.Open("/var/" + f)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    f := r.FormValue("f")\n'
+                '    os.Open(fmt.Sprintf("/var/%s.json", f))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    exec.Command("sh", "-c", string(body))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    os.Open(string(body))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    body, _ := io.ReadAll(c.Request.Body)\n'
+                '    exec.Command("sh", "-c", string(body))\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    w.Write(body)\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func handler(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    http.Get(string(body))\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    err := json.NewDecoder(r.Body).Decode(&v)\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    defer r.Body.Close()\n'
+            '    fmt.Fprintf(w, "ok")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    b, _ := io.ReadAll(strings.NewReader("fixed"))\n'
+            '    exec.Command("sh", "-c", string(b))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    echo := r.FormValue("echo")\n'
+            '    exec.Command("sh", "-c", "echo hello")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmd := r.FormValue("cmd")\n'
+            '    cmd = "ls"\n'
+            '    exec.Command("sh", "-c", string(cmd))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_taint_single_line_function_body(self):
         # A whole function body riding on the func
         # line audited clean: the taint pass reset

@@ -4094,6 +4094,22 @@ _PATTERNS = [
 # names (c, ctx, gc, gctx, ginCtx, context); a
 # Query method on any other receiver (db.Query)
 # stays out, so a database call never taints.
+# An inline gin read handed straight to an
+# exec, file, delete, SSRF or redirect sink
+# flags too — the call-site patterns never see
+# that spelling, so the sink-argument check
+# matches it directly instead of leaving it to
+# them. The same check sees a tainted variable
+# inside a string conversion or a concatenation
+# (string(cmd), "/var/" + f), with literals
+# stripped first, so a value that only travels
+# through a conversion still reaches its sink.
+# A whole-body read (io.ReadAll(r.Body)) taints
+# the variable it lands in exactly like a
+# FormValue read, so string(body) at a sink
+# flags; a decoder over the body hands back a
+# decoder or an error, never the body bytes,
+# so it stays out.
 # The Get* family returns two values — the value
 # and a bool saying whether it was present
 # (GetQuery, GetPostForm, GetQueryArray,
@@ -4212,6 +4228,65 @@ _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
 # same holds for the gin spelling
 # (c.Request.URL.Query()["f"][0]).
 _GO_INDEX_READ = re.compile(r"\b" + _GO_REQUEST_READ_INDEX)
+# The gin context getters (c.Query / c.Param /
+# c.PostForm / c.Cookie / c.GetHeader and the
+# Get* family) are request reads exactly like
+# r.FormValue — but the call-site patterns only
+# know the r.* and c.Request.* call spellings,
+# so an inline gin read handed straight to an
+# exec, file, delete, SSRF or redirect sink
+# (exec.Command("sh", "-c", c.Query("cmd")),
+# os.Open(c.Query("f")),
+# http.Get(c.Query("u"))) audited clean: the
+# variable path tainted through _go_rhs_taint,
+# and the output sinks saw the read through
+# _go_arg_output_tainted, but the sinks below
+# only accept a bare tainted variable or an
+# index read. The gin call spellings are
+# matched here, where no call-site pattern can
+# double-report them.
+_GO_GIN_REQUEST_READ = re.compile(
+    r"\b" + _GO_GIN_CONTEXT
+    + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
+    r"|\b" + _GO_GIN_CONTEXT
+    + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
+    + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
+)
+# A URL built from a fixed https:// literal —
+# fmt.Sprintf("https://%s", u), a
+# "https://example.com/" + u concatenation, or
+# the string.Format twin — is already flagged
+# at the http.Get / http.NewRequest call site,
+# so the taint pass must stand down for that
+# shape there instead of reporting the same
+# line twice. The redirect call-site pattern
+# knows no such shape, so the guard is only
+# switched on at the SSRF call sites.
+_GO_HTTPS_URL_BUILD = re.compile(
+    r"\bfmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)"
+    r"|string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\""
+    r"|(?:\"|`)[^\"`]*https?://[^\"`]*(?:\"|`)\s*\+"
+)
+# The r.* / c.Request.* call spellings stay
+# the call-site patterns' territory: an
+# argument carrying one of them is already
+# flagged there, so the gin-read and
+# conversion checks below stand down for it
+# instead of reporting the same line twice.
+_GO_CALL_READ = re.compile(r"\b" + _GO_REQUEST_READ_CALL)
+# A request body read whole (io.ReadAll(r.Body)
+# or io.ReadAll(c.Request.Body)) hands the
+# caller the same untrusted bytes as a query or
+# form read, so the variable it lands in taints
+# exactly like a FormValue read. Only the
+# whole-body read counts: a decoder built over
+# the body (json.NewDecoder(r.Body)) hands back
+# a decoder or an error, never the body bytes,
+# so it stays out.
+_GO_BODY_READ = re.compile(
+    r"\b(?:io|ioutil)\.ReadAll\s*\(\s*(?:r|"
+    + _GO_GIN_CONTEXT + r"\.Request)\.Body\s*\)"
+)
 # http.Get and friends take the URL as their
 # first argument; the bare-variable regex above
 # cannot see an inline index read there, so the
@@ -4569,17 +4644,40 @@ def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
     return findings
 
 
-def _go_arg_tainted(arg: str, tainted: set[str]) -> bool:
-    """True when a sink argument is a tainted bare variable or an inline
-    request value read by index (r.URL.Query()["f"][0]). An inline call
-    spelling (r.FormValue("f")) is deliberately excluded: the call-site
-    patterns already flag it, and matching it here would double-report."""
+def _go_arg_tainted(
+    arg: str, tainted: set[str], *, url_build_guarded: bool = False
+) -> bool:
+    """True when a sink argument carries request data: a tainted bare
+    variable, an inline request value read by index
+    (r.URL.Query()["f"][0]), an inline gin context read (c.Query("f")
+    — no call-site pattern covers that spelling), or a tainted
+    variable inside a conversion or concatenation such as
+    string(cmd) or "/var/" + f, with string literals stripped first
+    so a word that only rides inside a literal cannot match. An
+    inline r.* / c.Request.* call spelling (r.FormValue("f")) is
+    deliberately excluded: the call-site patterns already flag it,
+    and matching it here would double-report. With
+    url_build_guarded, a URL built from a fixed https:// literal
+    (fmt.Sprintf("https://%s", u) or "https://..." + u) also stands
+    down — the SSRF call-site pattern owns that shape — so the
+    guard is only switched on at the http.Get / http.NewRequest
+    call sites."""
     bare = arg.strip()
     if bare.endswith("..."):
         bare = bare[:-3].strip()
     if re.fullmatch(r"[A-Za-z_]\w*", bare) is not None:
         return bare in tainted
-    return bool(_GO_INDEX_READ.search(arg))
+    if _GO_INDEX_READ.search(arg):
+        return True
+    if _GO_CALL_READ.search(arg):
+        return False
+    if url_build_guarded and _GO_HTTPS_URL_BUILD.search(arg):
+        return False
+    if _GO_GIN_REQUEST_READ.search(arg):
+        return True
+    stripped = _GO_STRING_LITERAL.sub('""', arg)
+    words = set(re.findall(r"[A-Za-z_]\w*", stripped))
+    return bool(words & tainted)
 
 
 def _go_arg_request_derived(arg: str, tainted: set[str]) -> bool:
@@ -4613,7 +4711,9 @@ def _go_rhs_taint(
 ) -> tuple[bool, bool]:
     stripped = _GO_STRING_LITERAL.sub('""', rhs)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
-    has_request = bool(_GO_REQUEST_READ.search(rhs))
+    has_request = bool(_GO_REQUEST_READ.search(rhs)) or bool(
+        _GO_BODY_READ.search(rhs)
+    )
     taint = has_request or bool(words & tainted)
     url_taint = has_request or bool(words & url_tainted)
     format_match = _GO_FORMAT_LITERAL.search(rhs)
@@ -4776,7 +4876,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
-            if args and _go_arg_tainted(args[0], url_tainted) and (
+            if args and _go_arg_tainted(
+                args[0], url_tainted, url_build_guarded=True
+            ) and (
                 "SSRF-prone dynamic URL",
                 line_no,
             ) not in seen:
@@ -4816,7 +4918,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 args = _go_split_args(line[match.end():])
                 if (
                     len(args) > url_index
-                    and _go_arg_tainted(args[url_index], url_tainted)
+                    and _go_arg_tainted(
+                        args[url_index], url_tainted, url_build_guarded=True
+                    )
                     and ("SSRF-prone dynamic URL", line_no) not in seen
                 ):
                     seen.add(("SSRF-prone dynamic URL", line_no))

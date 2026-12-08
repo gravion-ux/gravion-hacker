@@ -3,6 +3,71 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Inline gin reads at exec/file/SSRF sinks audited clean
+
+The call-site patterns only know the `r.*` and `c.Request.*` call
+spellings, and the taint pass only accepted a bare tainted variable or
+an index read at the exec, file, delete, SSRF and redirect sinks — so
+an inline gin context read handed straight to a sink,
+`exec.Command("sh", "-c", c.Query("cmd"))`, `os.Open(c.Query("f"))`,
+`http.Get(c.Query("u"))`, `os.Remove(c.Query("f"))` or
+`http.Redirect(w, r, c.Query("next"), 302)`, audited clean while the
+same value via a variable, or read through `r.*` / `c.Request.*`,
+flagged. The variable path already tainted through `_go_rhs_taint`
+and the output sinks already saw the read, so only these sinks missed it.
+
+- Rejected: `exec.Command("sh", "-c", c.Query("cmd"))`,
+  `exec.Command("sh", "-c", c.Param("cmd"))`,
+  `os.Open(c.Query("f"))`, `http.Get(c.Query("u"))`,
+  `http.NewRequest("GET", c.Query("u"), nil)`,
+  `os.Remove(c.Query("f"))` and
+  `http.Redirect(w, r, c.Query("next"), 302)` produced no finding.
+- Corrected: the sink-argument check now matches the gin call
+  spellings (`Query` / `DefaultQuery` / `Param` / `PostForm` /
+  `DefaultPostForm` / `Cookie` / `GetHeader` and the `Get*` family)
+  directly, where no call-site pattern can double-report them — an
+  inline `r.*` / `c.Request.*` read still stands down to its
+  call-site pattern, and a URL built from a fixed `https://` literal
+  still reports once at the SSRF call sites. A `Query` on any other
+  receiver and a fixed value stay clean. Pinned by
+  `test_source_go_gin_inline_reads_at_exec_file_ssrf_sinks`.
+
+Rule: when a sink check is extended to a new source spelling, cover
+the inline-at-sink shape too — a value that never lands in a variable
+is still the same tainted value at the sink.
+
+## 2026-12-08 — Tainted values through conversions and body reads audited clean
+
+A tainted value handed to a sink through a string conversion or a
+concatenation — `string(cmd)`, `"run " + cmd`, `"/var/" + f`,
+`fmt.Sprintf("ls %s", cmd)` — audited clean even though the same bare
+variable flagged, because the sink-argument check only saw a bare
+tainted variable or an index read. And a request body read whole,
+`body, _ := io.ReadAll(r.Body)`, never tainted anything, so
+`string(body)` at a sink audited clean while the same bytes read
+through `FormValue` flagged.
+
+- Rejected: `exec.Command("sh", "-c", string(cmd))`,
+  `exec.Command("sh", "-c", "run " + cmd)`,
+  `os.Open("/var/" + f)` and
+  `body, _ := io.ReadAll(r.Body)` followed by
+  `exec.Command("sh", "-c", string(body))` or `os.Open(string(body))`
+  produced no finding.
+- Corrected: the sink-argument check now sees a tainted variable
+  inside a conversion or concatenation, with string literals stripped
+  first so a word riding only inside a literal cannot match, and a
+  whole-body read (`io.ReadAll` / `ioutil.ReadAll` over `r.Body` or
+  `c.Request.Body`) taints the variable it lands in exactly like a
+  `FormValue` read. A decoder built over the body hands back a
+  decoder or an error, never the body bytes, so it stays clean, as
+  does a fixed body read, a fixed value at the sink, and a tainted
+  variable reassigned to a fixed value. Pinned by
+  `test_source_go_tainted_value_through_conversion_and_body_read`.
+
+Rule: taint must follow the value through the shapes the language
+uses to carry it — a conversion or a concatenation is still the same
+value, and the whole request body is still request data.
+
 ## 2026-12-08 — gin GetQuery multi-assign never tainted anything
 
 The gin `Get*` getters return two values — the value and a bool saying
