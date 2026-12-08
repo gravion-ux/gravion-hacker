@@ -5820,6 +5820,171 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_header_host_and_querystring_getters_taint(self):
+        # The whole-header collection, the host and
+        # original-URL getters and the raw query-string
+        # getter audited clean, and so did every read
+        # through the method spelling of the wrapped
+        # request — c.Request().Header.Get and friends
+        # — even though each hands back the same
+        # caller-chosen data as the getters already
+        # known. Each now taints inline and via a
+        # variable; the same names on a non-context
+        # receiver and a clean reassignment stay clean.
+        for code, title in (
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    h := c.GetReqHeaders()\n'
+                '    exec.Command("sh", "-c", h["X-Cmd"][0])\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    exec.Command("sh", "-c", c.Hostname())\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    u := c.OriginalURL()\n'
+                '    http.Get(u)\n'
+                '    return nil\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    q := c.QueryString()\n'
+                '    exec.Command("sh", "-c", q)\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    v := c.Request().Header.Get("X-Cmd")\n'
+                '    exec.Command("sh", "-c", v)\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    exec.Command("sh", "-c", c.Request().URL.Query().Get("cmd"))\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    v := c.Request().Host\n'
+                '    exec.Command("sh", "-c", v)\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h() {\n'
+            '    exec.Command("sh", "-c", cfg.Hostname())\n'
+            '}',
+            'func h() {\n'
+            '    v := cfg.Request().Header.Get("X")\n'
+            '    exec.Command("sh", "-c", v)\n'
+            '}',
+            'func h(c echo.Context) error {\n'
+            '    q := c.QueryString()\n'
+            '    q = "fixed"\n'
+            '    exec.Command("sh", "-c", q)\n'
+            '    return nil\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_context_redirect_file_and_string_sinks(self):
+        # The context sinks knew the status-first
+        # redirect, c.File / c.FileAttachment and
+        # c.String, but not their twins: the
+        # target-first c.Redirect(url), the
+        # c.SendFile / c.Download / c.Attachment file
+        # sends and the raw c.SendString write. Each
+        # now flags a request-named target, path or
+        # value inline and via a variable; fixed
+        # targets, paths and strings stay clean.
+        for code, title in (
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    return c.Redirect(c.Query("next"))\n'
+                '}',
+                "Open redirect from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    u := c.Query("next")\n'
+                '    return c.Redirect(u)\n'
+                '}',
+                "Open redirect from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    return c.SendFile(c.Query("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    f := c.Query("f")\n'
+                '    return c.Download(f)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    return c.Attachment(c.QueryParam("f"), "x.pdf")\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    return c.SendString(c.Query("q"))\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    q := c.Query("q")\n'
+                '    return c.SendString("hi " + q)\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *fiber.Ctx) error {\n'
+            '    return c.Redirect("/home", 302)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    c.Redirect(302, "/home")\n'
+            '}',
+            'func h(c *fiber.Ctx) error {\n'
+            '    return c.SendFile("./public/index.html")\n'
+            '}',
+            'func h(c *fiber.Ctx) error {\n'
+            '    return c.SendString("hello")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew

@@ -1716,3 +1716,44 @@ ServeFile.
 Rule: when a sink check covers one framework's spelling, cover the
 other framework's spelling of the same operation too — serving a
 request-named file is the same traversal under either name.
+
+## 2026-12-08 — Header-collection, host and Request() reads audited clean
+
+The context source list knew the single-value getters, but not the
+whole-header collection (`c.GetReqHeaders()`), the host and
+original-URL getters (`c.Hostname()`, `c.OriginalURL()`), the raw
+query-string getter (`c.QueryString()`), or any read through the
+method spelling of the wrapped request (`c.Request().Header.Get(...)`,
+`c.Request().URL.Query().Get(...)`, `c.Request().Host`).
+
+- Rejected: `h := c.GetReqHeaders(); exec.Command(h["X-Cmd"][0])`,
+  `exec.Command(c.Hostname())`, `q := c.QueryString();
+  exec.Command(q)` and `v := c.Request().Header.Get("X-Cmd");
+  exec.Command(v)` produced no finding.
+- Corrected: those spellings now taint exactly like the getters they
+  twin, inline or via a variable, with the same names on a
+  non-context receiver and a clean reassignment staying clean.
+  Pinned by `test_source_go_header_host_and_querystring_getters_taint`.
+
+Rule: when a framework getter is a source, its whole family is —
+the same request data under a collection, host, raw-string or
+wrapped-request spelling is still the same source.
+
+## 2026-12-08 — Target-first redirect, file-send and raw-string sinks missed
+
+The context sinks knew the status-first redirect, `c.File` /
+`c.FileAttachment` and `c.String`, but not their twins: the
+target-first `c.Redirect(url)`, the `c.SendFile` / `c.Download` /
+`c.Attachment` file sends, or the raw `c.SendString` write.
+
+- Rejected: `c.Redirect(c.Query("next"))`, `c.SendFile(c.Query("f"))`,
+  `c.Attachment(c.QueryParam("f"), "x.pdf")` and
+  `c.SendString(c.Query("q"))` produced no finding.
+- Corrected: each now flags a request-named target, path or value
+  inline or via a variable, with fixed targets, paths and strings
+  staying clean. Pinned by
+  `test_source_go_context_redirect_file_and_string_sinks`.
+
+Rule: when a sink check covers one framework's spelling, cover the
+other framework's spelling of the same operation too — argument
+order and method name do not change what the sink does.

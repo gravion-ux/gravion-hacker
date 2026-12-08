@@ -93,17 +93,19 @@ _GO_LISTEN_NETWORK = (
 # the net/http request its context wraps — c.Request.URL.
 # Query().Get and friends are the same request reads as
 # r.* — so the call-site patterns and the taint pass accept
-# either receiver. The context rides the usual handler
+# either receiver. One handler style hands the request back
+# through a method instead of a field — c.Request() — so
+# that spelling reads the same request data too. The context rides the usual handler
 # names (c, ctx, gc, gctx, ginCtx, context); a Request
 # field on any other receiver stays out, so a config or
 # database read never taints.
 _GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
 _GO_REQUEST_READ_CALL = (
-    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
     r"\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get|PathValue)\s*\("
 )
 _GO_REQUEST_READ_INDEX = (
-    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
     r"\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
 )
 # The request also hands its data over as plain
@@ -117,7 +119,7 @@ _GO_REQUEST_READ_INDEX = (
 # covers these spellings, so the taint pass owns
 # them outright, inline and via a variable.
 _GO_REQUEST_FIELD_READ = (
-    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
     r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment)\b"
     r"|URL\.String\s*\(|RequestURI\b|Host\b"
     r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\("
@@ -4182,9 +4184,9 @@ _GO_REQUEST_READ = re.compile(
     + r"|\b" + _GO_REQUEST_FIELD_READ
     + r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
-    + r"|QueryParams|QueryParam|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
+    + r"|QueryParams|QueryParam|QueryString|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
     + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
-    + r"|Cookies|Cookie|GetHeader|GetRawData|MultipartForm|Body)\s*\("
+    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL|GetRawData|MultipartForm|Body)\s*\("
     + r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4304,9 +4306,9 @@ _GO_INDEX_READ = re.compile(r"\b" + _GO_REQUEST_READ_INDEX)
 _GO_GIN_REQUEST_READ = re.compile(
     r"\b" + _GO_GIN_CONTEXT
     + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
-    + r"|QueryParams|QueryParam|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
+    + r"|QueryParams|QueryParam|QueryString|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
     + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
-    + r"|Cookies|Cookie|GetHeader|GetRawData|MultipartForm|Body)\s*\("
+    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL|GetRawData|MultipartForm|Body)\s*\("
     r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4434,7 +4436,7 @@ _GO_BUFIO_READER = re.compile(
 # exactly like a query value, so the file and
 # header names taint and the error stays clean.
 _GO_FORM_FILE_CALL = re.compile(
-    r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.FormFile\s*\("
+    r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)\.FormFile\s*\("
 )
 _GO_GIN_FORM_FILE_CALL = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.FormFile\s*\("
@@ -4576,6 +4578,13 @@ _GO_WRITE_STRING_SINK = re.compile(r"\bio\.WriteString\s*\(")
 _GO_GIN_STRING_SINK = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.String\s*\("
 )
+# The raw-string write wears another spelling in
+# one handler style: c.SendString writes its one
+# argument to the response unescaped, with no
+# status code ahead of it.
+_GO_SEND_STRING_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.SendString\s*\("
+)
 _GO_GIN_DATA_SINK = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.Data\s*\("
 )
@@ -4584,14 +4593,16 @@ _GO_GIN_REDIRECT_SINK = re.compile(
 )
 # A gin handler serves a file through its context
 # too: c.File(path) and c.FileAttachment(path,
-# name) send whatever file the first argument
+# name) — and the c.SendFile / c.Download /
+# c.Attachment spellings of the same send — send
+# whatever file the first argument
 # names, so a request-named path leaks exactly
 # like http.ServeFile. Only the path argument is
 # inspected — the attachment name is a download
 # label, not a path — and only on the context
 # receiver, so a File method elsewhere stays out.
 _GO_GIN_FILE_SINK = re.compile(
-    r"\b" + _GO_GIN_CONTEXT + r"\.(?:FileAttachment|File)\s*\("
+    r"\b" + _GO_GIN_CONTEXT + r"\.(?:FileAttachment|SendFile|Download|Attachment|File)\s*\("
 )
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
@@ -5503,6 +5514,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "data into HTML.",
                         )
                     )
+        for match in _GO_SEND_STRING_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(
+                _go_arg_output_tainted(arg, tainted, reader_vars, extra_read) for arg in args
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
         for match in _GO_GIN_DATA_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if len(args) >= 3 and _go_arg_output_tainted(
@@ -5526,8 +5558,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         for match in _GO_GIN_REDIRECT_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
-            if len(args) >= 2 and _go_arg_request_derived(
-                args[1], url_tainted, extra_read=extra_read
+            # One handler style puts the target first
+            # — c.Redirect(url) or c.Redirect(url,
+            # 302) — while the others put the status
+            # first. A bare status number is never the
+            # target, so the first argument is only
+            # inspected when it is not one.
+            targets = []
+            if args and re.fullmatch(r"\d+", args[0].strip()) is None:
+                targets.append(args[0])
+            if len(args) >= 2:
+                targets.append(args[1])
+            if any(
+                _go_arg_request_derived(
+                    target, url_tainted, extra_read=extra_read
+                )
+                for target in targets
             ):
                 if (
                     "Open redirect from request input",
