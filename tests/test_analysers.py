@@ -4326,6 +4326,176 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_gin_context_request_reads(self):
+        # A gin handler can also read the request
+        # straight off the net/http request its
+        # context wraps — c.Request.URL.Query().Get
+        # and friends — and none of those reads
+        # tainted anything, so a value read that
+        # way and written out, handed to a file or
+        # exec sink, or fetched as a URL audited
+        # clean while the same value read through
+        # r.* or c.Query flagged. The c.Request.*
+        # spellings now taint exactly like r.*,
+        # inline or via a variable, including the
+        # index reads, under the c, ctx and gc
+        # receiver names. A fixed value, a fixed
+        # redirect target and a reassignment to a
+        # fixed value stay clean, a c.JSON write
+        # stays clean, and a Request field on any
+        # other receiver stays clean: only the
+        # gin context names read request data.
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Request.URL.Query().Get("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.String(200, c.Request.URL.Query().Get("name"))\n'
+            '}',
+            'func handler(ctx *gin.Context) {\n'
+            '    name := ctx.Request.FormValue("name")\n'
+            '    ctx.String(200, name)\n'
+            '}',
+            'func handler(gc *gin.Context) {\n'
+            '    name := gc.Request.PostFormValue("name")\n'
+            '    gc.String(200, name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in Go output"), 1, code
+            )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    f := c.Request.FormValue("f")\n'
+            '    os.Open(f)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Path traversal from request input", titles, code)
+        self.assertEqual(
+            titles.count("Path traversal from request input"), 1, code
+        )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    os.Open(c.Request.URL.Query()["f"][0])\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Path traversal from request input", titles, code)
+        self.assertEqual(
+            titles.count("Path traversal from request input"), 1, code
+        )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    exec.Command("sh", "-c", c.Request.Header.Get("cmd"))\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Command execution from request input", titles, code)
+        self.assertEqual(
+            titles.count("Command execution from request input"), 1, code
+        )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    http.Get(c.Request.URL.Query().Get("url"))\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("SSRF-prone dynamic URL", titles, code)
+        self.assertEqual(
+            titles.count("SSRF-prone dynamic URL"), 1, code
+        )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    u := c.Request.PostFormValue("u")\n'
+            '    http.Get(u)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("SSRF-prone dynamic URL", titles, code)
+        self.assertEqual(
+            titles.count("SSRF-prone dynamic URL"), 1, code
+        )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    http.Redirect(w, r, c.Request.URL.Query().Get("next"), 302)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Open redirect from request input", titles, code)
+        self.assertEqual(
+            titles.count("Open redirect from request input"), 1, code
+        )
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    c.String(200, "hello")\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Request.URL.Query().Get("name")\n'
+            '    c.JSON(200, gin.H{"name": name})\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.Redirect(302, "/home")\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Request.URL.Query().Get("name")\n'
+            '    name = "fixed"\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(w http.ResponseWriter) {\n'
+            '    f := other.Request.FormValue("f")\n'
+            '    os.Open(f)\n'
+            '}',
+            'func a(c *gin.Context) {\n'
+            '    x := c.Request.URL.Query().Get("x")\n'
+            '}\n'
+            'func b(c *gin.Context) {\n'
+            '    c.String(200, x)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_taint_single_line_function_body(self):
+        # A whole function body riding on the func
+        # line audited clean: the taint pass reset
+        # its taint on the func declaration and
+        # skipped the line, so the assignment after
+        # the brace never tainted anything — func
+        # h(w, r) { x := r.FormValue("x");
+        # w.Write([]byte(x)) } never flagged, and
+        # neither did the same shape at a gin sink,
+        # a file sink or an inline read. The body
+        # after the opening brace is now walked as
+        # its own statement after the reset, so the
+        # assignment taints before the sink on the
+        # same line is checked. A fixed value, an
+        # empty body and a sink that runs before the
+        # assignment on the same line stay clean,
+        # and taint still resets between functions.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) { x := r.FormValue("x"); w.Write([]byte(x)) }',
+            'func h(c *gin.Context) { name := c.Query("name"); c.String(200, name) }',
+            'func h(w http.ResponseWriter, r *http.Request) { f := r.FormValue("f"); os.Open(f) }',
+            'func h(w http.ResponseWriter, r *http.Request) { w.Write([]byte(r.FormValue("x"))) }',
+            'func h(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, r.URL.Query().Get("next"), 302) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(len(titles), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) { x := "fixed"; w.Write([]byte(x)) }',
+            'func h(w http.ResponseWriter, r *http.Request) {}',
+            'func h(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }',
+            'func h(w http.ResponseWriter, r *http.Request) { w.Write([]byte(x)); x := r.FormValue("x") }',
+            'func a(w http.ResponseWriter, r *http.Request) { x := r.FormValue("x") }\n'
+            'func b(w http.ResponseWriter, r *http.Request) { w.Write([]byte(x)) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew

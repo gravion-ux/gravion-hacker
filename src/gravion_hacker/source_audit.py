@@ -89,6 +89,23 @@ _GO_LISTEN_NETWORK = (
     r"(?:\"(?:tcp4|tcp6|tcp|udp4|udp6|udp)\""
     r"|`(?:tcp4|tcp6|tcp|udp4|udp6|udp)`)"
 )
+# A gin handler can also read the request straight off
+# the net/http request its context wraps — c.Request.URL.
+# Query().Get and friends are the same request reads as
+# r.* — so the call-site patterns and the taint pass accept
+# either receiver. The context rides the usual handler
+# names (c, ctx, gc, gctx, ginCtx, context); a Request
+# field on any other receiver stays out, so a config or
+# database read never taints.
+_GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
+_GO_REQUEST_READ_CALL = (
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+)
+_GO_REQUEST_READ_INDEX = (
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
+)
 
 _PATTERNS = [
     (
@@ -232,7 +249,9 @@ _PATTERNS = [
             r"|\bexecFile(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
             r"|\bsystem\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bparams\s*\["
-            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\(|params\s*\[)"
+            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:"
+            + _GO_REQUEST_READ_CALL
+            + r"|params\s*\[)"
             r"|\b(?:system|shell_exec|passthru|popen|proc_open)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\$_"
             r"(?:GET|POST|REQUEST|COOKIE)\s*\["
             r"|`[^`]*\$_(?:GET|POST|REQUEST|COOKIE)\s*\["
@@ -653,11 +672,11 @@ _PATTERNS = [
             + r"|\b(?:http|client|session|[A-Za-z_]\w*Client)\.(?:Get|Post|Head|PostForm)\s*\(\s*"
             r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
             r"|string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
-            r"|r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\()"
+            r"|" + _GO_REQUEST_READ_CALL + r")"
             + r"|\bhttp\.NewRequest(?:WithContext)?\s*\((?:[^,]*,){1,2}\s*"
             r"(?:fmt\.Sprintf\s*\(\s*(?:\"|`)[^\"`]*https?://[^\"`]*(?<!%)%(?!%)[^\"`]*(?:\"|`)\s*,\s*[A-Za-z_$]"
             r"|['\"][^'\"]*https?://[^'\"]*['\"]\s*\+"
-            r"|r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\()"
+            r"|" + _GO_REQUEST_READ_CALL + r")"
             + r"|\b(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|SendAsync"
             r"|GetStringAsync|GetStreamAsync|GetByteArrayAsync)\s*\(\s*"
             r"string\.Format\s*\(\s*\"[^\"]*https?://[^\"]*\{\d+[^\"]*\"\s*,"
@@ -769,8 +788,8 @@ _PATTERNS = [
             r"\b(?:redirect|HttpResponseRedirect)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST)\b"
             r"|\bRedirectResponse\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\."
             r"|\bres\.redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bhttp\.Redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bredirect_to\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
+            r"|\bhttp\.Redirect\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\bredirect_to\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\bheader\s*\(\s*['\"]Location:\s*['\"]\s*\.\s*\$_(?:GET|POST|REQUEST)\s*\["
             r"|\bheader\s*\(\s*\"Location:[^\"]*\$_(?:GET|POST|REQUEST)\s*\["
         ),
@@ -834,13 +853,14 @@ _PATTERNS = [
             r"\b(?:open|send_file|FileResponse)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bos\.path\.join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\b(?:res\.sendFile|fs\.(?:readFile|readFileSync|createReadStream))\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bioutil\.ReadFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\b(?:os|ioutil)\.(?:Create|WriteFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bhttp\.ServeContent\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-            r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
+            r"|\bos\.(?:Open|OpenFile|ReadFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\bioutil\.ReadFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\b(?:os|ioutil)\.(?:Create|WriteFile)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b"
+            + _GO_REQUEST_READ_CALL
+            + r"|\bhttp\.ServeFile\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\bhttp\.ServeContent\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\bfilepath\.Join\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            + r"|\bFile\.(?:read|open)\s*\(?\s*(?:params\s*\[|request\.params\s*\[)"
             r"|\b(?:readfile|file_get_contents|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?!(?:url|uri|endpoint|remote|link)\b)[^'\"]*['\"]"
         ),
         "high",
@@ -1943,7 +1963,7 @@ _PATTERNS = [
             r"\b(?:os\.(?:remove|unlink|rename|replace|rmdir)|shutil\.rmtree)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bPath\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\.\s*(?:unlink|rename|replace|rmdir)\s*\("
             r"|\bfs\.(?:unlink|unlinkSync|rm|rmSync|rename|renameSync)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bos\.(?:Remove|RemoveAll|Rename)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+            r"|\bos\.(?:Remove|RemoveAll|Rename)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
         ),
         "high",
         "Resolve request-supplied names inside a fixed directory and reject paths "
@@ -4064,15 +4084,20 @@ _PATTERNS = [
 # for a cookie and c.GetHeader for a header — so
 # those reads taint exactly like the r.* spellings
 # and the tainted value reaches every sink below.
+# The same request data is also readable straight
+# off the net/http request the context wraps —
+# c.Request.URL.Query().Get and friends — so those
+# spellings taint exactly like r.* too, inline or
+# via a variable, including the index reads
+# (c.Request.URL.Query()["f"][0]).
 # The context receiver rides the usual handler
 # names (c, ctx, gc, gctx, ginCtx, context); a
 # Query method on any other receiver (db.Query)
 # stays out, so a database call never taints.
-_GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
 _GO_REQUEST_READ = re.compile(
-    r"\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
-    r"|\br\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
-    r"|\b" + _GO_GIN_CONTEXT + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
+    r"\b" + _GO_REQUEST_READ_CALL
+    + r"|\b" + _GO_REQUEST_READ_INDEX
+    + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
 _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
@@ -4158,10 +4183,10 @@ _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
 # clean at every sink. Only the index spelling
 # is matched here: an inline call spelling is
 # already flagged by the call-site pattern, and
-# matching it again would double-report.
-_GO_INDEX_READ = re.compile(
-    r"\br\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
-)
+# matching it again would double-report. The
+# same holds for the gin spelling
+# (c.Request.URL.Query()["f"][0]).
+_GO_INDEX_READ = re.compile(r"\b" + _GO_REQUEST_READ_INDEX)
 # http.Get and friends take the URL as their
 # first argument; the bare-variable regex above
 # cannot see an inline index read there, so the
@@ -4648,9 +4673,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # hold an assignment and its sink separated by a
     # semicolon, and the sink must see the taint the
     # assignment on the same line just recorded. The
-    # func-decl reset still reads the whole line, so a
-    # single-line function body resets exactly as a
-    # multi-line one does.
+    # func-decl reset reads the statement too, so a
+    # body riding on the func line is walked as its
+    # own statement after the reset instead of being
+    # skipped with the declaration.
     expanded: list[tuple[int, str]] = []
     for line_no, raw_line in enumerate(text.split("\n"), start=1):
         for statement in _go_statements(raw_line):
@@ -4660,7 +4686,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if _GO_FUNC_DECL.match(line):
             tainted = set()
             url_tainted = set()
-            continue
+            # A whole function body can ride on the
+            # func line — func h(w, r) { x :=
+            # r.FormValue("x"); w.Write([]byte(x)) } —
+            # and the reset above used to skip the
+            # line, so the assignment after the brace
+            # never tainted anything and the sink
+            # after the semicolon audited clean. The
+            # body after the opening brace is walked
+            # as its own statement instead; a
+            # signature with no brace on the line
+            # still resets and moves on, exactly as
+            # before, and an empty body after the
+            # brace flags nothing.
+            brace = line.find("{")
+            if brace < 0:
+                continue
+            line = line[brace + 1:].strip()
+            if not line:
+                continue
         for match in _GO_HTTP_SINK.finditer(line):
             if match.group(1) in url_tainted and (
                 "SSRF-prone dynamic URL",

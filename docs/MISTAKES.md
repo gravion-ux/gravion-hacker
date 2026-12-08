@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — whole function body on the func line skipped by the taint pass
+
+The taint pass reset its taint on the func declaration and skipped the
+line, so a whole function body riding on the func line audited clean:
+`func h(w, r) { x := r.FormValue("x"); w.Write([]byte(x)) }` never
+flagged — the assignment after the brace never tainted anything — and
+neither did the same shape at a gin sink, a file sink, or an inline
+read on the func line, even though the same body on separate lines
+flagged.
+
+- Rejected: `func h(w, r) { x := r.FormValue("x"); w.Write([]byte(x)) }`,
+  `func h(c *gin.Context) { name := c.Query("name"); c.String(200, name) }`,
+  `func h(w, r) { f := r.FormValue("f"); os.Open(f) }` and
+  `func h(w, r) { w.Write([]byte(r.FormValue("x"))) }` produced no finding.
+- Corrected: the func-decl reset now walks the body after the opening
+  brace as its own statement, so the assignment taints before the sink
+  on the same line is checked; a signature with no brace on the line
+  still resets and moves on, and an empty body flags nothing. A fixed
+  value, a sink that runs before the assignment on the same line, and
+  taint reused across functions stay clean. Pinned by
+  `test_source_go_taint_single_line_function_body`.
+
+Rule: a reset that skips the line it resets on drops whatever else
+the line carries — when a declaration and its body share a line, the
+body after the brace is still code to walk.
+
+## 2026-12-08 — gin c.Request.* stdlib reads audited clean
+
+A gin handler can read the request straight off the net/http request
+its context wraps, and none of those reads tainted anything:
+`name := c.Request.URL.Query().Get("name")` followed by `c.String(200,
+name)`, `f := c.Request.FormValue("f")` followed by `os.Open(f)`, an
+inline `exec.Command("sh", "-c", c.Request.Header.Get("cmd"))`, an
+index read `os.Open(c.Request.URL.Query()["f"][0])`, and an inline
+`http.Get(c.Request.URL.Query().Get("url"))` all audited clean — the
+taint pass and the call-site patterns only knew the bare `r.*` and
+`c.*` spellings, so the same request value read through `c.Request`
+had no source anywhere.
+
+- Rejected: `name := c.Request.URL.Query().Get("name"); c.String(200,
+  name)`, `c.String(200, c.Request.URL.Query().Get("name"))`,
+  `f := c.Request.FormValue("f"); os.Open(f)`,
+  `os.Open(c.Request.URL.Query()["f"][0])`,
+  `exec.Command("sh", "-c", c.Request.Header.Get("cmd"))`,
+  `http.Get(c.Request.URL.Query().Get("url"))` and
+  `u := c.Request.PostFormValue("u"); http.Get(u)` produced no finding.
+- Corrected: a shared `c.Request.*` fragment (call and index spellings,
+  on the usual gin context receivers) now feeds both the taint pass and
+  every Go call-site pattern (SSRF, exec, redirect, traversal, delete),
+  so the value flags at every sink it reaches, inline or via a variable,
+  exactly once per line. A fixed value, a fixed redirect target, a
+  reassignment to a fixed value, a c.JSON write and a Request field on
+  any other receiver stay clean. Pinned by
+  `test_source_go_gin_context_request_reads`.
+
+Rule: a framework's request reads include the stdlib request it wraps —
+when a new receiver spelling appears, teach the shared read definition
+once and let every pattern and the taint pass read from it, or the same
+value flags through one spelling and stays silent through the other.
+
 ## 2026-12-08 — Go assignment and sink on one line audited clean
 
 The Go taint pass walked whole lines and checked every sink on a line
