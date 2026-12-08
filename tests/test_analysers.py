@@ -5531,6 +5531,158 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_param_collection_getters_taint(self):
+        # The collection spellings of the path
+        # getters audited clean: c.ParamValues()
+        # hands back every path value as a slice
+        # and c.AllParams() as a map, the same
+        # caller-chosen data c.Param / c.Params
+        # return one at a time. Each now taints
+        # inline and via a variable; the route
+        # parameter names (c.ParamNames, fixed by
+        # the route table), the same method name
+        # on a non-context receiver and a clean
+        # reassignment stay clean.
+        for code, title in (
+            (
+                'func h(c echo.Context) error {\n'
+                '    vals := c.ParamValues()\n'
+                '    exec.Command("sh", "-c", vals[0])\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    exec.Command("sh", "-c", c.ParamValues()[0])\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    p := c.AllParams()\n'
+                '    exec.Command("sh", "-c", p["id"])\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    os.Open(c.AllParams()["f"])\n'
+                '    return nil\n'
+                '}',
+                "Path traversal from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c echo.Context) error {\n'
+            '    names := c.ParamNames()\n'
+            '    exec.Command("sh", "-c", names[0])\n'
+            '    return nil\n'
+            '}',
+            'func h() {\n'
+            '    vals := cfg.ParamValues()\n'
+            '    exec.Command("sh", "-c", vals[0])\n'
+            '}',
+            'func h() {\n'
+            '    p := cfg.AllParams()\n'
+            '    exec.Command("sh", "-c", p["id"])\n'
+            '}',
+            'func h(c echo.Context) error {\n'
+            '    vals := c.ParamValues()\n'
+            '    vals = []string{"ls"}\n'
+            '    exec.Command("sh", "-c", vals[0])\n'
+            '    return nil\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_fiber_header_get_import_gated(self):
+        # c.Get audited clean in the handler style
+        # where it reads a request header, but the
+        # same spelling reads the handler's own
+        # context store in other styles, where the
+        # program put the value there itself. The
+        # import block is the only safe tell: the
+        # header spelling now taints inline, via a
+        # variable and at the response writer only
+        # when the file imports the header style
+        # and neither store style. A store read, a
+        # file with both imports, a file with no
+        # import to read and a clean reassignment
+        # all stay clean.
+        fiber_import = 'import "github.com/gofiber/fiber/v2"\n'
+        for code, title in (
+            (
+                fiber_import
+                + 'func h(c *fiber.Ctx) error {\n'
+                '    v := c.Get("X-Cmd")\n'
+                '    exec.Command("sh", "-c", v)\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                fiber_import
+                + 'func h(c *fiber.Ctx) error {\n'
+                '    exec.Command("sh", "-c", c.Get("X-Cmd"))\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                fiber_import
+                + 'func h(c *fiber.Ctx) error {\n'
+                '    w.Write([]byte(c.Get("X-Name")))\n'
+                '    return nil\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'import "github.com/gin-gonic/gin"\n'
+            'func h(c *gin.Context) {\n'
+            '    v, ok := c.Get("user")\n'
+            '    _ = ok\n'
+            '    exec.Command("sh", "-c", v.(string))\n'
+            '}',
+            'import "github.com/labstack/echo/v4"\n'
+            'func h(c echo.Context) error {\n'
+            '    v := c.Get("user")\n'
+            '    exec.Command("sh", "-c", v.(string))\n'
+            '    return nil\n'
+            '}',
+            fiber_import
+            + 'import "github.com/gin-gonic/gin"\n'
+            'func h(c *fiber.Ctx) error {\n'
+            '    v := c.Get("X-Cmd")\n'
+            '    exec.Command("sh", "-c", v)\n'
+            '    return nil\n'
+            '}',
+            'func h(c *fiber.Ctx) error {\n'
+            '    v := c.Get("X-Cmd")\n'
+            '    exec.Command("sh", "-c", v)\n'
+            '    return nil\n'
+            '}',
+            fiber_import
+            + 'func h(c *fiber.Ctx) error {\n'
+            '    v := c.Get("X-Cmd")\n'
+            '    v = "ls"\n'
+            '    exec.Command("sh", "-c", v)\n'
+            '    return nil\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_streaming_body_read_taints_destination(self):
         # A request body handed to a streaming
         # reader instead of ReadAll audited clean:

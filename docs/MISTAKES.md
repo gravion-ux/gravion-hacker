@@ -3,6 +3,49 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Go path-parameter collection getters audited clean
+
+The source list knew the single-value path getters (`c.Param`,
+`c.Params`), but not their collection twins: `c.ParamValues()` hands
+back every path value as a slice and `c.AllParams()` as a map, the
+same caller-chosen data one call at a time.
+
+- Rejected: `vals := c.ParamValues(); exec.Command(vals[0])`,
+  `exec.Command(c.ParamValues()[0])`, `p := c.AllParams();
+  exec.Command(p["id"])` and `os.Open(c.AllParams()["f"])` produced
+  no finding.
+- Corrected: both spellings now taint exactly like the single-value
+  getters they twin, inline or via a variable. The route parameter
+  names (`c.ParamNames`, fixed by the route table), the same method
+  name on a non-context receiver and a clean reassignment stay clean.
+  Pinned by `test_source_go_param_collection_getters_taint`.
+
+Rule: a collection getter is the same source as its single-value
+twin — the same request data in a slice or map is still the same
+source, while names fixed by the route table are not request data.
+
+## 2026-12-08 — Go header c.Get audited clean, store c.Get must not flag
+
+One context getter is ambiguous by name alone: `c.Get` reads a
+request header in one handler style but the handler's own context
+store in others, where the program put the value there itself. The
+header spelling audited clean; flagging every `c.Get` would have
+flagged store reads instead.
+
+- Rejected: with the header-style import present,
+  `v := c.Get("X-Cmd"); exec.Command(v)`, the inline spelling and
+  `w.Write([]byte(c.Get("X-Name")))` produced no finding.
+- Corrected: the import block is the only safe tell, so `c.Get`
+  taints — inline, via a variable and at output sinks — only when
+  the file imports the header style and neither store style. A store
+  read under either store import, a file carrying both imports, a
+  file with no import to read and a clean reassignment all stay
+  clean. Pinned by `test_source_go_fiber_header_get_import_gated`.
+
+Rule: when one spelling is a source in one framework and program
+data in another, gate on the import that tells them apart — never
+guess from the method name alone.
+
 ## 2026-12-08 — Buffered reader over the Go request body audited clean
 
 The body-read check knew the whole-body spelling
