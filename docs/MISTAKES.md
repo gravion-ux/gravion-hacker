@@ -2289,3 +2289,54 @@ Rule: a connection sink is defined by who chooses
 the server — the caller naming it through any
 wrapper spelling — not only by the direct open
 already covered.
+
+## 2026-12-09 — Alternate HTTP client URL sinks audited clean
+
+A request-named URL fetched through the standard
+client flagged, but the alternate clients fetched
+wherever the caller named with no finding.
+
+- Rejected: `v := c.Query("v")` then the fast
+  client's package `Get`, a client value's `Get`,
+  a request value's URI setter, the fluent
+  client's chained / client-value / request-value
+  verb calls and its base-URL setter all produced
+  no finding.
+- Corrected: each spelling now flags as
+  `SSRF-prone dynamic URL`, with client and
+  request values remembered from their
+  constructors. A fixed URL with request data as
+  the body, the same method on another receiver
+  and a clean reassignment stay clean. Pinned by
+  `test_source_go_alternate_http_client_url_sinks_flagged`.
+
+Rule: an SSRF sink is defined by who chooses the
+URL — the caller naming it through any client
+spelling — not only by the standard client
+already covered.
+
+## 2026-12-09 — Cache options variable audited clean
+
+A cache client built with an inline options
+literal flagged, but the same literal held in a
+variable before client construction connected
+wherever the caller named with no finding.
+
+- Rejected: `v := c.Query("v")` then
+  `opts := &redis.Options{Addr: v}` and
+  `redis.NewClient(opts)` produced no finding;
+  a target field assigned after construction
+  audited clean the same way.
+- Corrected: an options variable whose target
+  field carries request data is remembered (its
+  alias too) and flags as `Database connection
+  string from request input` at client
+  construction. A fixed target with request data
+  as a password, another options type and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_cache_options_variable_flagged`.
+
+Rule: a connection target held in a variable is
+the same sink as the inline literal — who
+chooses the server decides, not where the
+options literal sits.

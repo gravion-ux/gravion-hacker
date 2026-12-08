@@ -4403,6 +4403,63 @@ _GO_CACHE_CLIENT_SINK = re.compile(
 _GO_CACHE_TARGET_FIELD = re.compile(
     r"\b(?:Addr|Addrs|SentinelAddrs|MasterName)\s*:\s*([^,}]+)"
 )
+# The options literal usually rides in a variable
+# built before the client — opts :=
+# &redis.Options{Addr: v}; redis.NewClient(opts)
+# — or its address field is assigned after
+# construction. Such a variable is remembered
+# only when a target field carries request data;
+# a fixed target with request data as a password
+# is not, and a clean reassignment drops it.
+_GO_CACHE_OPTIONS_LITERAL = re.compile(
+    r"^&?\s*redis\.(?:Options|ClusterOptions|FailoverOptions)\s*\{"
+)
+_GO_CACHE_TARGET_FIELD_ASSIGN = re.compile(
+    r"^\s*([A-Za-z_]\w*)\."
+    r"(?:Addr|Addrs|SentinelAddrs|MasterName)\s*=(?!=)\s*(.+)$"
+)
+# Alternate HTTP clients fetch a request-named
+# URL exactly like http.Get: the fast client's
+# package and client-value calls take the URL
+# after the destination buffer, its request
+# value takes it through the URI setter, and
+# the fluent client's request builder takes it
+# in the verb call (second for Execute) or as
+# the base URL every later request resolves
+# against. Client and request values are
+# remembered from their constructors, so the
+# same method on another receiver stays clean.
+_GO_FAST_HTTP_SINK = re.compile(
+    r"\bfasthttp\.(?:GetTimeout|GetDeadline|Get|Post)\s*\("
+)
+_GO_FAST_CLIENT_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(?:GetTimeout|GetDeadline|Get|Post)\s*\("
+)
+_GO_FAST_REQUEST_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(?:SetRequestURIBytes|SetRequestURI)\s*\("
+    r"|\b([A-Za-z_]\w*)\.URI\(\)\.Update\s*\("
+)
+_GO_RESTY_VERBS = (
+    r"(?:Get|Post|Put|Patch|Delete|Head|Options|Execute)"
+)
+_GO_RESTY_CHAIN_SINK = re.compile(
+    r"\bresty\.New\s*\([^)]*\)(?:\.\w+\([^)]*\))*?\.R\s*\(\)"
+    r"(?:\.\w+\([^)]*\))*?\.(" + _GO_RESTY_VERBS + r")\s*\("
+)
+_GO_RESTY_CLIENT_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.R\s*\(\)(?:\.\w+\([^)]*\))*?"
+    r"\.(" + _GO_RESTY_VERBS + r")\s*\("
+)
+_GO_RESTY_REQUEST_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(" + _GO_RESTY_VERBS + r")\s*\("
+)
+_GO_RESTY_BASE_CHAIN_SINK = re.compile(
+    r"\bresty\.New\s*\([^)]*\)(?:\.\w+\([^)]*\))*?"
+    r"\.(?:SetBaseURL|SetHostURL)\s*\("
+)
+_GO_RESTY_BASE_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(?:SetBaseURL|SetHostURL)\s*\("
+)
 # A service client dialled at a request-named
 # target reaches whatever internal service the
 # caller names, exactly like a raw net.Dial:
@@ -5594,6 +5651,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     reader_vars: set[str] = set()
     template_vars: set[str] = set()
     zip_vars: set[str] = set()
+    cache_target_vars: set[str] = set()
+    fast_client_vars: set[str] = set()
+    fast_request_vars: set[str] = set()
+    resty_client_vars: set[str] = set()
+    resty_request_vars: set[str] = set()
     # c.Get is a header read only under the import
     # gate described at _GO_FIBER_HEADER_GET.
     extra_read = (
@@ -5623,6 +5685,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             reader_vars = set()
             template_vars = set()
             zip_vars = set()
+            cache_target_vars = set()
+            fast_client_vars = set()
+            fast_request_vars = set()
+            resty_client_vars = set()
+            resty_request_vars = set()
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5705,6 +5772,72 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "never interpolate untrusted input into the URL.",
                         )
                     )
+        # Alternate-client URL sinks, collected as
+        # (argument index) hits so each spelling
+        # shares the one SSRF finding below.
+        alt_url_args: list[str] = []
+        for match in _GO_FAST_HTTP_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) > 1:
+                alt_url_args.append(args[1])
+        for match in _GO_FAST_CLIENT_SINK.finditer(line):
+            if match.group(1) in fast_client_vars:
+                args = _go_split_args(line[match.end():])
+                if len(args) > 1:
+                    alt_url_args.append(args[1])
+        for match in _GO_FAST_REQUEST_SINK.finditer(line):
+            receiver = match.group(1) or match.group(2)
+            if receiver in fast_request_vars:
+                args = _go_split_args(line[match.end():])
+                if args:
+                    alt_url_args.append(args[0])
+        for match in _GO_RESTY_CHAIN_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            index = 1 if match.group(1) == "Execute" else 0
+            if len(args) > index:
+                alt_url_args.append(args[index])
+        for match in _GO_RESTY_CLIENT_SINK.finditer(line):
+            if match.group(1) in resty_client_vars:
+                args = _go_split_args(line[match.end():])
+                index = 1 if match.group(2) == "Execute" else 0
+                if len(args) > index:
+                    alt_url_args.append(args[index])
+        for match in _GO_RESTY_REQUEST_SINK.finditer(line):
+            if match.group(1) in resty_request_vars:
+                args = _go_split_args(line[match.end():])
+                index = 1 if match.group(2) == "Execute" else 0
+                if len(args) > index:
+                    alt_url_args.append(args[index])
+        for match in _GO_RESTY_BASE_CHAIN_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if args:
+                alt_url_args.append(args[0])
+        for match in _GO_RESTY_BASE_SINK.finditer(line):
+            if match.group(1) in resty_client_vars:
+                args = _go_split_args(line[match.end():])
+                if args:
+                    alt_url_args.append(args[0])
+        if any(
+            _go_arg_tainted(
+                arg,
+                url_tainted,
+                url_build_guarded=True,
+                reader_vars=reader_vars,
+                extra_read=extra_read,
+            )
+            for arg in alt_url_args
+        ) and ("SSRF-prone dynamic URL", line_no) not in seen:
+            seen.add(("SSRF-prone dynamic URL", line_no))
+            findings.append(
+                Finding(
+                    "source",
+                    "SSRF-prone dynamic URL",
+                    "high",
+                    f"{source}:{line_no}",
+                    "Build request URLs from validated parts; "
+                    "never interpolate untrusted input into the URL.",
+                )
+            )
         for pattern, addr_index in (
             (_GO_DIAL_SINK, 1),
             (_GO_DIAL_WITH_DIALER_SINK, 2),
@@ -6165,15 +6298,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             args = _go_split_args(line[match.end():])
             if (
                 args
-                and any(
-                    _go_arg_output_tainted(
-                        field.group(1),
-                        tainted,
-                        reader_vars,
-                        extra_read,
-                    )
-                    for field in _GO_CACHE_TARGET_FIELD.finditer(
-                        args[0]
+                and (
+                    args[0].strip().lstrip("&").strip()
+                    in cache_target_vars
+                    or any(
+                        _go_arg_output_tainted(
+                            field.group(1),
+                            tainted,
+                            reader_vars,
+                            extra_read,
+                        )
+                        for field in _GO_CACHE_TARGET_FIELD.finditer(
+                            args[0]
+                        )
                     )
                 )
                 and (
@@ -6798,6 +6935,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ):
                 tainted.add(match.group(1))
                 url_tainted.add(match.group(1))
+        cache_field_match = _GO_CACHE_TARGET_FIELD_ASSIGN.match(line)
+        if cache_field_match is not None and _go_arg_output_tainted(
+            cache_field_match.group(2), tainted, reader_vars, extra_read
+        ):
+            cache_target_vars.add(cache_field_match.group(1))
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)
@@ -6828,6 +6970,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 reader_vars.discard(name)
                 decoder_vars.discard(name)
                 zip_vars.discard(name)
+                cache_target_vars.discard(name)
+                fast_client_vars.discard(name)
+                fast_request_vars.discard(name)
+                resty_client_vars.discard(name)
+                resty_request_vars.discard(name)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -6962,6 +7109,64 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if assign_match is not None:
             name, rhs = assign_match.group(1), assign_match.group(2)
             zip_vars.discard(name)
+            # Remember cache options whose target
+            # field carries request data, and the
+            # alternate-client / request values
+            # built by their constructors (aliases
+            # included); any other assignment to
+            # the name drops the memory.
+            bare_rhs = rhs.strip().lstrip("&").strip()
+            if (
+                _GO_CACHE_OPTIONS_LITERAL.match(rhs.strip())
+                and any(
+                    _go_arg_output_tainted(
+                        field.group(1),
+                        tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    for field in _GO_CACHE_TARGET_FIELD.finditer(rhs)
+                )
+            ) or bare_rhs in cache_target_vars:
+                cache_target_vars.add(name)
+            else:
+                cache_target_vars.discard(name)
+            if re.match(r"&?\s*fasthttp\.Client\s*\{", rhs.strip()) or (
+                bare_rhs in fast_client_vars
+            ):
+                fast_client_vars.add(name)
+            else:
+                fast_client_vars.discard(name)
+            if re.match(
+                r"(?:fasthttp\.AcquireRequest\s*\(\)"
+                r"|&?\s*fasthttp\.Request\s*\{)",
+                rhs.strip(),
+            ) or bare_rhs in fast_request_vars:
+                fast_request_vars.add(name)
+            else:
+                fast_request_vars.discard(name)
+            resty_req_rhs = bool(
+                re.search(r"\.R\s*\(\)", rhs)
+                and (
+                    re.search(r"\bresty\.New\s*\(", rhs)
+                    or (
+                        (m := re.match(r"([A-Za-z_]\w*)\.", rhs.strip()))
+                        is not None
+                        and m.group(1) in resty_client_vars
+                    )
+                )
+            )
+            if resty_req_rhs or bare_rhs in resty_request_vars:
+                resty_request_vars.add(name)
+            else:
+                resty_request_vars.discard(name)
+            if (
+                re.search(r"\bresty\.New\s*\(", rhs)
+                and not resty_req_rhs
+            ) or bare_rhs in resty_client_vars:
+                resty_client_vars.add(name)
+            else:
+                resty_client_vars.discard(name)
             # A decoder built over the request body
             # or over tainted bytes is remembered, so
             # its Decode(&req) fills req with taint;

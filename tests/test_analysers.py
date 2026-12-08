@@ -7755,6 +7755,176 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_alternate_http_client_url_sinks_flagged(self):
+        # http.Get flagged a request-named URL, but
+        # the alternate clients fetched wherever the
+        # caller named with no finding: the fast
+        # client's package, client-value and
+        # request-URI spellings, and the fluent
+        # client's chained, client-value,
+        # request-value and base-URL spellings.
+        # Each now flags; a fixed URL with request
+        # data as the body, the same method on
+        # another receiver and a clean reassignment
+        # stay clean.
+        for code in (
+            'func h(c *gin.Context) { '
+            'v := c.Query("v"); fasthttp.Get(nil, v) }',
+            'func h(c *gin.Context) { '
+            'fasthttp.Post(nil, c.Query("v"), nil) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    req := fasthttp.AcquireRequest()\n'
+            '    req.SetRequestURI(v)\n'
+            '    fasthttp.Do(req, resp)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := &fasthttp.Client{}\n'
+            '    cl.Get(nil, v)\n'
+            '}',
+            'func h(c *gin.Context) { '
+            'v := c.Query("v"); resty.New().R().Get(v) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := resty.New()\n'
+            '    cl.R().Post(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    req := resty.New().R()\n'
+            '    req.Get(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := resty.New()\n'
+            '    req := cl.R()\n'
+            '    req.Execute("GET", v)\n'
+            '}',
+            'func h(c *gin.Context) { '
+            'v := c.Query("v"); resty.New().SetBaseURL(v) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := resty.New()\n'
+            '    cl.SetBaseURL(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SSRF-prone dynamic URL", titles, code)
+            self.assertEqual(
+                titles.count("SSRF-prone dynamic URL"), 1, code
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    fasthttp.Post(nil, "https://example.com", v)\n'
+            '    resty.New().R().SetBody(v)'
+            '.Post("https://example.com")\n'
+            '    resty.New().SetBaseURL("https://example.com")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.Get(nil, v)\n'
+            '    other.SetRequestURI(v)\n'
+            '    other.R().Get(v)\n'
+            '    other.SetBaseURL(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "https://example.com"\n'
+            '    fasthttp.Get(nil, v)\n'
+            '    resty.New().R().Get(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := resty.New()\n'
+            '    cl = other.New()\n'
+            '    cl.R().Get(v)\n'
+            '    req := fasthttp.AcquireRequest()\n'
+            '    req = other.AcquireRequest()\n'
+            '    req.SetRequestURI(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_cache_options_variable_flagged(self):
+        # A cache client built with an inline
+        # options literal flagged, but the same
+        # literal held in a variable before client
+        # construction audited clean. The variable
+        # (and its alias, and a target field
+        # assigned after construction) now flags;
+        # a fixed target with request data as a
+        # password, another options type and a
+        # clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr: v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := redis.Options{Addr: v}\n'
+            '    redis.NewClient(&opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{'
+            'Addrs: []string{v}}\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{}\n'
+            '    opts.Addr = v\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr: v}\n'
+            '    o2 := opts\n'
+            '    redis.NewClient(o2)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Database connection string from request input",
+                titles,
+                code,
+            )
+            self.assertEqual(
+                titles.count(
+                    "Database connection string from request input"
+                ),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{'
+            'Addr: "localhost:6379", Password: v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &cache.Options{Addr: v}\n'
+            '    redis.NewClient(opts)\n'
+            '    redis.NewClient(&redis.Options{'
+            'Addr: "localhost:6379"})\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr: v}\n'
+            '    opts = &redis.Options{Addr: "localhost:6379"}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their
