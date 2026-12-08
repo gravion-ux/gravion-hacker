@@ -4055,10 +4055,24 @@ _PATTERNS = [
 # file path handed to http.Get stays clean, and a
 # PHP bare-variable redirect stays clean too: the
 # bare-variable convention is deliberately kept
-# for PHP header("Location: " . $url).
+# for PHP header("Location: " . $url). A gin
+# handler reads the same request data off its
+# context instead of the net/http request — c.Query
+# / c.DefaultQuery for the query string, c.Param
+# for a path parameter, c.PostForm /
+# c.DefaultPostForm for the form body, c.Cookie
+# for a cookie and c.GetHeader for a header — so
+# those reads taint exactly like the r.* spellings
+# and the tainted value reaches every sink below.
+# The context receiver rides the usual handler
+# names (c, ctx, gc, gctx, ginCtx, context); a
+# Query method on any other receiver (db.Query)
+# stays out, so a database call never taints.
+_GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
 _GO_REQUEST_READ = re.compile(
     r"\br\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
     r"|\br\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
+    r"|\b" + _GO_GIN_CONTEXT + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
 _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
@@ -4251,6 +4265,25 @@ _GO_RESPONSE_WRITE_SINK = re.compile(
     r"|\b[A-Za-z_]\w*\.Writer\.Write\s*\("
 )
 _GO_WRITE_STRING_SINK = re.compile(r"\bio\.WriteString\s*\(")
+# A gin handler writes its response through the
+# context, not the net/http writer: c.String
+# writes the arguments raw (the status code is
+# the first argument, so only the arguments
+# after it are inspected), c.Data writes raw
+# bytes (status code, content type, then the
+# data), and c.Redirect bounces the caller to
+# its second argument. c.JSON and c.HTML stay
+# out — the encoder and the template engine
+# escape the values they write.
+_GO_GIN_STRING_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.String\s*\("
+)
+_GO_GIN_DATA_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.Data\s*\("
+)
+_GO_GIN_REDIRECT_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.Redirect\s*\("
+)
 _GO_COOKIE_LITERAL = re.compile(
     r"\b([A-Za-z_]\w*)\s*:?=\s*&?http\.Cookie\s*\{"
 )
@@ -4562,12 +4595,68 @@ def _go_split_args(text: str) -> list[str]:
     return args
 
 
+def _go_statements(line: str) -> list[str]:
+    """Split a Go line into `;`-separated statements, keeping
+    semicolons inside string, raw-string and rune literals
+    and inside parentheses and brackets intact, so an
+    assignment and its sink on one line — x :=
+    r.FormValue("x"); w.Write([]byte(x)) — are seen in
+    order instead of the sink check running before the
+    assignment taints x for the whole line. A for header
+    splits too, but its fragments never match an
+    assignment or a sink, so the split is harmless there."""
+    statements: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    escaped = False
+    depth = 0
+    for char in line:
+        if quote is not None:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'`":
+            quote = char
+            current.append(char)
+        elif char in "([":
+            depth += 1
+            current.append(char)
+        elif char in ")]":
+            depth = max(0, depth - 1)
+            current.append(char)
+        elif char == ";" and depth == 0:
+            statements.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    if current:
+        statements.append("".join(current))
+    return statements
+
+
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
     tainted: set[str] = set()
     url_tainted: set[str] = set()
-    for line_no, line in enumerate(text.split("\n"), start=1):
+    # The pass walks statements, not lines: a line can
+    # hold an assignment and its sink separated by a
+    # semicolon, and the sink must see the taint the
+    # assignment on the same line just recorded. The
+    # func-decl reset still reads the whole line, so a
+    # single-line function body resets exactly as a
+    # multi-line one does.
+    expanded: list[tuple[int, str]] = []
+    for line_no, raw_line in enumerate(text.split("\n"), start=1):
+        for statement in _go_statements(raw_line):
+            if statement.strip():
+                expanded.append((line_no, statement))
+    for line_no, line in expanded:
         if _GO_FUNC_DECL.match(line):
             tainted = set()
             url_tainted = set()
@@ -4948,6 +5037,68 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "Escape request values before writing them "
                             "to the response; never print raw request "
                             "data into HTML.",
+                        )
+                    )
+        for match in _GO_GIN_STRING_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if any(
+                _go_arg_output_tainted(arg, tainted) for arg in args[1:]
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
+        for match in _GO_GIN_DATA_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 3 and _go_arg_output_tainted(
+                args[2], tainted
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
+        for match in _GO_GIN_REDIRECT_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 2 and _go_arg_request_derived(
+                args[1], url_tainted
+            ):
+                if (
+                    "Open redirect from request input",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Open redirect from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Open redirect from request input",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Redirect only to fixed paths or an "
+                            "allow-listed set of targets.",
                         )
                     )
         append_match = _GO_APPEND_ASSIGN.match(line)

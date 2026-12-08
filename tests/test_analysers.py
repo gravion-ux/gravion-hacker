@@ -4145,6 +4145,187 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn("Reflected XSS in Go output", titles, code)
 
+    def test_source_go_taint_single_line_assign_then_sink(self):
+        # An assignment and its sink on one line audited
+        # clean: the taint pass walked whole lines, so it
+        # checked the sink before the assignment on the
+        # same line had tainted the variable — x :=
+        # r.FormValue("x"); w.Write([]byte(x)) never
+        # flagged, and neither did the same shape at a
+        # Fprintf, an exec or a file sink. The pass now
+        # walks semicolon-separated statements in order,
+        # so the assignment taints before the sink on
+        # the same line is checked. A sink that runs
+        # before the assignment on the same line still
+        # stays clean — order is what the pass now sees —
+        # a fixed value stays clean, a semicolon inside
+        # a string literal does not split the line, and
+        # a for header split the same way flags nothing.
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x"); w.Write([]byte(x))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("x"); fmt.Fprintf(w, "%s", x)\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.URL.Query().Get("x"); w.Write([]byte(x))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := r.FormValue("a;b"); w.Write([]byte(x))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in Go output"), 1, code
+            )
+        code = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    cmd := r.FormValue("cmd"); '
+            'exec.Command("sh", "-c", cmd)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Command execution from request input", titles, code)
+        self.assertEqual(
+            titles.count("Command execution from request input"), 1, code
+        )
+        code = (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    f := r.FormValue("f"); os.Open(f)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Path traversal from request input", titles, code)
+        self.assertEqual(
+            titles.count("Path traversal from request input"), 1, code
+        )
+        for code in (
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    x := "fixed"; w.Write([]byte(x))\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    w.Write([]byte(x)); x := r.FormValue("x")\n'
+            '}',
+            'func handler(w http.ResponseWriter, r *http.Request) {\n'
+            '    for i := 0; i < 3; i++ {\n'
+            '        fmt.Fprintf(w, "%d", i)\n'
+            '    }\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn("Reflected XSS in Go output", titles, code)
+
+    def test_source_go_gin_context_request_data(self):
+        # A gin handler reads request data off its
+        # context — c.Query / c.Param / c.PostForm /
+        # c.Cookie / c.GetHeader — and none of those
+        # reads tainted anything, so a value read that
+        # way and written out with c.String or c.Data,
+        # handed to a stdlib sink, or bounced with
+        # c.Redirect audited clean. The context reads
+        # now taint like the r.* spellings, so the value
+        # flags at every sink it reaches, inline or via
+        # a variable, under the c or ctx receiver name.
+        # c.JSON stays clean — the encoder escapes what
+        # it writes — a fixed string and a fixed redirect
+        # target stay clean, and db.Query stays clean:
+        # Query on any other receiver is a database call,
+        # not a request read.
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Query("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.String(200, c.Query("name"))\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    id := c.Param("id")\n'
+            '    c.Data(200, "text/html", []byte(id))\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    v := c.PostForm("v")\n'
+            '    w.Write([]byte(v))\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    h := c.GetHeader("X-Name")\n'
+            '    fmt.Fprintf(w, "%s", h)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name := c.DefaultQuery("name", "guest")\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(ctx *gin.Context) {\n'
+            '    name := ctx.Query("name")\n'
+            '    ctx.String(200, name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+            self.assertEqual(
+                titles.count("Reflected XSS in Go output"), 1, code
+            )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Open(f)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Path traversal from request input", titles, code)
+        self.assertEqual(
+            titles.count("Path traversal from request input"), 1, code
+        )
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    next := c.Query("next")\n'
+            '    c.Redirect(302, next)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.Redirect(302, c.Query("next"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Open redirect from request input", titles, code)
+            self.assertEqual(
+                titles.count("Open redirect from request input"), 1, code
+            )
+        code = (
+            'func handler(c *gin.Context) {\n'
+            '    t := c.Cookie("session")\n'
+            '    log.Printf("token %s", t)\n'
+            '}'
+        )
+        titles = [f.title for f in audit_source(code)]
+        self.assertIn("Request data written to logs", titles, code)
+        self.assertEqual(
+            titles.count("Request data written to logs"), 1, code
+        )
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    c.String(200, "hello")\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Query("name")\n'
+            '    c.JSON(200, gin.H{"name": name})\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.Redirect(302, "/home")\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name := c.Query("name")\n'
+            '    c.HTML(200, "page.html", gin.H{"name": name})\n'
+            '}',
+            'func handler(w http.ResponseWriter) {\n'
+            '    rows, _ := db.Query("SELECT * FROM t")\n'
+            '    fmt.Fprintf(w, "%v", rows)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew

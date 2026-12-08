@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Go assignment and sink on one line audited clean
+
+The Go taint pass walked whole lines and checked every sink on a line
+before the assignment at the end of the same line had tainted the
+variable, so `x := r.FormValue("x"); w.Write([]byte(x))` audited clean
+— and the same shape at a Fprintf, an exec.Command or an os.Open
+audited clean too, even though the multi-line spelling flagged.
+
+- Rejected: `x := r.FormValue("x"); w.Write([]byte(x))`,
+  `x := r.FormValue("x"); fmt.Fprintf(w, "%s", x)`,
+  `cmd := r.FormValue("cmd"); exec.Command("sh", "-c", cmd)` and
+  `f := r.FormValue("f"); os.Open(f)` produced no finding.
+- Corrected: the pass now walks semicolon-separated statements in
+  order (semicolons inside string, raw-string and rune literals and
+  inside parentheses and brackets do not split), so the assignment
+  taints before the sink on the same line is checked. A sink that
+  runs before the assignment on the same line still stays clean,
+  a fixed value stays clean, and a for header split the same way
+  flags nothing. Pinned by
+  `test_source_go_taint_single_line_assign_then_sink`.
+
+Rule: a pass that checks sinks before assignments on the same unit
+of code reads stale taint — sinks and assignments must be seen in
+the order the code runs them.
+
+## 2026-12-08 — gin context request reads audited clean
+
+A gin handler reads request data off its context, not the net/http
+request, and none of those reads tainted anything: `name :=
+c.Query("name")` followed by `c.String(200, name)`, `c.Data`,
+`w.Write`, `os.Open`, `log.Printf` or `c.Redirect(302, name)`
+audited clean, and there was no gin output sink at all, so even an
+inline `c.String(200, c.Query("name"))` never flagged.
+
+- Rejected: `name := c.Query("name"); c.String(200, name)`,
+  `c.String(200, c.Query("name"))`,
+  `id := c.Param("id"); c.Data(200, "text/html", []byte(id))`,
+  `f := c.Query("f"); os.Open(f)`,
+  `next := c.Query("next"); c.Redirect(302, next)` and
+  `t := c.Cookie("session"); log.Printf("token %s", t)` produced
+  no finding.
+- Corrected: the context reads (Query, DefaultQuery, Param,
+  PostForm, DefaultPostForm, Cookie, GetHeader on the usual
+  handler receivers c, ctx, gc, gctx, ginCtx, context) now taint
+  like the r.* spellings, so the value flags at every sink it
+  reaches, and c.String, c.Data and c.Redirect are sinks of
+  their own. c.JSON and c.HTML stay clean — the encoder and the
+  template engine escape what they write — a fixed string and a
+  fixed redirect target stay clean, and db.Query stays clean:
+  Query on any other receiver is a database call, not a request
+  read. Pinned by `test_source_go_gin_context_request_data`.
+
+Rule: a framework's request reads are request reads — when a new
+framework spelling appears, its sources and its sinks must both
+be taught, or the tainted value has nowhere to flag.
+
 ## 2026-12-08 — wildcard bind address held in a variable audited clean
 
 The `Binding to all network interfaces` check only matched a wildcard
