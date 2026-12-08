@@ -3,6 +3,72 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Buffered reader over the Go request body audited clean
+
+The body-read check knew the whole-body spelling
+(`io.ReadAll(r.Body)`) and the streaming fills (`io.Copy(&buf, r.Body)`,
+`buf.ReadFrom(r.Body)`), but not the buffered reader that hands the
+same bytes back a piece at a time: `bufio.NewScanner(r.Body)` with
+`sc.Text()`, or `bufio.NewReader(r.Body)` with `br.ReadString(...)`.
+
+- Rejected: `sc := bufio.NewScanner(r.Body); sc.Scan();
+  exec.Command("sh", "-c", sc.Text())` and
+  `br := bufio.NewReader(r.Body); line, _ := br.ReadString('\n');
+  exec.Command("sh", "-c", line)` produced no finding.
+- Corrected: a reader built over the body or tainted bytes is
+  remembered like a decoder variable, and what its
+  Text/Bytes/ReadString/ReadBytes/ReadLine calls return — or a copy
+  drained from it — taints exactly like a ReadAll target. A reader
+  over a fixed file or string, a clean reassignment and the scanner
+  error stay clean. Pinned by
+  `test_source_go_bufio_reader_over_body_taints`.
+
+Rule: request bytes stay request bytes however they are portioned —
+whole, streamed, or handed back a line at a time.
+
+## 2026-12-08 — Go multipart upload filename and form values audited clean
+
+The request-read list knew the form getters, but not the upload
+spellings: the header `FormFile` returns carries a caller-chosen
+`Filename`, and the parsed multipart form hands its values back by
+index (`r.MultipartForm.Value["cmd"]`).
+
+- Rejected: `_, hdr, _ := r.FormFile("f"); os.Open(hdr.Filename)`,
+  `fh, _ := c.FormFile("f"); os.Open(fh.Filename)` and
+  `vals := r.MultipartForm.Value["cmd"]; exec.Command(vals[0])`
+  produced no finding.
+- Corrected: the file and header names FormFile returns taint like a
+  query read (the trailing error stays clean), and the multipart
+  Value/File reads taint inline and via a variable, as does the form
+  the context MultipartForm call returns. A fixed header stays clean.
+  Pinned by `test_source_go_multipart_upload_taints`.
+
+Rule: an uploaded filename is caller-chosen data exactly like a query
+value — every return value that carries it is a source, the error
+beside it is not.
+
+## 2026-12-08 — Router and wider context getters audited clean
+
+The source list knew the net/http reads and the gin getters, but not
+their twins in the other handler styles: `chi.URLParam(r, "id")` and
+`mux.Vars(r)` hand the path value back from the router package,
+`r.PathValue("id")` from the request itself, and the echo/fiber
+context getters (`c.QueryParam`, `c.Params`, `c.Body`) and parser
+fills (`c.BodyParser(&req)`) twin the gin getters and bind family.
+
+- Rejected: `id := chi.URLParam(r, "id"); os.Open(id)`,
+  `vars := mux.Vars(r); os.Open(vars["id"])`,
+  `q := c.QueryParam("f"); os.Open(q)` and
+  `c.BodyParser(&req); exec.Command(req.Cmd)` produced no finding.
+- Corrected: those spellings now taint exactly like the gin getters
+  and bind calls they twin, inline or via a variable, with the same
+  method name on a non-context receiver and a fixed value staying
+  clean. Pinned by `test_source_go_router_and_context_getters_taint`.
+
+Rule: when a framework getter or bind form is a source, its twins in
+the other handler styles are too — the same request data under another
+framework's spelling is still the same source.
+
 ## 2026-12-08 — Go request field and header-method reads audited clean
 
 The source list knew the FormValue-style calls and the gin getters, but

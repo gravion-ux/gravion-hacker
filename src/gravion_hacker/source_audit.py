@@ -100,7 +100,7 @@ _GO_LISTEN_NETWORK = (
 _GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
 _GO_REQUEST_READ_CALL = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
-    r"\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get)\s*\("
+    r"\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get|PathValue)\s*\("
 )
 _GO_REQUEST_READ_INDEX = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
@@ -120,8 +120,17 @@ _GO_REQUEST_FIELD_READ = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
     r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment)\b"
     r"|URL\.String\s*\(|RequestURI\b|Host\b"
-    r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\()"
+    r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\("
+    r"|MultipartForm\.(?:Value|File)\b)"
 )
+# Path parameters also arrive through the router
+# package instead of the request: chi.URLParam(r,
+# "id") (and its FromCtx twin) and mux.Vars(r),
+# whose returned map is indexed for the same
+# caller-chosen value. No call-site pattern covers
+# either spelling, so the taint pass owns them
+# outright, inline and via a variable.
+_GO_ROUTER_READ = r"(?:chi\.URLParam(?:FromCtx)?|mux\.Vars)\s*\("
 
 _PATTERNS = [
     (
@@ -4153,12 +4162,15 @@ _GO_REQUEST_READ = re.compile(
     r"\b" + _GO_REQUEST_READ_CALL
     + r"|\b" + _GO_REQUEST_READ_INDEX
     + r"|\b" + _GO_REQUEST_FIELD_READ
-    + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap|Query"
-    + r"|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie"
-    + r"|GetHeader|GetRawData)\s*\("
+    + r"|\b" + _GO_GIN_CONTEXT
+    + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
+    + r"|QueryParams|QueryParam|Query|DefaultQuery|Params|Param"
+    + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
+    + r"|Cookies|Cookie|GetHeader|GetRawData|MultipartForm|Body)\s*\("
     + r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
+    + r"|\b" + _GO_ROUTER_READ
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
 _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
@@ -4273,12 +4285,14 @@ _GO_INDEX_READ = re.compile(r"\b" + _GO_REQUEST_READ_INDEX)
 # double-report them.
 _GO_GIN_REQUEST_READ = re.compile(
     r"\b" + _GO_GIN_CONTEXT
-    + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap|Query"
-    + r"|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie"
-    + r"|GetHeader|GetRawData)\s*\("
+    + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
+    + r"|QueryParams|QueryParam|Query|DefaultQuery|Params|Param"
+    + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
+    + r"|Cookies|Cookie|GetHeader|GetRawData|MultipartForm|Body)\s*\("
     r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
+    r"|\b" + _GO_ROUTER_READ
 )
 # A URL built from a fixed https:// literal —
 # fmt.Sprintf("https://%s", u), a
@@ -4346,7 +4360,9 @@ _GO_GIN_BIND = re.compile(
     + r"|ShouldBindYAML|ShouldBindTOML|ShouldBindQuery"
     + r"|ShouldBindUri|ShouldBindHeader|ShouldBindWith"
     + r"|ShouldBind|BindJSON|BindXML|BindYAML|BindTOML"
-    + r"|BindQuery|BindUri|BindHeader|Bind)"
+    + r"|BindQuery|BindUri|BindHeader|Bind"
+    + r"|BodyParser|QueryParser|ParamsParser"
+    + r"|ReqHeaderParser|CookieParser)"
     + r"\s*\(\s*&?\s*([A-Za-z_]\w*)"
 )
 _GO_DECODE_BODY_BIND = re.compile(
@@ -4377,16 +4393,47 @@ _GO_BODY_DECODER = re.compile(
 _GO_DECODE_CALL = re.compile(
     r"\b([A-Za-z_]\w*)\.Decode\s*\(\s*&?\s*([A-Za-z_]\w*)"
 )
+# A buffered reader over the body hands the same
+# untrusted bytes back a piece at a time —
+# sc := bufio.NewScanner(r.Body); sc.Text(), or
+# br := bufio.NewReader(r.Body);
+# line, _ := br.ReadString('\n') — so a reader
+# built over the body or tainted bytes is
+# remembered like a decoder variable, and what
+# its Text/Bytes/ReadString/ReadBytes/ReadLine
+# calls return taints exactly like a ReadAll
+# target. A reader over a fixed file or string
+# stays clean, and the reader itself is not
+# request data.
+_GO_BUFIO_READER = re.compile(
+    r"\bbufio\.(?:NewScanner|NewReaderSize|NewReader)\s*\("
+)
+# An uploaded file arrives through FormFile: the
+# net/http spelling returns the file, its header
+# and an error — _, hdr, _ := r.FormFile("f") —
+# and the context spelling returns the header and
+# an error. The header's Filename is caller-chosen
+# exactly like a query value, so the file and
+# header names taint and the error stays clean.
+_GO_FORM_FILE_CALL = re.compile(
+    r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.FormFile\s*\("
+)
+_GO_GIN_FORM_FILE_CALL = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.FormFile\s*\("
+)
 _GO_STRUCT_ARG = re.compile(r"^\s*&?\s*([A-Za-z_]\w*)\s*$")
 _GO_REQUEST_BODY = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.Body\b"
 )
 _GO_IO_COPY_BODY = re.compile(
-    r"\bio\.CopyN?\s*\(\s*(&?\s*[A-Za-z_]\w*(?:\.Writer)?)\s*,\s*"
+    r"\bio\.CopyN?\s*\(\s*(&?\s*[A-Za-z_]\w*(?:\.Writer)?)\s*,\s*("
     + _GO_REQUEST_BODY
+    + r"|[A-Za-z_]\w*)"
 )
 _GO_READ_FROM_BODY = re.compile(
-    r"\b([A-Za-z_]\w*)\.ReadFrom\s*\(\s*" + _GO_REQUEST_BODY
+    r"\b([A-Za-z_]\w*)\.ReadFrom\s*\(\s*("
+    + _GO_REQUEST_BODY
+    + r"|[A-Za-z_]\w*)"
 )
 _GO_RESPONSE_WRITER_NAMES = frozenset(
     {"w", "rw", "res", "resp", "writer"}
@@ -4763,8 +4810,33 @@ def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
     return findings
 
 
+def _go_reader_read(text: str, reader_vars: set[str]) -> bool:
+    """True when text reads from a remembered buffered
+    reader over the request body — sc.Text(),
+    br.ReadString('\n') and friends — or drains it
+    whole with io.ReadAll(br)."""
+    for name in reader_vars:
+        if re.search(
+            r"\b" + re.escape(name)
+            + r"\.(?:Text|Bytes|ReadString|ReadBytes|ReadLine)\s*\(",
+            text,
+        ):
+            return True
+        if re.search(
+            r"\b(?:io|ioutil)\.ReadAll\s*\(\s*&?\s*"
+            + re.escape(name) + r"\b",
+            text,
+        ):
+            return True
+    return False
+
+
 def _go_arg_tainted(
-    arg: str, tainted: set[str], *, url_build_guarded: bool = False
+    arg: str,
+    tainted: set[str],
+    *,
+    url_build_guarded: bool = False,
+    reader_vars: set[str] | None = None,
 ) -> bool:
     """True when a sink argument carries request data: a tainted bare
     variable, an inline request value read by index
@@ -4797,12 +4869,16 @@ def _go_arg_tainted(
         return True
     if _GO_FIELD_READ.search(arg):
         return True
+    if reader_vars and _go_reader_read(arg, reader_vars):
+        return True
     stripped = _GO_STRING_LITERAL.sub('""', arg)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
     return bool(words & tainted)
 
 
-def _go_arg_request_derived(arg: str, tainted: set[str]) -> bool:
+def _go_arg_request_derived(
+    arg: str, tainted: set[str], reader_vars: set[str] | None = None
+) -> bool:
     """True when a sink argument is a tainted bare variable or any inline
     request read, call spelling or index spelling. Only used by sinks no
     call-site pattern covers (response headers, Go templates), so there
@@ -4812,10 +4888,14 @@ def _go_arg_request_derived(arg: str, tainted: set[str]) -> bool:
         bare = bare[:-3].strip()
     if re.fullmatch(r"[A-Za-z_]\w*", bare) is not None:
         return bare in tainted
-    return bool(_GO_REQUEST_READ.search(arg))
+    return bool(_GO_REQUEST_READ.search(arg)) or bool(
+        reader_vars and _go_reader_read(arg, reader_vars)
+    )
 
 
-def _go_arg_output_tainted(arg: str, tainted: set[str]) -> bool:
+def _go_arg_output_tainted(
+    arg: str, tainted: set[str], reader_vars: set[str] | None = None
+) -> bool:
     """True when a response-write argument carries request data: an inline
     request read (call or index spelling), a tainted bare variable, or a
     tainted variable inside a conversion or concatenation such as
@@ -4824,12 +4904,17 @@ def _go_arg_output_tainted(arg: str, tainted: set[str]) -> bool:
     the other sinks use never sees the tainted name inside them."""
     if _GO_REQUEST_READ.search(arg):
         return True
+    if reader_vars and _go_reader_read(arg, reader_vars):
+        return True
     words = set(re.findall(r"[A-Za-z_]\w*", arg))
     return bool(words & tainted)
 
 
 def _go_rhs_taint(
-    rhs: str, tainted: set[str], url_tainted: set[str]
+    rhs: str,
+    tainted: set[str],
+    url_tainted: set[str],
+    reader_vars: set[str] | None = None,
 ) -> tuple[bool, bool]:
     # A bind or body-decode call returns an error,
     # never the request data it fills into its
@@ -4848,8 +4933,10 @@ def _go_rhs_taint(
         return False, False
     stripped = _GO_STRING_LITERAL.sub('""', rhs)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
-    has_request = bool(_GO_REQUEST_READ.search(rhs)) or bool(
-        _GO_BODY_READ.search(rhs)
+    has_request = (
+        bool(_GO_REQUEST_READ.search(rhs))
+        or bool(_GO_BODY_READ.search(rhs))
+        or bool(reader_vars and _go_reader_read(rhs, reader_vars))
     )
     taint = has_request or bool(words & tainted)
     url_taint = has_request or bool(words & url_tainted)
@@ -4960,6 +5047,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     tainted: set[str] = set()
     url_tainted: set[str] = set()
     decoder_vars: set[str] = set()
+    reader_vars: set[str] = set()
     # The pass walks statements, not lines: a line can
     # hold an assignment and its sink separated by a
     # semicolon, and the sink must see the taint the
@@ -4978,6 +5066,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             tainted = set()
             url_tainted = set()
             decoder_vars = set()
+            reader_vars = set()
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5000,7 +5089,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and _go_arg_tainted(
-                args[0], url_tainted, url_build_guarded=True
+                args[0],
+                url_tainted,
+                url_build_guarded=True,
+                reader_vars=reader_vars,
             ) and (
                 "SSRF-prone dynamic URL",
                 line_no,
@@ -5025,7 +5117,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if (
                     len(args) > url_index
                     and _go_arg_tainted(
-                        args[url_index], url_tainted, url_build_guarded=True
+                        args[url_index],
+                        url_tainted,
+                        url_build_guarded=True,
+                        reader_vars=reader_vars,
                     )
                     and ("SSRF-prone dynamic URL", line_no) not in seen
                 ):
@@ -5042,7 +5137,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         for match in _GO_EXEC_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
-                if _go_arg_tainted(arg, tainted):
+                if _go_arg_tainted(arg, tainted, reader_vars=reader_vars):
                     if (
                         "Command execution from request input",
                         line_no,
@@ -5067,7 +5162,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if args:
                 first = args[0].strip()
                 if (
-                    _go_arg_tainted(first, tainted)
+                    _go_arg_tainted(first, tainted, reader_vars=reader_vars)
                     and ("Path traversal from request input", line_no)
                     not in seen
                 ):
@@ -5085,7 +5180,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         for match in _GO_DELETE_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
-                if _go_arg_tainted(arg, tainted):
+                if _go_arg_tainted(arg, tainted, reader_vars=reader_vars):
                     if (
                         "File deletion or rename from request input",
                         line_no,
@@ -5110,7 +5205,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     break
         for match in _GO_FILE_JOIN_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
-                if _go_arg_tainted(arg, tainted):
+                if _go_arg_tainted(arg, tainted, reader_vars=reader_vars):
                     if (
                         "Path traversal from request input",
                         line_no,
@@ -5135,7 +5230,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if len(args) >= 3:
                 third = args[2].strip()
                 if (
-                    _go_arg_tainted(third, tainted)
+                    _go_arg_tainted(third, tainted, reader_vars=reader_vars)
                     and ("Path traversal from request input", line_no)
                     not in seen
                 ):
@@ -5156,7 +5251,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if len(args) >= 3:
                 third = args[2].strip()
                 if (
-                    _go_arg_tainted(third, tainted)
+                    _go_arg_tainted(third, tainted, reader_vars=reader_vars)
                     and ("Path traversal from request input", line_no)
                     not in seen
                 ):
@@ -5177,7 +5272,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if len(args) >= 3:
                 third = args[2].strip()
                 if (
-                    _go_arg_tainted(third, url_tainted)
+                    _go_arg_tainted(third, url_tainted, reader_vars=reader_vars)
                     and ("Open redirect from request input", line_no)
                     not in seen
                 ):
@@ -5195,7 +5290,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_HEADER_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if len(args) >= 2 and any(
-                _go_arg_request_derived(arg, tainted) for arg in args[:2]
+                _go_arg_request_derived(arg, tainted, reader_vars) for arg in args[:2]
             ):
                 if (
                     "Response header injection from request input",
@@ -5224,7 +5319,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ):
             for match in pattern.finditer(line):
                 args = _go_split_args(line[match.end():])
-                if args and _go_arg_request_derived(args[0], tainted):
+                if args and _go_arg_request_derived(args[0], tainted, reader_vars):
                     if (
                         "Server-side template injection",
                         line_no,
@@ -5246,7 +5341,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_TEMPLATE_HTML_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and any(
-                _go_arg_request_derived(arg, tainted) for arg in args
+                _go_arg_request_derived(arg, tainted, reader_vars) for arg in args
             ):
                 if (
                     "Request data marked as safe HTML",
@@ -5267,7 +5362,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_LOG_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if any(
-                _go_arg_request_derived(arg, tainted) for arg in args
+                _go_arg_request_derived(arg, tainted, reader_vars) for arg in args
             ):
                 if (
                     "Request data written to logs",
@@ -5288,7 +5383,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_WRITE_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if any(
-                _go_arg_request_derived(arg, tainted) for arg in args[1:]
+                _go_arg_request_derived(arg, tainted, reader_vars) for arg in args[1:]
             ):
                 if (
                     "Reflected XSS in Go output",
@@ -5308,7 +5403,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         for match in _GO_RESPONSE_WRITE_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
-            if any(_go_arg_output_tainted(arg, tainted) for arg in args):
+            if any(_go_arg_output_tainted(arg, tainted, reader_vars) for arg in args):
                 if (
                     "Reflected XSS in Go output",
                     line_no,
@@ -5328,7 +5423,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_WRITE_STRING_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if any(
-                _go_arg_output_tainted(arg, tainted) for arg in args[1:]
+                _go_arg_output_tainted(arg, tainted, reader_vars) for arg in args[1:]
             ):
                 if (
                     "Reflected XSS in Go output",
@@ -5349,7 +5444,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_GIN_STRING_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if any(
-                _go_arg_output_tainted(arg, tainted) for arg in args[1:]
+                _go_arg_output_tainted(arg, tainted, reader_vars) for arg in args[1:]
             ):
                 if (
                     "Reflected XSS in Go output",
@@ -5416,7 +5511,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # the way _go_arg_tainted does at sinks a
             # call-site pattern already owns.
             if args and (
-                _go_arg_tainted(args[0], tainted)
+                _go_arg_tainted(args[0], tainted, reader_vars=reader_vars)
                 or _GO_CALL_READ.search(args[0])
             ):
                 if (
@@ -5454,7 +5549,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_UNMARSHAL_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if len(args) >= 2 and (
-                _go_arg_tainted(args[0], tainted)
+                _go_arg_tainted(args[0], tainted, reader_vars=reader_vars)
                 or _GO_CALL_READ.search(args[0])
                 or _GO_BODY_READ.search(args[0])
             ):
@@ -5467,6 +5562,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 tainted.add(match.group(2))
                 url_tainted.add(match.group(2))
         for match in _GO_IO_COPY_BODY.finditer(line):
+            src = match.group(2).strip()
+            if not (
+                re.search(_GO_REQUEST_BODY, src)
+                or src in tainted
+                or src in reader_vars
+            ):
+                continue
             dst = match.group(1).replace("&", "").strip()
             if dst in _GO_RESPONSE_WRITER_NAMES or dst.endswith(
                 ".Writer"
@@ -5491,12 +5593,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 tainted.add(dst)
                 url_tainted.add(dst)
         for match in _GO_READ_FROM_BODY.finditer(line):
-            tainted.add(match.group(1))
-            url_tainted.add(match.group(1))
+            src = match.group(2).strip()
+            if (
+                re.search(_GO_REQUEST_BODY, src)
+                or src in tainted
+                or src in reader_vars
+            ):
+                tainted.add(match.group(1))
+                url_tainted.add(match.group(1))
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)
-            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted)
+            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted, reader_vars)
             if taint or name in tainted:
                 tainted.add(name)
             if url_taint or name in url_tainted:
@@ -5509,9 +5617,28 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 for name in multi_match.group(1).split(",")
             ]
             parts = _go_split_args(multi_match.group(2))
-            if len(parts) == 1:
+            if len(parts) == 1 and (
+                _GO_FORM_FILE_CALL.search(parts[0])
+                or _GO_GIN_FORM_FILE_CALL.search(parts[0])
+            ):
+                # FormFile hands back the uploaded
+                # file and its header (the context
+                # spelling only the header); both
+                # carry caller-chosen data, the
+                # trailing error does not.
+                header_index = (
+                    1 if _GO_FORM_FILE_CALL.search(parts[0]) else 0
+                )
+                for index, name in enumerate(names):
+                    if index <= header_index:
+                        tainted.add(name)
+                        url_tainted.add(name)
+                    else:
+                        tainted.discard(name)
+                        url_tainted.discard(name)
+            elif len(parts) == 1:
                 taint, url_taint = _go_rhs_taint(
-                    parts[0], tainted, url_tainted
+                    parts[0], tainted, url_tainted, reader_vars
                 )
                 if taint:
                     tainted.add(names[0])
@@ -5527,7 +5654,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             elif len(parts) == len(names):
                 for name, part in zip(names, parts, strict=True):
                     taint, url_taint = _go_rhs_taint(
-                        part, tainted, url_tainted
+                        part, tainted, url_tainted, reader_vars
                     )
                     if taint:
                         tainted.add(name)
@@ -5548,6 +5675,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # Any other assignment to the name drops
             # the memory, exactly as a clean
             # reassignment drops taint.
+            bufio_match = _GO_BUFIO_READER.search(rhs)
+            if bufio_match is not None:
+                bufio_args = _go_split_args(rhs[bufio_match.end():])
+                reader = bufio_args[0] if bufio_args else ""
+                if (
+                    re.search(_GO_REQUEST_BODY, reader)
+                    or reader.strip() in reader_vars
+                    or _go_arg_tainted(
+                        reader, tainted, reader_vars=reader_vars
+                    )
+                    or _GO_CALL_READ.search(reader)
+                    or _GO_BODY_READ.search(reader)
+                ):
+                    reader_vars.add(name)
+                else:
+                    reader_vars.discard(name)
+                decoder_vars.discard(name)
+                tainted.discard(name)
+                url_tainted.discard(name)
+                continue
             decoder_match = _GO_BODY_DECODER.search(rhs)
             if decoder_match is not None:
                 decoder_args = _go_split_args(
@@ -5556,18 +5703,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 reader = decoder_args[0] if decoder_args else ""
                 if (
                     re.search(_GO_REQUEST_BODY, reader)
-                    or _go_arg_tainted(reader, tainted)
+                    or reader.strip() in reader_vars
+                    or _go_arg_tainted(reader, tainted, reader_vars=reader_vars)
                     or _GO_CALL_READ.search(reader)
                     or _GO_BODY_READ.search(reader)
                 ):
                     decoder_vars.add(name)
                 else:
                     decoder_vars.discard(name)
+                reader_vars.discard(name)
                 tainted.discard(name)
                 url_tainted.discard(name)
                 continue
             decoder_vars.discard(name)
-            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted)
+            reader_vars.discard(name)
+            taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted, reader_vars)
             if taint:
                 tainted.add(name)
             else:

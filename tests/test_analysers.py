@@ -5284,6 +5284,253 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_bufio_reader_over_body_taints(self):
+        # A buffered reader over the request body
+        # audited clean: the whole-body and streaming
+        # spellings tainted, but sc.Text() and
+        # br.ReadString handed the same untrusted
+        # bytes back a piece at a time. A reader over
+        # the body or tainted bytes is now remembered
+        # like a decoder variable and what it returns
+        # taints; a reader over a fixed file or
+        # string, a clean reassignment and the
+        # scanner error stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    sc := bufio.NewScanner(r.Body)\n'
+                '    sc.Scan()\n'
+                '    exec.Command("sh", "-c", sc.Text())\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    br := bufio.NewReader(r.Body)\n'
+                "    line, _ := br.ReadString('\\n')\n"
+                '    exec.Command("sh", "-c", line)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    sc := bufio.NewScanner(r.Body)\n'
+                '    sc.Scan()\n'
+                '    cmd := sc.Text()\n'
+                '    exec.Command(cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    br := bufio.NewReader(r.Body)\n'
+                '    var buf bytes.Buffer\n'
+                '    io.Copy(&buf, br)\n'
+                '    exec.Command(buf.String())\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    sc := bufio.NewScanner(r.Body)\n'
+                '    sc.Scan()\n'
+                '    w.Write([]byte(sc.Text()))\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    f, _ := os.Open("x.txt")\n'
+            '    sc := bufio.NewScanner(f)\n'
+            '    sc.Scan()\n'
+            '    exec.Command("sh", "-c", sc.Text())\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    sc := bufio.NewScanner(r.Body)\n'
+            '    sc = bufio.NewScanner(strings.NewReader("fixed"))\n'
+            '    sc.Scan()\n'
+            '    exec.Command(sc.Text())\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    sc := bufio.NewScanner(r.Body)\n'
+            '    err := sc.Err()\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    var buf bytes.Buffer\n'
+            '    src := strings.NewReader("fixed")\n'
+            '    io.Copy(&buf, src)\n'
+            '    exec.Command(buf.String())\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_multipart_upload_taints(self):
+        # An uploaded file audited clean under every
+        # spelling: the header FormFile returns
+        # carries a caller-chosen Filename, and the
+        # parsed multipart form hands its values back
+        # by index. The file and header names now
+        # taint like a query read and the form
+        # Value/File reads taint inline and via a
+        # variable; the returned error and a fixed
+        # header stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    _, hdr, _ := r.FormFile("f")\n'
+                '    os.Open(hdr.Filename)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    fh, _ := c.FormFile("f")\n'
+                '    os.Open(fh.Filename)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    r.ParseMultipartForm(1 << 20)\n'
+                '    vals := r.MultipartForm.Value["cmd"]\n'
+                '    exec.Command("sh", "-c", vals[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    exec.Command("sh", "-c", '
+                'r.MultipartForm.Value["cmd"][0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    form, _ := c.MultipartForm()\n'
+                '    exec.Command("sh", "-c", form.Value["cmd"][0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    _, _, err := r.FormFile("f")\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    hdr := &multipart.FileHeader{Filename: "fixed.txt"}\n'
+            '    os.Open(hdr.Filename)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_router_and_context_getters_taint(self):
+        # Path and query values audited clean under
+        # the router and wider context spellings:
+        # chi.URLParam and mux.Vars hand the caller-
+        # chosen path value back from the router
+        # package, r.PathValue from the request
+        # itself, and the echo/fiber context getters
+        # (QueryParam, Params, Body) and parser fills
+        # (BodyParser) twin the gin getters and bind
+        # family already covered. Each now taints
+        # inline and via a variable; the same method
+        # name on a non-context receiver and a fixed
+        # value stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    id := chi.URLParam(r, "id")\n'
+                '    os.Open(id)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    os.Open(chi.URLParam(r, "id"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    vars := mux.Vars(r)\n'
+                '    os.Open(vars["id"])\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    os.Open(mux.Vars(r)["id"])\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    id := r.PathValue("id")\n'
+                '    os.Open(id)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    q := c.QueryParam("f")\n'
+                '    os.Open(q)\n'
+                '    return nil\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    id := c.Params("id")\n'
+                '    os.Open(id)\n'
+                '    return nil\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    var req Req\n'
+                '    c.BodyParser(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *fiber.Ctx) error {\n'
+                '    raw := c.Body()\n'
+                '    exec.Command("sh", "-c", string(raw))\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    q := db.QueryParam("f")\n'
+            '    os.Open(q)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    id := "fixed"\n'
+            '    os.Open(id)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_streaming_body_read_taints_destination(self):
         # A request body handed to a streaming
         # reader instead of ReadAll audited clean:
