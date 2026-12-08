@@ -4459,6 +4459,96 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_gin_get_query_multi_assign(self):
+        # The gin Get* getters return two values —
+        # the value and a bool saying whether it was
+        # present — so a handler reads them with a
+        # multi-assign, name, ok :=
+        # c.GetQuery("name"), and the single-name
+        # assignment never matched it, so the value
+        # never tainted anything: written out, handed
+        # to a file sink or fetched as a URL, it
+        # audited clean while the same value read
+        # through c.Query flagged. The first name now
+        # takes the taint of the call — inline reads
+        # flag too — and the bool second result never
+        # taints: writing ok, or reassigning name to
+        # a fixed value, stays clean, as does a
+        # GetQuery on any other receiver. Two values
+        # from two calls taint each name from its own
+        # call.
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    name, ok := c.GetQuery("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    c.String(200, c.GetQuery("name"))\n'
+            '}',
+            'func handler(ctx *gin.Context) {\n'
+            '    name, ok := ctx.GetQuery("name")\n'
+            '    ctx.String(200, name)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    a, b := c.Query("a"), c.Query("b")\n'
+            '    c.String(200, b)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name, _ := c.GetQuery("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    var name, ok = c.GetQuery("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Reflected XSS in Go output", titles, code)
+        for code, title in (
+            (
+                'func handler(c *gin.Context) {\n'
+                '    f, ok := c.GetQuery("f")\n'
+                '    os.Open(f)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    v, ok := c.GetPostForm("v")\n'
+                '    os.Open(v)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func handler(c *gin.Context) {\n'
+                '    u, ok := c.GetQuery("u")\n'
+                '    http.Get(u)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+        for code in (
+            'func handler(c *gin.Context) {\n'
+            '    name, ok := c.GetQuery("name")\n'
+            '    c.String(200, ok)\n'
+            '}',
+            'func handler(c *gin.Context) {\n'
+            '    name, ok := c.GetQuery("name")\n'
+            '    name = "fixed"\n'
+            '    c.String(200, name)\n'
+            '}',
+            'func handler(db *sql.DB) {\n'
+            '    name, ok := db.GetQuery("name")\n'
+            '    c.String(200, name)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Reflected XSS in Go output", titles, code
+            )
+
     def test_source_go_taint_single_line_function_body(self):
         # A whole function body riding on the func
         # line audited clean: the taint pass reset
@@ -4925,6 +5015,65 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             'addr := ":8080"\n'
             'srv := &http.Server{}\n'
             'if srv.Addr == addr { }\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertNotIn(
+                "Binding to all network interfaces", titles, code
+            )
+
+    def test_source_go_wildcard_address_one_line_and_func_line(self):
+        # A wildcard address assigned and used on one
+        # line audited clean: the wildcard pass read
+        # the whole line as one right-hand side, so
+        # addr := ":8080"; http.ListenAndServe(addr,
+        # nil) looked like an unknown value instead of
+        # a wildcard literal. The same skip hit a
+        # whole function body riding on the func line
+        # — func main() { addr := ":8080";
+        # http.ListenAndServe(addr, nil) } — where the
+        # func-decl reset skipped the line entirely.
+        # The pass now walks statements in order, so
+        # the assignment tracks before the sink on the
+        # same line is checked, at every binding sink,
+        # and the body after the func-line brace is
+        # walked too. A loopback address, a sink that
+        # runs before the assignment, and a reassignment
+        # to a loopback address on the same line stay
+        # clean, and each binding still reports once.
+        for code in (
+            'func main() {\n'
+            '    addr := ":8080"; http.ListenAndServe(addr, nil)\n}',
+            'func main() {\n'
+            '    addr := ":8080"; ln, _ := net.Listen("tcp", addr)\n'
+            '    _ = ln\n}',
+            'func main() {\n'
+            '    addr := ":8080"; srv := &http.Server{Addr: addr}\n'
+            '    srv.ListenAndServe()\n}',
+            'func main() {\n'
+            '    addr := ":8080"; srv := &http.Server{}\n'
+            '    srv.Addr = addr\n'
+            '    srv.ListenAndServe()\n}',
+            'func main() { addr := ":8080"; '
+            'http.ListenAndServe(addr, nil) }',
+            'func main() {\n'
+            '    addr := "0.0.0.0:8080"; '
+            'http.ListenAndServeTLS(addr, "c", "k", nil)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Binding to all network interfaces", titles, code
+            )
+            self.assertEqual(
+                titles.count("Binding to all network interfaces"), 1, code
+            )
+        for code in (
+            'func main() { addr := "127.0.0.1:8080"; '
+            'http.ListenAndServe(addr, nil) }',
+            'func main() {\n'
+            '    http.ListenAndServe(addr, nil); addr := ":8080"\n}',
+            'func main() {\n'
+            '    addr := ":8080"; addr = "127.0.0.1:8080"; '
+            'http.ListenAndServe(addr, nil)\n}',
         ):
             titles = [f.title for f in audit_source(code)]
             self.assertNotIn(

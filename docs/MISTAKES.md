@@ -3,6 +3,63 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — gin GetQuery multi-assign never tainted anything
+
+The gin `Get*` getters return two values — the value and a bool saying
+whether it was present — so a handler reads them with a multi-assign,
+`name, ok := c.GetQuery("name")`, and the taint pass only knew the
+single-name assignment, so the value never tainted anything: written out
+with `c.String`, handed to `os.Open`, or fetched with `http.Get`, it
+audited clean while the same value read through `c.Query` flagged. The
+`Get*` spellings were not request reads at all, so even an inline
+`c.String(200, c.GetQuery("name"))` audited clean.
+
+- Rejected: `name, ok := c.GetQuery("name")` followed by
+  `c.String(200, name)`, `f, ok := c.GetQuery("f")` followed by
+  `os.Open(f)`, `v, ok := c.GetPostForm("v")` followed by `os.Open(v)`,
+  and an inline `c.String(200, c.GetQuery("name"))` produced no finding.
+- Corrected: the `GetQuery` / `GetPostForm` / `GetQueryArray` /
+  `GetQueryMap` / `GetPostFormArray` / `GetPostFormMap` / `GetCookie`
+  family are request reads exactly like the single-value getters, and
+  the taint pass matches a multi-assign — one call returning several
+  values taints only the first name, since the rest are the second
+  result (a bool or an error), and one value per name taints each name
+  from its own call. Writing the bool, reassigning the value to a fixed
+  string, and a `GetQuery` on any other receiver stay clean. Pinned by
+  `test_source_go_gin_get_query_multi_assign`.
+
+Rule: a getter that returns (value, ok) is still a request read — when
+the assignment shape changes, the taint has to follow the value, not
+the number of names on the left.
+
+## 2026-12-08 — wildcard bind address on one line and on the func line audited clean
+
+The wildcard-address pass walked lines, so an assignment and its sink
+sharing one line — `addr := ":8080"; http.ListenAndServe(addr, nil)` —
+read as one right-hand side, and the trailing sink text made the value
+unrecognisable as a wildcard literal, so the binding audited clean at
+every sink. The same skip hit a whole function body riding on the func
+line, where the func-decl reset skipped the line entirely — the same
+shape the taint pass had, fixed there one run earlier.
+
+- Rejected: `addr := ":8080"; http.ListenAndServe(addr, nil)`,
+  `addr := ":8080"; net.Listen("tcp", addr)`,
+  `addr := ":8080"; srv := &http.Server{Addr: addr}`, an `.Addr`
+  assignment on the same line, and
+  `func main() { addr := ":8080"; http.ListenAndServe(addr, nil) }`
+  produced no finding.
+- Corrected: the wildcard pass walks `;`-separated statements in order,
+  so the assignment tracks before the sink on the same line is checked,
+  and the func-decl reset walks the body after the opening brace as its
+  own statement. A loopback address, a sink that runs before the
+  assignment on the same line, and a reassignment to a loopback address
+  stay clean, and each binding still reports once. Pinned by
+  `test_source_go_wildcard_address_one_line_and_func_line`.
+
+Rule: a pass that reads one line at a time drops whatever shares the
+line after the first statement — when a declaration and its use share a
+line, the use has to see what the declaration just recorded.
+
 ## 2026-12-08 — whole function body on the func line skipped by the taint pass
 
 The taint pass reset its taint on the func declaration and skipped the

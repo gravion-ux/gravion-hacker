@@ -4094,13 +4094,38 @@ _PATTERNS = [
 # names (c, ctx, gc, gctx, ginCtx, context); a
 # Query method on any other receiver (db.Query)
 # stays out, so a database call never taints.
+# The Get* family returns two values — the value
+# and a bool saying whether it was present
+# (GetQuery, GetPostForm, GetQueryArray,
+# GetQueryMap, GetPostFormArray, GetPostFormMap,
+# GetCookie) — so the value they hand back is
+# the same request data as the single-value
+# getters, and it taints exactly the same way.
 _GO_REQUEST_READ = re.compile(
     r"\b" + _GO_REQUEST_READ_CALL
     + r"|\b" + _GO_REQUEST_READ_INDEX
     + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:Query|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie|GetHeader)\s*\("
+    + r"|\b" + _GO_GIN_CONTEXT
+    + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
+    + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
 _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
+# A Go call can return several values at once, so
+# an assignment can name several variables —
+# name, ok := c.GetQuery("name") — and the
+# single-name assignment above never matches it,
+# so the value never tainted anything. The
+# multi-assign is matched separately and each
+# name takes the taint of its own right-hand
+# side; a single call returning several values
+# taints only the first name, since the rest are
+# the second result (a bool or an error), never
+# request data.
+_GO_MULTI_ASSIGN = re.compile(
+    r"^\s*(?:var\s+)?([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)"
+    r"\s*:?=(?!=)\s*(.+)$"
+)
 _GO_APPEND_ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*\+=\s*(.+)$")
 _GO_STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
 _GO_FORMAT_LITERAL = re.compile(
@@ -4458,61 +4483,89 @@ def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
     for line in lines:
         line_offsets.append(offset)
         offset += len(line) + 1
-    for line_no, line in enumerate(lines, start=1):
-        if _GO_FUNC_DECL.match(line):
-            wildcard = set(pkg_wildcard)
-            in_func = True
-            continue
-        for pattern in (_GO_WILDCARD_VAR_DECL, _GO_WILDCARD_ASSIGN):
-            match = pattern.search(line)
-            if match is None:
+    # The pass walks statements, not lines: a line can
+    # hold an assignment and its sink separated by a
+    # semicolon, and the sink must see the tracking the
+    # assignment on the same line just recorded — the
+    # line walk used to read the whole assignment
+    # (addr := ":8080"; http.ListenAndServe(addr, nil))
+    # as one right-hand side, so the trailing sink text
+    # made the value unrecognisable and the binding
+    # audited clean. The func-decl reset reads the
+    # statement too, so a body riding on the func line
+    # is walked as its own statement after the reset
+    # instead of being skipped with the declaration.
+    for line_no, raw_line in enumerate(lines, start=1):
+        for statement in _go_statements(raw_line):
+            line = statement.strip()
+            if not line:
                 continue
-            value = wildcard_of(match.group(2))
-            if value is None:
+            if _GO_FUNC_DECL.match(line):
+                wildcard = set(pkg_wildcard)
+                in_func = True
+                brace = line.find("{")
+                if brace < 0:
+                    continue
+                line = line[brace + 1:].strip()
+                if not line:
+                    continue
+            for pattern in (_GO_WILDCARD_VAR_DECL, _GO_WILDCARD_ASSIGN):
+                match = pattern.search(line)
+                if match is None:
+                    continue
+                value = wildcard_of(match.group(2))
+                if value is None:
+                    continue
+                name = match.group(1)
+                if value:
+                    wildcard.add(name)
+                    if not in_func:
+                        pkg_wildcard.add(name)
+                else:
+                    wildcard.discard(name)
+                    if not in_func:
+                        pkg_wildcard.discard(name)
+            if not wildcard:
                 continue
-            name = match.group(1)
-            if value:
-                wildcard.add(name)
-                if not in_func:
-                    pkg_wildcard.add(name)
-            else:
-                wildcard.discard(name)
-                if not in_func:
-                    pkg_wildcard.discard(name)
-        if not wildcard:
-            continue
-        match = _GO_LISTEN_AND_SERVE_VAR.search(line)
-        if match is not None and match.group(1) in wildcard:
-            flag(line_no)
-        match = _GO_ADDR_FIELD_ASSIGN.search(line)
-        if match is not None and match.group(1) in wildcard:
-            flag(line_no)
-        for match in _GO_LISTEN_VAR.finditer(line):
-            args = _go_split_args(line[match.end():])
-            if len(args) >= 2 and re.fullmatch(
-                _GO_LISTEN_NETWORK, args[0].strip()
-            ):
-                # net.Listen / tls.Listen: (network, address, ...)
-                addr = args[1].strip()
-            elif len(args) >= 3 and re.fullmatch(
-                _GO_LISTEN_NETWORK, args[1].strip()
-            ):
-                # A ListenConfig receiver's Listen:
-                # (context, network, address)
-                addr = args[2].strip()
-            else:
-                continue
-            if (
-                re.fullmatch(r"[A-Za-z_]\w*", addr) is not None
-                and addr in wildcard
-            ):
+            match = _GO_LISTEN_AND_SERVE_VAR.search(line)
+            if match is not None and match.group(1) in wildcard:
                 flag(line_no)
-        for match in _GO_SERVER_LITERAL.finditer(line):
-            brace = line_offsets[line_no - 1] + match.end() - 1
-            literal = _go_balanced(text, brace, "{", "}")
-            field = _GO_SERVER_ADDR_FIELD.search(literal)
-            if field is not None and field.group(1) in wildcard:
-                flag(text.count("\n", 0, brace + field.start()) + 1)
+            match = _GO_ADDR_FIELD_ASSIGN.search(line)
+            if match is not None and match.group(1) in wildcard:
+                flag(line_no)
+            for match in _GO_LISTEN_VAR.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if len(args) >= 2 and re.fullmatch(
+                    _GO_LISTEN_NETWORK, args[0].strip()
+                ):
+                    # net.Listen / tls.Listen: (network, address, ...)
+                    addr = args[1].strip()
+                elif len(args) >= 3 and re.fullmatch(
+                    _GO_LISTEN_NETWORK, args[1].strip()
+                ):
+                    # A ListenConfig receiver's Listen:
+                    # (context, network, address)
+                    addr = args[2].strip()
+                else:
+                    continue
+                if (
+                    re.fullmatch(r"[A-Za-z_]\w*", addr) is not None
+                    and addr in wildcard
+                ):
+                    flag(line_no)
+            # The server literal is searched on the raw
+            # line — the statement may be one of several
+            # on it — so a literal whose Addr field rides
+            # a tracked variable flags wherever the
+            # assignment sat on the line; the flag is
+            # deduped by line, so re-running it per
+            # statement still reports once.
+            for match in _GO_SERVER_LITERAL.finditer(raw_line):
+                brace = line_offsets[line_no - 1] + match.end() - 1
+                literal = _go_balanced(text, brace, "{", "}")
+                field = _GO_SERVER_ADDR_FIELD.search(literal)
+                if field is not None and field.group(1) in wildcard:
+                    flag(text.count("\n", 0, brace + field.start()) + 1)
     return findings
 
 
@@ -5153,6 +5206,42 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 tainted.add(name)
             if url_taint or name in url_tainted:
                 url_tainted.add(name)
+            continue
+        multi_match = _GO_MULTI_ASSIGN.match(line)
+        if multi_match is not None:
+            names = [
+                name.strip()
+                for name in multi_match.group(1).split(",")
+            ]
+            parts = _go_split_args(multi_match.group(2))
+            if len(parts) == 1:
+                taint, url_taint = _go_rhs_taint(
+                    parts[0], tainted, url_tainted
+                )
+                if taint:
+                    tainted.add(names[0])
+                else:
+                    tainted.discard(names[0])
+                if url_taint:
+                    url_tainted.add(names[0])
+                else:
+                    url_tainted.discard(names[0])
+                for name in names[1:]:
+                    tainted.discard(name)
+                    url_tainted.discard(name)
+            elif len(parts) == len(names):
+                for name, part in zip(names, parts, strict=True):
+                    taint, url_taint = _go_rhs_taint(
+                        part, tainted, url_tainted
+                    )
+                    if taint:
+                        tainted.add(name)
+                    else:
+                        tainted.discard(name)
+                    if url_taint:
+                        url_tainted.add(name)
+                    else:
+                        url_tainted.discard(name)
             continue
         assign_match = _GO_ASSIGN.match(line)
         if assign_match is not None:
