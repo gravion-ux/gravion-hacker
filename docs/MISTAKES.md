@@ -2340,3 +2340,44 @@ Rule: a connection target held in a variable is
 the same sink as the inline literal — who
 chooses the server decides, not where the
 options literal sits.
+
+## 2026-12-09 — Multi-line cache options literal audited clean
+
+A cache options literal on one line flagged, but the same
+literal spanning lines connected wherever the caller named
+with no finding.
+
+- Rejected: `opts := &redis.Options{` then `Addr: v,` on the
+  next line and `redis.NewClient(opts)` produced no finding;
+  the inline multi-line literal audited clean the same way.
+- Corrected: an unclosed options literal is remembered until
+  its closing brace and a tainted top-level target field
+  flags (variable at client construction, inline on the
+  field line). A fixed target with request data as a
+  password, another options type and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_multiline_cache_options_flagged`.
+
+Rule: a connection target on the next line is the same sink
+as the one-line literal — who chooses the server decides,
+not where the line breaks fall.
+
+## 2026-12-09 — Chained setters with nested calls audited clean
+
+A chained setter before the target call broke the chain
+spelling when its argument was a nested call, and setters
+chained on a remembered request value or before a
+document-store target were not tracked at all.
+
+- Rejected: `resty.New().SetHeader("X", fmt.Sprintf("%s",
+  "a")).R().Get(v)`, the request-value and base-URL twins,
+  and `options.Client().SetAuthSource("admin").ApplyURI(v)`
+  produced no finding.
+- Corrected: chain spellings span balanced nested calls, so
+  each now flags its target. A fixed target with request
+  data riding in the setter and another receiver stay
+  clean. Pinned by
+  `test_source_go_chained_setters_nested_calls_flagged`.
+
+Rule: a setter chained before the sink does not change who
+chooses the target — the chain is plumbing, not a boundary.

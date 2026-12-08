@@ -4385,7 +4385,16 @@ _GO_SQL_OPEN_SINK = re.compile(
 # inspected — a fixed target with request data
 # riding as a password or later option stays
 # clean, as does the same method on another
-# receiver.
+# receiver. A chained setter before the target
+# call — options.Client().SetAuthSource("admin").
+# ApplyURI(v) — names the same server, and its
+# argument may itself be a nested call, so the
+# chain spelling allows balanced nested calls
+# (two levels) instead of stopping at the first
+# closing parenthesis.
+_GO_CHAIN_CALL = (
+    r"\.\w+\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+)
 _GO_CONN_TARGET_SINKS = (
     (
         re.compile(
@@ -4393,8 +4402,20 @@ _GO_CONN_TARGET_SINKS = (
         ),
         0,
     ),
-    (re.compile(r"\boptions\.Client\(\)\.ApplyURI\s*\("), 0),
-    (re.compile(r"\boptions\.Client\(\)\.SetHosts\s*\("), 0),
+    (
+        re.compile(
+            r"\boptions\.Client\(\)(?:" + _GO_CHAIN_CALL + r")*?"
+            r"\.ApplyURI\s*\("
+        ),
+        0,
+    ),
+    (
+        re.compile(
+            r"\boptions\.Client\(\)(?:" + _GO_CHAIN_CALL + r")*?"
+            r"\.SetHosts\s*\("
+        ),
+        0,
+    ),
     (re.compile(r"\bredis\.ParseURL\s*\("), 0),
 )
 _GO_CACHE_CLIENT_SINK = re.compile(
@@ -4411,8 +4432,16 @@ _GO_CACHE_TARGET_FIELD = re.compile(
 # only when a target field carries request data;
 # a fixed target with request data as a password
 # is not, and a clean reassignment drops it.
+# The literal may also span lines — the opening
+# brace on the assignment or client line and the
+# target field on a later line — so an unclosed
+# literal is remembered until its closing brace
+# and its fields are read as they arrive.
 _GO_CACHE_OPTIONS_LITERAL = re.compile(
     r"^&?\s*redis\.(?:Options|ClusterOptions|FailoverOptions)\s*\{"
+)
+_GO_CACHE_OPTIONS_LITERAL_ANY = re.compile(
+    r"&?\s*redis\.(?:Options|ClusterOptions|FailoverOptions)\s*\{"
 )
 _GO_CACHE_TARGET_FIELD_ASSIGN = re.compile(
     r"^\s*([A-Za-z_]\w*)\."
@@ -4442,23 +4471,33 @@ _GO_FAST_REQUEST_SINK = re.compile(
 _GO_RESTY_VERBS = (
     r"(?:Get|Post|Put|Patch|Delete|Head|Options|Execute)"
 )
+# Chained setters between the constructor (or
+# the remembered client/request value) and the
+# verb or base-URL call may carry nested calls
+# in their arguments; _GO_CHAIN_CALL spans them
+# instead of stopping at the first parenthesis.
 _GO_RESTY_CHAIN_SINK = re.compile(
-    r"\bresty\.New\s*\([^)]*\)(?:\.\w+\([^)]*\))*?\.R\s*\(\)"
-    r"(?:\.\w+\([^)]*\))*?\.(" + _GO_RESTY_VERBS + r")\s*\("
+    r"\bresty\.New\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r"(?:" + _GO_CHAIN_CALL + r")*?\.R\s*\(\)"
+    r"(?:" + _GO_CHAIN_CALL + r")*?\.(" + _GO_RESTY_VERBS + r")\s*\("
 )
 _GO_RESTY_CLIENT_SINK = re.compile(
-    r"\b([A-Za-z_]\w*)\.R\s*\(\)(?:\.\w+\([^)]*\))*?"
+    r"\b([A-Za-z_]\w*)\.R\s*\(\)(?:" + _GO_CHAIN_CALL + r")*?"
     r"\.(" + _GO_RESTY_VERBS + r")\s*\("
 )
 _GO_RESTY_REQUEST_SINK = re.compile(
-    r"\b([A-Za-z_]\w*)\.(" + _GO_RESTY_VERBS + r")\s*\("
+    r"\b([A-Za-z_]\w*)(?:" + _GO_CHAIN_CALL + r")*?"
+    r"\.(" + _GO_RESTY_VERBS + r")\s*\("
 )
 _GO_RESTY_BASE_CHAIN_SINK = re.compile(
-    r"\bresty\.New\s*\([^)]*\)(?:\.\w+\([^)]*\))*?"
+    r"\bresty\.New\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r"(?:" + _GO_CHAIN_CALL + r")*?"
     r"\.(?:SetBaseURL|SetHostURL)\s*\("
 )
 _GO_RESTY_BASE_SINK = re.compile(
-    r"\b([A-Za-z_]\w*)\.(?:SetBaseURL|SetHostURL)\s*\("
+    r"\b([A-Za-z_]\w*)(?:\.(?!R\s*\()\w+"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*?"
+    r"\.(?:SetBaseURL|SetHostURL)\s*\("
 )
 # A service client dialled at a request-named
 # target reaches whatever internal service the
@@ -5656,6 +5695,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     fast_request_vars: set[str] = set()
     resty_client_vars: set[str] = set()
     resty_request_vars: set[str] = set()
+    # Unclosed multi-line cache options literals:
+    # (variable name or None for an inline client
+    # literal, brace depth).
+    pending_cache_opts: list[list] = []
     # c.Get is a header read only under the import
     # gate described at _GO_FIBER_HEADER_GET.
     extra_read = (
@@ -5690,6 +5733,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             fast_request_vars = set()
             resty_client_vars = set()
             resty_request_vars = set()
+            pending_cache_opts = []
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5723,6 +5767,72 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if zip_range.group(2) != "_":
                 tainted.add(zip_range.group(2))
                 url_tainted.add(zip_range.group(2))
+        # A multi-line cache options literal: fields
+        # arriving while it is unclosed are read at
+        # its top level only, so a nested literal's
+        # same-named field stays out. A tainted
+        # target field remembers the variable for
+        # the client construction, or flags an
+        # inline literal on the field line itself.
+        brace_text = _GO_STRING_LITERAL.sub('""', line)
+        brace_delta = brace_text.count("{") - brace_text.count("}")
+        if pending_cache_opts:
+            pending_name, pending_depth = pending_cache_opts[-1]
+            if pending_depth == 1 and any(
+                _go_arg_output_tainted(
+                    field.group(1), tainted, reader_vars, extra_read
+                )
+                for field in _GO_CACHE_TARGET_FIELD.finditer(line)
+            ):
+                if pending_name is not None:
+                    cache_target_vars.add(pending_name)
+                elif (
+                    "Database connection string from request input",
+                    line_no,
+                ) not in seen:
+                    seen.add(
+                        (
+                            "Database connection string "
+                            "from request input",
+                            line_no,
+                        )
+                    )
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Database connection string "
+                            "from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Connect only with a fixed driver and "
+                            "connection string; never let request "
+                            "data name the database server.",
+                        )
+                    )
+            pending_cache_opts[-1][1] = pending_depth + brace_delta
+            if pending_cache_opts[-1][1] <= 0:
+                pending_cache_opts.pop()
+        else:
+            assign_open = _GO_ASSIGN.match(line)
+            inline_open = _GO_CACHE_CLIENT_SINK.search(line)
+            literal_open = _GO_CACHE_OPTIONS_LITERAL_ANY.search(line)
+            if (
+                assign_open is not None
+                and _GO_CACHE_OPTIONS_LITERAL.match(
+                    assign_open.group(2).strip()
+                )
+                and brace_delta > 0
+            ):
+                pending_cache_opts.append(
+                    [assign_open.group(1), brace_delta]
+                )
+            elif (
+                inline_open is not None
+                and literal_open is not None
+                and literal_open.start() > inline_open.start()
+                and brace_delta > 0
+            ):
+                pending_cache_opts.append([None, brace_delta])
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and _go_arg_tainted(

@@ -7925,6 +7925,158 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_multiline_cache_options_flagged(self):
+        # A cache options literal on one line
+        # flagged, but the same literal spanning
+        # lines — opening brace on the assignment
+        # or client line, target field on a later
+        # line — audited clean. Inline, variable
+        # and cluster spellings now flag; a fixed
+        # target with request data as a password,
+        # another options type, a nested literal
+        # field and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClient(&redis.Options{\n'
+            '        Addr: v,\n'
+            '    })\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{\n'
+            '        Addr: v,\n'
+            '    }\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{\n'
+            '        Addrs: []string{v},\n'
+            '    }\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles.count(
+                    "Database connection string from request input"
+                ),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{\n'
+            '        Addr: "localhost:6379",\n'
+            '        Password: v,\n'
+            '    }\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &cache.Options{\n'
+            '        Addr: v,\n'
+            '    }\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{\n'
+            '        Addr: v,\n'
+            '    }\n'
+            '    opts = &redis.Options{Addr: "localhost:6379"}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_chained_setters_nested_calls_flagged(self):
+        # A chained setter before the target call
+        # audited clean when its argument was a
+        # nested call, and a setter chained on a
+        # remembered request value or before a
+        # document-store target was not tracked at
+        # all. Each spelling now flags; a fixed
+        # target with request data riding in the
+        # setter and another receiver stay clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New().SetHeader("X", '
+                'fmt.Sprintf("%s", "a")).R().Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    cl := resty.New()\n'
+                '    cl.R().SetHeader("X", '
+                'strings.TrimSpace("a")).Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    req := resty.New().R()\n'
+                '    req.SetHeader("X", '
+                'fmt.Sprintf("%s", "a")).Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    cl := resty.New()\n'
+                '    cl.SetHeader("X", '
+                'fmt.Sprintf("%s", "a")).SetBaseURL(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    options.Client().SetAuthSource("admin")'
+                '.ApplyURI(v)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    options.Client().SetAuthSource("admin")'
+                '.SetHosts([]string{v})\n'
+                '}',
+                "Database connection string from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().SetHeader("X", v).R()'
+            '.Get("https://example.com")\n'
+            '    options.Client().SetAuthSource(v)'
+            '.ApplyURI("mongodb://localhost")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.New().SetHeader("X", '
+            'fmt.Sprintf("%s", "a")).R().Get(v)\n'
+            '    other.Client().SetAuthSource("a").ApplyURI(v)\n'
+            '    req := other.New().R()\n'
+            '    req.SetHeader("X", "a").Get(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their
