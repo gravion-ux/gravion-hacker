@@ -2064,3 +2064,53 @@ values with no finding.
 Rule: a sink is defined by what the caller gets to choose — the
 server, the resolution target or the filesystem root — not only by
 the dial and open spellings already covered.
+
+## 2026-12-08 — Request field sources audited clean
+
+Header and query reads tainted, but the peer address, the URL
+authority and userinfo, and the trailer values handed back
+caller-supplied strings with no taint, so a sink reached through
+them audited clean.
+
+- Rejected: `a := r.RemoteAddr; os.Open(a)`,
+  `a := r.URL.Host; os.Open(a)`,
+  `a := r.URL.User.Username(); os.Open(a)` and
+  `a := r.Trailer.Get("X-Test"); os.Open(a)` produced no finding.
+- Corrected: `r.RemoteAddr`, `r.URL.Host` / `Opaque`,
+  `r.URL.User.Username()` / `Password()` / `String()` and the
+  `Trailer.Get` / `Values` / index reads now taint exactly like a
+  header read, inline or via a variable, on the `r.*` and
+  `c.Request.*` spellings. The same field on another receiver and
+  a clean reassignment stay clean. Pinned by
+  `test_source_go_request_field_sources_flagged`.
+
+Rule: caller-supplied data taints however the request hands it
+over — field, authority, userinfo or trailer — not only through
+the getter spellings already covered.
+
+## 2026-12-08 — System target sinks audited clean
+
+Exec, dial and file-open sinks were known, but no sink knew a
+request-named process to signal, executable to resolve, account
+to look up, address to bind, or path to resolve through its
+links, so each acted on a caller-chosen target with no finding.
+
+- Rejected: `syscall.Kill(n, syscall.SIGKILL)` with `n` parsed
+  from the request, `exec.LookPath(p)`, `user.Lookup(p)`,
+  `net.Listen("tcp", p)` and `filepath.EvalSymlinks(p)` produced
+  no finding.
+- Corrected: the pid argument of `syscall.Kill` now flags as
+  `Request-controlled process signal`, `exec.LookPath` as
+  `Request-named executable lookup`, the `user.Lookup` family as
+  `Request-controlled account lookup`, the address argument of
+  `net`/`tls.Listen` and `ListenPacket` as
+  `Request-controlled listen address`, and
+  `filepath.EvalSymlinks` as `Path traversal from request input`.
+  Fixed values, the same method on another receiver, a
+  request-chosen non-target argument and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_system_target_sinks_flagged`.
+
+Rule: a sink is defined by what the caller gets to choose — the
+process, program, account or bind address — not only by the
+exec and dial spellings already covered.

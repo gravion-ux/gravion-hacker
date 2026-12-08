@@ -112,27 +112,35 @@ _GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
 _GO_REQUEST_READ_CALL = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
     r"\.(?:URL\.Query\(\)\.(?:Get|Values)|FormValue|PostFormValue"
-    r"|(?:Form|PostForm)\.(?:Get|Values)|Header\.(?:Get|Values)"
+    r"|(?:Form|PostForm)\.(?:Get|Values)|(?:Header|Trailer)\.(?:Get|Values)"
     r"|PathValue)\s*\("
 )
 _GO_REQUEST_READ_INDEX = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
-    r"\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
+    r"\.(?:URL\.Query\(\)|Form|PostForm|Header|Trailer)"
+    r"\s*\[\s*['\"][^'\"]*['\"]\s*\]"
 )
 # The request also hands its data over as plain
 # fields and header-backed methods, not only as
 # FormValue-style calls: r.URL.Path, r.RequestURI
 # and r.Host are caller-chosen strings, and
 # r.UserAgent(), r.Referer() and r.Cookie(name)
-# read header values the caller sent. Each is
-# the same untrusted data as a query read, so
-# each taints the same way. No call-site pattern
-# covers these spellings, so the taint pass owns
-# them outright, inline and via a variable.
+# read header values the caller sent. The peer
+# address (r.RemoteAddr), the authority and
+# userinfo inside the URL (r.URL.Host,
+# r.URL.User.Username() / Password()) and the
+# trailer values read through the call/index
+# spellings above are caller-supplied the same
+# way. Each is the same untrusted data as a
+# query read, so each taints the same way. No
+# call-site pattern covers these spellings, so
+# the taint pass owns them outright, inline and
+# via a variable.
 _GO_REQUEST_FIELD_READ = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
-    r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment)\b"
-    r"|URL\.String\s*\(|RequestURI\b|Host\b"
+    r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment|Host|Opaque)\b"
+    r"|URL\.User\.(?:Username|Password|String)\s*\("
+    r"|URL\.String\s*\(|RequestURI\b|Host\b|RemoteAddr\b"
     r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\("
     r"|MultipartForm\.(?:Value|File)\b)"
 )
@@ -4265,7 +4273,7 @@ _GO_FS_MUTATE_SINK = re.compile(
     r"\bos\.(?:MkdirAll|Mkdir|Chmod|Chown|Lchown|Chtimes|Truncate"
     r"|Chdir|Stat|Lstat|Readlink|OpenRoot)\s*\("
     r"|\b(?:os|ioutil)\.ReadDir\s*\("
-    r"|\bfilepath\.(?:Glob|WalkDir|Walk)\s*\("
+    r"|\bfilepath\.(?:Glob|WalkDir|Walk|EvalSymlinks)\s*\("
     r"|\bzip\.OpenReader\s*\("
     r"|\bhttp\.Dir\s*\("
 )
@@ -4347,6 +4355,54 @@ _GO_FS_ROOT_SINKS = (
     (re.compile(r"\bhttp\.ServeFileFS\s*\("), (3,)),
     (re.compile(r"\bfs\.(?:ReadFile|Glob|Sub|Stat)\s*\("), (1,)),
     (re.compile(r"\btls\.LoadX509KeyPair\s*\("), (0, 1)),
+)
+# System targets named by request data act on
+# whatever the caller picks: syscall.Kill signals
+# the process its first argument names,
+# exec.LookPath resolves the executable name it
+# is handed against the search path, the
+# user.Lookup family resolves the account or
+# group it is handed, and net/tls.Listen (and
+# ListenPacket) bind the address in their second
+# argument. Only the target argument is
+# inspected — a request-chosen signal beside a
+# fixed pid, or a request-chosen network beside
+# a fixed address, stays clean.
+_GO_SYSTEM_TARGET_SINKS = (
+    (
+        re.compile(r"\bsyscall\.Kill\s*\("),
+        0,
+        "Request-controlled process signal",
+        "high",
+        "Signal only fixed or owned process ids; never let "
+        "request data name the process to signal.",
+    ),
+    (
+        re.compile(r"\bexec\.LookPath\s*\("),
+        0,
+        "Request-named executable lookup",
+        "medium",
+        "Resolve only fixed executable names; never let "
+        "request data name a program to find on the path.",
+    ),
+    (
+        re.compile(
+            r"\buser\.(?:Lookup|LookupId|LookupGroup|LookupGroupId)\s*\("
+        ),
+        0,
+        "Request-controlled account lookup",
+        "medium",
+        "Look up only fixed or allow-listed accounts; never "
+        "let request data name the account or group.",
+    ),
+    (
+        re.compile(r"\b(?:net|tls)\.(?:Listen|ListenPacket)\s*\("),
+        1,
+        "Request-controlled listen address",
+        "high",
+        "Bind only fixed or allow-listed addresses; never "
+        "let request data name the interface or port.",
+    ),
 )
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
@@ -5924,6 +5980,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "Resolve request-supplied names inside a "
                             "fixed directory and reject paths that "
                             "escape it.",
+                        )
+                    )
+        for pattern, target_index, title, severity, advice in (
+            _GO_SYSTEM_TARGET_SINKS
+        ):
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    len(args) > target_index
+                    and _go_arg_output_tainted(
+                        args[target_index],
+                        tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    and (title, line_no) not in seen
+                ):
+                    seen.add((title, line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            title,
+                            severity,
+                            f"{source}:{line_no}",
+                            advice,
                         )
                     )
         for match in _GO_FILE_JOIN_SINK.finditer(line):

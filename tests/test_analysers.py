@@ -6906,6 +6906,182 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_request_field_sources_flagged(self):
+        # Header and query reads tainted, but the
+        # peer address, the URL authority and
+        # userinfo, and the trailer values handed
+        # back caller-supplied strings with no
+        # taint. Each now flags at a sink; the same
+        # field on another receiver and a clean
+        # reassignment stay clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.RemoteAddr\n'
+            '    os.Open(a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    os.Open(r.RemoteAddr)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Request.RemoteAddr\n'
+            '    os.Open(a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.URL.Host\n'
+            '    os.Open(a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.URL.User.Username()\n'
+            '    os.Open(a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a, ok := r.URL.User.Password()\n'
+            '    os.Open(a)\n'
+            '    _ = ok\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.Trailer.Get("X-Test")\n'
+            '    os.Open(a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    os.Open(r.Trailer.Get("X-Test"))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.Trailer.Values("X-Test")\n'
+            '    os.Open(a[0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.Trailer["X-Test"][0]\n'
+            '    os.Open(a)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := cfg.RemoteAddr\n'
+            '    b := cfg.URL.Host\n'
+            '    os.Open(a)\n'
+            '    os.Open(b)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.RemoteAddr\n'
+            '    a = "fixed"\n'
+            '    os.Open(a)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_system_target_sinks_flagged(self):
+        # Exec, dial and file-open sinks were known,
+        # but no sink knew a request-named process
+        # to signal, executable to resolve, account
+        # to look up, address to bind, or path to
+        # resolve through its links. Each now
+        # flags; fixed values, the same method on
+        # another receiver, a non-target argument
+        # and a clean reassignment stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    n, _ := strconv.Atoi(r.FormValue("p"))\n'
+                '    syscall.Kill(n, syscall.SIGKILL)\n'
+                '}',
+                "Request-controlled process signal",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    exec.LookPath(p)\n'
+                '}',
+                "Request-named executable lookup",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    user.Lookup(r.FormValue("p"))\n'
+                '}',
+                "Request-controlled account lookup",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    user.LookupGroupId(p)\n'
+                '}',
+                "Request-controlled account lookup",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    net.Listen("tcp", p)\n'
+                '}',
+                "Request-controlled listen address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    tls.Listen("tcp", p, cfg)\n'
+                '}',
+                "Request-controlled listen address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    net.ListenPacket("udp", p)\n'
+                '}',
+                "Request-controlled listen address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    filepath.EvalSymlinks(p)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    syscall.Kill(1234, syscall.SIGTERM)\n'
+            '    exec.LookPath("git")\n'
+            '    user.Lookup("root")\n'
+            '    net.Listen("tcp", "127.0.0.1:0")\n'
+            '    filepath.EvalSymlinks("/srv/www")\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    s, _ := strconv.Atoi(r.FormValue("s"))\n'
+            '    syscall.Kill(1234, syscall.Signal(s))\n'
+            '    nw := r.FormValue("n")\n'
+            '    net.Listen(nw, "127.0.0.1:0")\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := r.FormValue("p")\n'
+            '    proc.Kill(p)\n'
+            '    store.Lookup(p)\n'
+            '    cache.Listen("tcp", p)\n'
+            '    dir.EvalSymlinks(p)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := r.FormValue("p")\n'
+            '    p = "fixed"\n'
+            '    exec.LookPath(p)\n'
+            '    user.Lookup(p)\n'
+            '    net.Listen("tcp", p)\n'
+            '    filepath.EvalSymlinks(p)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their
