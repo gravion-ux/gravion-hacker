@@ -4262,11 +4262,34 @@ _GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
 # enough: the caller picks what is linked or
 # where the link lands.
 _GO_FS_MUTATE_SINK = re.compile(
-    r"\bos\.(?:MkdirAll|Mkdir|Chmod|Chown|Lchown|Chtimes|Truncate)\s*\("
+    r"\bos\.(?:MkdirAll|Mkdir|Chmod|Chown|Lchown|Chtimes|Truncate"
+    r"|Chdir|Stat|Lstat|Readlink|OpenRoot)\s*\("
     r"|\b(?:os|ioutil)\.ReadDir\s*\("
     r"|\bfilepath\.(?:Glob|WalkDir|Walk)\s*\("
+    r"|\bzip\.OpenReader\s*\("
+    r"|\bhttp\.Dir\s*\("
 )
 _GO_FS_LINK_SINK = re.compile(r"\bos\.(?:Link|Symlink)\s*\(")
+# Temp creation takes a directory and a name
+# pattern, and either request-named is enough:
+# the caller picks where the file lands or what
+# it is called. The ioutil spellings are the
+# same calls under their older names. Serving
+# a request-named directory (http.Dir, usually
+# inside http.FileServer) and opening a
+# request-named archive (zip.OpenReader) ride
+# the mutate sink above; changing into,
+# stat-ing or reading the link target of a
+# request-named path probes the same tree.
+_GO_FS_TEMP_SINK = re.compile(
+    r"\bos\.(?:CreateTemp|MkdirTemp)\s*\("
+    r"|\bioutil\.(?:TempFile|TempDir)\s*\("
+)
+# Loading a plugin by a request-named path
+# runs whatever code that file carries in this
+# process, so plugin.Open is a code-load sink,
+# not a plain file open.
+_GO_PLUGIN_OPEN_SINK = re.compile(r"\bplugin\.Open\s*\(")
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
 # A wildcard bind address held in a variable
@@ -5524,6 +5547,51 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "Resolve request-supplied names inside a "
                         "fixed directory and reject paths that "
                         "escape it.",
+                    )
+                )
+        for match in _GO_FS_TEMP_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                any(
+                    _go_arg_output_tainted(
+                        arg, tainted, reader_vars, extra_read
+                    )
+                    for arg in args[:2]
+                )
+                and ("Path traversal from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Path traversal from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Path traversal from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Resolve request-supplied names inside a "
+                        "fixed directory and reject paths that "
+                        "escape it.",
+                    )
+                )
+        for match in _GO_PLUGIN_OPEN_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                args
+                and _go_arg_output_tainted(
+                    args[0], tainted, reader_vars, extra_read
+                )
+                and ("Request-named code load", line_no) not in seen
+            ):
+                seen.add(("Request-named code load", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Request-named code load",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Load plugins only from fixed paths you "
+                        "control; never let request data name "
+                        "code to run in this process.",
                     )
                 )
         for match in _GO_FILE_JOIN_SINK.finditer(line):

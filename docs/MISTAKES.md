@@ -1928,3 +1928,43 @@ with no finding.
 Rule: when a sink is chained off a constructor, the same sink on a
 variable holding that constructor's value is the same sink — track
 the variable like a decoder.
+
+## 2026-12-08 — Filesystem probe/temp/serve/archive sinks audited clean
+
+The filesystem family knew open/read/write, delete/rename, mutate,
+link and list, but the probe, temp-creation, directory-serve and
+archive-open twins acted on a request-named path with no finding.
+
+- Rejected: `d := c.Query("d"); os.Chdir(d)`, `os.Stat(c.Query("f"))`,
+  `os.CreateTemp(d, "x*")`, `os.MkdirTemp("/tmp", p)`,
+  `http.FileServer(http.Dir(c.Query("d")))` and `zip.OpenReader(p)`
+  produced no finding.
+- Corrected: the path argument of `os.Chdir`/`Stat`/`Lstat`/
+  `Readlink`/`OpenRoot`, `zip.OpenReader` and `http.Dir`, and either
+  the directory or pattern argument of `os.CreateTemp`/`MkdirTemp`
+  and `ioutil.TempFile`/`TempDir`, now flag as
+  `Path traversal from request input` when request-derived. A fixed
+  path, the same method on another receiver and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_filesystem_probe_temp_serve_sinks_flagged`.
+
+Rule: when a path sink covers read and mutate, cover the probe,
+temp, serve and archive spellings too — naming where the process
+looks, creates, serves or unpacks is the same traversal.
+
+## 2026-12-08 — Request-named plugin load audited clean
+
+No sink knew `plugin.Open`, so request data naming a plugin file
+loaded and ran that file's code in-process with no finding.
+
+- Rejected: `p := c.Query("p"); plugin.Open(p)`,
+  `plugin.Open(c.Query("p"))` and `plugin.Open(r.FormValue("p"))`
+  produced no finding.
+- Corrected: the path argument of `plugin.Open` now flags as
+  `Request-named code load` when request-derived, inline or via a
+  variable. A fixed path, an `Open` on another receiver and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_plugin_open_code_load_flagged`.
+
+Rule: loading code by name is stronger than opening a file by name —
+when file sinks exist, the code-load spelling is a sink of its own.

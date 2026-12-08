@@ -6412,6 +6412,129 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_filesystem_probe_temp_serve_sinks_flagged(self):
+        # The mutate/link family still missed the
+        # probe, temp-creation, directory-serve and
+        # archive-open spellings. Each now flags; a
+        # fixed path, the same method on another
+        # receiver and a clean reassignment stay
+        # clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    os.Chdir(d)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    os.Stat(c.Query("f"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Lstat(f)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Readlink(f)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    os.OpenRoot(d)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    os.CreateTemp(d, "x*")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    os.MkdirTemp("/tmp", p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    ioutil.TempFile(d, "x*")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    ioutil.TempDir("/tmp", p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    http.FileServer(http.Dir(c.Query("d")))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    zip.OpenReader(p)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    os.Chdir("/srv/app")\n'
+            '    os.CreateTemp("/tmp", "x*")\n'
+            '    http.FileServer(http.Dir("/srv/static"))\n'
+            '    zip.OpenReader("/srv/a.zip")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    store.Chdir(d)\n'
+            '    store.CreateTemp(d, "x*")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    d = "/srv/app"\n'
+            '    os.Chdir(d)\n'
+            '    os.CreateTemp(d, "x*")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_plugin_open_code_load_flagged(self):
+        # Loading a plugin by a request-named path
+        # runs that file's code in this process, but
+        # plugin.Open audited clean. It now flags
+        # inline or via a variable; a fixed path, an
+        # Open on another receiver and a clean
+        # reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    plugin.Open(p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    plugin.Open(c.Query("p"))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    plugin.Open(r.FormValue("p"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Request-named code load", titles, code)
+            self.assertEqual(
+                titles.count("Request-named code load"), 1, code
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    plugin.Open("/opt/app/plugin.so")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    store.Open(p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    p = "/opt/app/plugin.so"\n'
+            '    plugin.Open(p)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their
