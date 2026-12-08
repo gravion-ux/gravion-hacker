@@ -6268,6 +6268,150 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_network_dial_lookup_sinks_flagged(self):
+        # SSRF checks knew the HTTP client spellings,
+        # but a raw dial or DNS lookup to a request-
+        # named address audited clean. Each spelling
+        # now flags its address/host argument; a fixed
+        # address, a request value riding as the
+        # network name, and a clean reassignment stay
+        # clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    a := r.FormValue("a")\n'
+            '    net.Dial("tcp", a)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    net.Dial("tcp", r.FormValue("a"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    net.DialTimeout("tcp", c.Query("a"), time.Second)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    tls.Dial("tcp", a, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    tls.DialWithDialer(d, "tcp", a, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    dialer.DialContext(ctx, "tcp", a)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    net.LookupHost(a)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    resolver.LookupIPAddr(ctx, a)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    net.Dial("tcp", a+":80")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "SSRF-prone dynamic network address", titles, code
+            )
+            self.assertEqual(
+                titles.count("SSRF-prone dynamic network address"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    net.Dial("tcp", "example.com:80")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    n := c.Query("n")\n'
+            '    net.Dial(n, "example.com:80")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    a = "example.com:80"\n'
+            '    net.Dial("tcp", a)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    net.LookupHost("example.com")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_filesystem_mutate_link_sinks_flagged(self):
+        # File sinks knew open/read/write/delete, but
+        # the create/metadata/list twins and the
+        # link spellings audited clean on a request-
+        # named path. Each now flags; a fixed path, a
+        # request value riding as the mode, a clean
+        # reassignment and the same method on another
+        # receiver stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    os.MkdirAll(d, 0755)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Chmod(f, 0644)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Symlink(f, "/tmp/x")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    f := c.Query("f")\n'
+            '    os.Symlink("/etc/passwd", f)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    os.ReadDir(c.Query("d"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    filepath.Glob(p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    filepath.Walk(p, fn)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    os.Truncate(r.FormValue("f"), 0)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    os.MkdirAll("/tmp/app", 0755)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    m := c.Query("m")\n'
+            '    os.MkdirAll("/tmp/app", m)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    d = "/tmp/app"\n'
+            '    os.MkdirAll(d, 0755)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    d := c.Query("d")\n'
+            '    store.MkdirAll(d, 0755)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew

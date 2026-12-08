@@ -4251,6 +4251,22 @@ _GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
 # call-site pattern, which _go_arg_tainted
 # already excludes to avoid double-reporting.
 _GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
+# The filesystem twins of the delete sink create,
+# retime, re-own, truncate or list whatever path
+# they are handed — os.MkdirAll / os.Chmod /
+# os.Truncate / os.ReadDir and the filepath
+# Glob / Walk spellings — so a request-named
+# first argument flags exactly like a request-
+# named open. Link and Symlink take two path
+# arguments, and either one request-named is
+# enough: the caller picks what is linked or
+# where the link lands.
+_GO_FS_MUTATE_SINK = re.compile(
+    r"\bos\.(?:MkdirAll|Mkdir|Chmod|Chown|Lchown|Chtimes|Truncate)\s*\("
+    r"|\b(?:os|ioutil)\.ReadDir\s*\("
+    r"|\bfilepath\.(?:Glob|WalkDir|Walk)\s*\("
+)
+_GO_FS_LINK_SINK = re.compile(r"\bos\.(?:Link|Symlink)\s*\(")
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
 # A wildcard bind address held in a variable
@@ -4524,6 +4540,34 @@ _GO_HTTP_SINK_CALL = re.compile(
 )
 _GO_NEW_REQUEST_CALL = re.compile(r"\bhttp\.NewRequest\s*\(")
 _GO_NEW_REQUEST_CTX_CALL = re.compile(r"\bhttp\.NewRequestWithContext\s*\(")
+# SSRF does not need an HTTP client: a raw dial
+# to a request-named address — net.Dial /
+# DialTimeout, the tls twins, or a dialer value's
+# Dial / DialContext — reaches internal services
+# the caller names, and a DNS lookup of a
+# request-named host (net.LookupHost and family,
+# or a resolver value's Lookup* with the context
+# first) probes the same internal namespace. The
+# address or host argument flags; a fixed address
+# and a request value riding as the network name
+# or a later option stay clean.
+_GO_DIAL_SINK = re.compile(
+    r"\b(?:net|tls)\.(?:DialTimeout|Dial)\s*\("
+)
+_GO_DIAL_WITH_DIALER_SINK = re.compile(
+    r"\btls\.DialWithDialer\s*\("
+)
+_GO_DIALER_SINK = re.compile(
+    r"\b(?:dialer|netDialer)\.(DialContext|Dial)\s*\("
+)
+_GO_LOOKUP_SINK = re.compile(
+    r"\bnet\.(?:LookupHost|LookupIP|LookupAddr|LookupCNAME"
+    r"|LookupMX|LookupNS|LookupTXT)\s*\("
+)
+_GO_RESOLVER_LOOKUP_SINK = re.compile(
+    r"\bresolver\.(?:LookupHost|LookupIPAddr|LookupAddr"
+    r"|LookupCNAME|LookupMX|LookupNS|LookupTXT)\s*\("
+)
 # A response header value copied from request
 # data lets the caller steer response headers
 # (cache poisoning, reflected header values):
@@ -5239,6 +5283,73 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "never interpolate untrusted input into the URL.",
                         )
                     )
+        for pattern, addr_index in (
+            (_GO_DIAL_SINK, 1),
+            (_GO_DIAL_WITH_DIALER_SINK, 2),
+            (_GO_LOOKUP_SINK, 0),
+            (_GO_RESOLVER_LOOKUP_SINK, 1),
+        ):
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    len(args) > addr_index
+                    and _go_arg_output_tainted(
+                        args[addr_index],
+                        tainted | url_tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    and (
+                        "SSRF-prone dynamic network address",
+                        line_no,
+                    )
+                    not in seen
+                ):
+                    seen.add(
+                        ("SSRF-prone dynamic network address", line_no)
+                    )
+                    findings.append(
+                        Finding(
+                            "source",
+                            "SSRF-prone dynamic network address",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Dial and resolve only fixed or "
+                            "allow-listed addresses; never let "
+                            "request data name the host.",
+                        )
+                    )
+        for match in _GO_DIALER_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            addr_index = 2 if match.group(1) == "DialContext" else 1
+            if (
+                len(args) > addr_index
+                and _go_arg_output_tainted(
+                    args[addr_index],
+                    tainted | url_tainted,
+                    reader_vars,
+                    extra_read,
+                )
+                and (
+                    "SSRF-prone dynamic network address",
+                    line_no,
+                )
+                not in seen
+            ):
+                seen.add(
+                    ("SSRF-prone dynamic network address", line_no)
+                )
+                findings.append(
+                    Finding(
+                        "source",
+                        "SSRF-prone dynamic network address",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Dial and resolve only fixed or "
+                        "allow-listed addresses; never let "
+                        "request data name the host.",
+                    )
+                )
         for match in _GO_EXEC_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
                 if _go_arg_tainted(arg, tainted, reader_vars=reader_vars, extra_read=extra_read):
@@ -5337,6 +5448,52 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             )
                         )
                     break
+        for match in _GO_FS_MUTATE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                args
+                and _go_arg_output_tainted(
+                    args[0], tainted, reader_vars, extra_read
+                )
+                and ("Path traversal from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Path traversal from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Path traversal from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Resolve request-supplied names inside a "
+                        "fixed directory and reject paths that "
+                        "escape it.",
+                    )
+                )
+        for match in _GO_FS_LINK_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                any(
+                    _go_arg_output_tainted(
+                        arg, tainted, reader_vars, extra_read
+                    )
+                    for arg in args[:2]
+                )
+                and ("Path traversal from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Path traversal from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Path traversal from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Resolve request-supplied names inside a "
+                        "fixed directory and reject paths that "
+                        "escape it.",
+                    )
+                )
         for match in _GO_FILE_JOIN_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
                 if _go_arg_tainted(arg, tainted, reader_vars=reader_vars, extra_read=extra_read):

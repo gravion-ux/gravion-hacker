@@ -1840,3 +1840,49 @@ target-first `c.Redirect(url)`, the `c.SendFile` / `c.Download` /
 Rule: when a sink check covers one framework's spelling, cover the
 other framework's spelling of the same operation too — argument
 order and method name do not change what the sink does.
+
+## 2026-12-08 — Raw dial and DNS lookup to request-named address audited clean
+
+The SSRF checks knew the HTTP client spellings, but a raw network
+dial or DNS lookup aimed by request data reached internal services
+with no finding.
+
+- Rejected: `a := r.FormValue("a"); net.Dial("tcp", a)`,
+  `net.DialTimeout("tcp", c.Query("a"), time.Second)`,
+  `tls.Dial("tcp", a, nil)` and `net.LookupHost(a)` produced no
+  finding.
+- Corrected: the address/host argument of `net`/`tls` Dial and
+  DialTimeout, `tls.DialWithDialer`, a dialer value's Dial /
+  DialContext, the `net.Lookup*` family and a resolver value's
+  Lookup* now flags as `SSRF-prone dynamic network address` when
+  request-derived — inline, via a tainted variable or concatenation.
+  A fixed address, a request value riding as the network name and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_network_dial_lookup_sinks_flagged`.
+
+Rule: SSRF is naming the destination, not the protocol — when an
+HTTP-client sink exists, the raw dial and lookup spellings of the
+same reach are sinks too.
+
+## 2026-12-08 — Filesystem create/metadata/link/list sinks audited clean
+
+The file sinks knew open/read/write and delete/rename, but the
+create, metadata, listing and link twins acted on a request-named
+path with no finding.
+
+- Rejected: `d := c.Query("d"); os.MkdirAll(d, 0755)`,
+  `os.Chmod(f, 0644)`, `os.Symlink(f, "/tmp/x")`,
+  `os.ReadDir(c.Query("d"))` and `filepath.Glob(p)` produced no
+  finding.
+- Corrected: the path argument of `os.Mkdir`/`MkdirAll`, `Chmod`,
+  `Chown`/`Lchown`, `Chtimes`, `Truncate`, `ReadDir` and
+  `filepath.Glob`/`Walk`/`WalkDir`, and either path argument of
+  `os.Link`/`Symlink`, now flags as
+  `Path traversal from request input` when request-derived. A fixed
+  path, a request value riding as the mode, a clean reassignment
+  and the same method on another receiver stay clean. Pinned by
+  `test_source_go_filesystem_mutate_link_sinks_flagged`.
+
+Rule: when a path sink covers read and delete, cover the whole
+filesystem family — creating, re-owning, linking or listing a
+request-named path is the same traversal.
