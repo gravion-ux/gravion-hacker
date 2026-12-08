@@ -7412,6 +7412,191 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_service_dial_and_listen_sinks_flagged(self):
+        # A raw net.Dial to a request-named address
+        # flagged, but a service client dialled at
+        # a request-named target and a one-call
+        # server bound to a request-named address
+        # audited clean. Each now flags; fixed
+        # targets, the same method on another
+        # receiver and a clean reassignment stay
+        # clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := grpc.Dial(v)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) { '
+                'conn, _ := grpc.Dial(c.Query("v")); _ = conn }',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := grpc.DialContext(ctx, v)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := grpc.NewClient(v)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := amqp.Dial(v)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := amqp.DialConfig(v, cfg)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _ := amqp.DialTLS(v, cfg)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    cl, _ := smtp.Dial(v)\n'
+                '    _ = cl\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _, _ := websocket.DefaultDialer.Dial(v, nil)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    conn, _, _ := websocket.DefaultDialer.DialContext(ctx, v, nil)\n'
+                '    _ = conn\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    http.ListenAndServe(v, nil)\n'
+                '}',
+                "Request-controlled listen address",
+            ),
+            (
+                'func h(c *gin.Context) { '
+                'http.ListenAndServe(c.Query("v"), nil) }',
+                "Request-controlled listen address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    http.ListenAndServeTLS(v, "c.pem", "k.pem", nil)\n'
+                '}',
+                "Request-controlled listen address",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    conn, _ := grpc.Dial("localhost:50051", grpc.WithUserAgent(v))\n'
+            '    _ = conn\n'
+            '    http.ListenAndServe("127.0.0.1:8080", nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    conn, _ := store.Dial(v)\n'
+            '    _ = conn\n'
+            '    app.ListenAndServe(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "localhost:50051"\n'
+            '    conn, _ := grpc.Dial(v)\n'
+            '    _ = conn\n'
+            '    http.ListenAndServe(v, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_template_name_sinks_flagged(self):
+        # Parsing a template from request data
+        # flagged, but letting request data choose
+        # which template renders audited clean.
+        # The context HTML name and the
+        # ExecuteTemplate name now flag; a fixed
+        # name with request data as render data,
+        # the same method on another receiver and
+        # a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.HTML(200, v, nil)\n'
+            '}',
+            'func h(c *gin.Context) { c.HTML(200, c.Query("v"), nil) }',
+            'func h(ctx *gin.Context) {\n'
+            '    v := ctx.Query("v")\n'
+            '    ctx.HTML(200, v, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    tmpl.ExecuteTemplate(w, v, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    t := template.New("x")\n'
+            '    t.ExecuteTemplate(w, v, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("Template name from request input", titles, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.HTML(200, "index.html", v)\n'
+            '    tmpl.ExecuteTemplate(w, "index.html", v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    page.HTML(200, v, nil)\n'
+            '    store.ExecuteTemplate(w, v, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "index.html"\n'
+            '    c.HTML(200, v, nil)\n'
+            '    tmpl.ExecuteTemplate(w, v, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

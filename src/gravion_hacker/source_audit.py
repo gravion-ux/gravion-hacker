@@ -4374,6 +4374,26 @@ _GO_SAVE_UPLOAD_SINK = re.compile(
 _GO_SQL_OPEN_SINK = re.compile(
     r"\b(?:sql\.Open|sqlx\.(?:Open|Connect|MustConnect))\s*\("
 )
+# A service client dialled at a request-named
+# target reaches whatever internal service the
+# caller names, exactly like a raw net.Dial:
+# the remote-procedure and message-queue dial
+# spellings take the target or broker URL
+# first (after the context for DialContext),
+# the mail dial takes the server address, and
+# the websocket dialer takes the socket URL.
+# Only the target argument is inspected — a
+# fixed target with request data riding as a
+# later option stays clean.
+_GO_SERVICE_DIAL_SINKS = (
+    (re.compile(r"\bgrpc\.(?:Dial|NewClient)\s*\("), 0),
+    (re.compile(r"\bgrpc\.DialContext\s*\("), 1),
+    (re.compile(r"\bamqp\.(?:Dial|DialConfig|DialTLS)\s*\("), 0),
+    (re.compile(r"\bsmtp\.Dial\s*\("), 0),
+    (re.compile(r"\bwebsocket\.Dial\s*\("), 0),
+    (re.compile(r"\bwebsocket\.DefaultDialer\.Dial\s*\("), 0),
+    (re.compile(r"\bwebsocket\.DefaultDialer\.DialContext\s*\("), 1),
+)
 _GO_RESOLVE_SINKS = (
     (re.compile(r"\bnet\.LookupSRV\s*\("), 2),
     (re.compile(r"\bnet\.LookupPort\s*\("), 1),
@@ -4440,6 +4460,19 @@ _GO_SYSTEM_TARGET_SINKS = (
     (
         re.compile(r"\b(?:net|tls)\.(?:Listen|ListenPacket)\s*\("),
         1,
+        "Request-controlled listen address",
+        "high",
+        "Bind only fixed or allow-listed addresses; never "
+        "let request data name the interface or port.",
+    ),
+    (
+        # The one-call server spellings bind the
+        # address in their first argument, so a
+        # request-named address there binds
+        # whatever interface and port the caller
+        # picks, exactly like net.Listen.
+        re.compile(r"\bhttp\.ListenAndServe(?:TLS)?\s*\("),
+        0,
         "Request-controlled listen address",
         "high",
         "Bind only fixed or allow-listed addresses; never "
@@ -4853,6 +4886,23 @@ _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
 # the variable stay clean.
 _GO_TEMPLATE_VAR_PARSE_SINK = re.compile(
     r"\b([A-Za-z_]\w*)\.(ParseFiles|ParseGlob|ParseFS|Parse)\s*\("
+)
+# Choosing which template renders is its own
+# sink: a request-named template lets the
+# caller render templates meant for other
+# audiences. The context HTML shortcut takes
+# the name after the status code, and
+# ExecuteTemplate takes it after the writer,
+# on a tracked template variable or a plainly
+# named template receiver. A fixed name, the
+# same method on another receiver and request
+# data riding as the render data stay clean —
+# the engine escapes the data it writes.
+_GO_GIN_HTML_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.HTML\s*\("
+)
+_GO_TEMPLATE_EXECUTE_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.ExecuteTemplate\s*\("
 )
 _GO_TEMPLATE_NEW = re.compile(r"\btemplate\.New\s*\(")
 _GO_TEMPLATE_CLONE = re.compile(r"^\s*([A-Za-z_]\w*)\.Clone\s*\(")
@@ -6016,7 +6066,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "data name the database server.",
                     )
                 )
-        for pattern, addr_index in _GO_RESOLVE_SINKS:
+        for pattern, addr_index in _GO_RESOLVE_SINKS + _GO_SERVICE_DIAL_SINKS:
             for match in pattern.finditer(line):
                 args = _go_split_args(line[match.end():])
                 if (
@@ -6265,6 +6315,56 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "Render fixed templates with user data "
                         "as context values; never build template "
                         "source from input.",
+                    )
+                )
+        for match in _GO_GIN_HTML_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                len(args) > 1
+                and _go_arg_request_derived(
+                    args[1], tainted, reader_vars, extra_read
+                )
+                and ("Template name from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Template name from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Template name from request input",
+                        "medium",
+                        f"{source}:{line_no}",
+                        "Render only fixed or allow-listed "
+                        "templates; never let request data "
+                        "name the template.",
+                    )
+                )
+        for match in _GO_TEMPLATE_EXECUTE_SINK.finditer(line):
+            if match.group(1) not in template_vars and match.group(1) not in (
+                "tmpl",
+                "template",
+                "tpl",
+            ):
+                continue
+            args = _go_split_args(line[match.end():])
+            if (
+                len(args) > 1
+                and _go_arg_request_derived(
+                    args[1], tainted, reader_vars, extra_read
+                )
+                and ("Template name from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Template name from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Template name from request input",
+                        "medium",
+                        f"{source}:{line_no}",
+                        "Render only fixed or allow-listed "
+                        "templates; never let request data "
+                        "name the template.",
                     )
                 )
         for match in _GO_TEMPLATE_HTML_SINK.finditer(line):

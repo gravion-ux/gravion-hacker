@@ -2198,3 +2198,45 @@ variable by a request-chosen name was never flagged.
 Rule: a sink is defined by what the caller gets to choose —
 the path or variable acted on — not only by the os spelling
 already covered.
+
+## 2026-12-09 — Service dial and listen sinks audited clean
+
+A raw dial to a request-named address flagged, but a service
+client dialled at a request-named target and a one-call server
+bound to a request-named address reached the network clean.
+
+- Rejected: `v := c.Query("v")` then `grpc.Dial(v)`,
+  `amqp.Dial(v)`, `smtp.Dial(v)`,
+  `websocket.DefaultDialer.Dial(v, nil)` and
+  `http.ListenAndServe(v, nil)` produced no finding.
+- Corrected: the remote-procedure dial spellings (`Dial`,
+  `DialContext`, `NewClient`), the message-queue dial
+  spellings (`Dial`, `DialConfig`, `DialTLS`), `smtp.Dial`
+  and the websocket dial spellings now flag as `SSRF-prone
+  dynamic network address`, and `http.ListenAndServe` /
+  `ListenAndServeTLS` flag as `Request-controlled listen
+  address`. Fixed targets, the same method on another
+  receiver and a clean reassignment stay clean. Pinned by
+  `test_source_go_service_dial_and_listen_sinks_flagged`.
+
+Rule: a sink is defined by who chooses the endpoint — the
+caller naming the service or bind address — not only by the
+raw dial spelling already covered.
+
+## 2026-12-09 — Template name sinks audited clean
+
+Parsing a template from request data flagged, but letting
+request data choose which template renders audited clean.
+
+- Rejected: `v := c.Query("v")` then `c.HTML(200, v, nil)`
+  and `tmpl.ExecuteTemplate(w, v, nil)` produced no finding.
+- Corrected: the context `HTML` name argument and the
+  `ExecuteTemplate` name argument on a tracked or plainly
+  named template receiver now flag as `Template name from
+  request input`. A fixed name with request data as render
+  data, the same method on another receiver and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_template_name_sinks_flagged`.
+
+Rule: choosing which template renders is a sink of its own,
+separate from parsing template source or passing render data.
