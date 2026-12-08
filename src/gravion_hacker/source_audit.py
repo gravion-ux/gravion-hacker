@@ -4332,13 +4332,21 @@ _GO_EXEC_SINK = re.compile(
 # destination) and the raw-query spelling
 # db.Raw(q) all run whatever query text they are
 # handed, so a request-named query flags under
-# those names too.
+# those names too. The clause-builder spellings
+# splice their first argument into the statement
+# the same way — db.Where(cond), db.Order(col),
+# db.Group / db.Having / db.Joins / db.Table and
+# the single-argument db.Select(cols) — so a
+# request-named clause flags too, while a fixed
+# clause with the request value riding as a bound
+# argument after it stays clean.
 _GO_SQL_SINK = re.compile(
     r"\b(?:db|tx|conn|database|sqlDB|dbConn)"
     r"\.(QueryRowxContext|QueryxContext|MustExecContext"
     r"|GetContext|SelectContext|QueryContext|QueryRowContext"
     r"|ExecContext|PrepareContext|QueryRowx|Queryx|MustExec"
     r"|NamedExec|NamedQuery|PrepareNamed|Preparex|Raw|Get|Select"
+    r"|Where|Or|Not|Order|Group|Having|Joins|Table"
     r"|Query|QueryRow|Exec|Prepare)\s*\("
 )
 # An index read handed straight to a sink
@@ -4587,6 +4595,23 @@ _GO_TEMPLATE_FILE_SINK = re.compile(
 _GO_TEMPLATE_NEW_PARSE_SINK = re.compile(
     r"\btemplate\.New\s*\([^)]*\)\.Parse\s*\("
 )
+# The same parse usually rides a variable —
+# t := template.New("x"); t.Parse(src) — which
+# the chained spelling above cannot see. A
+# variable assigned template.New (or cloned /
+# chained from one already tracked) is
+# remembered like a decoder variable, and its
+# Parse / ParseFiles / ParseGlob calls flag on
+# a request-derived first argument, ParseFS on
+# the patterns after the filesystem argument.
+# A Parse method on any other receiver, a fixed
+# template source and a clean reassignment of
+# the variable stay clean.
+_GO_TEMPLATE_VAR_PARSE_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(ParseFiles|ParseGlob|ParseFS|Parse)\s*\("
+)
+_GO_TEMPLATE_NEW = re.compile(r"\btemplate\.New\s*\(")
+_GO_TEMPLATE_CLONE = re.compile(r"^\s*([A-Za-z_]\w*)\.Clone\s*\(")
 # Wrapping request data in template.HTML marks
 # it trusted, so the template engine writes it
 # out without escaping: the request value reaches
@@ -5188,6 +5213,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     url_tainted: set[str] = set()
     decoder_vars: set[str] = set()
     reader_vars: set[str] = set()
+    template_vars: set[str] = set()
     # c.Get is a header read only under the import
     # gate described at _GO_FIBER_HEADER_GET.
     extra_read = (
@@ -5215,6 +5241,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             url_tainted = set()
             decoder_vars = set()
             reader_vars = set()
+            template_vars = set()
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5377,6 +5404,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method = match.group(1)
             if method in ("GetContext", "SelectContext"):
                 query_index = 2
+            elif method == "Select" and len(args) == 1:
+                # The clause-builder spelling takes
+                # only the column list; the wrapper
+                # spelling takes a destination first.
+                query_index = 0
             elif method in ("Get", "Select") or method.endswith(
                 "Context"
             ):
@@ -5629,6 +5661,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 "source from input.",
                             )
                         )
+        for match in _GO_TEMPLATE_VAR_PARSE_SINK.finditer(line):
+            if match.group(1) not in template_vars:
+                continue
+            args = _go_split_args(line[match.end():])
+            checked = args[1:] if match.group(2) == "ParseFS" else args[:1]
+            if any(
+                _go_arg_request_derived(
+                    arg, tainted, reader_vars, extra_read
+                )
+                for arg in checked
+            ) and (
+                "Server-side template injection",
+                line_no,
+            ) not in seen:
+                seen.add(("Server-side template injection", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Server-side template injection",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Render fixed templates with user data "
+                        "as context values; never build template "
+                        "source from input.",
+                    )
+                )
         for match in _GO_TEMPLATE_HTML_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and any(
@@ -5943,6 +6001,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 for name in multi_match.group(1).split(",")
             ]
             parts = _go_split_args(multi_match.group(2))
+            # A cloned template (t2, err := t.Clone())
+            # is a template variable like its source;
+            # any other multi-assignment drops the
+            # memory for the names it writes.
+            clone_match = (
+                _GO_TEMPLATE_CLONE.match(parts[0])
+                if len(parts) == 1
+                else None
+            )
+            for name in names:
+                template_vars.discard(name)
+            if (
+                clone_match is not None
+                and clone_match.group(1) in template_vars
+            ):
+                template_vars.add(names[0])
             if len(parts) == 1 and (
                 _GO_FORM_FILE_CALL.search(parts[0])
                 or _GO_GIN_FORM_FILE_CALL.search(parts[0])
@@ -6018,6 +6092,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     reader_vars.discard(name)
                 decoder_vars.discard(name)
+                template_vars.discard(name)
                 tainted.discard(name)
                 url_tainted.discard(name)
                 continue
@@ -6038,11 +6113,37 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     decoder_vars.discard(name)
                 reader_vars.discard(name)
+                template_vars.discard(name)
                 tainted.discard(name)
                 url_tainted.discard(name)
                 continue
             decoder_vars.discard(name)
             reader_vars.discard(name)
+            # A variable assigned template.New — or
+            # chained from a tracked template through
+            # Funcs / Delims / Option / New, which
+            # hand the template back — is remembered
+            # for the Parse sink above; any other
+            # assignment drops the memory.
+            clone_match = _GO_TEMPLATE_CLONE.match(rhs)
+            if (
+                _GO_TEMPLATE_NEW.search(rhs)
+                or (
+                    clone_match is not None
+                    and clone_match.group(1) in template_vars
+                )
+                or (
+                    name in template_vars
+                    and re.match(
+                        re.escape(name)
+                        + r"\.(?:Funcs|Delims|Option|New)\s*\(",
+                        rhs.strip(),
+                    )
+                )
+            ):
+                template_vars.add(name)
+            else:
+                template_vars.discard(name)
             taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted, reader_vars, extra_read)
             if taint:
                 tainted.add(name)

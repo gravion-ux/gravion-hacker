@@ -1886,3 +1886,45 @@ path with no finding.
 Rule: when a path sink covers read and delete, cover the whole
 filesystem family — creating, re-owning, linking or listing a
 request-named path is the same traversal.
+
+## 2026-12-08 — SQL clause-builder sinks audited clean
+
+The SQL checks knew the query-execution spellings, but the
+clause-builder spellings that splice their first argument into the
+statement reached the database with no finding.
+
+- Rejected: `q := c.Query("q"); db.Where(q)`,
+  `db.Order(c.Query("q"))`, `db.Table(c.Query("q"))` and the
+  single-argument `db.Select(c.Query("q"))` produced no finding.
+- Corrected: the first argument of `Where`/`Or`/`Not`, `Order`,
+  `Group`, `Having`, `Joins`, `Table` and single-argument `Select`
+  on a database-handle receiver now flags as
+  `SQL injection from request input` when request-derived. A fixed
+  clause with the request value bound after it, the same method on
+  another receiver and a clean reassignment stay clean. Pinned by
+  `test_source_go_sql_clause_builder_sinks_flagged`.
+
+Rule: a clause spliced into a statement is query text — when the
+execution sink exists, the builder spellings that feed it are sinks
+too.
+
+## 2026-12-08 — Template variable Parse audited clean
+
+The template check knew the chained `template.New(...).Parse`
+spelling, but a template held in a variable parsed request data
+with no finding.
+
+- Rejected: `t := template.New("x"); t.Parse(c.Query("t"))` and
+  `p := c.Query("p"); t.ParseFiles(p)` produced no finding.
+- Corrected: a variable assigned `template.New` (or cloned/chained
+  from one already tracked) is remembered, and its `Parse`,
+  `ParseFiles` and `ParseGlob` first argument — and the `ParseFS`
+  patterns after the filesystem argument — now flag as
+  `Server-side template injection` when request-derived. A fixed
+  source, a `Parse` on another receiver and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_template_variable_parse_flagged`.
+
+Rule: when a sink is chained off a constructor, the same sink on a
+variable holding that constructor's value is the same sink — track
+the variable like a decoder.

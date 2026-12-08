@@ -6412,6 +6412,141 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_sql_clause_builder_sinks_flagged(self):
+        # Query-execution sinks were known, but the
+        # clause-builder spellings that splice their
+        # first argument into the statement audited
+        # clean. Each now flags; a fixed clause with
+        # the request value bound after it, the same
+        # method on another receiver and a clean
+        # reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Where(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Order(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Group(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Having(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Joins(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Table(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Select(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Or(c.Query("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    tx.Not(c.Query("q"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "SQL injection from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("SQL injection from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Where("x = ?", q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    store.Where(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    q = "x = 1"\n'
+            '    db.Where(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Order("created_at")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_template_variable_parse_flagged(self):
+        # Only the chained template.New(...).Parse
+        # spelling was known; a template held in a
+        # variable parsed request data clean. The
+        # tracked variable (and its clone) now flags;
+        # a fixed source, a Parse on another receiver
+        # and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t.Parse(c.Query("t"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    p := c.Query("p")\n'
+            '    t.ParseFiles(p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t.ParseGlob(c.Query("p"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t.ParseFS(fsys, c.Query("p"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t2, _ := t.Clone()\n'
+            '    t2.Parse(c.Query("t"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t = t.Funcs(fm)\n'
+            '    t.Parse(c.Query("t"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Server-side template injection", titles, code
+            )
+            self.assertEqual(
+                titles.count("Server-side template injection"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t.Parse("fixed")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    x := other.New("x")\n'
+            '    x.Parse(c.Query("t"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t = other.New("y")\n'
+            '    t.Parse(c.Query("t"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    t := template.New("x")\n'
+            '    t.ParseFS(c.Query("fs"), "fixed.html")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew
