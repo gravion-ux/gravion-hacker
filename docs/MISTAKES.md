@@ -1968,3 +1968,51 @@ loaded and ran that file's code in-process with no finding.
 
 Rule: loading code by name is stronger than opening a file by name —
 when file sinks exist, the code-load spelling is a sink of its own.
+
+## 2026-12-08 — CSV and multipart body readers audited clean
+
+Buffered readers over the request body tainted, but the csv and
+multipart streaming twins handed back caller-chosen records and part
+filenames with no taint, so a sink reached through them audited
+clean.
+
+- Rejected: `rd := csv.NewReader(r.Body); rec, _ := rd.Read();
+  os.Open(rec[0])`, the chained
+  `csv.NewReader(r.Body).ReadAll()` spelling, and
+  `mr, _ := r.MultipartReader(); part, _ := mr.NextPart();
+  os.Open(part.FileName())` produced no finding.
+- Corrected: a csv or multipart reader built over the body or
+  tainted bytes is remembered like a buffered reader, and what its
+  `Read`, `ReadAll`, `NextPart` and `NextRawPart` calls return —
+  chained or via the variable — now taints. A reader over fixed
+  input, a clean reassignment and the returned error stay clean.
+  Pinned by `test_source_go_csv_multipart_reader_sources_flagged`.
+
+Rule: when one streaming reader over the body taints, cover the
+record and part readers too — the bytes are the same, only the
+framing differs.
+
+## 2026-12-08 — Regexp, mail, environment and upload-save sinks audited clean
+
+No sink knew a request-compiled pattern, request-addressed mail, a
+request-set environment variable or a request-named upload
+destination, so each acted on caller-chosen values with no finding.
+
+- Rejected: `p := c.Query("p"); regexp.Compile(p)`,
+  `smtp.SendMail(addr, nil, from, []string{to}, msg)` with
+  request-named addresses, `os.Setenv("APP_MODE", v)` and
+  `c.SaveUploadedFile(f, dst)` produced no finding.
+- Corrected: the pattern argument of `regexp.Compile` and its
+  Must/POSIX twins now flags as `Regex injection from request
+  input`, the sender or recipient list of `smtp.SendMail` as
+  `Request-controlled mail address`, either argument of
+  `os.Setenv` as `Environment variable set from request input`,
+  and the destination of `SaveUploadedFile` as
+  `Path traversal from request input`. Fixed values, the same
+  method on another receiver, a request-filled message body and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_regexp_smtp_setenv_save_upload_sinks_flagged`.
+
+Rule: a sink is defined by what the caller gets to choose — the
+pattern, the address, the setting or the destination — not only by
+the file and command spellings already covered.

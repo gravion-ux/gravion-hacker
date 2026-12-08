@@ -4290,6 +4290,33 @@ _GO_FS_TEMP_SINK = re.compile(
 # process, so plugin.Open is a code-load sink,
 # not a plain file open.
 _GO_PLUGIN_OPEN_SINK = re.compile(r"\bplugin\.Open\s*\(")
+# A pattern compiled from request data lets the
+# caller choose the expression itself, exactly
+# like the Python and JavaScript spellings the
+# call-site patterns flag, so regexp.Compile and
+# its Must/POSIX twins flag on a request-derived
+# pattern. Mail addressed by request data turns
+# the server into a spam and phishing relay, so
+# smtp.SendMail flags when the sender or the
+# recipient list is request-derived; the message
+# body alone stays clean. An environment
+# variable set from request data poisons the
+# configuration every later lookup and child
+# process reads, so os.Setenv flags on either
+# argument. Saving an upload to a
+# request-named destination writes the file
+# wherever the caller points, so the context
+# SaveUploadedFile flags on its destination
+# argument, while a fixed destination for the
+# same uploaded file stays clean.
+_GO_REGEXP_SINK = re.compile(
+    r"\bregexp\.(?:MustCompilePOSIX|CompilePOSIX|MustCompile|Compile)\s*\("
+)
+_GO_SMTP_SEND_SINK = re.compile(r"\bsmtp\.SendMail\s*\(")
+_GO_SETENV_SINK = re.compile(r"\bos\.Setenv\s*\(")
+_GO_SAVE_UPLOAD_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.SaveUploadedFile\s*\("
+)
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
 # A wildcard bind address held in a variable
@@ -4526,6 +4553,36 @@ _GO_DECODE_CALL = re.compile(
 # request data.
 _GO_BUFIO_READER = re.compile(
     r"\bbufio\.(?:NewScanner|NewReaderSize|NewReader)\s*\("
+)
+# The same streaming shape wears two more
+# spellings. A csv reader over the body hands
+# back records built from the uploaded bytes —
+# rd := csv.NewReader(r.Body); rec, _ := rd.Read()
+# — and a multipart reader hands back parts whose
+# filename and form name the caller chose —
+# mr, _ := r.MultipartReader();
+# part, _ := mr.NextPart(); part.FileName() — so
+# both readers are remembered like the buffered
+# reader, and what their Read / ReadAll /
+# NextPart calls return taints. The chained
+# spellings (csv.NewReader(r.Body).ReadAll(),
+# multipart.NewReader(r.Body, b).NextPart())
+# return the same data without a variable. A
+# reader over a fixed string or file, and the
+# error each call returns beside the data, stay
+# clean.
+_GO_CSV_READER = re.compile(r"\bcsv\.NewReader\s*\(")
+_GO_MULTIPART_READER = re.compile(r"\bmultipart\.NewReader\s*\(")
+_GO_MULTIPART_REQUEST_READER = re.compile(
+    r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.MultipartReader\s*\("
+)
+_GO_STREAM_INLINE_READ = re.compile(
+    r"\bcsv\.NewReader\s*\(\s*(?:r|"
+    + _GO_GIN_CONTEXT
+    + r"\.Request)\.Body\s*\)\s*\.(?:ReadAll|Read)\s*\("
+    r"|\bmultipart\.NewReader\s*\(\s*(?:r|"
+    + _GO_GIN_CONTEXT
+    + r"\.Request)\.Body\s*,[^)]*\)\s*\.(?:NextRawPart|NextPart)\s*\("
 )
 # An uploaded file arrives through FormFile: the
 # net/http spelling returns the file, its header
@@ -4984,14 +5041,17 @@ def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
 
 
 def _go_reader_read(text: str, reader_vars: set[str]) -> bool:
-    """True when text reads from a remembered buffered
-    reader over the request body — sc.Text(),
-    br.ReadString('\n') and friends — or drains it
-    whole with io.ReadAll(br)."""
+    """True when text reads from a remembered reader
+    over the request body — sc.Text(),
+    br.ReadString('\n'), a csv reader's Read /
+    ReadAll records or a multipart reader's
+    NextPart — or drains it whole with
+    io.ReadAll(br)."""
     for name in reader_vars:
         if re.search(
             r"\b" + re.escape(name)
-            + r"\.(?:Text|Bytes|ReadString|ReadBytes|ReadLine)\s*\(",
+            + r"\.(?:Text|Bytes|ReadString|ReadBytes|ReadLine"
+            + r"|ReadAll|Read|NextRawPart|NextPart)\s*\(",
             text,
         ):
             return True
@@ -5124,6 +5184,7 @@ def _go_rhs_taint(
         bool(_GO_REQUEST_READ.search(rhs))
         or bool(extra_read is not None and extra_read.search(rhs))
         or bool(_GO_BODY_READ.search(rhs))
+        or bool(_GO_STREAM_INLINE_READ.search(rhs))
         or bool(reader_vars and _go_reader_read(rhs, reader_vars))
     )
     taint = has_request or bool(words & tainted)
@@ -5592,6 +5653,105 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "Load plugins only from fixed paths you "
                         "control; never let request data name "
                         "code to run in this process.",
+                    )
+                )
+        for match in _GO_REGEXP_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                args
+                and _go_arg_output_tainted(
+                    args[0], tainted, reader_vars, extra_read
+                )
+                and ("Regex injection from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Regex injection from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Regex injection from request input",
+                        "medium",
+                        f"{source}:{line_no}",
+                        "Escape request values before using them "
+                        "in patterns; never compile request data "
+                        "as a regular expression.",
+                    )
+                )
+        for match in _GO_SMTP_SEND_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                len(args) > 3
+                and any(
+                    _go_arg_output_tainted(
+                        arg, tainted, reader_vars, extra_read
+                    )
+                    for arg in args[2:4]
+                )
+                and ("Request-controlled mail address", line_no)
+                not in seen
+            ):
+                seen.add(("Request-controlled mail address", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Request-controlled mail address",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Send mail only from and to fixed or "
+                        "allow-listed addresses; never let "
+                        "request data name the sender or the "
+                        "recipients.",
+                    )
+                )
+        for match in _GO_SETENV_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                any(
+                    _go_arg_output_tainted(
+                        arg, tainted, reader_vars, extra_read
+                    )
+                    for arg in args[:2]
+                )
+                and (
+                    "Environment variable set from request input",
+                    line_no,
+                )
+                not in seen
+            ):
+                seen.add(
+                    ("Environment variable set from request input", line_no)
+                )
+                findings.append(
+                    Finding(
+                        "source",
+                        "Environment variable set from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Set environment variables only to fixed "
+                        "values; never let request data name or "
+                        "fill one.",
+                    )
+                )
+        for match in _GO_SAVE_UPLOAD_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                len(args) > 1
+                and _go_arg_output_tainted(
+                    args[1], tainted, reader_vars, extra_read
+                )
+                and ("Path traversal from request input", line_no)
+                not in seen
+            ):
+                seen.add(("Path traversal from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "Path traversal from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Save uploads under a server-generated "
+                        "name inside a fixed directory; never "
+                        "let request data name the destination.",
                     )
                 )
         for match in _GO_FILE_JOIN_SINK.finditer(line):
@@ -6080,12 +6240,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             for name in names:
                 template_vars.discard(name)
+                reader_vars.discard(name)
+                decoder_vars.discard(name)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
             ):
                 template_vars.add(names[0])
-            if len(parts) == 1 and (
+            if len(parts) == 1 and _GO_MULTIPART_REQUEST_READER.search(
+                parts[0]
+            ):
+                # MultipartReader hands back the
+                # reader and an error; the reader is
+                # remembered like a buffered reader
+                # so its NextPart taints, and neither
+                # name is request data itself.
+                if names[0] != "_":
+                    reader_vars.add(names[0])
+                for name in names:
+                    tainted.discard(name)
+                    url_tainted.discard(name)
+            elif len(parts) == 1 and (
                 _GO_FORM_FILE_CALL.search(parts[0])
                 or _GO_GIN_FORM_FILE_CALL.search(parts[0])
             ):
@@ -6143,7 +6318,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # Any other assignment to the name drops
             # the memory, exactly as a clean
             # reassignment drops taint.
-            bufio_match = _GO_BUFIO_READER.search(rhs)
+            bufio_match = (
+                _GO_BUFIO_READER.search(rhs)
+                or _GO_CSV_READER.search(rhs)
+                or _GO_MULTIPART_READER.search(rhs)
+            )
             if bufio_match is not None:
                 bufio_args = _go_split_args(rhs[bufio_match.end():])
                 reader = bufio_args[0] if bufio_args else ""

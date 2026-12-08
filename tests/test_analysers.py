@@ -6535,6 +6535,184 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_csv_multipart_reader_sources_flagged(self):
+        # Buffered readers over the body tainted, but
+        # the csv and multipart streaming twins handed
+        # back caller-chosen records and part filenames
+        # with no taint. Each now flags at a sink; a
+        # reader over fixed input, a clean reassignment
+        # and the returned error stay clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    rd := csv.NewReader(r.Body)\n'
+            '    rec, _ := rd.Read()\n'
+            '    os.Open(rec[0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    rd := csv.NewReader(r.Body)\n'
+            '    recs, _ := rd.ReadAll()\n'
+            '    os.Open(recs[0][0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    recs, _ := csv.NewReader(r.Body).ReadAll()\n'
+            '    os.Open(recs[0][0])\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    rd := csv.NewReader(bytes.NewReader(data))\n'
+            '    rec, _ := rd.Read()\n'
+            '    os.Open(rec[0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    mr, _ := r.MultipartReader()\n'
+            '    part, _ := mr.NextPart()\n'
+            '    os.Open(part.FileName())\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    mr := multipart.NewReader(r.Body, boundary)\n'
+            '    part, _ := mr.NextPart()\n'
+            '    name := part.FileName()\n'
+            '    os.Open(name)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    part, _ := multipart.NewReader(r.Body, boundary).NextPart()\n'
+            '    os.Open(part.FileName())\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    rd := csv.NewReader(strings.NewReader("a,b"))\n'
+            '    rec, _ := rd.Read()\n'
+            '    os.Open(rec[0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    rd := csv.NewReader(r.Body)\n'
+            '    rd = csv.NewReader(strings.NewReader("a"))\n'
+            '    rec, _ := rd.Read()\n'
+            '    os.Open(rec[0])\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    mr := multipart.NewReader(strings.NewReader("x"), boundary)\n'
+            '    part, _ := mr.NextPart()\n'
+            '    os.Open(part.FileName())\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    mr, err := r.MultipartReader()\n'
+            '    os.Open(err.Error())\n'
+            '    _ = mr\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_regexp_smtp_setenv_save_upload_sinks_flagged(self):
+        # Request data compiled as a pattern, mailed
+        # to, set into the environment or used as an
+        # upload destination audited clean. Each sink
+        # now flags; fixed values, the same method on
+        # another receiver, a request-filled message
+        # body and a clean reassignment stay clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    p := c.Query("p")\n'
+                '    regexp.Compile(p)\n'
+                '}',
+                "Regex injection from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    regexp.MustCompile(c.Query("q"))\n'
+                '}',
+                "Regex injection from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    to := c.Query("to")\n'
+                '    smtp.SendMail("smtp.example.com:25", nil, '
+                '"a@example.com", []string{to}, []byte("hi"))\n'
+                '}',
+                "Request-controlled mail address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    from := c.Query("from")\n'
+                '    smtp.SendMail("smtp.example.com:25", nil, from, '
+                '[]string{"a@example.com"}, msg)\n'
+                '}',
+                "Request-controlled mail address",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    os.Setenv("APP_MODE", v)\n'
+                '}',
+                "Environment variable set from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    os.Setenv(c.Query("k"), "x")\n'
+                '}',
+                "Environment variable set from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    f, _ := c.FormFile("f")\n'
+                '    dst := c.Query("dst")\n'
+                '    c.SaveUploadedFile(f, dst)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    f, _ := c.FormFile("f")\n'
+                '    c.SaveUploadedFile(f, "/tmp/"+f.Filename)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    regexp.Compile("^a+$")\n'
+            '    smtp.SendMail("smtp.example.com:25", nil, '
+            '"a@example.com", []string{"b@example.com"}, '
+            '[]byte(c.Query("m")))\n'
+            '    os.Setenv("MODE", "prod")\n'
+            '    c.SaveUploadedFile(f, "/tmp/fixed.bin")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    store.SaveUploadedFile(f, p)\n'
+            '    mailer.SendMail("smtp.example.com:25", nil, p, '
+            '[]string{p}, msg)\n'
+            '    pattern.Compile(p)\n'
+            '    env.Setenv("K", p)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    p := c.Query("p")\n'
+            '    p = "^a$"\n'
+            '    regexp.Compile(p)\n'
+            '    os.Setenv("K", p)\n'
+            '    smtp.SendMail("smtp.example.com:25", nil, '
+            '"a@example.com", []string{p}, msg)\n'
+            '    c.SaveUploadedFile(f, p)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their
