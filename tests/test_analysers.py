@@ -4819,6 +4819,226 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_gin_bind_struct_fields_tainted(self):
+        # A gin handler that binds the request body
+        # into a struct — c.ShouldBindJSON(&req),
+        # c.BindJSON(&req), c.ShouldBindQuery(&req)
+        # and the rest of the Bind family — audited
+        # clean when a field of that struct reached
+        # a sink, because the taint pass only knew
+        # the getter spellings (c.Query / c.Param)
+        # and never saw the bind call fill the
+        # struct. The same held for a body decoded
+        # straight into a struct —
+        # json.NewDecoder(r.Body).Decode(&req) —
+        # even though the struct holds the same
+        # untrusted bytes as a FormValue read. The
+        # bound struct now taints from the bind
+        # call on, so its fields flag at exec,
+        # file, SSRF, redirect and output sinks
+        # exactly like a getter read. The error a
+        # bind returns stays clean, as does a
+        # struct reassigned to a fixed value, a
+        # fixed value at the sink, and a bind whose
+        # struct is never used at a sink.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req CmdReq\n'
+                '    c.ShouldBindJSON(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req FileReq\n'
+                '    if err := c.BindJSON(&req); err != nil { return }\n'
+                '    os.Open(req.Path)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req Q\n'
+                '    c.ShouldBindQuery(&req)\n'
+                '    c.String(200, req.Name)\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req U\n'
+                '    c.ShouldBind(&req)\n'
+                '    http.Get(req.URL)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req U\n'
+                '    c.ShouldBindJSON(&req)\n'
+                '    http.Redirect(w, r, req.Next, 302)\n'
+                '}',
+                "Open redirect from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var req CmdReq\n'
+                '    json.NewDecoder(r.Body).Decode(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req CmdReq\n'
+                '    json.NewDecoder(c.Request.Body).Decode(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    var req CmdReq\n'
+                '    c.ShouldBindJSON(&req); exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    var req Q\n'
+            '    err := c.ShouldBindJSON(&req)\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    err := json.NewDecoder(r.Body).Decode(&v)\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    var req Q\n'
+            '    c.ShouldBindJSON(&req)\n'
+            '    req = Q{}\n'
+            '    exec.Command("sh", "-c", req.Cmd)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    var req Q\n'
+            '    c.ShouldBindJSON(&req)\n'
+            '    exec.Command("sh", "-c", "ls")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    var req Q\n'
+            '    c.ShouldBindJSON(&req)\n'
+            '    fmt.Fprintf(w, "ok")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_streaming_body_read_taints_destination(self):
+        # A request body handed to a streaming
+        # reader instead of ReadAll audited clean:
+        # io.Copy(&buf, r.Body), io.CopyN(&buf,
+        # r.Body, n) and buf.ReadFrom(r.Body) fill
+        # the destination with the same untrusted
+        # bytes as a whole-body read, but the taint
+        # pass only knew the ReadAll spelling, so
+        # buf.String() at a sink flagged nothing.
+        # Copied straight to the response writer —
+        # io.Copy(w, r.Body) — the bytes reached
+        # the browser unescaped with no finding
+        # either. The destination now taints
+        # exactly like a ReadAll target, and the
+        # copy-to-writer spelling flags as
+        # reflected output. A copy from a fixed
+        # reader, from another response's body, or
+        # to a writer that is never read at a sink
+        # stays clean, as does a fixed value at
+        # the sink.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var buf bytes.Buffer\n'
+                '    io.Copy(&buf, r.Body)\n'
+                '    exec.Command("sh", "-c", buf.String())\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var buf bytes.Buffer\n'
+                '    io.CopyN(&buf, r.Body, 1024)\n'
+                '    os.Open(buf.String())\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var buf bytes.Buffer\n'
+                '    buf.ReadFrom(r.Body)\n'
+                '    w.Write(buf.Bytes())\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var buf bytes.Buffer\n'
+                '    io.Copy(&buf, c.Request.Body)\n'
+                '    exec.Command("sh", "-c", buf.String())\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    io.Copy(w, r.Body)\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    io.Copy(c.Writer, c.Request.Body)\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var buf bytes.Buffer\n'
+                '    io.Copy(&buf, r.Body)\n'
+                '    http.Get(buf.String())\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    var buf bytes.Buffer\n'
+            '    io.Copy(&buf, strings.NewReader("fixed"))\n'
+            '    exec.Command("sh", "-c", buf.String())\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    io.Copy(w, resp.Body)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    var buf bytes.Buffer\n'
+            '    io.Copy(&buf, r.Body)\n'
+            '    fmt.Fprintf(w, "ok")\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    var buf bytes.Buffer\n'
+            '    io.Copy(&buf, r.Body)\n'
+            '    exec.Command("sh", "-c", "ls")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_taint_single_line_function_body(self):
         # A whole function body riding on the func
         # line audited clean: the taint pass reset

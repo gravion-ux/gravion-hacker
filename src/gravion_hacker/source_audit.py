@@ -4107,9 +4107,20 @@ _PATTERNS = [
 # A whole-body read (io.ReadAll(r.Body)) taints
 # the variable it lands in exactly like a
 # FormValue read, so string(body) at a sink
-# flags; a decoder over the body hands back a
-# decoder or an error, never the body bytes,
-# so it stays out.
+# flags; a decoder built over the body hands
+# back a decoder or an error, never the body
+# bytes, so the decoder variable itself stays
+# out — but Decode(&req) fills the struct it
+# is handed, so that struct taints. A gin
+# bind call (c.ShouldBindJSON(&req) and the
+# rest of the Bind family) fills its struct
+# the same way, so the bound struct taints
+# from the bind call on. A body handed to a
+# streaming reader (io.Copy(&buf, r.Body),
+# buf.ReadFrom(r.Body)) fills the destination
+# instead, so the destination taints; copied
+# straight to the response writer it reaches
+# the browser unescaped.
 # The Get* family returns two values — the value
 # and a bool saying whether it was present
 # (GetQuery, GetPostForm, GetQueryArray,
@@ -4274,15 +4285,51 @@ _GO_HTTPS_URL_BUILD = re.compile(
 # conversion checks below stand down for it
 # instead of reporting the same line twice.
 _GO_CALL_READ = re.compile(r"\b" + _GO_REQUEST_READ_CALL)
-# A request body read whole (io.ReadAll(r.Body)
-# or io.ReadAll(c.Request.Body)) hands the
-# caller the same untrusted bytes as a query or
-# form read, so the variable it lands in taints
-# exactly like a FormValue read. Only the
-# whole-body read counts: a decoder built over
-# the body (json.NewDecoder(r.Body)) hands back
-# a decoder or an error, never the body bytes,
-# so it stays out.
+# A gin handler binds the whole request body
+# into a struct — c.ShouldBindJSON(&req),
+# c.BindJSON(&req), c.ShouldBindQuery(&req)
+# and the rest of the Bind family — so every
+# field of that struct carries request data
+# exactly like a FormValue read, and the
+# struct itself is tainted from the bind call
+# on. A decoder over the body does the same
+# fill — json.NewDecoder(r.Body).Decode(&req)
+# hands the body bytes to the struct, not to
+# the error it returns — so the decoded struct
+# taints too, while the error stays clean.
+# A body handed to a streaming reader instead
+# of ReadAll — io.Copy(&buf, r.Body),
+# io.CopyN(&buf, r.Body, n) or
+# buf.ReadFrom(r.Body) — fills the destination
+# with the same untrusted bytes, so the
+# destination variable taints exactly like a
+# ReadAll target. Copied straight to the
+# response writer (io.Copy(w, r.Body)) the
+# bytes reach the browser unescaped, so that
+# spelling flags as reflected output instead.
+_GO_GIN_BIND = re.compile(
+    r"\b" + _GO_GIN_CONTEXT
+    + r"\.(?:ShouldBindJSON|BindJSON|ShouldBindQuery|ShouldBindUri"
+    + r"|ShouldBindHeader|ShouldBind|Bind|ShouldBindWith)"
+    + r"\s*\(\s*&?\s*([A-Za-z_]\w*)"
+)
+_GO_DECODE_BODY_BIND = re.compile(
+    r"\bjson\.NewDecoder\s*\(\s*(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"\.Body\s*\)\s*\.Decode\s*\(\s*&?\s*([A-Za-z_]\w*)"
+)
+_GO_REQUEST_BODY = (
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.Body\b"
+)
+_GO_IO_COPY_BODY = re.compile(
+    r"\bio\.CopyN?\s*\(\s*(&?\s*[A-Za-z_]\w*(?:\.Writer)?)\s*,\s*"
+    + _GO_REQUEST_BODY
+)
+_GO_READ_FROM_BODY = re.compile(
+    r"\b([A-Za-z_]\w*)\.ReadFrom\s*\(\s*" + _GO_REQUEST_BODY
+)
+_GO_RESPONSE_WRITER_NAMES = frozenset(
+    {"w", "rw", "res", "resp", "writer"}
+)
 _GO_BODY_READ = re.compile(
     r"\b(?:io|ioutil)\.ReadAll\s*\(\s*(?:r|"
     + _GO_GIN_CONTEXT + r"\.Request)\.Body\s*\)"
@@ -4709,6 +4756,14 @@ def _go_arg_output_tainted(arg: str, tainted: set[str]) -> bool:
 def _go_rhs_taint(
     rhs: str, tainted: set[str], url_tainted: set[str]
 ) -> tuple[bool, bool]:
+    # A bind or body-decode call returns an error,
+    # never the request data it fills into its
+    # struct — err := c.ShouldBindJSON(&req) must
+    # not taint err, or every error print after a
+    # bind would flag. The struct itself is
+    # tainted separately where the call is seen.
+    if _GO_GIN_BIND.search(rhs) or _GO_DECODE_BODY_BIND.search(rhs):
+        return False, False
     stripped = _GO_STRING_LITERAL.sub('""', rhs)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
     has_request = bool(_GO_REQUEST_READ.search(rhs)) or bool(
@@ -5302,6 +5357,49 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "allow-listed set of targets.",
                         )
                     )
+        # A bind or body-decode call fills the struct
+        # it is handed, so that struct taints from
+        # this statement on — the sinks above already
+        # ran for this statement, and the statements
+        # after it see the taint. A streaming body
+        # read fills its destination the same way, so
+        # the destination variable taints; copied
+        # straight to a response writer the body
+        # reaches the browser unescaped, so that
+        # spelling flags as reflected output.
+        for match in _GO_GIN_BIND.finditer(line):
+            tainted.add(match.group(1))
+            url_tainted.add(match.group(1))
+        for match in _GO_DECODE_BODY_BIND.finditer(line):
+            tainted.add(match.group(1))
+            url_tainted.add(match.group(1))
+        for match in _GO_IO_COPY_BODY.finditer(line):
+            dst = match.group(1).replace("&", "").strip()
+            if dst in _GO_RESPONSE_WRITER_NAMES or dst.endswith(
+                ".Writer"
+            ):
+                if (
+                    "Reflected XSS in Go output",
+                    line_no,
+                ) not in seen:
+                    seen.add(("Reflected XSS in Go output", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Reflected XSS in Go output",
+                            "medium",
+                            f"{source}:{line_no}",
+                            "Escape request values before writing them "
+                            "to the response; never print raw request "
+                            "data into HTML.",
+                        )
+                    )
+            else:
+                tainted.add(dst)
+                url_tainted.add(dst)
+        for match in _GO_READ_FROM_BODY.finditer(line):
+            tainted.add(match.group(1))
+            url_tainted.add(match.group(1))
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)

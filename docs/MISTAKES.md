@@ -3,6 +3,45 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Gin-bound struct fields and streaming body reads audited clean
+
+The taint pass only knew the getter spellings (`c.Query` / `c.Param` /
+`r.FormValue`) and the whole-body `io.ReadAll(r.Body)` spelling, so a
+gin handler that binds the request body into a struct —
+`c.ShouldBindJSON(&req)` / `c.BindJSON(&req)` / `c.ShouldBindQuery(&req)`
+— audited clean when a field of that struct reached a sink, and a body
+handed to a streaming reader — `io.Copy(&buf, r.Body)`,
+`io.CopyN(&buf, r.Body, n)`, `buf.ReadFrom(r.Body)` — audited clean
+when the destination reached a sink. The same held for a body decoded
+straight into a struct, `json.NewDecoder(r.Body).Decode(&req)`, and for
+a body copied straight to the response writer, `io.Copy(w, r.Body)`.
+
+- Rejected: `c.ShouldBindJSON(&req)` then
+  `exec.Command("sh", "-c", req.Cmd)`, `c.BindJSON(&req)` then
+  `os.Open(req.Path)`, `c.ShouldBindQuery(&req)` then
+  `c.String(200, req.Name)`, `c.ShouldBind(&req)` then
+  `http.Get(req.URL)`, `json.NewDecoder(r.Body).Decode(&req)` then
+  `exec.Command("sh", "-c", req.Cmd)`, `io.Copy(&buf, r.Body)` then
+  `exec.Command("sh", "-c", buf.String())`,
+  `buf.ReadFrom(r.Body)` then `w.Write(buf.Bytes())`, and
+  `io.Copy(w, r.Body)` produced no finding.
+- Corrected: the bound struct now taints from the bind call on (gin
+  Bind family and body-decode fills), so its fields flag at exec,
+  file, SSRF, redirect and output sinks exactly like a getter read;
+  a streaming body read taints its destination exactly like a
+  ReadAll target; a copy straight to a response writer flags as
+  reflected output. The error a bind returns stays clean — a bind
+  call on a right-hand side taints nothing — as does a struct
+  reassigned to a fixed value, a copy from a fixed reader or another
+  response's body, and a fixed value at the sink. Pinned by
+  `test_source_go_gin_bind_struct_fields_tainted` and
+  `test_source_go_streaming_body_read_taints_destination`.
+
+Rule: when a request read has more than one spelling — getter, bind,
+decode, whole-body read, streaming read — the taint pass must know
+them all, or the value quietly travels to the sink through the
+spelling nobody taught it.
+
 ## 2026-12-08 — Inline gin reads at exec/file/SSRF sinks audited clean
 
 The call-site patterns only know the `r.*` and `c.Request.*` call
