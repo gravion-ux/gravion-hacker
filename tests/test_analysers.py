@@ -8077,6 +8077,206 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_chain_split_across_lines_flagged(self):
+        # A chained call on one line flagged, but
+        # the same chain split across lines (trailing
+        # or leading dot) audited clean fragment by
+        # fragment. Each spelling now flags; a fixed
+        # target, another receiver and a clean
+        # reassignment stay clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New().\n'
+                '        R().\n'
+                '        Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    cl := resty.New()\n'
+                '    cl.R().\n'
+                '        SetHeader("X", "a").\n'
+                '        Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    req := resty.New().R()\n'
+                '    req.\n'
+                '        Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    cl := resty.New()\n'
+                '    cl.\n'
+                '        SetBaseURL(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New()\n'
+                '        .R()\n'
+                '        .Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    options.Client().\n'
+                '        SetAuthSource("admin").\n'
+                '        ApplyURI(v)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().\n'
+            '        R().\n'
+            '        Get("https://example.com")\n'
+            '    options.Client().\n'
+            '        ApplyURI("mongodb://localhost")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.\n'
+            '        R().\n'
+            '        Get(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "https://example.com"\n'
+            '    resty.New().\n'
+            '        R().\n'
+            '        Get(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_slice_target_field_split_flagged(self):
+        # A slice-valued cache target field on one
+        # line flagged, but Addrs: []string{ with
+        # the value on the next line audited clean.
+        # Variable, inline, sentinel, same-line-open
+        # and field-assignment spellings now flag; a
+        # fixed slice with request data as a
+        # password, a nested literal field, another
+        # options type and a clean reassignment stay
+        # clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{\n'
+            '        Addrs: []string{\n'
+            '            v,\n'
+            '        },\n'
+            '    }\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClusterClient('
+            '&redis.ClusterOptions{\n'
+            '        Addrs: []string{\n'
+            '            v,\n'
+            '        },\n'
+            '    })\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.FailoverOptions{\n'
+            '        SentinelAddrs: []string{\n'
+            '            v,\n'
+            '        },\n'
+            '    }\n'
+            '    redis.NewFailoverClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{'
+            'Addrs: []string{\n'
+            '        v,\n'
+            '    }}\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{}\n'
+            '    opts.Addrs = []string{\n'
+            '        v,\n'
+            '    }\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles.count(
+                    "Database connection string from request input"
+                ),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{\n'
+            '        Addrs: []string{\n'
+            '            "localhost:6379",\n'
+            '        },\n'
+            '        Password: v,\n'
+            '    }\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{\n'
+            '        TLSConfig: &tls.Config{\n'
+            '            ServerName: v,\n'
+            '        },\n'
+            '        Addr: "localhost:6379",\n'
+            '    }\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &cache.ClusterOptions{\n'
+            '        Addrs: []string{\n'
+            '            v,\n'
+            '        },\n'
+            '    }\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{\n'
+            '        Addrs: []string{\n'
+            '            v,\n'
+            '        },\n'
+            '    }\n'
+            '    opts = &redis.ClusterOptions{'
+            'Addrs: []string{"localhost:6379"}}\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

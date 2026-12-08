@@ -4447,6 +4447,14 @@ _GO_CACHE_TARGET_FIELD_ASSIGN = re.compile(
     r"^\s*([A-Za-z_]\w*)\."
     r"(?:Addr|Addrs|SentinelAddrs|MasterName)\s*=(?!=)\s*(.+)$"
 )
+# A slice-valued target field may open on one
+# line and carry its elements on the next —
+# Addrs: []string{ then the value — so the
+# unclosed slice is remembered like the literal.
+_GO_CACHE_TARGET_SLICE_OPEN = re.compile(
+    r"\b(?:Addr|Addrs|SentinelAddrs|MasterName)"
+    r"\s*(?::|=)\s*\[\][A-Za-z_][\w.]*\s*\{"
+)
 # Alternate HTTP clients fetch a request-named
 # URL exactly like http.Get: the fast client's
 # package and client-value calls take the URL
@@ -5697,7 +5705,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     resty_request_vars: set[str] = set()
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
-    # literal, brace depth).
+    # literal, brace depth, in a slice-valued
+    # target field, slice field assignment).
     pending_cache_opts: list[list] = []
     # c.Get is a header read only under the import
     # gate described at _GO_FIBER_HEADER_GET.
@@ -5715,8 +5724,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # body riding on the func line is walked as its
     # own statement after the reset instead of being
     # skipped with the declaration.
-    expanded: list[tuple[int, str]] = []
+    # A chained call split across lines —
+    # resty.New(). / R(). / Get(v), or the leading
+    # -dot spelling — is one statement, so lines
+    # ending in a chain dot or starting with one
+    # are joined before the walk; otherwise each
+    # fragment audited clean on its own.
+    logical: list[tuple[int, str]] = []
     for line_no, raw_line in enumerate(text.split("\n"), start=1):
+        stripped = _GO_STRING_LITERAL.sub('""', raw_line).strip()
+        if logical and (
+            re.search(
+                r"[A-Za-z_)\]]\.$",
+                _GO_STRING_LITERAL.sub('""', logical[-1][1]).rstrip(),
+            )
+            and not logical[-1][1].rstrip().endswith("..")
+            or re.match(r"\.[A-Za-z_]", stripped)
+        ):
+            logical[-1] = (
+                logical[-1][0],
+                logical[-1][1].rstrip() + raw_line.strip(),
+            )
+        else:
+            logical.append((line_no, raw_line))
+    expanded: list[tuple[int, str]] = []
+    for line_no, raw_line in logical:
         for statement in _go_statements(raw_line):
             if statement.strip():
                 expanded.append((line_no, statement))
@@ -5777,13 +5809,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         brace_text = _GO_STRING_LITERAL.sub('""', line)
         brace_delta = brace_text.count("{") - brace_text.count("}")
         if pending_cache_opts:
-            pending_name, pending_depth = pending_cache_opts[-1]
-            if pending_depth == 1 and any(
-                _go_arg_output_tainted(
-                    field.group(1), tainted, reader_vars, extra_read
+            pending_name, pending_depth = pending_cache_opts[-1][:2]
+            in_slice = pending_cache_opts[-1][2]
+            slice_assign = pending_cache_opts[-1][3]
+            target_tainted = (
+                pending_depth == 1
+                and not slice_assign
+                and any(
+                    _go_arg_output_tainted(
+                        field.group(1), tainted, reader_vars, extra_read
+                    )
+                    for field in _GO_CACHE_TARGET_FIELD.finditer(line)
                 )
-                for field in _GO_CACHE_TARGET_FIELD.finditer(line)
-            ):
+            ) or (
+                pending_depth == 2
+                and in_slice
+                and _go_arg_output_tainted(
+                    line, tainted, reader_vars, extra_read
+                )
+            )
+            if target_tainted:
                 if pending_name is not None:
                     cache_target_vars.add(pending_name)
                 elif (
@@ -5809,13 +5854,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "data name the database server.",
                         )
                     )
+            if (
+                pending_depth == 1
+                and not slice_assign
+                and _GO_CACHE_TARGET_SLICE_OPEN.search(line)
+                and brace_delta > 0
+            ):
+                pending_cache_opts[-1][2] = True
             pending_cache_opts[-1][1] = pending_depth + brace_delta
-            if pending_cache_opts[-1][1] <= 0:
+            if pending_cache_opts[-1][1] <= 1:
+                pending_cache_opts[-1][2] = False
+            if pending_cache_opts[-1][1] <= (1 if slice_assign else 0):
                 pending_cache_opts.pop()
         else:
             assign_open = _GO_ASSIGN.match(line)
             inline_open = _GO_CACHE_CLIENT_SINK.search(line)
             literal_open = _GO_CACHE_OPTIONS_LITERAL_ANY.search(line)
+            slice_open = bool(
+                _GO_CACHE_TARGET_SLICE_OPEN.search(line)
+                and brace_delta > 1
+            )
+            field_assign = _GO_CACHE_TARGET_FIELD_ASSIGN.match(line)
             if (
                 assign_open is not None
                 and _GO_CACHE_OPTIONS_LITERAL.match(
@@ -5824,7 +5883,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 and brace_delta > 0
             ):
                 pending_cache_opts.append(
-                    [assign_open.group(1), brace_delta]
+                    [assign_open.group(1), brace_delta, slice_open, False]
                 )
             elif (
                 inline_open is not None
@@ -5832,7 +5891,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 and literal_open.start() > inline_open.start()
                 and brace_delta > 0
             ):
-                pending_cache_opts.append([None, brace_delta])
+                pending_cache_opts.append(
+                    [None, brace_delta, slice_open, False]
+                )
+            elif (
+                field_assign is not None
+                and _GO_CACHE_TARGET_SLICE_OPEN.search(line)
+                and brace_delta > 0
+            ):
+                pending_cache_opts.append(
+                    [field_assign.group(1), 1 + brace_delta, True, True]
+                )
         for match in _GO_HTTP_SINK_CALL.finditer(line):
             args = _go_split_args(line[match.end():])
             if args and _go_arg_tainted(

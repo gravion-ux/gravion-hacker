@@ -2381,3 +2381,47 @@ document-store target were not tracked at all.
 
 Rule: a setter chained before the sink does not change who
 chooses the target — the chain is plumbing, not a boundary.
+
+## 2026-12-09 — Chain split across lines audited clean
+
+A chained call on one line flagged, but the same
+chain split across lines audited clean fragment
+by fragment.
+
+- Rejected: `resty.New().` then `R().` then
+  `Get(v)` on following lines, the leading-dot
+  spelling, and `options.Client().` split before
+  `ApplyURI(v)` produced no finding.
+- Corrected: lines ending in a chain dot or
+  starting with one are joined into one statement
+  before the walk, so each spelling flags its
+  target. A fixed target, another receiver and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_chain_split_across_lines_flagged`.
+
+Rule: a line break inside a chain does not change
+who chooses the target — the chain is one call,
+however it is wrapped.
+
+## 2026-12-09 — Slice target field split across lines audited clean
+
+A slice-valued cache target field on one line
+flagged, but the slice opening on one line and
+its value on the next audited clean.
+
+- Rejected: `Addrs: []string{` then `v,` on the
+  next line inside a cluster options literal
+  (variable, inline and sentinel spellings)
+  produced no finding.
+- Corrected: an unclosed slice-valued target
+  field is remembered and a tainted element on a
+  later line flags. A fixed slice with request
+  data as a password, a nested literal field,
+  another options type and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_slice_target_field_split_flagged`.
+
+Rule: a connection target in a slice element on
+the next line is the same sink as the one-line
+field — who chooses the server decides, not
+where the line breaks fall.
