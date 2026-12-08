@@ -100,9 +100,20 @@ _GO_LISTEN_NETWORK = (
 # field on any other receiver stays out, so a config or
 # database read never taints.
 _GO_GIN_CONTEXT = r"(?:c|ctx|gc|gctx|ginCtx|context)"
+# The collections behind those getters answer the
+# same reads under their own accessors: the query
+# and form collections are url.Values, so
+# URL.Query().Values, Form.Get / Form.Values and
+# PostForm.Get / PostForm.Values hand back the
+# same caller-chosen values as FormValue, and
+# Header.Values is the whole-slice twin of
+# Header.Get. Each taints exactly like the getter
+# it twins, inline or via a variable.
 _GO_REQUEST_READ_CALL = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
-    r"\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Header\.Get|PathValue)\s*\("
+    r"\.(?:URL\.Query\(\)\.(?:Get|Values)|FormValue|PostFormValue"
+    r"|(?:Form|PostForm)\.(?:Get|Values)|Header\.(?:Get|Values)"
+    r"|PathValue)\s*\("
 )
 _GO_REQUEST_READ_INDEX = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
@@ -4273,6 +4284,25 @@ _GO_ADDR_FIELD_ASSIGN = re.compile(
 # mirroring the request-read rule.
 _GO_REDIRECT_SINK = re.compile(r"\bhttp\.Redirect\s*\(")
 _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
+# A request-derived string handed to a database
+# handle as the query itself is SQL injection:
+# Query / QueryRow / Exec / Prepare run whatever
+# query text they are given, and the Context
+# twins take the same text one argument later,
+# after the context. Only the query argument is
+# inspected — values riding in the arguments
+# after a fixed, parameterized query are bound
+# by the driver, never parsed as SQL, so they
+# stay clean, and so does a prepared statement's
+# Exec, whose arguments are values only. The
+# receiver rides the usual database-handle names
+# (db, tx, conn and friends); a Query method on
+# any other receiver stays out.
+_GO_SQL_SINK = re.compile(
+    r"\b(?:db|tx|conn|database|sqlDB|dbConn)"
+    r"\.(QueryContext|QueryRowContext|ExecContext|PrepareContext"
+    r"|Query|QueryRow|Exec|Prepare)\s*\("
+)
 # An index read handed straight to a sink
 # (os.Open(r.URL.Query()["f"][0])) never lands
 # in a variable, so the taint sets never see it
@@ -5209,6 +5239,28 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             )
                         )
                     break
+        for match in _GO_SQL_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            query_index = 1 if match.group(1).endswith("Context") else 0
+            if (
+                len(args) > query_index
+                and _go_arg_request_derived(
+                    args[query_index], tainted, reader_vars, extra_read
+                )
+                and ("SQL injection from request input", line_no)
+                not in seen
+            ):
+                seen.add(("SQL injection from request input", line_no))
+                findings.append(
+                    Finding(
+                        "source",
+                        "SQL injection from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Use parameterized queries; never pass "
+                        "request data as the query text itself.",
+                    )
+                )
         for match in _GO_FILE_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if args:

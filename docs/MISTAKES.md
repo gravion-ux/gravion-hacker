@@ -3,6 +3,51 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Collection accessor reads audited clean
+
+The request-read list knew the getters (`r.FormValue`,
+`r.Header.Get`, `r.URL.Query().Get`), but not the accessors on the
+collections behind them: `r.Header.Values`, `r.Form.Get` /
+`r.Form.Values`, `r.PostForm.Get` / `r.PostForm.Values` and
+`r.URL.Query().Values` hand back the same caller-chosen values.
+
+- Rejected: `v := r.Header.Values("X-Cmd"); exec.Command(v[0])`,
+  `v := r.Form.Get("cmd"); exec.Command(v)`,
+  `os.Open(r.PostForm.Get("f"))` and
+  `v := r.URL.Query().Values("cmd"); exec.Command(v[0])` produced
+  no finding.
+- Corrected: those spellings now taint exactly like the getters
+  they twin, inline or via a variable, including through
+  `c.Request` / `c.Request()`, with the same names on another
+  receiver and a clean reassignment staying clean. Pinned by
+  `test_source_go_values_accessor_reads_taint`.
+
+Rule: when a getter is a source, the collection behind it is too —
+the same request data under a `Get`/`Values` accessor is still the
+same source.
+
+## 2026-12-08 — Request-named SQL query audited clean
+
+The SQL check knew string-built queries, but not a request-derived
+string handed to a database handle as the query itself:
+`db.Query(q)` with `q` read from the request ran whatever query
+text the caller sent and audited clean.
+
+- Rejected: `q := c.Query("q"); db.Query(q)`,
+  `db.Exec(c.Query("q"))`, `tx.QueryRow(r.FormValue("q"))` and
+  `db.QueryRowContext(ctx, q)` produced no finding.
+- Corrected: `Query` / `QueryRow` / `Exec` / `Prepare` and their
+  Context twins on a database-handle receiver now flag a
+  request-named query argument inline or via a variable. Only the
+  query argument is inspected, so a fixed parameterized query with
+  the value bound after it, a prepared statement's `Exec`, the same
+  method on another receiver and a clean reassignment stay clean.
+  Pinned by `test_source_go_sql_sink_request_query_flagged`.
+
+Rule: when a sink executes a string, a request-named string is the
+injection — bound values after a fixed query are data, the query
+text itself is code.
+
 ## 2026-12-08 — Go path-parameter collection getters audited clean
 
 The source list knew the single-value path getters (`c.Param`,

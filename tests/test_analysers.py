@@ -5985,6 +5985,173 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_values_accessor_reads_taint(self):
+        # The request getters were known, but not the
+        # accessors on the collections behind them:
+        # Header.Values, Form.Get / Form.Values,
+        # PostForm.Get / PostForm.Values and
+        # URL.Query().Values hand back the same
+        # caller-chosen values as Header.Get and
+        # FormValue, yet audited clean inline and via
+        # a variable. The same names on another
+        # receiver and a clean reassignment stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    v := r.Header.Values("X-Cmd")\n'
+                '    exec.Command(v[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    exec.Command(r.Header.Values("X-Cmd")[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    v := r.Form.Get("cmd")\n'
+                '    exec.Command(v)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    v := r.Form.Values("cmd")\n'
+                '    exec.Command(v[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    os.Open(r.PostForm.Get("f"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    v := r.PostForm.Values("cmd")\n'
+                '    exec.Command(v[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    v := r.URL.Query().Values("cmd")\n'
+                '    exec.Command(v[0])\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Request.Form.Get("cmd")\n'
+                '    exec.Command(v)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(c echo.Context) error {\n'
+                '    v := c.Request().Header.Values("X-Cmd")\n'
+                '    exec.Command(v[0])\n'
+                '    return nil\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h() {\n'
+            '    v := cfg.Form.Get("cmd")\n'
+            '    exec.Command(v)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.Form.Get("cmd")\n'
+            '    v = "ls"\n'
+            '    exec.Command(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_sql_sink_request_query_flagged(self):
+        # A request-derived string handed to a
+        # database handle as the query itself audited
+        # clean: the SQL check only knew string-built
+        # queries, so db.Query(q) with q read from
+        # the request never flagged. Query / QueryRow
+        # / Exec / Prepare and their Context twins
+        # now flag a request-named query inline or
+        # via a variable; a fixed parameterized query
+        # with the value bound as an argument, a
+        # prepared statement's Exec, the same method
+        # on another receiver and a clean
+        # reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Query(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    db.Exec(c.Query("q"))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    tx.QueryRow(r.FormValue("q"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.QueryRowContext(ctx, q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Prepare(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    conn.ExecContext(ctx, c.Query("q"))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "SQL injection from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("SQL injection from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Query("SELECT * FROM t WHERE id = ?", q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.ExecContext(ctx, "DELETE FROM t WHERE id = $1", q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    query := "SELECT * FROM t WHERE id = ?"\n'
+            '    db.Query(query, q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    stmt.Exec(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    store.Query(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    q = "SELECT 1"\n'
+            '    db.Query(q)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew
