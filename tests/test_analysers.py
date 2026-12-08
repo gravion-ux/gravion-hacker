@@ -6152,6 +6152,122 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_process_launch_sinks_flagged(self):
+        # exec.Command was the only process launch
+        # known, so syscall.Exec / syscall.ForkExec
+        # and os.StartProcess handed a request-named
+        # program audited clean even though they run
+        # whatever they are given. Each now flags
+        # inline or via a variable; a fixed program
+        # and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("cmd")\n'
+            '    syscall.Exec(v, []string{v}, nil)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    syscall.Exec(r.FormValue("cmd"), nil, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    syscall.ForkExec(c.Query("cmd"), nil, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("cmd")\n'
+            '    os.StartProcess(v, []string{v}, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Command execution from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Command execution from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    os.StartProcess("/bin/ls", []string{"ls"}, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("cmd")\n'
+            '    v = "/bin/ls"\n'
+            '    syscall.Exec(v, nil, nil)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_sql_wrapper_sinks_flagged(self):
+        # The SQL sink knew Query / Exec and twins,
+        # but not the wrapper spellings: the sqlx
+        # family (Queryx, MustExec, NamedExec, and
+        # Get / Select whose query rides second,
+        # after the destination) and db.Raw(q) ran a
+        # request-named query clean. Each now flags;
+        # a fixed parameterized query with the value
+        # bound after it and the same method on a
+        # non-database receiver stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Raw(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Queryx(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.MustExec(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.NamedExec(q, arg)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Get(&x, q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Select(&xs, q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.GetContext(ctx, &x, q)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "SQL injection from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("SQL injection from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Get(&x, "SELECT * FROM t WHERE id = ?", q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    db.Raw("SELECT * FROM t WHERE id = ?", q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    store.Raw(q)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    q := c.Query("q")\n'
+            '    cache.Get(q)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_setcookie_without_httponly(self):
         # A Go session cookie set with http.SetCookie
         # audited clean: the cookie check only knew

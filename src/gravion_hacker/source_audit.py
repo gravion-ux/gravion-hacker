@@ -305,7 +305,8 @@ _PATTERNS = [
             r"|\bexecFile(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
             r"|\bexecFile(?:Sync)?\s*\([^()]*\([^()]*\breq\.(?:query|body|params|headers)\b"
             r"|\bsystem\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bparams\s*\["
-            r"|\bexec\.(?:Command|CommandContext)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:"
+            r"|\b(?:exec\.(?:Command|CommandContext)|syscall\.(?:Exec|ForkExec)"
+            r"|os\.StartProcess)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:"
             + _GO_REQUEST_READ_CALL
             + r"|params\s*\[)"
             r"|\b(?:system|shell_exec|passthru|popen|proc_open)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\$_"
@@ -4283,7 +4284,17 @@ _GO_ADDR_FIELD_ASSIGN = re.compile(
 # request; only a URL-tainted variable flags,
 # mirroring the request-read rule.
 _GO_REDIRECT_SINK = re.compile(r"\bhttp\.Redirect\s*\(")
-_GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
+# exec.Command is not the only process launch:
+# syscall.Exec / syscall.ForkExec replace or fork
+# the process image the first argument names, and
+# os.StartProcess starts the program it is handed,
+# so a request value in any of those argument
+# lists hands the caller the command exactly as
+# with exec.Command.
+_GO_EXEC_SINK = re.compile(
+    r"\b(?:exec\.(?:Command|CommandContext)"
+    r"|syscall\.(?:Exec|ForkExec)|os\.StartProcess)\s*\("
+)
 # A request-derived string handed to a database
 # handle as the query itself is SQL injection:
 # Query / QueryRow / Exec / Prepare run whatever
@@ -4298,9 +4309,20 @@ _GO_EXEC_SINK = re.compile(r"\bexec\.(?:Command|CommandContext)\s*\(")
 # receiver rides the usual database-handle names
 # (db, tx, conn and friends); a Query method on
 # any other receiver stays out.
+# The same query execution wears wrapper
+# spellings: the sqlx family (Queryx, MustExec,
+# NamedExec, Preparex and friends, plus Get /
+# Select whose query rides second, after the
+# destination) and the raw-query spelling
+# db.Raw(q) all run whatever query text they are
+# handed, so a request-named query flags under
+# those names too.
 _GO_SQL_SINK = re.compile(
     r"\b(?:db|tx|conn|database|sqlDB|dbConn)"
-    r"\.(QueryContext|QueryRowContext|ExecContext|PrepareContext"
+    r"\.(QueryRowxContext|QueryxContext|MustExecContext"
+    r"|GetContext|SelectContext|QueryContext|QueryRowContext"
+    r"|ExecContext|PrepareContext|QueryRowx|Queryx|MustExec"
+    r"|NamedExec|NamedQuery|PrepareNamed|Preparex|Raw|Get|Select"
     r"|Query|QueryRow|Exec|Prepare)\s*\("
 )
 # An index read handed straight to a sink
@@ -5241,7 +5263,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     break
         for match in _GO_SQL_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
-            query_index = 1 if match.group(1).endswith("Context") else 0
+            method = match.group(1)
+            if method in ("GetContext", "SelectContext"):
+                query_index = 2
+            elif method in ("Get", "Select") or method.endswith(
+                "Context"
+            ):
+                query_index = 1
+            else:
+                query_index = 0
             if (
                 len(args) > query_index
                 and _go_arg_request_derived(

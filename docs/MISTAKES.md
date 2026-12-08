@@ -3,6 +3,44 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Process-launch sinks beyond exec.Command audited clean
+
+The command check knew `exec.Command`, but not the other process
+launches: `syscall.Exec` / `syscall.ForkExec` and `os.StartProcess`
+run whatever program they are handed.
+
+- Rejected: `v := c.Query("cmd"); syscall.Exec(v, []string{v}, nil)`,
+  `syscall.Exec(r.FormValue("cmd"), nil, nil)`,
+  `syscall.ForkExec(c.Query("cmd"), nil, nil)` and
+  `os.StartProcess(v, []string{v}, nil)` produced no finding.
+- Corrected: those spellings now flag a request-named program inline
+  or via a variable, with a fixed program and a clean reassignment
+  staying clean. Pinned by
+  `test_source_go_process_launch_sinks_flagged`.
+
+Rule: when a sink check covers one launch spelling, cover the other
+spellings of the same operation too — replacing the process image is
+still running the caller's command.
+
+## 2026-12-08 — SQL wrapper query spellings audited clean
+
+The SQL check knew `Query` / `Exec` and their Context twins, but not
+the wrapper spellings: the sqlx family (`Queryx`, `MustExec`,
+`NamedExec`, and `Get` / `Select` whose query rides second, after the
+destination) and `db.Raw(q)` ran a request-named query clean.
+
+- Rejected: `q := c.Query("q"); db.Raw(q)`, `db.Queryx(q)`,
+  `db.MustExec(q)`, `db.Get(&x, q)` and
+  `db.GetContext(ctx, &x, q)` produced no finding.
+- Corrected: those spellings now flag a request-named query argument,
+  with a fixed parameterized query with the value bound after it and
+  the same method on a non-database receiver staying clean. Pinned by
+  `test_source_go_sql_wrapper_sinks_flagged`.
+
+Rule: when a sink executes a string, every wrapper spelling that
+hands it the string is the same sink — only the query argument's
+position changes.
+
 ## 2026-12-08 — Collection accessor reads audited clean
 
 The request-read list knew the getters (`r.FormValue`,
