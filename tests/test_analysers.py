@@ -7205,6 +7205,213 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_request_line_and_credential_sources_flagged(self):
+        # Query and header reads tainted, but the
+        # request line itself (method, protocol,
+        # transfer encoding, URL scheme and escaped
+        # path), the credentials BasicAuth decodes
+        # and the context client-IP getters reached
+        # sinks clean. Each now taints; the same
+        # field on another receiver, the BasicAuth
+        # presence bool and a clean reassignment
+        # stay clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    user, _, _ := r.BasicAuth()\n'
+            '    os.Open(user)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    _, pass, _ := r.BasicAuth()\n'
+            '    os.Open(pass)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    _, pass, _ := c.Request.BasicAuth()\n'
+            '    os.Open(pass)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(r.Method) }',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    m := r.Method\n'
+            '    os.Open(m)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(r.Proto) }',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(r.TransferEncoding[0]) }',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(r.URL.Scheme) }',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(r.URL.EscapedPath()) }',
+            'func h(c *gin.Context) { os.Open(c.ClientIP()) }',
+            'func h(c *gin.Context) { os.Open(c.RemoteIP()) }',
+            'func h(c *gin.Context) { os.Open(c.RealIP()) }',
+            'func h(c *gin.Context) { os.Open(c.IP()) }',
+            'func h(ctx *gin.Context) {\n'
+            '    ip := ctx.ClientIP()\n'
+            '    os.Open(ip)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    _, _, ok := r.BasicAuth()\n'
+            '    os.Open(ok)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    user, pass, _ := store.BasicAuth()\n'
+            '    os.Open(user)\n'
+            '    os.Open(pass)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'os.Open(cfg.Method) }',
+            'func h(c *gin.Context) { os.Open(store.ClientIP()) }',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    m := r.Method\n'
+            '    m = "GET"\n'
+            '    os.Open(m)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_syscall_and_unsetenv_sinks_flagged(self):
+        # The os spellings flagged, but the syscall
+        # twins acted on the same request-named
+        # paths clean, and removing an environment
+        # variable by a request-chosen name was
+        # never flagged. Each now flags; fixed
+        # values, the same method on another
+        # receiver and a clean reassignment stay
+        # clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Chmod(v, 0644)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) { '
+                'syscall.Chmod(c.Query("v"), 0644) }',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Open(v, 0, 0)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Stat(v, &st)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Link("/tmp/x", v)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Symlink(v, "/tmp/x")\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Unlink(v)\n'
+                '}',
+                "File deletion or rename from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) { '
+                'syscall.Unlink(r.FormValue("v")) }',
+                "File deletion or rename from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Rmdir(v)\n'
+                '}',
+                "File deletion or rename from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Rename("/tmp/x", v)\n'
+                '}',
+                "File deletion or rename from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Setenv("K", v)\n'
+                '}',
+                "Environment variable set from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    os.Unsetenv(v)\n'
+                '}',
+                "Environment variable removed from request input",
+            ),
+            (
+                'func h(c *gin.Context) { '
+                'os.Unsetenv(c.Query("v")) }',
+                "Environment variable removed from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    syscall.Unsetenv(v)\n'
+                '}',
+                "Environment variable removed from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    syscall.Chmod("/tmp/x", 0644)\n'
+            '    syscall.Unlink("/tmp/x")\n'
+            '    syscall.Setenv("K", "fixed")\n'
+            '    os.Unsetenv("K")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    store.Chmod(v, 0644)\n'
+            '    store.Unlink(v)\n'
+            '    store.Unsetenv(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "fixed"\n'
+            '    syscall.Chmod(v, 0644)\n'
+            '    syscall.Unlink(v)\n'
+            '    os.Unsetenv(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

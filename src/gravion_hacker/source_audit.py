@@ -131,17 +131,24 @@ _GO_REQUEST_READ_INDEX = (
 # r.URL.User.Username() / Password()) and the
 # trailer values read through the call/index
 # spellings above are caller-supplied the same
-# way. Each is the same untrusted data as a
-# query read, so each taints the same way. No
-# call-site pattern covers these spellings, so
-# the taint pass owns them outright, inline and
-# via a variable.
+# way. So are the request line itself — the
+# method, protocol and transfer encoding the
+# caller sent, the scheme and escaped path
+# inside the URL — and the credentials
+# BasicAuth decodes from the caller's
+# Authorization header. Each is the same
+# untrusted data as a query read, so each
+# taints the same way. No call-site pattern
+# covers these spellings, so the taint pass
+# owns them outright, inline and via a
+# variable.
 _GO_REQUEST_FIELD_READ = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)"
-    r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment|Host|Opaque)\b"
+    r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment|Host|Opaque|Scheme)\b"
     r"|URL\.User\.(?:Username|Password|String)\s*\("
-    r"|URL\.String\s*\(|RequestURI\b|Host\b|RemoteAddr\b"
-    r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\("
+    r"|URL\.(?:String|EscapedPath)\s*\(|RequestURI\b|Host\b|RemoteAddr\b"
+    r"|Method\b|Proto\b|TransferEncoding\b"
+    r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\(|BasicAuth\s*\("
     r"|MultipartForm\.(?:Value|File)\b)"
 )
 # Path parameters also arrive through the router
@@ -2028,7 +2035,10 @@ _PATTERNS = [
             r"\b(?:os\.(?:remove|unlink|rename|replace|rmdir)|shutil\.rmtree)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b"
             r"|\bPath\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\brequest\.(?:args|form|values|headers|GET|POST|query_params|path_params)\b(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\.\s*(?:unlink|rename|replace|rmdir)\s*\("
             r"|\bfs\.(?:unlink|unlinkSync|rm|rmSync|rename|renameSync)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\breq\.(?:query|body|params|headers)\b"
-            r"|\bos\.(?:Remove|RemoveAll|Rename)\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\b" + _GO_REQUEST_READ_CALL
+            r"|\b(?:os\.(?:Remove|RemoveAll|Rename)"
+            r"|syscall\.(?:Unlink|Rmdir|Rename))"
+            r"\s*\((?:[^()]|\(|\((?:[^()]|\([^()]*\))*\))*\b"
+            + _GO_REQUEST_READ_CALL
         ),
         "high",
         "Resolve request-supplied names inside a fixed directory and reject paths "
@@ -4206,7 +4216,8 @@ _GO_REQUEST_READ = re.compile(
     + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
     + r"|QueryParams|QueryParam|QueryString|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
     + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
-    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL|GetRawData|MultipartForm|Body)\s*\("
+    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL"
+    + r"|GetRawData|MultipartForm|Body|ClientIP|RemoteIP|RealIP|IP)\s*\("
     + r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4258,7 +4269,14 @@ _GO_FILE_JOIN_SINK = re.compile(r"\bfilepath\.Join\s*\(")
 # An inline call spelling is left to the
 # call-site pattern, which _go_arg_tainted
 # already excludes to avoid double-reporting.
-_GO_DELETE_SINK = re.compile(r"\bos\.(?:Remove|RemoveAll|Rename)\s*\(")
+# The syscall spellings delete and rename the
+# same files under their lower-level names —
+# syscall.Unlink, syscall.Rmdir and
+# syscall.Rename — so they flag the same way.
+_GO_DELETE_SINK = re.compile(
+    r"\bos\.(?:Remove|RemoveAll|Rename)\s*\("
+    r"|\bsyscall\.(?:Unlink|Rmdir|Rename)\s*\("
+)
 # The filesystem twins of the delete sink create,
 # retime, re-own, truncate or list whatever path
 # they are handed — os.MkdirAll / os.Chmod /
@@ -4276,8 +4294,16 @@ _GO_FS_MUTATE_SINK = re.compile(
     r"|\bfilepath\.(?:Glob|WalkDir|Walk|EvalSymlinks)\s*\("
     r"|\bzip\.OpenReader\s*\("
     r"|\bhttp\.Dir\s*\("
+    # The syscall spellings act on the same
+    # paths under their lower-level names, so a
+    # request-named first argument flags exactly
+    # like the os spelling it twins.
+    r"|\bsyscall\.(?:Chdir|Chmod|Chown|Lchown|Truncate|Mkdir"
+    r"|Open|Creat|Stat|Lstat|Readlink|Utimes|Access)\s*\("
 )
-_GO_FS_LINK_SINK = re.compile(r"\bos\.(?:Link|Symlink)\s*\(")
+_GO_FS_LINK_SINK = re.compile(
+    r"\b(?:os|syscall)\.(?:Link|Symlink)\s*\("
+)
 # Temp creation takes a directory and a name
 # pattern, and either request-named is enough:
 # the caller picks where the file lands or what
@@ -4321,7 +4347,12 @@ _GO_REGEXP_SINK = re.compile(
     r"\bregexp\.(?:MustCompilePOSIX|CompilePOSIX|MustCompile|Compile)\s*\("
 )
 _GO_SMTP_SEND_SINK = re.compile(r"\bsmtp\.SendMail\s*\(")
-_GO_SETENV_SINK = re.compile(r"\bos\.Setenv\s*\(")
+_GO_SETENV_SINK = re.compile(r"\b(?:os|syscall)\.Setenv\s*\(")
+# Removing a variable by a request-chosen name
+# strips configuration the same way setting one
+# poisons it, so the Unsetenv spellings flag on
+# their name argument.
+_GO_UNSETENV_SINK = re.compile(r"\b(?:os|syscall)\.Unsetenv\s*\(")
 _GO_SAVE_UPLOAD_SINK = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.SaveUploadedFile\s*\("
 )
@@ -4532,7 +4563,8 @@ _GO_GIN_REQUEST_READ = re.compile(
     + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap"
     + r"|QueryParams|QueryParam|QueryString|Query|DefaultQuery|AllParams|ParamValues|Params|Param"
     + r"|PostForm|DefaultPostForm|FormParams|FormValue|Queries"
-    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL|GetRawData|MultipartForm|Body)\s*\("
+    + r"|Cookies|Cookie|GetHeader|GetReqHeaders|Hostname|OriginalURL"
+    + r"|GetRawData|MultipartForm|Body|ClientIP|RemoteIP|RealIP|IP)\s*\("
     r"|\b" + _GO_GIN_CONTEXT
     + r"\.(?:GetQuery|GetPostForm|GetQueryArray|GetQueryMap"
     + r"|GetPostFormArray|GetPostFormMap|GetCookie)\s*\("
@@ -4709,6 +4741,16 @@ _GO_FORM_FILE_CALL = re.compile(
 )
 _GO_GIN_FORM_FILE_CALL = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.FormFile\s*\("
+)
+# BasicAuth decodes the caller's Authorization
+# header into a username, a password and a bool
+# saying whether credentials were present —
+# user, pass, ok := r.BasicAuth() — so both
+# credential names taint and the bool stays
+# clean, unlike the single-value getters where
+# only the first name carries request data.
+_GO_BASIC_AUTH_CALL = re.compile(
+    r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request(?:\(\))?)\.BasicAuth\s*\("
 )
 _GO_STRUCT_ARG = re.compile(r"^\s*&?\s*([A-Za-z_]\w*)\s*$")
 _GO_REQUEST_BODY = (
@@ -5891,6 +5933,35 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "fill one.",
                     )
                 )
+        for match in _GO_UNSETENV_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                args
+                and _go_arg_output_tainted(
+                    args[0], tainted, reader_vars, extra_read
+                )
+                and (
+                    "Environment variable removed from request input",
+                    line_no,
+                )
+                not in seen
+            ):
+                seen.add(
+                    (
+                        "Environment variable removed from request input",
+                        line_no,
+                    )
+                )
+                findings.append(
+                    Finding(
+                        "source",
+                        "Environment variable removed from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Remove environment variables only by fixed "
+                        "names; never let request data name one.",
+                    )
+                )
         for match in _GO_SAVE_UPLOAD_SINK.finditer(line):
             args = _go_split_args(line[match.end():])
             if (
@@ -6576,6 +6647,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
                 for index, name in enumerate(names):
                     if index <= header_index:
+                        tainted.add(name)
+                        url_tainted.add(name)
+                    else:
+                        tainted.discard(name)
+                        url_tainted.discard(name)
+            elif len(parts) == 1 and _GO_BASIC_AUTH_CALL.search(
+                parts[0]
+            ):
+                # BasicAuth hands back the username
+                # and password the caller sent; the
+                # trailing bool is not request data.
+                for index, name in enumerate(names):
+                    if index <= 1:
                         tainted.add(name)
                         url_tainted.add(name)
                     else:

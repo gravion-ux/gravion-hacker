@@ -2152,3 +2152,49 @@ with no finding.
 
 Rule: obtaining a handle to a caller-named process is a
 sink, not only signalling it directly.
+
+## 2026-12-09 — Request-line and credential sources audited clean
+
+Query and header reads tainted, but the request line itself,
+the credentials decoded from the Authorization header and the
+context client-IP getters reached sinks with no finding.
+
+- Rejected: `user, _, _ := r.BasicAuth()` then `os.Open(user)`,
+  `os.Open(r.Method)`, `os.Open(r.Proto)`,
+  `os.Open(r.TransferEncoding[0])`, `os.Open(r.URL.Scheme)`,
+  `os.Open(r.URL.EscapedPath())` and `os.Open(c.ClientIP())`
+  produced no finding.
+- Corrected: the method, protocol, transfer encoding, URL
+  scheme and escaped path fields, both BasicAuth credential
+  names (the presence bool stays clean) and the context
+  `ClientIP` / `RemoteIP` / `RealIP` / `IP` getters now taint
+  like a query read. The same field on another receiver and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_request_line_and_credential_sources_flagged`.
+
+Rule: a source is defined by who chose the value — the caller
+sent the request line and credentials too — not only by the
+query and header spellings already covered.
+
+## 2026-12-09 — Syscall and unsetenv sinks audited clean
+
+The os spellings flagged, but the syscall twins acted on the
+same request-named paths clean, and removing an environment
+variable by a request-chosen name was never flagged.
+
+- Rejected: `v := c.Query("v")` then `syscall.Chmod(v, 0644)`,
+  `syscall.Unlink(v)`, `syscall.Setenv("K", v)` and
+  `os.Unsetenv(v)` produced no finding.
+- Corrected: the syscall filesystem spellings now flag as
+  `Path traversal from request input`, `syscall.Unlink` /
+  `Rmdir` / `Rename` as `File deletion or rename from request
+  input`, `syscall.Setenv` as `Environment variable set from
+  request input`, and the `Unsetenv` spellings as
+  `Environment variable removed from request input`. Fixed
+  values, the same method on another receiver and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_syscall_and_unsetenv_sinks_flagged`.
+
+Rule: a sink is defined by what the caller gets to choose —
+the path or variable acted on — not only by the os spelling
+already covered.
