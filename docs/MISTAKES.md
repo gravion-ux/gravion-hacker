@@ -2114,3 +2114,41 @@ links, so each acted on a caller-chosen target with no finding.
 Rule: a sink is defined by what the caller gets to choose — the
 process, program, account or bind address — not only by the
 exec and dial spellings already covered.
+
+## 2026-12-08 — Context response sinks audited clean
+
+The writer `Header().Set` spelling flagged, but the context
+`Header` and `SetCookie` shortcuts wrote the same response
+header with no finding.
+
+- Rejected: `v := c.Query("v"); c.Header("X-Test", v)`,
+  `c.Header("X-Test", c.Query("v"))` and
+  `c.SetCookie("sid", v, 3600, "/", "", true, true)`
+  produced no finding.
+- Corrected: the name and value arguments of the context
+  `Header` shortcut and the name, value, path and domain
+  arguments of `SetCookie` now flag as `Response header
+  injection from request input`. Fixed values, the same
+  method on another receiver, a request-chosen max-age and
+  a clean reassignment stay clean. Pinned by
+  `test_source_go_context_response_sinks_flagged`.
+
+Rule: a response-header sink is defined by the header text
+written, not only by the writer spelling already covered.
+
+## 2026-12-08 — Process lookup sink audited clean
+
+Signalling a request-named pid flagged, but looking the
+process up by that pid handed back a controllable handle
+with no finding.
+
+- Rejected: `n, _ := strconv.Atoi(r.FormValue("p"))` then
+  `os.FindProcess(n)` produced no finding.
+- Corrected: the pid argument of `os.FindProcess` now flags
+  as `Request-controlled process lookup`. A fixed pid, the
+  same method on another receiver and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_find_process_sink_flagged`.
+
+Rule: obtaining a handle to a caller-named process is a
+sink, not only signalling it directly.

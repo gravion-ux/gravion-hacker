@@ -7082,6 +7082,129 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_context_response_sinks_flagged(self):
+        # The writer Header().Set spelling flagged,
+        # but the context Header and SetCookie
+        # shortcuts wrote the same response header
+        # clean. Name, value, path and domain now
+        # flag; fixed values, the same method on
+        # another receiver, a request-chosen max-age
+        # and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.Header("X-Test", v)\n'
+            '}',
+            'func h(c *gin.Context) { '
+            'c.Header("X-Test", c.Query("v")) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.Header(v, "x")\n'
+            '}',
+            'func h(ctx *gin.Context) {\n'
+            '    v := ctx.Query("v")\n'
+            '    ctx.Header("X-Test", v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.SetCookie("sid", v, 3600, "/", "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) { '
+            'c.SetCookie("sid", c.Query("v"), 3600, "/", "", true, true) }',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.SetCookie(v, "x", 3600, "/", "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.SetCookie("sid", "x", 3600, v, "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    c.SetCookie("sid", "x", 3600, "/", v, true, true)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Response header injection from request input",
+                titles,
+                code,
+            )
+            self.assertEqual(
+                titles.count(
+                    "Response header injection from request input"
+                ),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    c.Header("X-Test", "fixed")\n'
+            '    c.SetCookie("sid", "x", 3600, "/", "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    store.Header("X-Test", v)\n'
+            '    store.SetCookie("sid", v, 3600, "/", "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    n, _ := strconv.Atoi(c.Query("n"))\n'
+            '    c.SetCookie("sid", "x", n, "/", "", true, true)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "fixed"\n'
+            '    c.Header("X-Test", v)\n'
+            '    c.SetCookie("sid", v, 3600, "/", "", true, true)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_find_process_sink_flagged(self):
+        # Signalling a request-named pid flagged, but
+        # looking the process up by that pid handed
+        # back a controllable handle clean. It now
+        # flags; a fixed pid, the same method on
+        # another receiver and a clean reassignment
+        # stay clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    n, _ := strconv.Atoi(r.FormValue("p"))\n'
+            '    proc, _ := os.FindProcess(n)\n'
+            '    _ = proc\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    n, _ := strconv.Atoi(c.Query("p"))\n'
+            '    os.FindProcess(n)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Request-controlled process lookup", titles, code
+            )
+            self.assertEqual(
+                titles.count("Request-controlled process lookup"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    os.FindProcess(1234)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    store.FindProcess(v)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    n, _ := strconv.Atoi(r.FormValue("p"))\n'
+            '    n = 1234\n'
+            '    os.FindProcess(n)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

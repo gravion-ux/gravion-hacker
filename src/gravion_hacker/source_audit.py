@@ -4358,7 +4358,10 @@ _GO_FS_ROOT_SINKS = (
 )
 # System targets named by request data act on
 # whatever the caller picks: syscall.Kill signals
-# the process its first argument names,
+# the process its first argument names and
+# os.FindProcess hands back a handle to the
+# process its pid argument names, ready to
+# signal or kill,
 # exec.LookPath resolves the executable name it
 # is handed against the search path, the
 # user.Lookup family resolves the account or
@@ -4376,6 +4379,14 @@ _GO_SYSTEM_TARGET_SINKS = (
         "high",
         "Signal only fixed or owned process ids; never let "
         "request data name the process to signal.",
+    ),
+    (
+        re.compile(r"\bos\.FindProcess\s*\("),
+        0,
+        "Request-controlled process lookup",
+        "medium",
+        "Look up only fixed or owned process ids; never let "
+        "request data name the process to control.",
     ),
     (
         re.compile(r"\bexec\.LookPath\s*\("),
@@ -4762,9 +4773,18 @@ _GO_RESOLVER_LOOKUP_SINK = re.compile(
 # data lets the caller steer response headers
 # (cache poisoning, reflected header values):
 # the header name is the first argument and the
-# value the second, on the writer's Header().
+# value the second, on the writer's Header() or
+# the context Header shortcut. The context
+# SetCookie shortcut writes the same response
+# header: its name, value, path and domain
+# arguments (0, 1, 3, 4) are header text, while
+# the max-age and flag arguments are not.
 _GO_HEADER_SINK = re.compile(
-    r"\b[A-Za-z_]\w*\.Header\(\)\.(?:Set|Add)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.Header\(\)\.(?:Set|Add)"
+    r"|" + _GO_GIN_CONTEXT + r"\.Header)\s*\("
+)
+_GO_GIN_SET_COOKIE_SINK = re.compile(
+    r"\b" + _GO_GIN_CONTEXT + r"\.SetCookie\s*\("
 )
 # A Go template parsed from request data is
 # server-side template injection: the source is
@@ -6091,32 +6111,40 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             "allow-listed set of targets.",
                         )
                     )
-        for match in _GO_HEADER_SINK.finditer(line):
-            args = _go_split_args(line[match.end():])
-            if len(args) >= 2 and any(
-                _go_arg_request_derived(arg, tainted, reader_vars, extra_read) for arg in args[:2]
-            ):
-                if (
-                    "Response header injection from request input",
-                    line_no,
-                ) not in seen:
-                    seen.add(
-                        (
-                            "Response header injection from request input",
-                            line_no,
-                        )
+        for pattern, header_indexes in (
+            (_GO_HEADER_SINK, (0, 1)),
+            (_GO_GIN_SET_COOKIE_SINK, (0, 1, 3, 4)),
+        ):
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if any(
+                    len(args) > index
+                    and _go_arg_request_derived(
+                        args[index], tainted, reader_vars, extra_read
                     )
-                    findings.append(
-                        Finding(
-                            "source",
-                            "Response header injection from request input",
-                            "medium",
-                            f"{source}:{line_no}",
-                            "Never copy request data into response "
-                            "headers; validate values against an "
-                            "allow-list first.",
+                    for index in header_indexes
+                ):
+                    if (
+                        "Response header injection from request input",
+                        line_no,
+                    ) not in seen:
+                        seen.add(
+                            (
+                                "Response header injection from request input",
+                                line_no,
+                            )
                         )
-                    )
+                        findings.append(
+                            Finding(
+                                "source",
+                                "Response header injection from request input",
+                                "medium",
+                                f"{source}:{line_no}",
+                                "Never copy request data into response "
+                                "headers; validate values against an "
+                                "allow-list first.",
+                            )
+                        )
         for pattern in (
             _GO_TEMPLATE_FILE_SINK,
             _GO_TEMPLATE_NEW_PARSE_SINK,
