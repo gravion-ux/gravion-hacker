@@ -2016,3 +2016,51 @@ destination, so each acted on caller-chosen values with no finding.
 Rule: a sink is defined by what the caller gets to choose — the
 pattern, the address, the setting or the destination — not only by
 the file and command spellings already covered.
+
+## 2026-12-08 — Archive and compression body readers audited clean
+
+Csv and multipart readers over the request body tainted, but the
+archive and compression twins handed back caller-packed entry names
+and decompressed caller bytes with no taint, so a sink reached
+through them audited clean.
+
+- Rejected: `tr := tar.NewReader(r.Body); hdr, _ := tr.Next();
+  os.Open(hdr.Name)`, `gr, _ := gzip.NewReader(r.Body);
+  b, _ := io.ReadAll(gr); os.Open(string(b))` and the chained
+  `tar.NewReader(r.Body).Next()` spelling produced no finding.
+- Corrected: a tar, gzip, zlib, flate or bzip2 reader built over
+  the body or tainted bytes is remembered like a buffered reader,
+  and what its `Next` header and drained bytes return — chained or
+  via the variable — now taints. A reader over fixed input, a
+  clean reassignment and the returned error stay clean. Pinned by
+  `test_source_go_archive_compression_reader_sources_flagged`.
+
+Rule: when one streaming reader over the body taints, cover the
+archive and compression readers too — decompression and entry
+framing do not launder caller-chosen bytes or names.
+
+## 2026-12-08 — Connection and filesystem-root sinks audited clean
+
+Dial, lookup and file-open sinks were known, but no sink knew a
+request-named database connection, SRV or port resolution, address
+resolution, or filesystem root, so each acted on caller-chosen
+values with no finding.
+
+- Rejected: `dsn := r.FormValue("dsn"); sql.Open("postgres", dsn)`,
+  `net.LookupSRV("sip", "tcp", hst)`, `net.ResolveTCPAddr("tcp", a)`,
+  `http.ServeFileFS(w, r, fsys, p)`, `os.DirFS(p)`,
+  `fs.ReadFile(fsys, p)` and `tls.LoadX509KeyPair(p, "key.pem")`
+  produced no finding.
+- Corrected: either argument of `sql.Open` and its sqlx twins now
+  flags as `Database connection string from request input`, the
+  host or service argument of `LookupSRV` / `LookupPort` and the
+  `Resolve*Addr` family as `SSRF-prone dynamic network address`,
+  and the path argument of `ServeFileFS`, `os.DirFS`, the io/fs
+  helpers and `tls.LoadX509KeyPair` as `Path traversal from
+  request input`. Fixed values, the same method on another
+  receiver and a clean reassignment stay clean. Pinned by
+  `test_source_go_connection_and_fs_root_sinks_flagged`.
+
+Rule: a sink is defined by what the caller gets to choose — the
+server, the resolution target or the filesystem root — not only by
+the dial and open spellings already covered.

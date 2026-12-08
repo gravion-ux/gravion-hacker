@@ -6713,6 +6713,199 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_archive_compression_reader_sources_flagged(self):
+        # Csv and multipart readers over the body
+        # tainted, but the archive and compression
+        # twins handed back caller-packed entry names
+        # and decompressed caller bytes with no taint.
+        # Each now flags at a sink; a reader over
+        # fixed input, a clean reassignment and the
+        # returned error stay clean.
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    tr := tar.NewReader(r.Body)\n'
+            '    hdr, _ := tr.Next()\n'
+            '    os.Open(hdr.Name)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    hdr, _ := tar.NewReader(r.Body).Next()\n'
+            '    os.Open(hdr.Name)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    gr, _ := gzip.NewReader(r.Body)\n'
+            '    b, _ := io.ReadAll(gr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    zr, _ := zlib.NewReader(r.Body)\n'
+            '    b, _ := io.ReadAll(zr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    fr := flate.NewReader(r.Body)\n'
+            '    b, _ := io.ReadAll(fr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    br := bzip2.NewReader(r.Body)\n'
+            '    b, _ := io.ReadAll(br)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    b, _ := io.ReadAll(flate.NewReader(r.Body))\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    data := c.GetRawData()\n'
+            '    gr, _ := gzip.NewReader(bytes.NewReader(data))\n'
+            '    b, _ := io.ReadAll(gr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "Path traversal from request input", titles, code
+            )
+            self.assertEqual(
+                titles.count("Path traversal from request input"),
+                1,
+                code,
+            )
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    gr, _ := gzip.NewReader(strings.NewReader("x"))\n'
+            '    b, _ := io.ReadAll(gr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    tr := tar.NewReader(strings.NewReader("x"))\n'
+            '    hdr, _ := tr.Next()\n'
+            '    os.Open(hdr.Name)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    gr, _ := gzip.NewReader(r.Body)\n'
+            '    gr, _ = gzip.NewReader(strings.NewReader("x"))\n'
+            '    b, _ := io.ReadAll(gr)\n'
+            '    os.Open(string(b))\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    gr, err := gzip.NewReader(r.Body)\n'
+            '    os.Open(err.Error())\n'
+            '    _ = gr\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_connection_and_fs_root_sinks_flagged(self):
+        # Dial, lookup and file-open sinks were known,
+        # but a request-named database connection, SRV
+        # or port resolution, address resolution, or
+        # filesystem root audited clean. Each now
+        # flags; fixed values, the same method on
+        # another receiver and a clean reassignment
+        # stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    dsn := r.FormValue("dsn")\n'
+                '    sql.Open("postgres", dsn)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    sqlx.MustConnect(r.FormValue("d"), "fixed-dsn")\n'
+                '}',
+                "Database connection string from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    hst := r.FormValue("h")\n'
+                '    net.LookupSRV("sip", "tcp", hst)\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    net.LookupPort("tcp", p)\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    a := r.FormValue("a")\n'
+                '    net.ResolveTCPAddr("tcp", a)\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    hst := r.FormValue("h")\n'
+                '    resolver.LookupSRV(ctx, "sip", "tcp", hst)\n'
+                '}',
+                "SSRF-prone dynamic network address",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    http.ServeFileFS(w, r, fsys, p)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    os.DirFS(p)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.FormValue("p")\n'
+                '    fs.ReadFile(fsys, p)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    tls.LoadX509KeyPair("cert.pem", r.FormValue("k"))\n'
+                '}',
+                "Path traversal from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    sql.Open("postgres", "fixed-dsn")\n'
+            '    net.LookupSRV("sip", "tcp", "example.com")\n'
+            '    net.LookupPort("tcp", "https")\n'
+            '    net.ResolveTCPAddr("tcp", "127.0.0.1:80")\n'
+            '    http.ServeFileFS(w, r, fsys, "index.html")\n'
+            '    os.DirFS("/srv/www")\n'
+            '    fs.ReadFile(fsys, "a.txt")\n'
+            '    tls.LoadX509KeyPair("cert.pem", "key.pem")\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := r.FormValue("p")\n'
+            '    store.Open(p, p)\n'
+            '    cache.ReadFile(fsys, p)\n'
+            '    dir.DirFS(p)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    p := r.FormValue("p")\n'
+            '    p = "fixed"\n'
+            '    sql.Open("postgres", p)\n'
+            '    os.DirFS(p)\n'
+            '    net.LookupSRV("sip", "tcp", p)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_sql_clause_builder_sinks_flagged(self):
         # Query-execution sinks were known, but the
         # clause-builder spellings that splice their

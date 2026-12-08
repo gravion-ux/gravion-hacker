@@ -4317,6 +4317,37 @@ _GO_SETENV_SINK = re.compile(r"\bos\.Setenv\s*\(")
 _GO_SAVE_UPLOAD_SINK = re.compile(
     r"\b" + _GO_GIN_CONTEXT + r"\.SaveUploadedFile\s*\("
 )
+# Opening a database by a request-named driver or
+# connection string hands the caller the server,
+# credentials and database the process connects
+# to, so sql.Open and its sqlx twins flag on
+# either argument. The resolution twins of the
+# dial/lookup sinks — LookupSRV / LookupPort and
+# the Resolve*Addr family, package-level or on a
+# resolver value — probe the same internal
+# namespace by a request-named host or service.
+# Serving or rooting a filesystem at a
+# request-named path — http.ServeFileFS,
+# os.DirFS, the io/fs helpers and a TLS key pair
+# loaded from request-named files — leaks or
+# trusts whatever file the caller points at,
+# exactly like a request-named open.
+_GO_SQL_OPEN_SINK = re.compile(
+    r"\b(?:sql\.Open|sqlx\.(?:Open|Connect|MustConnect))\s*\("
+)
+_GO_RESOLVE_SINKS = (
+    (re.compile(r"\bnet\.LookupSRV\s*\("), 2),
+    (re.compile(r"\bnet\.LookupPort\s*\("), 1),
+    (re.compile(r"\bnet\.Resolve(?:TCP|UDP|IP|Unix)Addr\s*\("), 1),
+    (re.compile(r"\bresolver\.LookupSRV\s*\("), 3),
+    (re.compile(r"\bresolver\.LookupPort\s*\("), 2),
+)
+_GO_FS_ROOT_SINKS = (
+    (re.compile(r"\bos\.DirFS\s*\("), (0,)),
+    (re.compile(r"\bhttp\.ServeFileFS\s*\("), (3,)),
+    (re.compile(r"\bfs\.(?:ReadFile|Glob|Sub|Stat)\s*\("), (1,)),
+    (re.compile(r"\btls\.LoadX509KeyPair\s*\("), (0, 1)),
+)
 _GO_SERVE_FILE_SINK = re.compile(r"\bhttp\.ServeFile\s*\(")
 _GO_SERVE_CONTENT_SINK = re.compile(r"\bhttp\.ServeContent\s*\(")
 # A wildcard bind address held in a variable
@@ -4572,6 +4603,18 @@ _GO_BUFIO_READER = re.compile(
 # error each call returns beside the data, stay
 # clean.
 _GO_CSV_READER = re.compile(r"\bcsv\.NewReader\s*\(")
+# Archive and compression readers over the body
+# hand back the same caller-chosen bytes and
+# entry names: a tar reader's Next header names
+# the entry the caller packed, and a gzip, zlib,
+# flate or bzip2 reader decompresses whatever
+# the caller sent, so each is remembered like a
+# buffered reader. The gzip and zlib spellings
+# return an error beside the reader; the error
+# stays clean.
+_GO_ARCHIVE_READER = re.compile(
+    r"\b(?:tar|gzip|zlib|flate|bzip2)\.NewReader\s*\("
+)
 _GO_MULTIPART_READER = re.compile(r"\bmultipart\.NewReader\s*\(")
 _GO_MULTIPART_REQUEST_READER = re.compile(
     r"\b(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.MultipartReader\s*\("
@@ -4583,6 +4626,9 @@ _GO_STREAM_INLINE_READ = re.compile(
     r"|\bmultipart\.NewReader\s*\(\s*(?:r|"
     + _GO_GIN_CONTEXT
     + r"\.Request)\.Body\s*,[^)]*\)\s*\.(?:NextRawPart|NextPart)\s*\("
+    r"|\b(?:tar|flate|bzip2)\.NewReader\s*\(\s*(?:r|"
+    + _GO_GIN_CONTEXT
+    + r"\.Request)\.Body\s*\)"
 )
 # An uploaded file arrives through FormFile: the
 # net/http spelling returns the file, its header
@@ -5051,7 +5097,7 @@ def _go_reader_read(text: str, reader_vars: set[str]) -> bool:
         if re.search(
             r"\b" + re.escape(name)
             + r"\.(?:Text|Bytes|ReadString|ReadBytes|ReadLine"
-            + r"|ReadAll|Read|NextRawPart|NextPart)\s*\(",
+            + r"|ReadAll|Read|NextRawPart|NextPart|Next)\s*\(",
             text,
         ):
             return True
@@ -5207,6 +5253,43 @@ def _go_rhs_taint(
         ):
             url_taint = True
     return taint, url_taint
+
+
+def _go_reader_over_request(
+    reader: str,
+    tainted: set[str],
+    reader_vars: set[str],
+    extra_read: re.Pattern[str] | None,
+) -> bool:
+    """True when a reader or decoder is built over the
+    request body, another remembered reader, or tainted
+    bytes — the input a remembered reader hands back."""
+    return bool(
+        re.search(_GO_REQUEST_BODY, reader)
+        or reader.strip() in reader_vars
+        or _go_arg_tainted(
+            reader, tainted, reader_vars=reader_vars, extra_read=extra_read
+        )
+        or _GO_CALL_READ.search(reader)
+        or _GO_BODY_READ.search(reader)
+    )
+
+
+def _go_archive_reader_rhs(rhs: str) -> re.Match[str] | None:
+    """The archive/compression constructor match when the
+    whole right-hand side is that constructor call — a
+    chained read (tar.NewReader(r.Body).Next()) or a
+    nested one (io.ReadAll(flate.NewReader(r.Body)))
+    hands back data, not the reader, so it stays with
+    the inline-read taint instead."""
+    match = _GO_ARCHIVE_READER.match(rhs.strip())
+    if match is None:
+        return None
+    stripped = rhs.strip()
+    span = _go_balanced(stripped, match.end() - 1, "(", ")")
+    if stripped[match.end() - 1 + len(span):].strip():
+        return None
+    return match
 
 
 def _go_split_args(text: str) -> list[str]:
@@ -5754,6 +5837,95 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "let request data name the destination.",
                     )
                 )
+        for match in _GO_SQL_OPEN_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if (
+                any(
+                    _go_arg_output_tainted(
+                        arg, tainted, reader_vars, extra_read
+                    )
+                    for arg in args[:2]
+                )
+                and (
+                    "Database connection string from request input",
+                    line_no,
+                )
+                not in seen
+            ):
+                seen.add(
+                    (
+                        "Database connection string from request input",
+                        line_no,
+                    )
+                )
+                findings.append(
+                    Finding(
+                        "source",
+                        "Database connection string from request input",
+                        "high",
+                        f"{source}:{line_no}",
+                        "Connect only with a fixed driver and "
+                        "connection string; never let request "
+                        "data name the database server.",
+                    )
+                )
+        for pattern, addr_index in _GO_RESOLVE_SINKS:
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    len(args) > addr_index
+                    and _go_arg_output_tainted(
+                        args[addr_index],
+                        tainted | url_tainted,
+                        reader_vars,
+                        extra_read,
+                    )
+                    and (
+                        "SSRF-prone dynamic network address",
+                        line_no,
+                    )
+                    not in seen
+                ):
+                    seen.add(
+                        ("SSRF-prone dynamic network address", line_no)
+                    )
+                    findings.append(
+                        Finding(
+                            "source",
+                            "SSRF-prone dynamic network address",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Dial and resolve only fixed or "
+                            "allow-listed addresses; never let "
+                            "request data name the host.",
+                        )
+                    )
+        for pattern, path_indexes in _GO_FS_ROOT_SINKS:
+            for match in pattern.finditer(line):
+                args = _go_split_args(line[match.end():])
+                if (
+                    any(
+                        len(args) > index
+                        and _go_arg_output_tainted(
+                            args[index], tainted, reader_vars, extra_read
+                        )
+                        for index in path_indexes
+                    )
+                    and ("Path traversal from request input", line_no)
+                    not in seen
+                ):
+                    seen.add(("Path traversal from request input", line_no))
+                    findings.append(
+                        Finding(
+                            "source",
+                            "Path traversal from request input",
+                            "high",
+                            f"{source}:{line_no}",
+                            "Resolve request-supplied names inside a "
+                            "fixed directory and reject paths that "
+                            "escape it.",
+                        )
+                    )
         for match in _GO_FILE_JOIN_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
                 if _go_arg_tainted(arg, tainted, reader_vars=reader_vars, extra_read=extra_read):
@@ -6260,6 +6432,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 for name in names:
                     tainted.discard(name)
                     url_tainted.discard(name)
+            elif len(parts) == 1 and _go_archive_reader_rhs(
+                parts[0]
+            ) is not None:
+                # The gzip and zlib spellings hand back
+                # the reader and an error; the reader is
+                # remembered like a buffered reader when
+                # it decompresses the body or tainted
+                # bytes, and neither name is request
+                # data itself.
+                archive_match = _go_archive_reader_rhs(parts[0])
+                archive_args = _go_split_args(
+                    parts[0].strip()[archive_match.end():]
+                )
+                reader = archive_args[0] if archive_args else ""
+                if names[0] != "_" and _go_reader_over_request(
+                    reader, tainted, reader_vars, extra_read
+                ):
+                    reader_vars.add(names[0])
+                for name in names:
+                    tainted.discard(name)
+                    url_tainted.discard(name)
             elif len(parts) == 1 and (
                 _GO_FORM_FILE_CALL.search(parts[0])
                 or _GO_GIN_FORM_FILE_CALL.search(parts[0])
@@ -6322,18 +6515,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 _GO_BUFIO_READER.search(rhs)
                 or _GO_CSV_READER.search(rhs)
                 or _GO_MULTIPART_READER.search(rhs)
+                or _GO_ARCHIVE_READER.search(rhs)
             )
             if bufio_match is not None:
                 bufio_args = _go_split_args(rhs[bufio_match.end():])
                 reader = bufio_args[0] if bufio_args else ""
-                if (
-                    re.search(_GO_REQUEST_BODY, reader)
-                    or reader.strip() in reader_vars
-                    or _go_arg_tainted(
-                        reader, tainted, reader_vars=reader_vars, extra_read=extra_read
-                    )
-                    or _GO_CALL_READ.search(reader)
-                    or _GO_BODY_READ.search(reader)
+                if _go_reader_over_request(
+                    reader, tainted, reader_vars, extra_read
                 ):
                     reader_vars.add(name)
                 else:
@@ -6349,12 +6537,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     rhs[decoder_match.end():]
                 )
                 reader = decoder_args[0] if decoder_args else ""
-                if (
-                    re.search(_GO_REQUEST_BODY, reader)
-                    or reader.strip() in reader_vars
-                    or _go_arg_tainted(reader, tainted, reader_vars=reader_vars, extra_read=extra_read)
-                    or _GO_CALL_READ.search(reader)
-                    or _GO_BODY_READ.search(reader)
+                if _go_reader_over_request(
+                    reader, tainted, reader_vars, extra_read
                 ):
                     decoder_vars.add(name)
                 else:
