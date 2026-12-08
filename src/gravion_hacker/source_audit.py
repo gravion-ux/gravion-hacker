@@ -106,6 +106,22 @@ _GO_REQUEST_READ_INDEX = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
     r"\.(?:URL\.Query\(\)|Form|PostForm|Header)\s*\[\s*['\"][^'\"]*['\"]\s*\]"
 )
+# The request also hands its data over as plain
+# fields and header-backed methods, not only as
+# FormValue-style calls: r.URL.Path, r.RequestURI
+# and r.Host are caller-chosen strings, and
+# r.UserAgent(), r.Referer() and r.Cookie(name)
+# read header values the caller sent. Each is
+# the same untrusted data as a query read, so
+# each taints the same way. No call-site pattern
+# covers these spellings, so the taint pass owns
+# them outright, inline and via a variable.
+_GO_REQUEST_FIELD_READ = (
+    r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"\.(?:URL\.(?:Path|RawPath|RawQuery|Fragment)\b"
+    r"|URL\.String\s*\(|RequestURI\b|Host\b"
+    r"|UserAgent\s*\(|Referer\s*\(|Cookies?\s*\()"
+)
 
 _PATTERNS = [
     (
@@ -4136,6 +4152,7 @@ _PATTERNS = [
 _GO_REQUEST_READ = re.compile(
     r"\b" + _GO_REQUEST_READ_CALL
     + r"|\b" + _GO_REQUEST_READ_INDEX
+    + r"|\b" + _GO_REQUEST_FIELD_READ
     + r"|\b" + _GO_GIN_CONTEXT + r"\.(?:QueryArray|QueryMap|PostFormArray|PostFormMap|Query"
     + r"|DefaultQuery|Param|PostForm|DefaultPostForm|Cookie"
     + r"|GetHeader|GetRawData)\s*\("
@@ -4285,6 +4302,12 @@ _GO_HTTPS_URL_BUILD = re.compile(
 # conversion checks below stand down for it
 # instead of reporting the same line twice.
 _GO_CALL_READ = re.compile(r"\b" + _GO_REQUEST_READ_CALL)
+# The field/method spellings (r.URL.Path,
+# r.UserAgent(), r.Cookie(name) and friends)
+# have no call-site pattern, so an inline read
+# at a sink flags here, exactly like the gin
+# spelling above.
+_GO_FIELD_READ = re.compile(r"\b" + _GO_REQUEST_FIELD_READ)
 # A gin handler binds the whole request body
 # into a struct — c.ShouldBindJSON(&req),
 # c.BindJSON(&req), c.ShouldBindQuery(&req)
@@ -4327,9 +4350,34 @@ _GO_GIN_BIND = re.compile(
     + r"\s*\(\s*&?\s*([A-Za-z_]\w*)"
 )
 _GO_DECODE_BODY_BIND = re.compile(
-    r"\bjson\.NewDecoder\s*\(\s*(?:r|" + _GO_GIN_CONTEXT + r"\.Request)"
+    r"\b(?:json|xml|yaml|gob)\.NewDecoder\s*\(\s*(?:r|"
+    + _GO_GIN_CONTEXT + r"\.Request)"
     r"\.Body\s*\)\s*\.Decode\s*\(\s*&?\s*([A-Za-z_]\w*)"
 )
+# The same struct fill wears two more spellings.
+# Unmarshal takes the bytes first and the struct
+# second — json.Unmarshal(body, &req) and its
+# xml/yaml/toml twins — so a tainted first
+# argument taints the struct exactly like a bind
+# call, while a fixed byte literal or an
+# untainted config buffer stays clean. And a
+# decoder held in a variable —
+# dec := json.NewDecoder(r.Body); dec.Decode(&req)
+# — fills the struct the same way as the chained
+# spelling; only a decoder built over the body
+# or over tainted bytes counts, so a decoder
+# over a fixed reader stays clean. Both return
+# only an error, never the data they fill.
+_GO_UNMARSHAL_CALL = re.compile(
+    r"\b(?:json|xml|yaml|toml)\.Unmarshal\s*\("
+)
+_GO_BODY_DECODER = re.compile(
+    r"\b(?:json|xml|yaml|gob)\.NewDecoder\s*\("
+)
+_GO_DECODE_CALL = re.compile(
+    r"\b([A-Za-z_]\w*)\.Decode\s*\(\s*&?\s*([A-Za-z_]\w*)"
+)
+_GO_STRUCT_ARG = re.compile(r"^\s*&?\s*([A-Za-z_]\w*)\s*$")
 _GO_REQUEST_BODY = (
     r"(?:r|" + _GO_GIN_CONTEXT + r"\.Request)\.Body\b"
 )
@@ -4721,7 +4769,8 @@ def _go_arg_tainted(
     """True when a sink argument carries request data: a tainted bare
     variable, an inline request value read by index
     (r.URL.Query()["f"][0]), an inline gin context read (c.Query("f")
-    — no call-site pattern covers that spelling), or a tainted
+    — no call-site pattern covers that spelling), an inline
+    request field/method read (r.URL.Path, r.UserAgent()), or a tainted
     variable inside a conversion or concatenation such as
     string(cmd) or "/var/" + f, with string literals stripped first
     so a word that only rides inside a literal cannot match. An
@@ -4745,6 +4794,8 @@ def _go_arg_tainted(
     if url_build_guarded and _GO_HTTPS_URL_BUILD.search(arg):
         return False
     if _GO_GIN_REQUEST_READ.search(arg):
+        return True
+    if _GO_FIELD_READ.search(arg):
         return True
     stripped = _GO_STRING_LITERAL.sub('""', arg)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
@@ -4786,7 +4837,14 @@ def _go_rhs_taint(
     # not taint err, or every error print after a
     # bind would flag. The struct itself is
     # tainted separately where the call is seen.
-    if _GO_GIN_BIND.search(rhs) or _GO_DECODE_BODY_BIND.search(rhs):
+    # Unmarshal and a decoder's Decode(&req) return
+    # the same lone error, so they stand down too.
+    if (
+        _GO_GIN_BIND.search(rhs)
+        or _GO_DECODE_BODY_BIND.search(rhs)
+        or _GO_UNMARSHAL_CALL.search(rhs)
+        or re.search(r"\.Decode\s*\(\s*&", rhs)
+    ):
         return False, False
     stripped = _GO_STRING_LITERAL.sub('""', rhs)
     words = set(re.findall(r"[A-Za-z_]\w*", stripped))
@@ -4901,6 +4959,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     seen: set[tuple[str, int]] = set()
     tainted: set[str] = set()
     url_tainted: set[str] = set()
+    decoder_vars: set[str] = set()
     # The pass walks statements, not lines: a line can
     # hold an assignment and its sink separated by a
     # semicolon, and the sink must see the taint the
@@ -4918,6 +4977,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if _GO_FUNC_DECL.match(line):
             tainted = set()
             url_tainted = set()
+            decoder_vars = set()
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -5391,6 +5451,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_DECODE_BODY_BIND.finditer(line):
             tainted.add(match.group(1))
             url_tainted.add(match.group(1))
+        for match in _GO_UNMARSHAL_CALL.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if len(args) >= 2 and (
+                _go_arg_tainted(args[0], tainted)
+                or _GO_CALL_READ.search(args[0])
+                or _GO_BODY_READ.search(args[0])
+            ):
+                struct_match = _GO_STRUCT_ARG.match(args[1])
+                if struct_match is not None:
+                    tainted.add(struct_match.group(1))
+                    url_tainted.add(struct_match.group(1))
+        for match in _GO_DECODE_CALL.finditer(line):
+            if match.group(1) in decoder_vars:
+                tainted.add(match.group(2))
+                url_tainted.add(match.group(2))
         for match in _GO_IO_COPY_BODY.finditer(line):
             dst = match.group(1).replace("&", "").strip()
             if dst in _GO_RESPONSE_WRITER_NAMES or dst.endswith(
@@ -5466,6 +5541,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         assign_match = _GO_ASSIGN.match(line)
         if assign_match is not None:
             name, rhs = assign_match.group(1), assign_match.group(2)
+            # A decoder built over the request body
+            # or over tainted bytes is remembered, so
+            # its Decode(&req) fills req with taint;
+            # the decoder itself is not request data.
+            # Any other assignment to the name drops
+            # the memory, exactly as a clean
+            # reassignment drops taint.
+            decoder_match = _GO_BODY_DECODER.search(rhs)
+            if decoder_match is not None:
+                decoder_args = _go_split_args(
+                    rhs[decoder_match.end():]
+                )
+                reader = decoder_args[0] if decoder_args else ""
+                if (
+                    re.search(_GO_REQUEST_BODY, reader)
+                    or _go_arg_tainted(reader, tainted)
+                    or _GO_CALL_READ.search(reader)
+                    or _GO_BODY_READ.search(reader)
+                ):
+                    decoder_vars.add(name)
+                else:
+                    decoder_vars.discard(name)
+                tainted.discard(name)
+                url_tainted.discard(name)
+                continue
+            decoder_vars.discard(name)
             taint, url_taint = _go_rhs_taint(rhs, tainted, url_tainted)
             if taint:
                 tainted.add(name)

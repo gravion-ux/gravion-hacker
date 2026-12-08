@@ -5081,6 +5081,209 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_request_field_reads_taint(self):
+        # The request hands data over as plain
+        # fields and header-backed methods too —
+        # r.URL.Path, r.RequestURI, r.Host,
+        # r.UserAgent(), r.Referer(), r.Cookie(name)
+        # — but the source list only knew the
+        # FormValue-style calls, so each audited
+        # clean at a sink. They now taint exactly
+        # like a query read, inline or via a
+        # variable, on r and on c.Request alike;
+        # a reassigned value, the cookie error and
+        # the same field on a non-request receiver
+        # stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    p := r.URL.Path\n'
+                '    exec.Command("sh", "-c", p)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) { '
+                'exec.Command(r.URL.Path) }',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) { '
+                'os.Open(r.URL.RawQuery) }',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    ua := r.UserAgent()\n'
+                '    w.Write([]byte(ua))\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) { '
+                'http.Redirect(w, r, r.Referer(), 302) }',
+                "Open redirect from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    ck, _ := r.Cookie("cmd")\n'
+                '    exec.Command("sh", "-c", ck.Value)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    u := r.RequestURI\n'
+                '    w.Write([]byte(u))\n'
+                '}',
+                "Reflected XSS in Go output",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    p := c.Request.URL.Path\n'
+                '    exec.Command("sh", "-c", p)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) { '
+                'log.Printf("%s", r.UserAgent()) }',
+                "Request data written to logs",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'p := r.URL.Path; p = "/fixed"; exec.Command(p) }',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'p := cfg.URL.Path; exec.Command(p) }',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    ck, err := r.Cookie("x")\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '    _ = ck\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) { '
+            'exec.Command("ls") }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_unmarshal_and_decoder_var_fill_struct(self):
+        # A struct filled from request bytes
+        # audited clean under the spellings the
+        # bind check never sees: Unmarshal takes
+        # the bytes first and the struct second —
+        # json.Unmarshal(body, &req) and its
+        # xml/yaml/toml twins — and a decoder held
+        # in a variable fills the struct the same
+        # way as the chained spelling. A tainted
+        # first argument (or a decoder over the
+        # body or tainted bytes) now taints the
+        # struct like a bind call; fixed bytes, an
+        # untainted buffer, a decoder over a fixed
+        # reader and the returned error stay clean.
+        for code, title in (
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    var req Req\n'
+                '    json.Unmarshal(body, &req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    var req Req\n'
+                '    xml.Unmarshal(body, &req)\n'
+                '    os.Open(req.Path)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    raw, _ := c.GetRawData()\n'
+                '    var req Req\n'
+                '    toml.Unmarshal(raw, &req)\n'
+                '    os.Open(req.Path)\n'
+                '}',
+                "Path traversal from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    dec := json.NewDecoder(r.Body)\n'
+                '    var req Req\n'
+                '    dec.Decode(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    var req Req\n'
+                '    xml.NewDecoder(r.Body).Decode(&req)\n'
+                '    exec.Command("sh", "-c", req.Cmd)\n'
+                '}',
+                "Command execution from request input",
+            ),
+            (
+                'func h(w http.ResponseWriter, r *http.Request) {\n'
+                '    body, _ := io.ReadAll(r.Body)\n'
+                '    dec := json.NewDecoder(bytes.NewReader(body))\n'
+                '    var req Req\n'
+                '    dec.Decode(&req)\n'
+                '    http.Get(req.URL)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(title, titles, code)
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    var req Req\n'
+            '    json.Unmarshal([]byte(`{"cmd":"ls"}`), &req)\n'
+            '    exec.Command(req.Cmd)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    data := []byte("fixed")\n'
+            '    var req Req\n'
+            '    json.Unmarshal(data, &req)\n'
+            '    exec.Command(req.Cmd)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    body, _ := io.ReadAll(r.Body)\n'
+            '    var req Req\n'
+            '    err := json.Unmarshal(body, &req)\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    dec := json.NewDecoder(strings.NewReader("fixed"))\n'
+            '    var req Req\n'
+            '    dec.Decode(&req)\n'
+            '    exec.Command(req.Cmd)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    dec := json.NewDecoder(r.Body)\n'
+            '    dec = json.NewDecoder(strings.NewReader("fixed"))\n'
+            '    var req Req\n'
+            '    dec.Decode(&req)\n'
+            '    exec.Command(req.Cmd)\n'
+            '}',
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    dec := json.NewDecoder(r.Body)\n'
+            '    var req Req\n'
+            '    err := dec.Decode(&req)\n'
+            '    fmt.Fprintf(w, "%v", err)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_streaming_body_read_taints_destination(self):
         # A request body handed to a streaming
         # reader instead of ReadAll audited clean:

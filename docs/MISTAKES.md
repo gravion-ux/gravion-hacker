@@ -3,6 +3,51 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-08 — Go request field and header-method reads audited clean
+
+The source list knew the FormValue-style calls and the gin getters, but
+not the plain fields and header-backed methods the request also hands
+over: `r.URL.Path`, `r.URL.RawQuery`, `r.RequestURI` and `r.Host` are
+caller-chosen strings, and `r.UserAgent()`, `r.Referer()` and
+`r.Cookie(name)` read header values the caller sent.
+
+- Rejected: `p := r.URL.Path; exec.Command(p)`,
+  `ua := r.UserAgent(); w.Write([]byte(ua))`,
+  `http.Redirect(w, r, r.Referer(), 302)` and
+  `ck, _ := r.Cookie("cmd"); exec.Command(ck.Value)` produced no
+  finding.
+- Corrected: those spellings now taint exactly like a query read,
+  inline or via a variable, on `r` and on `c.Request` alike, with a
+  reassigned value, the cookie error and the same field on a
+  non-request receiver staying clean. Pinned by
+  `test_source_go_request_field_reads_taint`.
+
+Rule: request data arrives as fields and header methods as well as
+getter calls — every spelling that hands caller-chosen data to the
+handler is a source.
+
+## 2026-12-08 — Go Unmarshal and decoder-variable struct fills audited clean
+
+The struct-fill check knew the gin Bind family and the chained
+`json.NewDecoder(r.Body).Decode(&req)` spelling, but not its twins:
+`json.Unmarshal(body, &req)` (and the xml/yaml/toml forms) takes the
+bytes first and the struct second, and a decoder held in a variable —
+`dec := json.NewDecoder(r.Body); dec.Decode(&req)` — fills the struct
+the same way as the chain.
+
+- Rejected: `body, _ := io.ReadAll(r.Body); json.Unmarshal(body, &req);
+  exec.Command(req.Cmd)` and `dec := json.NewDecoder(r.Body);
+  dec.Decode(&req); exec.Command(req.Cmd)` produced no finding.
+- Corrected: a tainted first Unmarshal argument, or a decoder built
+  over the body or tainted bytes, now taints the filled struct like a
+  bind call, with fixed bytes, an untainted buffer, a decoder over a
+  fixed reader and the returned error staying clean. Pinned by
+  `test_source_go_unmarshal_and_decoder_var_fill_struct`.
+
+Rule: when a call fills a struct with request bytes, every spelling of
+that fill — bind, chained decode, decoder variable, Unmarshal — taints
+the struct.
+
 ## 2026-12-08 — Gin-bound struct fields and streaming body reads audited clean
 
 The taint pass only knew the getter spellings (`c.Query` / `c.Param` /
