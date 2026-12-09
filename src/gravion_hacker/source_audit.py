@@ -12228,8 +12228,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # header fragments before the body brace
         # sit below the body depth too, so the
         # scope counts as entered only once a
-        # fragment opens a brace or the depth
-        # reaches the body.
+        # fragment opens the body brace or the
+        # depth reaches the body. A composite
+        # literal brace in a for condition —
+        # len([]int{1}) > 0 — is not the body
+        # brace, so it does not enter the scope.
         while init_scope_stack:
             top = init_scope_stack[-1]
             if top[1] and brace_depth < top[0]:
@@ -12239,7 +12242,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 continue
             if not top[1] and (
                 brace_depth >= top[0]
-                or "{" in _GO_STRING_LITERAL.sub('""', line)
+                or re.search(
+                    r"(?:^|[\s;)])\{(?:\s|$|[A-Za-z_])",
+                    _GO_STRING_LITERAL.sub('""', line),
+                )
             ):
                 top[1] = True
             break

@@ -12566,6 +12566,21 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         self.assertEqual(
             len(audit_source(nested)), 1, nested
         )
+        # A composite literal brace in a for
+        # condition is not the body brace: the
+        # body use flags, the use after stays
+        # clean.
+        literal_cond = handler(
+            'ch := make(chan *http.Client)\n'
+            '    for cl := <-ch; cl != nil && '
+            'len([]int{1}) > 0; {\n'
+            '        cl.Get(v)\n        break\n    }\n'
+            '    cl.Get(v)'
+        )
+        self.assertEqual(
+            len(audit_source(literal_cond)), 1,
+            literal_cond,
+        )
 
     def test_source_go_one_line_select_receive_flagged(self):
         # A select opening and receiving on one
