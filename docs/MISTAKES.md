@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Anonymous mixed struct seeded nothing in place
+
+An anonymous struct embedding both a network value and an
+interface carrying the same method seeded nothing as a helper
+result, a one-line var, a literal assignment or a type-switch
+case: statements split at the struct's field semicolon and
+helper signatures truncated at its brace, so even the
+remaining methods audited clean.
+
+- Rejected: `func mk() struct { *http.Client; Getter }`,
+  `var s struct { *http.Client; Getter }`,
+  `s := struct { *http.Client; Getter }{}` and the
+  type-switch case spelling all left `s.Post(v, ...)` clean;
+  the collection, pair, named-result, pointer and dialer
+  spellings seeded nothing the same way.
+- Corrected: field semicolons inside a struct or interface
+  type no longer split the statement, helper signatures skip
+  the result type's brace and reconcile against both maps,
+  so the remaining methods flag while the ambiguous
+  `s.Get(v)` stays clean. Pinned by
+  `test_source_go_anonymous_mixed_seeding_flagged`.
+
+Rule: who chooses the target decides the finding, and a type
+spelled in place chooses it exactly as a named type does.
+
+## 2026-12-09 — Init-receive scope leaked past the statement
+
+An if/for/switch init statement binds its receive name for
+that statement only, but the seeded memory was never
+restored, so the name kept the received value after the
+statement and a shadowed outer name never came back; an
+else-if receive seeded nothing at all.
+
+- Rejected: `if cl := <-ch; cl != nil { ... }` followed by
+  `cl.Get(v)` flagged; the for, switch, comma-ok, dialer,
+  interface, collection and one-line spellings leaked the
+  same way, and an outer client shadowed by another
+  package's value stayed clean after the statement.
+- Corrected: the shadowed memory is snapshotted at the init
+  receive and restored when the statement closes, so each
+  leaked spelling stays clean while the body and else uses,
+  an `=` assignment to an outer name, a value handed out of
+  the statement and the restored outer name still flag.
+  Pinned by `test_source_go_init_receive_scope_clean`.
+
+Rule: a name is the sink only inside the scope that bound it —
+the statement boundary is part of who chooses the target.
+
 ## 2026-12-09 — Anonymous mixed embedding flagged in place
 
 The ambiguous-method reconciliation ran for named structs and

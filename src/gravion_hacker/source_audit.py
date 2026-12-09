@@ -5945,12 +5945,19 @@ def _go_statements(line: str) -> list[str]:
     order instead of the sink check running before the
     assignment taints x for the whole line. A for header
     splits too, but its fragments never match an
-    assignment or a sink, so the split is harmless there."""
+    assignment or a sink, so the split is harmless there.
+    A semicolon inside an anonymous struct or interface
+    type — var s struct { *http.Client; Getter } — is a
+    field separator, not a statement separator, so it
+    stays intact or the type it spells seeds nothing."""
     statements: list[str] = []
     current: list[str] = []
     quote: str | None = None
     escaped = False
     depth = 0
+    # Open braces, True for a struct/interface type
+    # brace whose semicolons separate fields.
+    braces: list[bool] = []
     for char in line:
         if quote is not None:
             current.append(char)
@@ -5970,14 +5977,59 @@ def _go_statements(line: str) -> list[str]:
         elif char in ")]":
             depth = max(0, depth - 1)
             current.append(char)
-        elif char == ";" and depth == 0:
+        elif char == "{":
+            braces.append(bool(re.search(
+                r"\b(?:struct|interface)\s*$",
+                "".join(current),
+            )))
+            current.append(char)
+        elif char == "}":
+            if braces:
+                braces.pop()
+            current.append(char)
+        elif char == ";" and depth == 0 and not any(braces):
             statements.append("".join(current))
             current = []
+            braces = []
         else:
             current.append(char)
     if current:
         statements.append("".join(current))
     return statements
+
+
+def _go_body_brace_index(text: str) -> int:
+    """Index of a func body's opening brace in the
+    text after its parameter list, or -1. An
+    anonymous struct or interface result type —
+    func mk() struct { *http.Client; Getter } { —
+    opens its own brace first, so that brace and
+    its matching close are skipped or the result
+    type truncates to the bare keyword."""
+    quote: str | None = None
+    escaped = False
+    type_depth = 0
+    for index, char in enumerate(text):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'`":
+            quote = char
+        elif char == "{":
+            if type_depth or re.search(
+                r"\b(?:struct|interface)\s*$", text[:index]
+            ):
+                type_depth += 1
+            else:
+                return index
+        elif char == "}" and type_depth:
+            type_depth -= 1
+    return -1
 
 
 _GO_NETWORK_TYPES = {
@@ -6087,7 +6139,7 @@ def _go_helper_return_kinds(
         if balanced is None:
             continue
         rest = text[balanced[1]:balanced[1] + 300]
-        brace = rest.find("{")
+        brace = _go_body_brace_index(rest)
         signature = rest[:brace] if brace >= 0 else rest
         if "func" in signature:
             continue
@@ -6881,6 +6933,7 @@ def _go_helper_embedded_kinds(
     text: str,
     type_map: dict[str, tuple[frozenset[str], bool, bool]],
     alias_kinds: dict[str, tuple[str, bool, bool]],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset[str], int, bool]]:
     """Map helper names to the embedding struct value
     they return: a helper declared to return a
@@ -6898,7 +6951,7 @@ def _go_helper_embedded_kinds(
         if balanced is None:
             continue
         rest = text[balanced[1]:balanced[1] + 300]
-        brace = rest.find("{")
+        brace = _go_body_brace_index(rest)
         signature = rest[:brace] if brace >= 0 else rest
         if "func" in signature:
             continue
@@ -6910,7 +6963,8 @@ def _go_helper_embedded_kinds(
                 signature[1:-1]
             ):
                 entry = _go_embedded_type_kind(
-                    type_text, type_map, alias_kinds
+                    type_text, type_map, alias_kinds,
+                    reconcile,
                 )
                 if entry is not None:
                     found = (entry[0], position, entry[1])
@@ -6918,7 +6972,8 @@ def _go_helper_embedded_kinds(
                 position += max(len(names), 1)
         else:
             entry = _go_embedded_type_kind(
-                signature, type_map, alias_kinds
+                signature, type_map, alias_kinds,
+                reconcile,
             )
             if entry is not None:
                 found = (entry[0], 0, entry[1])
@@ -7458,7 +7513,7 @@ def _go_helper_channel_kinds(
         if balanced is None:
             continue
         rest = text[balanced[1]:balanced[1] + 300]
-        brace = rest.find("{")
+        brace = _go_body_brace_index(rest)
         signature = rest[:brace] if brace >= 0 else rest
         if "func" in signature:
             continue
@@ -8544,6 +8599,7 @@ def _go_interface_field_name_methods(
 def _go_helper_interface_methods(
     text: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset, int, bool]]:
     """Map helper names to the interface value they
     return, its result index and whether it is a
@@ -8559,7 +8615,7 @@ def _go_helper_interface_methods(
         if balanced is None:
             continue
         rest = text[balanced[1]:balanced[1] + 300]
-        brace = rest.find("{")
+        brace = _go_body_brace_index(rest)
         signature = rest[:brace] if brace >= 0 else rest
         if "func" in signature:
             continue
@@ -8571,7 +8627,7 @@ def _go_helper_interface_methods(
                 signature[1:-1]
             ):
                 entry = _go_interface_type_entry(
-                    type_text, type_map
+                    type_text, type_map, reconcile
                 )
                 if entry is not None:
                     found = (entry[0], position, entry[1])
@@ -8579,7 +8635,7 @@ def _go_helper_interface_methods(
                 position += max(len(names), 1)
         else:
             entry = _go_interface_type_entry(
-                signature, type_map
+                signature, type_map, reconcile
             )
             if entry is not None:
                 found = (entry[0], 0, entry[1])
@@ -10046,19 +10102,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     ) = _go_embedded_type_maps(
         text, alias_kinds, interface_type_map
     )
-    helper_embedded_kinds = _go_helper_embedded_kinds(
-        text, embedded_type_map, alias_kinds
-    )
     # An anonymous struct embedding both a network
     # value and an interface carrying the same
     # method promotes it ambiguously wherever the
     # type is spelled — parameter, field, channel
-    # element — so those spellings reconcile
-    # against both maps exactly as a named struct
-    # was reconciled while the maps were built.
+    # element, helper result — so those spellings
+    # reconcile against both maps exactly as a
+    # named struct was reconciled while the maps
+    # were built.
     reconcile = (
         text, alias_kinds, embedded_type_map,
         interface_type_map,
+    )
+    helper_embedded_kinds = _go_helper_embedded_kinds(
+        text, embedded_type_map, alias_kinds, reconcile
     )
 
     def parse_channel(typ, alias, embedded, chan_map):
@@ -10122,7 +10179,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text, interface_type_map, reconcile
     )
     helper_interface_methods = _go_helper_interface_methods(
-        text, interface_type_map
+        text, interface_type_map, reconcile
     )
     # A channel of an interface value is remembered
     # the same way, one level out: receiving from
@@ -10246,6 +10303,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # is restored at the next clause and when
     # the select closes.
     type_switch_stack: list[list] = []
+    # If/for/switch init receives being walked:
+    # each entry is [body brace depth, entered,
+    # snapshots of the shadowed names]. An init
+    # statement binds its receive names for that
+    # statement only — the else branch included —
+    # so their shadowed memory is restored when
+    # the statement closes, exactly as a select
+    # case's is at its clause boundary.
+    init_scope_stack: list[list] = []
     brace_depth = 0
     prev_brace_delta = 0
     method_value_vars: dict[str, tuple[str, str, bool]] = {}
@@ -11254,6 +11320,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             r"\s*\*?\s*(?:[A-Za-z_]\w*"
             r"|interface\s*\{(?:[^{}]|\{[^{}]*\})*\}"
             r"|struct\s*\{(?:[^{}]|\{[^{}]*\})*\})"
+            r"|interface\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"|struct\s*\{(?:[^{}]|\{[^{}]*\})*\}"
             r"|[A-Za-z_]\w*)\s*\{",
             value,
         )
@@ -11970,6 +12038,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             interface_vars = {}
             interface_collection_vars = {}
             type_switch_stack = []
+            init_scope_stack = []
             # A parameter typed as the network value
             # (or a collection, variadic or alias of
             # it) holds the sink for the whole body,
@@ -12074,8 +12143,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # signature with no brace on the line
             # still resets and moves on, exactly as
             # before, and an empty body after the
-            # brace flags nothing.
-            brace = line.find("{")
+            # brace flags nothing. An anonymous
+            # struct or interface result type opens
+            # its own brace before the body's, so
+            # that brace is not the body's.
+            brace = _go_body_brace_index(line)
             if brace < 0:
                 continue
             line = line[brace + 1:].strip()
@@ -12145,6 +12217,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if param_coll else interface_vars
             )
             seeded_methods[param_name] = methods
+        # An if/for/switch init receive binds its
+        # names for that statement only: once the
+        # body has been entered and the brace depth
+        # drops below it, the shadowed outer memory
+        # is restored, so a use after the statement
+        # reads the outer name, not the received
+        # value. The else branch sits at the body
+        # depth, so it keeps the binding. The
+        # header fragments before the body brace
+        # sit below the body depth too, so the
+        # scope counts as entered only once a
+        # fragment opens a brace or the depth
+        # reaches the body.
+        while init_scope_stack:
+            top = init_scope_stack[-1]
+            if top[1] and brace_depth < top[0]:
+                init_scope_stack.pop()
+                for name, snap in top[2].items():
+                    restore_name(name, snap)
+                continue
+            if not top[1] and (
+                brace_depth >= top[0]
+                or "{" in _GO_STRING_LITERAL.sub('""', line)
+            ):
+                top[1] = True
+            break
         # A type switch binds its variable to the
         # case's type: switch cl := x.(type) with
         # case *http.Client makes cl the client in
@@ -12611,11 +12709,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             line,
         )
         init_receive = re.match(
-            r"^\s*(?:if|for|switch)\s+([A-Za-z_]\w*)"
+            r"^\s*(?:\}\s*)?(?:else\s+)?"
+            r"(?:if|for|switch)\s+([A-Za-z_]\w*)"
             r"(?:\s*,\s*([A-Za-z_]\w*))?\s*:?=\s*"
             r"(<-[^;]+?)(?:;|$)",
             line,
         )
+        if init_receive is not None and ":=" in line[
+            :line.find("<-", init_receive.start())
+        ]:
+            # A := init receive shadows the outer
+            # names for this statement only; an =
+            # receive assigns them and keeps their
+            # memory past the statement. An else-if
+            # header starts at the outer body depth,
+            # which is its own body depth too.
+            else_if = re.match(
+                r"\s*\}\s*else\s+if\b", line
+            )
+            init_scope_stack.append([
+                brace_depth + (0 if else_if else 1),
+                False,
+                {
+                    name: snapshot_name(name)
+                    for name in (
+                        init_receive.group(1),
+                        init_receive.group(2),
+                    )
+                    if name and name != "_"
+                },
+            ])
         for receive_match in (case_receive, init_receive):
             if receive_match is None:
                 continue

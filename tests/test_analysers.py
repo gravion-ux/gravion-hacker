@@ -12306,6 +12306,267 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             len(audit_source(shadow)), 1, shadow
         )
 
+    def test_source_go_anonymous_mixed_seeding_flagged(self):
+        # An anonymous struct embedding both a
+        # network value and an interface carrying
+        # the same method seeded nothing when it
+        # was spelled as a helper result, a
+        # one-line var, a literal assignment or a
+        # type-switch case: the statement split at
+        # the struct's field semicolon and the
+        # helper signature truncated at its brace,
+        # so even the remaining methods reached a
+        # request-named target clean. Each spelling
+        # now seeds the remaining methods while
+        # the ambiguous selector stays clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        anon = 'struct { *http.Client; Getter }'
+        for code in (
+            getter + 'func mk() ' + anon + ' {\n'
+            '    return ' + anon + '{}\n}\n'
+            + handler('s := mk()\n    s.Get(v)'),
+            getter + handler(
+                'var s ' + anon + '\n    s.Get(v)'
+            ),
+            getter + handler(
+                's := ' + anon + '{}\n    s.Get(v)'
+            ),
+            getter + handler(
+                'var i interface{}\n'
+                '    switch s := i.(type) {\n'
+                '    case ' + anon + ':\n'
+                '        s.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        for code, title in (
+            (getter + 'func mk() ' + anon + ' {\n'
+             '    return ' + anon + '{}\n}\n'
+             + handler(
+                 's := mk()\n'
+                 '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + 'func mk() []' + anon
+             + ' { return nil }\n'
+             + handler(
+                 'ss := mk()\n'
+                 '    ss[0].Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + 'func mk() (' + anon
+             + ', error) {\n'
+             '    return ' + anon + '{}, nil\n}\n'
+             + handler(
+                 's, _ := mk()\n'
+                 '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + 'func mk() (s ' + anon + ') {\n'
+             '    return\n}\n'
+             + handler(
+                 's := mk()\n'
+                 '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            ('func mk() struct { *http.Client } {\n'
+             '    return struct { *http.Client }{}\n}\n'
+             + handler('s := mk()\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (getter + 'func mk() struct { Getter } {\n'
+             '    return struct { Getter }{}\n}\n'
+             + handler('s := mk()\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'var s ' + anon + '\n'
+                '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'var s *' + anon + '\n'
+                '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'var s = ' + anon + '{}\n'
+                '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                's := ' + anon + '{}\n'
+                '    s.Post(v, "text/plain", nil)'
+             ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'var i interface{}\n'
+                '    switch s := i.(type) {\n'
+                '    case ' + anon + ':\n'
+                '        s.Post(v, "text/plain", nil)\n'
+                '    }'
+             ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'var i interface{}\n'
+                '    switch s := i.(type) {\n'
+                '    case []' + anon + ':\n'
+                '        s[0].Post(v, "text/plain", nil)\n'
+                '    }'
+             ), "SSRF-prone dynamic URL"),
+            ('type DialerI interface { '
+             'Dial(string, string) (net.Conn, error) }\n'
+             + handler(
+                 'var s struct { *net.Dialer; DialerI }\n'
+                 '    s.DialContext(nil, "tcp", v)'
+             ), "SSRF-prone dynamic network address"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+
+    def test_source_go_init_receive_scope_clean(self):
+        # An if/for/switch init statement binds its
+        # receive name for that statement only, but
+        # the seeded memory leaked past it, so a
+        # use after the statement flagged a name
+        # that was no longer the received value,
+        # and a shadowed outer name never came
+        # back. The shadowed memory is now restored
+        # when the statement closes, while the
+        # body and else uses, an assignment to an
+        # outer name and a value handed out of the
+        # statement still flag.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fixed = 'cl.Get("https://example.com")'
+        for code in (
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl != nil {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    for cl := <-ch; cl != nil; {\n'
+                '        ' + fixed + '\n        break\n'
+                '    }\n    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    switch cl := <-ch; {\n'
+                '    case cl != nil:\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl, ok := <-ch; ok {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *net.Dialer)\n'
+                '    if d := <-ch; d != nil {\n'
+                '        d.Dial("tcp", '
+                '"https://example.com")\n    }\n'
+                '    d.Dial("tcp", v)'
+            ),
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+            + handler(
+                'ch := make(chan Getter)\n'
+                '    if g := <-ch; g != nil {\n'
+                '        g.Get("https://example.com")\n'
+                '    }\n    g.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl != nil { '
+                + fixed + ' }\n    cl.Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        for code, title in (
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl == nil {\n'
+                '    } else {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    if false {\n'
+                '    } else if cl := <-ch; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var cl *http.Client\n'
+                '    ch := make(chan *http.Client)\n'
+                '    if cl = <-ch; cl != nil {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var outer *http.Client\n'
+                '    ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl != nil {\n'
+                '        outer = cl\n    }\n'
+                '    outer.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    ch := make(chan *other.Client)\n'
+                '    if cl := <-ch; cl != nil {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+        # The shadowing body use itself stays
+        # clean: only the restored outer use flags,
+        # and a nested shadow restores the outer
+        # init binding the same way.
+        shadow = handler(
+            'cl := &http.Client{}\n'
+            '    ch := make(chan *other.Client)\n'
+            '    if cl := <-ch; cl != nil {\n'
+            '        cl.Get(v)\n    }\n'
+            '    cl.Get(v)'
+        )
+        self.assertEqual(
+            len(audit_source(shadow)), 1, shadow
+        )
+        nested = handler(
+            'ch := make(chan *http.Client)\n'
+            '    if cl := <-ch; cl != nil {\n'
+            '        ch2 := make(chan *other.Client)\n'
+            '        if cl := <-ch2; cl != nil {\n'
+            '            cl.Get(v)\n        }\n'
+            '        cl.Get(v)\n    }'
+        )
+        self.assertEqual(
+            len(audit_source(nested)), 1, nested
+        )
+
     def test_source_go_one_line_select_receive_flagged(self):
         # A select opening and receiving on one
         # line — select { case cl := <-ch: cl.Get(v);
