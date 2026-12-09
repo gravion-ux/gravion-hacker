@@ -14598,6 +14598,203 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_labelled_range_flagged(self):
+        # A label before a range statement kept
+        # every anchored range pattern from
+        # matching, so the element seeded
+        # nothing and reached a request-named
+        # target clean while the same unlabelled
+        # range flagged. The label is no part
+        # of the binding: each spelling seeds
+        # as the unlabelled range does, while
+        # another package's element, the index
+        # name, a fixed target and a use after
+        # the loop stay clean, and a shadowed
+        # outer name comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+            (handler(
+                'var cls []*http.Client\n'
+                '    outer: for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }'
+            ), 1),
+            (handler(
+                'outer: for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var chs []chan {fetch}\n'
+                '    outer: for _, ch := range chs {\n'
+                '        get := <-ch\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var gets []{fetch}\n'
+                '    outer: for _, get := range gets {\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'var gs []Getter\n'
+                '    outer: for _, g := range gs {\n'
+                '        g.Get(v)\n    }',
+                getter,
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    outer: for get := range ch {\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'var cls []*http.Client\n'
+                '    outer: for _, cl := range cls '
+                '{ cl.Get(v) }'
+            ), 1),
+            (handler(
+                'var cl *http.Client\n'
+                '    var others []*other.Client\n'
+                '    outer: for _, cl := range others {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var cls []*other.Client\n'
+                '    outer: for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }'
+            ), 0),
+            (handler(
+                'var cls []*http.Client\n'
+                '    outer: for cl := range cls {\n'
+                '        cl.Get(v)\n    }'
+            ), 0),
+            (handler(
+                'var cls []*http.Client\n'
+                '    outer: for _, cl := range cls {\n'
+                '        cl.Get("https://example.com")'
+                '\n    }'
+            ), 0),
+            (handler(
+                'var cls []*http.Client\n'
+                '    outer: for _, cl := range cls {\n'
+                '        _ = cl\n    }\n'
+                '    cl.Get(v)'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_literal_method_value_range_flagged(self):
+        # A literal collection of method values
+        # classified only by its entries, so an
+        # empty or nil-filled literal of the
+        # exact signature seeded no element and
+        # ranging it reached a request-named
+        # target clean. The declared element
+        # type is the sink by itself: each
+        # spelling flags, while an inexact or
+        # conflicting element type, a fixed
+        # target and the index name stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+            (handler(
+                f'for _, get := range []{fetch}{{}} {{\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'for _, get := range []{fetch}{{nil}} {{\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'for _, get := range '
+                f'map[string]{fetch}{{}} {{\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'for _, get := range [2]{fetch}{{}} {{\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'for _, get := range []Getter{} {\n'
+                '        get(v)\n    }',
+                f'type Getter = {fetch}\n',
+            ), 1),
+            (handler(
+                'for _, get := range Getters{} {\n'
+                '        get(v)\n    }',
+                f'type Getters []{fetch}\n',
+            ), 1),
+            (handler(
+                f'for _, get := range '
+                f'make([]{fetch}, 0) {{\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'gets := []{fetch}{{nil}}\n'
+                '    for _, get := range gets {\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'for _, dial := range '
+                '[]func(string, string) '
+                '(net.Conn, error){} {\n'
+                '        dial("tcp", v)\n    }'
+            ), 1),
+            (handler(
+                'var cl *other.Client\n'
+                f'    for _, get := range '
+                f'[]{fetch}{{cl.Get}} {{\n'
+                '        get(v)\n    }'
+            ), 0),
+            (handler(
+                'for _, get := range '
+                '[]func(string) (string, error){} {\n'
+                '        get(v)\n    }'
+            ), 0),
+            (handler(
+                'for _, get := range []Getter{} {\n'
+                '        get(v)\n    }',
+                f'type Getter = {fetch}\n'
+                'func other() { type Getter '
+                'func(string) (string, error); '
+                '_ = Getter(nil) }\n',
+            ), 0),
+            (handler(
+                f'for _, get := range []{fetch}{{}} {{\n'
+                '        get("https://example.com")'
+                '\n    }'
+            ), 0),
+            (handler(
+                f'for get := range []{fetch}{{}} {{\n'
+                '        get(v)\n    }'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and

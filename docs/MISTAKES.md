@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Labelled range seeded nothing
+
+A label before a range statement kept every
+anchored range pattern from matching, so the
+range element seeded no memory and reached a
+request-named target clean while the same
+unlabelled range flagged.
+
+- Rejected: `outer: for _, cl := range cls`
+  with `cl.Get(v)` after a request read
+  reported nothing; the literal, channel
+  collection, method-value, interface,
+  single channel and one-line body spellings
+  seeded nothing the same way.
+- Corrected: each range pattern takes an
+  optional label prefix, so each spelling
+  flags its SSRF title. Another package's
+  element, the index name, a fixed target
+  and a use after the loop stay clean, and
+  a shadowed outer name comes back. Pinned
+  by `test_source_go_labelled_range_flagged`.
+
+Rule: a label names the loop for break and
+continue — it is no part of the binding the
+range declares.
+
+## 2026-12-10 — Literal method-value collection range audited clean
+
+A literal collection of method values
+classified only by its entries, so an empty
+or nil-filled literal of the exact signature
+seeded no element memory and ranging it
+reached a request-named target clean.
+
+- Rejected: `for _, get := range
+  []func(string) (*http.Response, error){}`
+  with `get(v)` after a request read
+  reported nothing; the nil entry, map,
+  array, alias element, named collection,
+  make and assigned literal spellings
+  audited clean the same way.
+- Corrected: the declared element type is
+  the sink by itself, so each spelling
+  flags its SSRF title. An inexact or
+  conflicting element type, a fixed target
+  and the index name stay clean. Pinned by
+  `test_source_go_literal_method_value_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the literal happened
+to spell an entry.
+
 ## 2026-12-10 — One-line range-over-channels body audited clean
 
 Ranging a collection of channels seeded the

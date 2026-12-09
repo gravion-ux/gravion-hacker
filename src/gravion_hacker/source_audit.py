@@ -4930,7 +4930,7 @@ _GO_ARCHIVE_READER = re.compile(
 # slice, and the range index stay clean.
 _GO_ZIP_READER = re.compile(r"\bzip\.(?:NewReader|OpenReader)\s*\(")
 _GO_ZIP_RANGE = re.compile(
-    r"^\s*for\s+([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)"
+    r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)"
     r"\s*:?=\s*range\s+([A-Za-z_]\w*)\.File\b"
 )
 _GO_MULTIPART_READER = re.compile(r"\bmultipart\.NewReader\s*\(")
@@ -5212,7 +5212,7 @@ _GO_ELEMENT_ASSIGN = re.compile(
     re.DOTALL,
 )
 _GO_COLLECTION_RANGE = re.compile(
-    r"^\s*for\s+([A-Za-z_]\w*)\s*,\s*"
+    r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+([A-Za-z_]\w*)\s*,\s*"
     r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
     r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
     r"(?:\s*\{.*)?$"
@@ -13433,6 +13433,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if found is not None:
                         return found
             return None
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                entry = _go_method_value_type_entry(
+                    parts[0].strip(),
+                    method_value_type_map,
+                )
+                if entry is not None and entry[2]:
+                    return entry[0], entry[1], False
+            return None
         helper = re.fullmatch(
             r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
             r"\s*\(.*\)",
@@ -13450,16 +13461,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             r"&?\s*(?:(?:\[\s*\d*\s*\]"
             r"|map\s*\[[^\]]+\])\s*func\s*\(.*\)"
             r"(?:\s*\([^)]*\)|\s*[A-Za-z_][\w.\[\]*]*)?"
+            r"|(?:\[\s*\d*\s*\]"
+            r"|map\s*\[[^\]]+\])\s*[A-Za-z_]\w*"
             r"|([A-Za-z_]\w*))\s*\{",
             value,
             re.DOTALL,
         )
         if literal is None:
-            return None
-        if literal.group(1) is not None and (
-            literal.group(1)
-            not in method_value_collection_type_names
-        ):
             return None
         # The literal body opens at the brace the
         # type spelling ends with.
@@ -13470,6 +13478,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             else value[opening + 1:]
         )
         entries = []
+        spelled = False
         for part in _go_split_args(body):
             part = part.strip()
             if not part:
@@ -13484,9 +13493,34 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 keyed.group(1).strip()
                 if keyed is not None else part
             )
+            if element != "nil":
+                spelled = True
             found = method_value_kind(element)
             if found is not None:
                 entries.append(found)
+        if not spelled:
+            # No entry spells a value, so the
+            # declared element type decides: an
+            # empty or nil-filled literal of the
+            # exact signature (or an alias of
+            # it, or a named collection of it)
+            # holds that fetch or dial per
+            # element, exactly as a declared
+            # collection variable does. A
+            # spelled entry keeps its own
+            # provenance below instead.
+            declared = _go_method_value_type_entry(
+                value[:opening].strip().lstrip("&"),
+                method_value_type_map,
+            )
+            if declared is not None and declared[2]:
+                return declared[0], declared[1], False
+            return None
+        if literal.group(1) is not None and (
+            literal.group(1)
+            not in method_value_collection_type_names
+        ):
+            return None
         if not entries:
             return None
         first = entries[0]
@@ -15738,7 +15772,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # the loop only; the snapshot above
         # restores the outer names at its close.
         expr_range = re.match(
-            r"^\s*for\s+([A-Za-z_]\w*)"
+            r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+([A-Za-z_]\w*)"
             r"(?:\s*,\s*([A-Za-z_]\w*))?"
             r"\s*:?=\s*range\s+(.+)$",
             line,
@@ -15804,7 +15838,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     url_tainted.discard(element_name)
             if (
                 not single_name
-                and collection_range is None
+                and (
+                    collection_range is None
+                    # A named collection literal —
+                    # range Getters{} — reads as a
+                    # bare-name range above, but
+                    # its element classification
+                    # lives in the literal type; a
+                    # trailing body brace alone is
+                    # no literal.
+                    or "{" in range_expr.rstrip()
+                    .removesuffix("{")
+                )
                 and element_name != "_"
             ):
                 kind = collection_kind(range_expr)
@@ -15960,7 +16005,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # variable holds the value; the index
         # variable holds no channel.
         helper_collection_range = re.match(
-            r"^\s*for\s+[A-Za-z_]\w*\s*,\s*"
+            r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+[A-Za-z_]\w*\s*,\s*"
             r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
             r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
             r"\s*\(.*\)(?:\s*\{.*)?$",
@@ -15980,7 +16025,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ):
                 method_value_vars[range_element] = found_mv[0]
         channel_collection_range = re.match(
-            r"^\s*for\s+[A-Za-z_]\w*\s*,\s*"
+            r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+[A-Za-z_]\w*\s*,\s*"
             r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
             r"(.+?)(?:\s*\{.*)?$",
             line,
@@ -16051,7 +16096,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # same way before the sinks below read the
         # statement.
         channel_range = re.match(
-            r"^\s*for\s+([A-Za-z_]\w*)\s*:?=\s*range\s+"
+            r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+([A-Za-z_]\w*)\s*:?=\s*range\s+"
             r"(.+?)(?:\s*\{.*)?$",
             line,
         )
