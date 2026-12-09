@@ -8705,6 +8705,159 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_alternate_client_concatenated_url_flagged(self):
+        # A plain request value in a base-URL setter
+        # flagged, but a concatenated or formatted
+        # one audited clean: the https-build
+        # stand-down meant for call sites a pattern
+        # already owns was also applied to the
+        # alternate clients, which no call-site
+        # pattern covers. Each spelling now flags;
+        # a fixed target, another receiver and a
+        # clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().SetBaseURL("https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    cl := resty.New()\n'
+            '    cl.SetBaseURL("https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().SetHostURL("https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    resty.New().SetBaseURL('
+            '"https://" + c.Query("v"))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().SetBaseURL('
+            'fmt.Sprintf("https://%s", v))\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().R().Get("https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    fasthttp.Get(nil, '
+            'fmt.Sprintf("https://%s", v))\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles.count("SSRF-prone dynamic URL"), 1, code
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().SetBaseURL('
+            '"https://" + "example.com")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.SetBaseURL("https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "example.com"\n'
+            '    resty.New().SetBaseURL("https://" + v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_cache_field_colon_split_flagged(self):
+        # A cache target field on one line flagged,
+        # but splitting after its colon (Addr: / v)
+        # audited clean fragment by fragment. Each
+        # spelling now joins and flags; a fixed
+        # target with a request password, a password
+        # split after its own colon, another options
+        # type and a clean reassignment stay clean.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr:\n'
+            '        v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    redis.NewClient(&redis.Options{Addr:\n'
+            '        v})\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{\n'
+            '        Addr:\n'
+            '        v,\n'
+            '    }\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.ClusterOptions{Addrs:\n'
+            '        []string{\n'
+            '        v}}\n'
+            '    redis.NewClusterClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.FailoverOptions{MasterName:\n'
+            '        v}\n'
+            '    redis.NewFailoverClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr:\n'
+            '        "x" + v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles.count(
+                    "Database connection string from request input"
+                ),
+                1,
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr:\n'
+            '        "localhost:6379", Password: v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{'
+            'Addr: "localhost:6379", Password:\n'
+            '        v}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &cache.Options{Addr:\n'
+            '        v}\n'
+            '    cache.NewClient(opts)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{Addr:\n'
+            '        v}\n'
+            '    opts = &redis.Options{Addr: "localhost:6379"}\n'
+            '    redis.NewClient(opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
     def test_source_go_template_variable_parse_flagged(self):
         # Only the chained template.New(...).Parse
         # spelling was known; a template held in a

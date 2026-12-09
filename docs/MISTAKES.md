@@ -2511,3 +2511,49 @@ fragment by fragment.
 Rule: a line break after an operator does not
 change who chooses the target — the assignment is
 one statement, however it is wrapped.
+
+## 2026-12-09 — Concatenated base-URL setter audited clean
+
+A plain request value in a base-URL setter
+flagged, but a concatenated or formatted one
+audited clean: the https-build stand-down meant
+for call sites a pattern already owns was also
+applied to the alternate clients, which no
+call-site pattern covers.
+
+- Rejected: `SetBaseURL("https://" + v)`, the
+  client-variable, host-URL, inline-read,
+  formatted, verb-call and fast-client spellings
+  produced no finding.
+- Corrected: the stand-down no longer applies
+  to alternate-client arguments, so each
+  spelling flags its target. A fixed target,
+  another receiver and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_alternate_client_concatenated_url_flagged`.
+
+Rule: a stand-down for a shape another pattern
+owns must not silence a sink no pattern owns —
+the built URL still names the caller's host.
+
+## 2026-12-09 — Cache field split after its colon audited clean
+
+A cache target field on one line flagged, but
+splitting after its colon audited clean
+fragment by fragment.
+
+- Rejected: `Addr:` then `v`, the inline,
+  multi-line-literal, slice-field, master-name
+  and concatenated-value spellings produced no
+  finding.
+- Corrected: a line ending in a cache target
+  field's colon joins the next line, so each
+  spelling flags its target. A fixed target
+  with a request password, a password split
+  after its own colon, another options type
+  and a clean reassignment stay clean. Pinned
+  by `test_source_go_cache_field_colon_split_flagged`.
+
+Rule: a line break after a target field's colon
+does not change who chooses the server — the
+field is one field, however it is wrapped.

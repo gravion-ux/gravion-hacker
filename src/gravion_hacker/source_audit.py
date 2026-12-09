@@ -5807,6 +5807,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # operator — u := / v, u := "https://" + / v —
     # is one statement too, so lines ending in an
     # assignment operator or a lone `+` join as well.
+    # A cache target field split after its colon —
+    # Addr: / v — joins the same way, so the field
+    # and its value are read together; a non-target
+    # field such as Password: keeps its own line.
     logical: list[tuple[int, str]] = []
     in_block = False
     in_raw = False
@@ -5834,6 +5838,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             or re.search(
                 r"(?::=|\+=|(?<![=!<>+\-*/%&|^])=(?!=)"
                 r"|(?<![+])\+(?![+]))$",
+                prev_stripped,
+            )
+            or re.search(
+                r"\b(?:Addr|Addrs|SentinelAddrs|MasterName)"
+                r"\s*:$",
                 prev_stripped,
             )
         ):
@@ -6092,11 +6101,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 args = _go_split_args(line[match.end():])
                 if args:
                     alt_url_args.append(args[0])
+        # No url_build_guarded here: that stand-down
+        # exists only where a call-site pattern owns
+        # the https-build shape (http.Get and
+        # friends). No call-site pattern covers the
+        # alternate clients, so a concatenated or
+        # formatted base URL — SetBaseURL(
+        # "https://" + v) — must flag here or nowhere.
         if any(
             _go_arg_tainted(
                 arg,
                 url_tainted,
-                url_build_guarded=True,
                 reader_vars=reader_vars,
                 extra_read=extra_read,
             )
