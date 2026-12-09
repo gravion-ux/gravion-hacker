@@ -8965,6 +8965,31 @@ def _go_closure_method_values(
     return found
 
 
+def _go_param_method_values(
+    line: str,
+) -> list[tuple[str, str, str, bool]]:
+    """Method values a func declaration binds:
+    a parameter or named result typed as the
+    exact signature of a client, dialer or
+    resolver method holds that fetch or dial
+    for the whole body, exactly as the closure
+    spelling does, so it seeds where the func
+    reset clears the locals."""
+    match = re.match(
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return []
+    balanced = _go_balanced_parens(line, match.end())
+    if balanced is None:
+        return []
+    return _go_signature_method_values(
+        balanced[0], line[balanced[1]:],
+    )
+
+
 # A channel of an interface value hands that
 # interface back on receive: receiving from a
 # chan Getter (or the dialer, resolver, embedded
@@ -12550,7 +12575,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
                 seeded_methods[param_name] = methods
             for param_name, kind, method, param_coll in (
-                _go_closure_method_values(line)
+                _go_param_method_values(line)
+                + _go_closure_method_values(line)
             ):
                 seeded_values = (
                     method_value_collection_vars
@@ -12798,6 +12824,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         scope_names = None
         scope_depth = brace_depth
         pending_clause_snapshots = None
+        pending_clause_depth = None
         decl_match = None
         var_match = None
         range_decl = re.search(
@@ -12895,6 +12922,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     line[:found_decl.start(1)],
                 ):
                     pending_clause_snapshots = {}
+                    pending_clause_depth = scope_depth
                     clause_bindings = (
                         pending_clause_snapshots
                     )
@@ -12989,9 +13017,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_decl = _go_interface_type_entry(
                     type_text, interface_type_map, reconcile
                 )
+                mv_type_decl = _go_method_value_type_entry(
+                    type_text
+                )
                 for name in declared_names:
                     if not name or name == "_":
                         continue
+                    if mv_type_decl is not None:
+                        seeded_values = (
+                            method_value_collection_vars
+                            if mv_type_decl[2]
+                            else method_value_vars
+                        )
+                        seeded_values.setdefault(
+                            name,
+                            (
+                                mv_type_decl[0],
+                                mv_type_decl[1],
+                                False,
+                            ),
+                        )
                     if decl_kind is not None:
                         seeded = (
                             collection_var_sets
@@ -13081,27 +13126,123 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 clear_name(bound_name)
                 tainted.discard(bound_name)
                 url_tainted.discard(bound_name)
-            switch_keyword = re.search(
+            # A nested switch or select opened on
+            # the outer case line rides the same
+            # statement, so each keyword pushes its
+            # own entry at its own depth; collapsing
+            # them into the outer entry left the
+            # inner clause's declarations registered
+            # at the outer depth, leaking them into
+            # the inner switch's next clause. The
+            # pending clause snapshots register with
+            # the entry at the declaration's depth,
+            # and a type-switch guard binds the
+            # entry whose own header spells it.
+            switch_keywords = list(re.finditer(
                 r"\b(?:switch|select)\b", switch_line
-            )
-            switch_prefix = (
-                switch_line[:switch_keyword.start()]
-                if switch_keyword is not None else ""
-            )
-            type_switch_stack.append([
-                bound_name,
+            ))
+            if not switch_keywords:
+                type_switch_stack.append([
+                    bound_name,
+                    brace_depth + 1,
+                    "{" in switch_line,
+                    snapshot,
+                    pending_clause_snapshots
+                    if pending_clause_snapshots is not None
+                    else {},
+                ])
+            for index, switch_keyword in enumerate(
+                switch_keywords
+            ):
+                switch_prefix = switch_line[
+                    :switch_keyword.start()
+                ]
+                entry_depth = (
+                    brace_depth
+                    + switch_prefix.count("{")
+                    - switch_prefix.count("}")
+                    + 1
+                )
+                segment_end = (
+                    switch_keywords[index + 1].start()
+                    if index + 1 < len(switch_keywords)
+                    else len(switch_line)
+                )
+                segment = switch_line[
+                    switch_keyword.start():segment_end
+                ]
+                entry_bound = (
+                    bound_name
+                    if bound_name is not None
+                    and guard is not None
+                    and switch_keyword.start()
+                    <= guard.start() < segment_end
+                    else None
+                )
+                type_switch_stack.append([
+                    entry_bound,
+                    entry_depth,
+                    "{" in segment,
+                    snapshot
+                    if entry_bound is not None else None,
+                    pending_clause_snapshots
+                    if pending_clause_snapshots is not None
+                    and pending_clause_depth == entry_depth
+                    else {},
+                ])
+        # Each case or default clause in the
+        # statement reseeds the bound name of the
+        # switch at its own clause depth, so a
+        # nested switch opened on the outer case
+        # line neither steals the outer clause's
+        # type nor loses its own.
+        bound_clauses = []
+        for clause_match in re.finditer(
+            r"\bcase\s+(.+?)\s*:(?:\s|$)"
+            r"|\bdefault\s*:",
+            switch_line,
+        ):
+            clause_prefix = switch_line[
+                :clause_match.start()
+            ]
+            clause_depth = (
                 brace_depth
-                + switch_prefix.count("{")
-                - switch_prefix.count("}")
-                + 1,
-                "{" in switch_line,
-                snapshot,
-                pending_clause_snapshots
-                if pending_clause_snapshots is not None
-                else {},
-            ])
-        if type_switch_stack and type_switch_stack[-1][0]:
-            bound_name = type_switch_stack[-1][0]
+                + clause_prefix.count("{")
+                - clause_prefix.count("}")
+            )
+            clause_entry = next(
+                (
+                    entry
+                    for entry in reversed(
+                        type_switch_stack
+                    )
+                    if entry[0]
+                    and entry[1] == clause_depth
+                ),
+                None,
+            )
+            if clause_entry is None:
+                continue
+            content = clause_match.group(1)
+            if content is None:
+                bound_clauses.append(
+                    (clause_entry[0], None, True)
+                )
+            elif ":=" not in content and "<-" not in content and (
+                content.count("{") == content.count("}")
+                and content.count("(")
+                == content.count(")")
+                and content.count("[")
+                == content.count("]")
+            ):
+                bound_clauses.append(
+                    (clause_entry[0], content, False)
+                )
+        if (
+            not bound_clauses
+            and type_switch_stack
+            and type_switch_stack[-1][0]
+        ):
             case_types = None
             for case_match in re.finditer(
                 r"\bcase\s+(.+?)\s*:(?:\s|$)",
@@ -13123,139 +13264,148 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 re.search(r"\bdefault\s*:", switch_line)
             )
             if case_types is not None or is_default:
-                scalar: set[str] = set()
-                collection: set[str] = set()
-                channel = None
-                channel_collection = None
-                interface_channel = None
-                interface_channel_collection = None
-                types = (
-                    _go_split_args(case_types)
-                    if case_types is not None else []
-                )
-                if len(types) == 1:
-                    type_text = types[0].strip()
-                    plain = _go_param_type_kind(
-                        type_text, alias_kinds
+                bound_clauses.append((
+                    type_switch_stack[-1][0],
+                    case_types,
+                    is_default,
+                ))
+        for bound_name, case_types, is_default in (
+            bound_clauses
+        ):
+                if case_types is not None or is_default:
+                    scalar: set[str] = set()
+                    collection: set[str] = set()
+                    channel = None
+                    channel_collection = None
+                    interface_channel = None
+                    interface_channel_collection = None
+                    types = (
+                        _go_split_args(case_types)
+                        if case_types is not None else []
                     )
-                    if plain is not None:
-                        target = (
-                            collection if plain[1] else scalar
+                    if len(types) == 1:
+                        type_text = types[0].strip()
+                        plain = _go_param_type_kind(
+                            type_text, alias_kinds
                         )
-                        target.add(plain[0])
-                    embedded = _go_embedded_type_kind(
-                        type_text, embedded_type_map,
-                        alias_kinds, reconcile,
-                    )
-                    if embedded is not None:
-                        target = (
-                            collection
-                            if embedded[1] else scalar
+                        if plain is not None:
+                            target = (
+                                collection if plain[1] else scalar
+                            )
+                            target.add(plain[0])
+                        embedded = _go_embedded_type_kind(
+                            type_text, embedded_type_map,
+                            alias_kinds, reconcile,
                         )
-                        target.update(embedded[0])
-                    channel = _go_channel_element_kinds(
-                        type_text,
-                        alias_kinds,
-                        embedded_type_map,
-                        channel_type_map,
-                        reconcile,
-                    )
-                    channel_collection = (
-                        _go_channel_collection_element_kinds(
+                        if embedded is not None:
+                            target = (
+                                collection
+                                if embedded[1] else scalar
+                            )
+                            target.update(embedded[0])
+                        channel = _go_channel_element_kinds(
                             type_text,
                             alias_kinds,
                             embedded_type_map,
                             channel_type_map,
-                            channel_collection_type_map,
                             reconcile,
                         )
-                    )
-                    interface_channel = (
-                        _go_channel_interface_methods(
-                            type_text,
-                            interface_type_map,
-                            interface_channel_type_map,
-                            reconcile,
+                        channel_collection = (
+                            _go_channel_collection_element_kinds(
+                                type_text,
+                                alias_kinds,
+                                embedded_type_map,
+                                channel_type_map,
+                                channel_collection_type_map,
+                                reconcile,
+                            )
                         )
-                    )
-                    interface_channel_collection = (
-                        _go_channel_collection_interface_methods(
-                            type_text,
-                            interface_type_map,
-                            interface_channel_type_map,
-                            interface_channel_collection_type_map,
-                            reconcile,
+                        interface_channel = (
+                            _go_channel_interface_methods(
+                                type_text,
+                                interface_type_map,
+                                interface_channel_type_map,
+                                reconcile,
+                            )
                         )
-                    )
-                for kind_name, names in var_sets.items():
-                    if kind_name in scalar:
-                        names.add(bound_name)
+                        interface_channel_collection = (
+                            _go_channel_collection_interface_methods(
+                                type_text,
+                                interface_type_map,
+                                interface_channel_type_map,
+                                interface_channel_collection_type_map,
+                                reconcile,
+                            )
+                        )
+                    for kind_name, names in var_sets.items():
+                        if kind_name in scalar:
+                            names.add(bound_name)
+                        else:
+                            names.discard(bound_name)
+                    for kind_name, names in (
+                        collection_var_sets.items()
+                    ):
+                        if kind_name in collection:
+                            names.add(bound_name)
+                        else:
+                            names.discard(bound_name)
+                    if channel is not None:
+                        channel_var_kinds[bound_name] = channel
                     else:
-                        names.discard(bound_name)
-                for kind_name, names in (
-                    collection_var_sets.items()
-                ):
-                    if kind_name in collection:
-                        names.add(bound_name)
+                        channel_var_kinds.pop(bound_name, None)
+                    if channel_collection is not None:
+                        channel_collection_var_kinds[bound_name] = (
+                            channel_collection
+                        )
                     else:
-                        names.discard(bound_name)
-                if channel is not None:
-                    channel_var_kinds[bound_name] = channel
-                else:
-                    channel_var_kinds.pop(bound_name, None)
-                if channel_collection is not None:
-                    channel_collection_var_kinds[bound_name] = (
-                        channel_collection
-                    )
-                else:
-                    channel_collection_var_kinds.pop(
+                        channel_collection_var_kinds.pop(
+                            bound_name, None
+                        )
+                    if interface_channel is not None:
+                        interface_channel_var_methods[
+                            bound_name
+                        ] = interface_channel
+                    else:
+                        interface_channel_var_methods.pop(
+                            bound_name, None
+                        )
+                    if interface_channel_collection is not None:
+                        interface_channel_collection_var_methods[
+                            bound_name
+                        ] = interface_channel_collection
+                    else:
+                        interface_channel_collection_var_methods.pop(
+                            bound_name, None
+                        )
+                    method_value_vars.pop(bound_name, None)
+                    method_value_collection_vars.pop(
                         bound_name, None
                     )
-                if interface_channel is not None:
-                    interface_channel_var_methods[
-                        bound_name
-                    ] = interface_channel
-                else:
-                    interface_channel_var_methods.pop(
-                        bound_name, None
-                    )
-                if interface_channel_collection is not None:
-                    interface_channel_collection_var_methods[
-                        bound_name
-                    ] = interface_channel_collection
-                else:
-                    interface_channel_collection_var_methods.pop(
-                        bound_name, None
-                    )
-                method_value_vars.pop(bound_name, None)
-                method_value_collection_vars.pop(
-                    bound_name, None
-                )
-                interface_entry = None
-                if len(types) == 1:
-                    interface_entry = _go_interface_type_entry(
-                        types[0].strip(), interface_type_map,
-                        reconcile,
-                    )
-                if interface_entry is not None:
-                    seeded_methods = (
-                        interface_collection_vars
-                        if interface_entry[1] else interface_vars
-                    )
-                    seeded_methods[bound_name] = (
-                        interface_entry[0]
-                    )
-                    other_methods = (
-                        interface_vars
-                        if interface_entry[1]
-                        else interface_collection_vars
-                    )
-                    other_methods.pop(bound_name, None)
-                else:
-                    interface_vars.pop(bound_name, None)
-                    interface_collection_vars.pop(
-                        bound_name, None
-                    )
+                    interface_entry = None
+                    if len(types) == 1:
+                        interface_entry = _go_interface_type_entry(
+                            types[0].strip(), interface_type_map,
+                            reconcile,
+                        )
+                    if interface_entry is not None:
+                        seeded_methods = (
+                            interface_collection_vars
+                            if interface_entry[1] else interface_vars
+                        )
+                        seeded_methods[bound_name] = (
+                            interface_entry[0]
+                        )
+                        other_methods = (
+                            interface_vars
+                            if interface_entry[1]
+                            else interface_collection_vars
+                        )
+                        other_methods.pop(bound_name, None)
+                    else:
+                        interface_vars.pop(bound_name, None)
+                        interface_collection_vars.pop(
+                            bound_name, None
+                        )
         # Ranging a remembered zip reader's File
         # slice binds each caller-packed entry, so
         # the entry name taints before the sinks
@@ -17031,6 +17181,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     var_decl.group(2).partition("=")
                 )
                 type_text = type_text.strip()
+                if in_var_block:
+                    # The group's closing paren may
+                    # ride the entry's own line — var
+                    # ( get func(string) (...) ) —
+                    # and is no part of the type or
+                    # the right-hand side it spells.
+                    cleaned = []
+                    for part in (type_text, decl_rhs):
+                        part = part.strip()
+                        while part.endswith(")") and (
+                            _GO_STRING_LITERAL.sub(
+                                '""', part
+                            ).count(")")
+                            > _GO_STRING_LITERAL.sub(
+                                '""', part
+                            ).count("(")
+                        ):
+                            part = part[:-1].strip()
+                        cleaned.append(part)
+                    type_text, decl_rhs = cleaned
                 if not type_text.startswith("..."):
                     decl_kind = _go_param_type_kind(
                         type_text, alias_kinds
@@ -17100,6 +17270,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         if decl_rhs.strip()
                         else None
                     )
+                    # A var typed as the exact
+                    # signature of a client, dialer
+                    # or resolver method holds that
+                    # fetch or dial with no
+                    # initializer to seed from,
+                    # exactly as the parameter
+                    # spelling does.
+                    mv_type_decl = (
+                        _go_method_value_type_entry(
+                            type_text
+                        )
+                    )
                     interface_decl = _go_interface_type_entry(
                         type_text, interface_type_map,
                         reconcile,
@@ -17155,6 +17337,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_collection_vars[
                                 decl_name
                             ] = mv_collection_decl
+                        if mv_type_decl is not None:
+                            seeded_values = (
+                                method_value_collection_vars
+                                if mv_type_decl[2]
+                                else method_value_vars
+                            )
+                            seeded_values.setdefault(
+                                decl_name,
+                                (
+                                    mv_type_decl[0],
+                                    mv_type_decl[1],
+                                    False,
+                                ),
+                            )
                         if interface_decl is not None:
                             seeded_methods = (
                                 interface_collection_vars

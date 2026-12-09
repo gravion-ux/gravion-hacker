@@ -3,6 +3,63 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Nested switch clause declarations leaked
+
+A nested switch or select opened on the outer
+case line rode the same statement, but only one
+switch entry was pushed, at the outer depth, so
+a declaration in the nested clause registered
+there and leaked into the nested switch's next
+clause; a shadowed outer name never came back.
+
+- Rejected: `switch 1 { case 1: switch 2 {
+  case 1: cl := &http.Client{}; _ = cl;
+  case 2: cl.Get(v) } }` flagged, and the var,
+  select, default, triple-nested and
+  request-data spellings leaked the same way,
+  while an outer client shadowed in the nested
+  clause stayed clean in its next clause.
+- Corrected: each switch or select in the
+  statement pushes its own entry at its own
+  depth and the clause snapshots register with
+  the entry at the declaration's depth, so each
+  leaked spelling stays clean while the inside
+  use, an assignment to an outer name, the
+  restored outer name and a type-switch bound
+  name at either depth still flag. Pinned by
+  `test_source_go_nested_switch_clause_scope_clean`.
+
+Rule: every switch in the statement is a scope
+of its own — nesting on one line does not merge
+two clauses into one.
+
+## 2026-12-10 — Method-value var and helper parameter seeded nothing
+
+A var or helper parameter typed as the exact
+signature of a client, dialer or resolver
+method holds that fetch or dial, but only the
+closure parameter spelling seeded, so calling
+the var or parameter reached a request-named
+target clean.
+
+- Rejected: `var get func(string)
+  (*http.Response, error)` followed by `get(v)`
+  and the helper-parameter spelling audited
+  clean; the grouped, dial, lookup, collection,
+  brace, named-result and receiver spellings
+  seeded nothing the same way.
+- Corrected: the exact-signature func type
+  seeds as a method value from the var type
+  and from the helper signature, so each
+  spelling flags while a signature that does
+  not match exactly, a fixed target, a request
+  value as the network name and a use after
+  the block or clause stay clean. Pinned by
+  `test_source_go_var_helper_method_value_flagged`.
+
+Rule: a name typed as the sink's own signature
+is the sink, however it was bound.
+
 ## 2026-12-10 — Grouped var first entry seeded nothing
 
 An untyped initializer as the first grouped var

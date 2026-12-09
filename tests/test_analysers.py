@@ -13493,6 +13493,237 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_nested_switch_clause_scope_clean(self):
+        # A declaration in a one-line nested
+        # switch opened on the outer case line
+        # registered at the outer switch's depth,
+        # so it leaked into the nested switch's
+        # next clause and a shadowed outer name
+        # never came back there. Each switch now
+        # pushes its own entry at its own depth,
+        # while the inside use, an assignment to
+        # an outer name and the restored outer
+        # name still flag.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        for code, count in (
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: cl := &http.Client{}; '
+                '_ = cl; case 2: cl.Get(v) } }'
+            ), 0),
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: cl := &http.Client{}\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n } }'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    switch 1 { case 1: switch 2 { '
+                'case 1: cl := &other.Client{}; '
+                '_ = cl; case 2: cl.Get(v) } }'
+            ), 1),
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: x := v; _ = x; '
+                'case 2: cl0.Get(x) } }'
+            ), 0),
+            (handler(
+                'x := v\n'
+                '    switch 1 { case 1: switch 2 { '
+                'case 1: x := '
+                '"https://example.com"; '
+                'cl0.Get(x); case 2: cl0.Get(x) } }'
+            ), 1),
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: var cl = &http.Client{}; '
+                '_ = cl; default: cl.Get(v) } }'
+            ), 0),
+            (handler(
+                'ch := make(chan int)\n'
+                '    switch 1 { case 1: select { '
+                'case <-ch: cl := &http.Client{}; '
+                '_ = cl; default: cl.Get(v) } }'
+            ), 0),
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: switch 3 { '
+                'case 1: cl := &http.Client{}; '
+                '_ = cl; case 2: cl.Get(v) } } }'
+            ), 0),
+            (handler(
+                'var y *http.Client\n'
+                '    switch 1 { case 1: switch 2 { '
+                'case 1: cl := &http.Client{}; '
+                'y = cl; case 2: y.Get(v) } }'
+            ), 1),
+            (handler(
+                'switch 1 { case 1: switch 2 { '
+                'case 1: _ = 1 }; '
+                'case 2: cl := &http.Client{}; '
+                '_ = cl; case 3: cl.Get(v) }'
+            ), 0),
+            (handler(
+                'switch 1 { case 1: '
+                'switch cl := x.(type) { '
+                'case *http.Client: cl.Get(v); '
+                'case *net.Dialer: cl.Get(v) } }'
+            ), 1),
+            (handler(
+                'switch cl := x.(type) { '
+                'case *http.Client: switch 2 { '
+                'case 1: cl.Get(v) } }'
+            ), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_var_helper_method_value_flagged(self):
+        # A var or helper parameter typed as the
+        # exact signature of a client, dialer or
+        # resolver method seeded nothing, even
+        # though calling it is that fetch or
+        # dial; only the closure spelling seeded.
+        # It now seeds the same way, while a
+        # signature that does not match exactly,
+        # a fixed target, a request value as the
+        # network name and a use after the block
+        # or clause stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+            (handler(
+                f'var get {fetch}\n    get(v)'
+            ), 1),
+            (handler(
+                f'var (\n get {fetch}\n)\n'
+                '    get(v)'
+            ), 1),
+            (handler(
+                f'var ( get {fetch} )\n    get(v)'
+            ), 1),
+            (handler(
+                'var dial func(string, string) '
+                '(net.Conn, error)\n'
+                '    dial("tcp", v)'
+            ), 1),
+            (handler(
+                'var lookup func(context.Context, '
+                'string) ([]string, error)\n'
+                '    lookup(ctx, v)'
+            ), 1),
+            (handler(
+                f'var get, get2 {fetch}\n    get2(v)'
+            ), 1),
+            (handler(
+                f'var gets []{fetch}\n    gets[0](v)'
+            ), 1),
+            (handler(
+                f'{{ var get {fetch}; get(v) }}'
+            ), 1),
+            (
+                f'func helper(get {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get(v) }',
+                1,
+            ),
+            (
+                'func helper(dial func(string, '
+                'string) (net.Conn, error), '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'dial("tcp", v) }',
+                1,
+            ),
+            (
+                f'func helper(get, get2 {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get2(v) }',
+                1,
+            ),
+            (
+                f'func helper(r *http.Request) '
+                f'(get {fetch}) {{ '
+                'v := r.FormValue("u"); get(v); '
+                'return nil }',
+                1,
+            ),
+            (
+                f'func helper(gets []{fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'gets[0](v) }',
+                1,
+            ),
+            (
+                f'func (s S) helper(get {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get(v) }',
+                1,
+            ),
+            (handler(
+                f'var get {fetch}\n'
+                '    get("https://example.com")'
+            ), 0),
+            (handler(
+                'var get func(string) '
+                '(string, error)\n    get(v)'
+            ), 0),
+            (
+                'func helper(get func(string) '
+                '(string, error), '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get(v) }',
+                0,
+            ),
+            (
+                'func helper(dial func(string, '
+                'string) (net.Conn, error), '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'dial(v, "example.com:80") }',
+                0,
+            ),
+            (handler(
+                f'{{ var get {fetch}; _ = get }}\n'
+                '    get(v)'
+            ), 0),
+            (handler(
+                'switch 1 {\n'
+                f' case 1: var get {fetch}\n'
+                '  get(v)\n case 2:\n'
+                '  get(v)\n }'
+            ), 1),
+            (handler(
+                'get := cl0.Get\n'
+                '    {\n'
+                '     var get func(int) error\n'
+                '     _ = get\n    }\n'
+                '    get(v)'
+            ), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and
