@@ -12582,6 +12582,467 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             literal_cond,
         )
 
+    def test_source_go_block_range_scope_clean(self):
+        # A name declared inside a block, and a
+        # range variable, bind for that block or
+        # loop only, but the seeded memory leaked
+        # past it, so a use after flagged a name
+        # that was no longer the block's value,
+        # and a shadowed outer name never came
+        # back. The shadowed memory is now
+        # restored when the block or loop closes,
+        # while the inside use, an assignment to
+        # an outer name and a value handed out
+        # still flag.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fixed = 'cl.Get("https://example.com")'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code in (
+            handler(
+                'cls := []*http.Client{{}}\n'
+                '    for _, cl := range cls {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    for cl := range ch {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'm := map[string]*http.Client{}\n'
+                '    for _, cl := range m {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ds := []*net.Dialer{{}}\n'
+                '    for _, d := range ds {\n'
+                '        d.Dial("tcp", '
+                '"https://example.com")\n    }\n'
+                '    d.Dial("tcp", v)'
+            ),
+            handler(
+                'gs := []Getter{}\n'
+                '    for _, g := range gs {\n'
+                '        g.Get("https://example.com")\n'
+                '    }\n    g.Get(v)',
+                getter,
+            ),
+            handler(
+                'cls := []*http.Client{{}}\n'
+                '    for _, cl := range cls { '
+                + fixed + ' }\n    cl.Get(v)'
+            ),
+            handler(
+                '{\n        cl := &http.Client{}\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'if true {\n        cl := &http.Client{}\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'for i := 0; i < 1; i++ {\n'
+                '        cl := &http.Client{}\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'if false {\n    } else {\n'
+                '        cl := &http.Client{}\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'switch 1 {\n    case 1:\n'
+                '        cl := &http.Client{}\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                '{\n        var cl *http.Client\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                '{\n        var (\n'
+                '            cl *http.Client\n'
+                '        )\n        ' + fixed + '\n'
+                '    }\n    cl.Get(v)'
+            ),
+            handler(
+                '{ cl := &http.Client{}; ' + fixed
+                + ' }\n    cl.Get(v)'
+            ),
+            handler(
+                'base := &http.Client{}\n    {\n'
+                '        get := base.Get\n'
+                '        _ = get\n    }\n    get(v)'
+            ),
+            handler(
+                '{\n        d := &net.Dialer{}\n'
+                '        d.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        for code, title in (
+            (handler(
+                '{\n        cl := &http.Client{}\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'cls := []*http.Client{{}}\n'
+                '    for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                '{ cl := &http.Client{}; cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if true { cl := &http.Client{}; '
+                'cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                '{ var cl *http.Client; cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'switch 1 {\n    case 1: '
+                'cl := &http.Client{}; cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var cl *http.Client\n    {\n'
+                '        cl = &http.Client{}\n    }\n'
+                '    cl.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var cl *http.Client\n'
+                '    for _, cl = range '
+                '[]*http.Client{{}} {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var outer *http.Client\n    {\n'
+                '        cl := &http.Client{}\n'
+                '        outer = cl\n    }\n'
+                '    outer.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var outer *http.Client\n'
+                '    cls := []*http.Client{{}}\n'
+                '    for _, cl := range cls {\n'
+                '        outer = cl\n    }\n'
+                '    outer.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+        # The shadowing inside use stays clean:
+        # only the restored outer use flags, and
+        # nested shadows restore level by level.
+        for code, count in (
+            (handler(
+                'cl := &http.Client{}\n    {\n'
+                '        cl := &other.Client{}\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    cls := []*other.Client{{}}\n'
+                '    for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    m := map[string]int{}\n'
+                '    for cl := range m {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n    {\n'
+                '        cl := &other.Client{}\n'
+                '        {\n'
+                '            cl := &http.Client{}\n'
+                '            cl.Get(v)\n        }\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ), 2),
+            (handler(
+                'cls := []*http.Client{{}}\n'
+                '    others := []*other.Client{{}}\n'
+                '    for _, cl := range cls {\n'
+                '        for _, cl := range others {\n'
+                '            cl.Get(v)\n        }\n'
+                '        cl.Get(v)\n    }'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    f := func() { '
+                'cl := &other.Client{}; cl.Get(v) }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_init_binding_flagged(self):
+        # An if/for/switch init binding that is no
+        # receive — a literal, a helper result and
+        # their twins — seeded nothing, so the
+        # body reached a request-named target
+        # clean. Each spelling now seeds exactly
+        # as the plain assignment does and binds
+        # for the statement only; another
+        # package's value, a defined type, a fixed
+        # target, a wrong-family method, a request
+        # value as the network name and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        helper = (
+            'func mk() *http.Client '
+            '{ return &http.Client{} }\n'
+        )
+        fixed = 'cl.Get("https://example.com")'
+        for code, title in (
+            (handler(
+                'if cl := &http.Client{}; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cl := mk(); cl != nil {\n'
+                '        cl.Get(v)\n    }',
+                helper,
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cl, err := mk2(); err == nil {\n'
+                '        cl.Get(v)\n    }',
+                'func mk2() (*http.Client, error) '
+                '{ return &http.Client{}, nil }\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if err, cl := mk3(); err == nil {\n'
+                '        cl.Get(v)\n    }',
+                'func mk3() (error, *http.Client) '
+                '{ return nil, &http.Client{} }\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if n, cl := 1, &http.Client{}; '
+                'n > 0 {\n        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'cls := []*http.Client{{}}\n'
+                '    if cl := cls[0]; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'base := &http.Client{}\n'
+                '    if cl := base; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var x any\n'
+                '    if cl := x.(*http.Client); '
+                'cl != nil {\n        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var x any\n'
+                '    if cl, ok := x.(*http.Client); '
+                'ok {\n        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'm := map[string]*http.Client{}\n'
+                '    if cl, ok := m["a"]; ok {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'base := &http.Client{}\n'
+                '    if get := base.Get; get != nil {\n'
+                '        get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if g := Getter(&http.Client{}); '
+                'g != nil {\n        g.Get(v)\n    }',
+                getter,
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if s := S{}; true {\n'
+                '        s.Get(v)\n    }',
+                'type S struct { *http.Client }\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cl := &Alias{}; cl != nil {\n'
+                '        cl.Get(v)\n    }',
+                'type Alias = http.Client\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if d := &net.Dialer{}; d != nil {\n'
+                '        d.Dial("tcp", v)\n    }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'if rs := &net.Resolver{}; '
+                'rs != nil {\n'
+                '        rs.LookupHost(nil, v)\n    }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'if ch := make(chan *http.Client); '
+                'ch != nil {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cls := []*http.Client{{}}; '
+                'len(cls) > 0 {\n'
+                '        cls[0].Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for cl := &http.Client{}; '
+                'cl != nil; {\n'
+                '        cl.Get(v)\n        break\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'switch cl := mk(); {\n'
+                '    case cl != nil:\n'
+                '        cl.Get(v)\n    }',
+                helper,
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if false {\n    } else if '
+                'cl := &http.Client{}; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cl := &http.Client{}; '
+                'cl != nil { cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'if cl := &http.Client{}; '
+                'cl == nil {\n    } else {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var outer *http.Client\n'
+                '    if cl := &http.Client{}; '
+                'cl != nil {\n'
+                '        outer = cl\n    }\n'
+                '    outer.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var cl *http.Client\n'
+                '    if cl = &http.Client{}; '
+                'cl != nil {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ), "SSRF-prone dynamic URL"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+        for code in (
+            handler(
+                'if cl := &other.Client{}; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'if cl := &MyClient{}; cl != nil {\n'
+                '        cl.Get(v)\n    }',
+                'type MyClient http.Client\n',
+            ),
+            handler(
+                'if cl := &http.Client{}; cl != nil {\n'
+                '        ' + fixed + '\n    }'
+            ),
+            handler(
+                'if d := &net.Dialer{}; d != nil {\n'
+                '        d.Get(v)\n    }'
+            ),
+            handler(
+                'if d := &net.Dialer{}; d != nil {\n'
+                '        d.Dial(v, "example.com:80")\n'
+                '    }'
+            ),
+            handler(
+                'if cl := &http.Client{}; cl != nil {\n'
+                '        cl = &other.Client{}\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'if cl := &http.Client{}; cl != nil {\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'for cl := mk(); cl != nil; {\n'
+                '        ' + fixed + '\n'
+                '        break\n    }\n'
+                '    cl.Get(v)',
+                helper,
+            ),
+            handler(
+                'switch cl := &http.Client{}; {\n'
+                '    case cl != nil:\n'
+                '        ' + fixed + '\n    }\n'
+                '    cl.Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        # A shadowing init binding stays clean
+        # inside; only the restored outer use
+        # flags.
+        for code in (
+            handler(
+                'cl := &http.Client{}\n'
+                '    if cl := &other.Client{}; '
+                'cl != nil {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'cl := &http.Client{}\n'
+                '    if cl := 0; cl == 0 {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), 1, code
+            )
+
     def test_source_go_one_line_select_receive_flagged(self):
         # A select opening and receiving on one
         # line — select { case cl := <-ch: cl.Get(v);

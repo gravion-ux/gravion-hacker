@@ -3,6 +3,61 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Block and range scope leaked past the block
+
+A name declared inside a plain block (or an if, for or else
+body, a case clause or a closure body), and a range
+variable, bind for that block or loop only, but the seeded
+memory was never restored, so the name kept the block's
+value after it and a shadowed outer name never came back;
+a declaration riding after the block's brace seeded
+nothing at all.
+
+- Rejected: `{ cl := &http.Client{}; ... }` and
+  `for _, cl := range cls { ... }` followed by `cl.Get(v)`
+  flagged; the channel, map, dialer, interface, typed-var,
+  var-block and method-value spellings leaked the same way,
+  an outer client shadowed inside stayed clean after, and
+  the one-line block, case and closure spellings seeded
+  nothing inside.
+- Corrected: the shadowed memory is snapshotted at the
+  declaration and restored when the block or loop closes,
+  and a brace- or case-riding declaration seeds as its
+  own-line spelling does, so each leaked spelling stays
+  clean while the inside use, an `=` assignment to an
+  outer name, a value handed out and the restored outer
+  name still flag. Pinned by
+  `test_source_go_block_range_scope_clean`.
+
+Rule: a name is the sink only inside the scope that bound
+it — the block boundary is part of who chooses the target.
+
+## 2026-12-09 — Init bindings seeded nothing inside the statement
+
+An if/for/switch init receive seeded its name, but a
+non-receive init binding — a literal, a helper result and
+their twins — seeded nothing, so the body reached a
+request-named target clean even though the same plain
+assignment flags.
+
+- Rejected: `if cl := &http.Client{}; cl != nil { cl.Get(v) }`
+  and `if cl := mk(); ...` audited clean; the pair,
+  element, alias, asserted, comma-ok, embedded, channel,
+  collection, interface, method-value, dialer, resolver,
+  for, switch and else-if spellings seeded nothing the
+  same way.
+- Corrected: the init binding seeds exactly as the plain
+  assignment of its right-hand side does and binds for
+  the statement only, so each spelling flags inside while
+  another package's value, a defined type, a fixed
+  target, a wrong-family method, a network-name argument,
+  a clean reassignment and a use after the statement stay
+  clean. Pinned by `test_source_go_init_binding_flagged`.
+
+Rule: who chooses the target decides the finding, and an
+init binding chooses it exactly as a plain assignment
+does.
+
 ## 2026-12-09 — Anonymous mixed struct seeded nothing in place
 
 An anonymous struct embedding both a network value and an

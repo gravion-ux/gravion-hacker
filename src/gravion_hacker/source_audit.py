@@ -11814,6 +11814,175 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     nested = None
                 else:
                     pending_literals.append("")
+    def seed_network_names(names, rhs):
+        """Seed the network memory an assignment of
+        rhs to names hands over, clearing whatever
+        those names held before: a literal, helper
+        result (at its declared index in a pair),
+        alias, element, asserted, embedded,
+        channel, collection, interface or method
+        value spelling seeds exactly as the plain
+        assignment of the same right-hand side
+        does, and another package's value seeds
+        nothing, so a shadowing name stays clean."""
+        parts = _go_split_args(rhs)
+        if len(parts) == len(names) and len(names) > 1:
+            for name, part in zip(names, parts, strict=True):
+                seed_network_names([name], part)
+            return
+        declared = {
+            name: (
+                interface_vars.get(name),
+                interface_collection_vars.get(name),
+            )
+            for name in names
+        }
+        # Classify before clearing: the right-hand
+        # side may name the outer value the binding
+        # shadows — if cl := cl; ... — and clearing
+        # first would lose what it hands over.
+        kind = value_kind(rhs)
+        coll_kind = collection_kind(rhs)
+        embedded_kinds = embedded_rhs_kinds(rhs)
+        store_values = (
+            (channel_var_kinds, channel_expr_kinds(rhs)),
+            (
+                channel_collection_var_kinds,
+                channel_collection_expr_kinds(rhs),
+            ),
+            (
+                interface_channel_var_methods,
+                interface_channel_expr_methods(rhs),
+            ),
+            (
+                interface_channel_collection_var_methods,
+                interface_channel_collection_expr_methods(rhs),
+            ),
+            (method_value_vars, method_value_kind(rhs)),
+            (
+                method_value_collection_vars,
+                method_value_collection_kind(rhs),
+            ),
+        )
+        interface = interface_rhs_methods(rhs)
+        for name in names:
+            if name != "_":
+                clear_name(name)
+        if not names or names[0] == "_":
+            first = None
+        else:
+            first = names[0]
+        if first is not None:
+            if kind is not None:
+                var_sets[kind].add(first)
+            if coll_kind is not None:
+                collection_var_sets[coll_kind].add(first)
+            seed_embedded_var(first, rhs, embedded_kinds)
+            for store, found in store_values:
+                if found is not None:
+                    store[first] = found
+            if interface is not None:
+                methods = interface[0]
+                held = declared[first][1 if interface[1] else 0]
+                if held is not None:
+                    methods = methods & held
+                if methods:
+                    store = (
+                        interface_collection_vars
+                        if interface[1] else interface_vars
+                    )
+                    store[first] = methods
+            if kind is None and coll_kind is None and (
+                _GO_COMPOSITE_LITERAL.match(rhs.strip())
+            ):
+                remember_literal(first, rhs)
+        if len(names) < 2:
+            return
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+            rhs.strip(),
+            re.DOTALL,
+        )
+        if helper is None:
+            return
+        helper_name = helper.group(1)
+        for found, store in (
+            (helper_kinds.get(helper_name), var_sets),
+            (
+                helper_collection_kinds.get(helper_name),
+                collection_var_sets,
+            ),
+        ):
+            if found is not None and found[1] < len(names):
+                if names[found[1]] != "_":
+                    store[found[0]].add(names[found[1]])
+        found_embedded = helper_embedded_kinds.get(helper_name)
+        if (
+            found_embedded is not None
+            and found_embedded[1] < len(names)
+            and names[found_embedded[1]] != "_"
+        ):
+            seeded = (
+                collection_var_sets
+                if found_embedded[2] else var_sets
+            )
+            for embedded_kind in found_embedded[0]:
+                seeded[embedded_kind].add(
+                    names[found_embedded[1]]
+                )
+        for found, store in (
+            (
+                helper_channel_kinds.get(helper_name),
+                channel_var_kinds,
+            ),
+            (
+                helper_channel_collection_kinds.get(helper_name),
+                channel_collection_var_kinds,
+            ),
+            (
+                helper_interface_channel_methods.get(helper_name),
+                interface_channel_var_methods,
+            ),
+            (
+                helper_interface_channel_collection_methods.get(
+                    helper_name
+                ),
+                interface_channel_collection_var_methods,
+            ),
+        ):
+            if (
+                found is not None
+                and found[2] < len(names)
+                and names[found[2]] != "_"
+            ):
+                store[names[found[2]]] = (found[0], found[1])
+        helper_interface = helper_interface_methods.get(
+            helper_name
+        )
+        if (
+            helper_interface is not None
+            and helper_interface[1] < len(names)
+            and names[helper_interface[1]] != "_"
+        ):
+            store = (
+                interface_collection_vars
+                if helper_interface[2] else interface_vars
+            )
+            store[names[helper_interface[1]]] = (
+                helper_interface[0]
+            )
+        found_mv = helper_method_value_collection_kinds.get(
+            helper_name
+        )
+        if (
+            found_mv is not None
+            and found_mv[1] < len(names)
+            and names[found_mv[1]] != "_"
+        ):
+            method_value_collection_vars[
+                names[found_mv[1]]
+            ] = found_mv[0]
+
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
     # literal, brace depth, in a slice-valued
@@ -12274,6 +12443,236 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         restore_name(name, snap)
                 continue
             break
+        # A name declared inside a block binds for
+        # that block only: a plain block, an if, for
+        # or else body, a case clause or a closure
+        # body shadows the outer name, and the
+        # shadowed memory is restored when the
+        # brace depth drops below the block, so a
+        # use after the block reads the outer name
+        # again instead of the block's value. A
+        # range variable binds for the loop body
+        # the same way. An assignment to an outer
+        # name declares nothing and keeps its
+        # memory past the block, exactly as a
+        # value handed out of the block does. The
+        # snapshot rides the init-scope stack: the
+        # declaration's own statement already sits
+        # inside its block, so the scope counts as
+        # entered at once.
+        scope_names = None
+        scope_depth = brace_depth
+        decl_match = None
+        var_match = None
+        range_decl = re.search(
+            r"\bfor\s+([A-Za-z_]\w*"
+            r"(?:\s*,\s*[A-Za-z_]\w*)?)\s*:=\s*range\b",
+            line,
+        )
+        if range_decl is not None:
+            scope_names = range_decl.group(1)
+            prefix = _GO_STRING_LITERAL.sub(
+                '""', line[:range_decl.start()]
+            )
+            scope_depth = (
+                brace_depth
+                + prefix.count("{") - prefix.count("}")
+                + 1
+            )
+        else:
+            decl_match = (
+                re.match(
+                    r"\s*([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=",
+                    line,
+                )
+                or re.search(
+                    r"\{\s*([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=",
+                    line,
+                )
+                or re.search(
+                    r"\b(?:case\b[^:]*|default\s*):"
+                    r"\s*([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=",
+                    line,
+                )
+            )
+            if decl_match is None:
+                var_match = re.search(
+                    r"(?:^|\{)\s*var\s+(?:\(\s*)?"
+                    r"([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)\b",
+                    line,
+                )
+                if var_match is None and in_var_block:
+                    var_match = re.match(
+                        r"\s*([A-Za-z_]\w*"
+                        r"(?:\s*,\s*[A-Za-z_]\w*)*)\s+\S",
+                        line,
+                    )
+            found_decl = decl_match or var_match
+            if found_decl is not None:
+                scope_names = found_decl.group(1)
+                prefix = _GO_STRING_LITERAL.sub(
+                    '""', line[:found_decl.start(1)]
+                )
+                scope_depth = (
+                    brace_depth
+                    + prefix.count("{") - prefix.count("}")
+                )
+        if scope_names is not None:
+            snapshots = {
+                name.strip(): snapshot_name(name.strip())
+                for name in scope_names.split(",")
+                if name.strip() and name.strip() != "_"
+            }
+            if snapshots:
+                init_scope_stack.append([
+                    scope_depth, True, snapshots,
+                ])
+            declared_names = [
+                name.strip()
+                for name in scope_names.split(",")
+            ]
+            if range_decl is not None:
+                # The range names hold the key and
+                # element, not whatever the outer
+                # names held: clear them so ranging
+                # another package's collection (or a
+                # plain map key) stays clean inside,
+                # and let the range seeding below
+                # re-add a remembered element. The
+                # ranged value itself keeps its
+                # memory for that seeding to read.
+                ranged = re.match(
+                    r"\s*([A-Za-z_]\w*)",
+                    line[range_decl.end():],
+                )
+                for name in declared_names:
+                    if name and name != "_" and (
+                        ranged is None
+                        or name != ranged.group(1)
+                    ):
+                        clear_name(name)
+            elif decl_match is not None and (
+                "{" in line[:decl_match.start(1)]
+                or ":" in line[:decl_match.start(1)]
+            ):
+                # A declaration riding after the
+                # block's brace or a case colon —
+                # { cl := &http.Client{}; ... } —
+                # never reaches the plain assignment
+                # walk, so it seeds here exactly as
+                # the same declaration on its own
+                # line does.
+                seed_network_names(
+                    declared_names, line[decl_match.end():]
+                )
+            elif var_match is not None and (
+                "{" in line[:var_match.start(1)]
+            ):
+                # The typed spelling after the brace
+                # — { var cl *http.Client; ... } —
+                # seeds from its type (and its
+                # right-hand side, if any) the same
+                # way, or the block's own value
+                # audits clean inside it.
+                rest = line[var_match.end(1):].strip()
+                rest = rest.rstrip("}").strip()
+                type_text, _eq, decl_rhs = rest.partition("=")
+                type_text = type_text.strip()
+                if decl_rhs.strip():
+                    seed_network_names(
+                        declared_names, decl_rhs
+                    )
+                else:
+                    for name in declared_names:
+                        if name and name != "_":
+                            clear_name(name)
+                decl_kind = _go_param_type_kind(
+                    type_text, alias_kinds
+                )
+                embedded_decl = _go_embedded_type_kind(
+                    type_text, embedded_type_map,
+                    alias_kinds, reconcile,
+                )
+                channel_decl = _go_channel_element_kinds(
+                    type_text,
+                    alias_kinds,
+                    embedded_type_map,
+                    channel_type_map,
+                    reconcile,
+                )
+                interface_decl = _go_interface_type_entry(
+                    type_text, interface_type_map, reconcile
+                )
+                for name in declared_names:
+                    if not name or name == "_":
+                        continue
+                    if decl_kind is not None:
+                        seeded = (
+                            collection_var_sets
+                            if decl_kind[1] else var_sets
+                        )
+                        seeded[decl_kind[0]].add(name)
+                    if embedded_decl is not None:
+                        seeded = (
+                            collection_var_sets
+                            if embedded_decl[1] else var_sets
+                        )
+                        for embedded_kind in embedded_decl[0]:
+                            seeded[embedded_kind].add(name)
+                    if channel_decl is not None:
+                        channel_var_kinds[name] = channel_decl
+                    if interface_decl is not None:
+                        seeded_methods = (
+                            interface_collection_vars
+                            if interface_decl[1]
+                            else interface_vars
+                        )
+                        seeded_methods[name] = interface_decl[0]
+        # A declaration after a brace can ride in
+        # the same statement as an outer one —
+        # f := func() { cl := &other.Client{}; ...
+        # } — where the anchored match above reads
+        # only the outer name, so the inner name
+        # snapshots and seeds here as well, or it
+        # leaks past the closure and shadows
+        # nothing inside it.
+        if range_decl is None:
+            brace_decl = re.search(
+                r"\{\s*([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=",
+                line,
+            )
+            if brace_decl is not None and (
+                decl_match is None
+                or brace_decl.start(1) != decl_match.start(1)
+            ):
+                brace_names = [
+                    name.strip()
+                    for name in brace_decl.group(1).split(",")
+                ]
+                prefix = _GO_STRING_LITERAL.sub(
+                    '""', line[:brace_decl.start(1)]
+                )
+                snapshots = {
+                    name: snapshot_name(name)
+                    for name in brace_names
+                    if name and name != "_"
+                }
+                if snapshots:
+                    init_scope_stack.append([
+                        brace_depth
+                        + prefix.count("{")
+                        - prefix.count("}"),
+                        True,
+                        snapshots,
+                    ])
+                seed_network_names(
+                    brace_names, line[brace_decl.end():]
+                )
         switch_line = _GO_STRING_LITERAL.sub('""', line)
         if re.search(
             r"\b(?:switch|select)\b"
@@ -12745,6 +13144,56 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if name and name != "_"
                 },
             ])
+        # An if/for/switch init binding that is no
+        # receive — if cl := &http.Client{}; ...,
+        # if cl := mk(); ..., the pair, element,
+        # alias, asserted, embedded, channel,
+        # collection, interface and method-value
+        # spellings — binds the same value inside
+        # the statement as the plain assignment
+        # does, so it seeds the same memory before
+        # the sinks below read the statement; it
+        # seeded nothing, and the body reached a
+        # request-named target clean. A := binding
+        # shadows the outer names for the statement
+        # only, restored at its close exactly as an
+        # init receive is; an = binding assigns the
+        # outer names and keeps their memory past
+        # the statement. A receive, a range and a
+        # type switch bind through their own paths
+        # above and are left to them.
+        init_bind = re.match(
+            r"^\s*(?:\}\s*)?(?:else\s+)?"
+            r"(?:if|for|switch)\s+"
+            r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+            r"\s*(:=|=)(?!=)\s*(.+)$",
+            line,
+        )
+        if init_bind is not None:
+            init_rhs = init_bind.group(3).strip()
+            if (
+                not init_rhs.startswith("<-")
+                and not re.match(r"range\b", init_rhs)
+                and ".(type)" not in init_rhs
+            ):
+                init_names = [
+                    name.strip()
+                    for name in init_bind.group(1).split(",")
+                ]
+                if init_bind.group(2) == ":=":
+                    else_if = re.match(
+                        r"\s*\}\s*else\s+if\b", line
+                    )
+                    init_scope_stack.append([
+                        brace_depth + (0 if else_if else 1),
+                        False,
+                        {
+                            name: snapshot_name(name)
+                            for name in init_names
+                            if name and name != "_"
+                        },
+                    ])
+                seed_network_names(init_names, init_rhs)
         for receive_match in (case_receive, init_receive):
             if receive_match is None:
                 continue
