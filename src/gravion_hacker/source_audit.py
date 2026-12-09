@@ -4256,7 +4256,10 @@ _GO_REQUEST_READ = re.compile(
     + r"|\b" + _GO_ROUTER_READ
 )
 _GO_FUNC_DECL = re.compile(r"^\s*func\b")
-_GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
+_GO_ASSIGN = re.compile(
+    r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$",
+    re.DOTALL,
+)
 # A Go call can return several values at once, so
 # an assignment can name several variables —
 # name, ok := c.GetQuery("name") — and the
@@ -4270,9 +4273,12 @@ _GO_ASSIGN = re.compile(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=(?!=)\s*(.+)$")
 # request data.
 _GO_MULTI_ASSIGN = re.compile(
     r"^\s*(?:var\s+)?([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)"
-    r"\s*:?=(?!=)\s*(.+)$"
+    r"\s*:?=(?!=)\s*(.+)$",
+    re.DOTALL,
 )
-_GO_APPEND_ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*\+=\s*(.+)$")
+_GO_APPEND_ASSIGN = re.compile(
+    r"^\s*([A-Za-z_]\w*)\s*\+=\s*(.+)$", re.DOTALL
+)
 _GO_STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
 _GO_FORMAT_LITERAL = re.compile(
     r"\bfmt\.Sprintf\s*\(\s*(\"(?:\\.|[^\"\\])*\"|`[^`]*`)"
@@ -5202,7 +5208,8 @@ _GO_RESOLVER_HELPER_ELEMENT_SINK = re.compile(
 )
 _GO_ELEMENT_ASSIGN = re.compile(
     r"^\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
-    + _GO_INDEX + r"\s*=(?!=)\s*(.+)$"
+    + _GO_INDEX + r"\s*=(?!=)\s*(.+)$",
+    re.DOTALL,
 )
 _GO_COLLECTION_RANGE = re.compile(
     r"^\s*for\s+([A-Za-z_]\w*)\s*,\s*"
@@ -5212,7 +5219,8 @@ _GO_COLLECTION_RANGE = re.compile(
 )
 _GO_FIELD_ASSIGN = re.compile(
     r"^\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
-    r"\s*=(?!=)\s*(.+)$"
+    r"\s*=(?!=)\s*(.+)$",
+    re.DOTALL,
 )
 _GO_LITERAL_FIELD = re.compile(
     r"^\s*([A-Za-z_]\w*)\s*:\s*(.+?)\s*,?$", re.DOTALL
@@ -6421,30 +6429,48 @@ def _go_struct_bodies(
 
 
 def _go_top_level_declarations(body: str) -> list[str]:
-    """A struct body's own field declarations, with
-    nested brace blocks (an anonymous struct or
-    interface field's body) blanked so their fields
-    are not read as the outer struct's."""
-    chars: list[str] = []
+    """A struct body's own field declarations.
+
+    A nested brace block (an anonymous struct or
+    interface field's body) stays with the field
+    that declares it — split only on a semicolon
+    or newline at the outer level — so the field's
+    type can be read whole while the nested fields
+    are never read as the outer struct's own.
+    Struct tags and line comments are dropped, so
+    a brace inside either cannot unbalance the
+    split."""
+    declarations = []
+    current: list[str] = []
     depth = 0
-    for char in body:
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "`":
+            closing = body.find("`", index + 1)
+            index = len(body) if closing < 0 else closing + 1
+            current.append(" ")
+            continue
+        if body.startswith("//", index):
+            closing = body.find("\n", index)
+            index = len(body) if closing < 0 else closing
+            continue
         if char == "{":
             depth += 1
-            chars.append(" ")
         elif char == "}":
             depth = max(0, depth - 1)
-            chars.append(" ")
-        elif depth:
-            chars.append("\n" if char == "\n" else " ")
+        if depth == 0 and char in ";\n":
+            declaration = "".join(current).strip()
+            declaration = declaration.rstrip(",").strip()
+            if declaration:
+                declarations.append(declaration)
+            current = []
         else:
-            chars.append(char)
-    declarations = []
-    for declaration in re.split(r"[;\n]", "".join(chars)):
-        declaration = declaration.split("`")[0]
-        declaration = re.sub(r"//.*$", "", declaration)
-        declaration = declaration.strip().rstrip(",").strip()
-        if declaration:
-            declarations.append(declaration)
+            current.append(char)
+        index += 1
+    declaration = "".join(current).strip().rstrip(",").strip()
+    if declaration:
+        declarations.append(declaration)
     return declarations
 
 
@@ -6628,6 +6654,7 @@ def _go_embedded_type_maps(
                 r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
                 r"\s+(.+)$",
                 declaration,
+                re.DOTALL,
             )
             if field_match is None:
                 continue
@@ -6698,14 +6725,17 @@ def _go_embedded_type_kind(
     if variadic:
         value = value[3:].strip()
     anonymous = re.fullmatch(
-        r"(\*?)\s*struct\s*\{(.*)\}", value, re.DOTALL
+        r"((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*)?"
+        r"(\*?)\s*struct\s*\{(.*)\}",
+        value,
+        re.DOTALL,
     )
     if anonymous is not None:
-        if variadic:
+        if variadic and anonymous.group(1):
             return None
         counts: dict[str, int] = {}
         for declaration in _go_top_level_declarations(
-            anonymous.group(2)
+            anonymous.group(3)
         ):
             embedded_decl = _go_embedded_declaration(declaration)
             if embedded_decl is None:
@@ -6735,7 +6765,9 @@ def _go_embedded_type_kind(
         kinds = frozenset(
             kind for kind, count in counts.items() if count == 1
         )
-        return (kinds, False) if kinds else None
+        if not kinds:
+            return None
+        return kinds, bool(anonymous.group(1)) or variadic
     collection = re.fullmatch(
         r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*"
         r"(\*?)\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?",
@@ -7036,6 +7068,30 @@ def _go_is_closure_literal_start(line: str) -> bool:
     return rest.startswith("{")
 
 
+def _go_asserted_type(rhs: str) -> str | None:
+    """The type a type assertion names, if the
+    right-hand side is one: x.(*http.Client),
+    m["k"].(S) or get().([]*net.Dialer) hands
+    back exactly the asserted type, whatever the
+    asserted value held. A type switch names no
+    single type here and returns None."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        # (x.(*http.Client)) wraps the assertion;
+        # x.(*http.Client) itself must not unwrap.
+        if ".(" not in inner:
+            break
+        value = inner
+    match = re.fullmatch(r".+\.\(\s*(.+)\)", value, re.DOTALL)
+    if match is None:
+        return None
+    asserted = match.group(1).strip()
+    if asserted == "type":
+        return None
+    return asserted
+
+
 def _go_network_value_kind(
     rhs: str,
     var_sets: dict[str, set[str]],
@@ -7058,6 +7114,12 @@ def _go_network_value_kind(
     new under an alias of the value is that value
     under another name."""
     alias_kinds = alias_kinds or {}
+    asserted = _go_asserted_type(rhs)
+    if asserted is not None:
+        found = _go_param_type_kind(asserted, alias_kinds)
+        if found is not None and not found[1]:
+            return found[0]
+        return None
     value = rhs.strip().rstrip(",").strip()
     if value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
@@ -7181,6 +7243,12 @@ def _go_network_collection_kind(
     an alias of the collection, or of a collection
     of an alias element, is the same collection."""
     alias_kinds = alias_kinds or {}
+    asserted = _go_asserted_type(rhs)
+    if asserted is not None:
+        found = _go_param_type_kind(asserted, alias_kinds)
+        if found is not None and found[1]:
+            return found[0]
+        return None
     value = rhs.strip().rstrip(",").strip()
     if value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
@@ -7384,9 +7452,49 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         or a helper returning one."""
         scalar: set[str] = set()
         collection: set[str] = set()
+        asserted = _go_asserted_type(rhs)
+        if asserted is not None:
+            found = _go_embedded_type_kind(
+                asserted, embedded_type_map, alias_kinds
+            )
+            if found is not None:
+                target = collection if found[1] else scalar
+                target.update(found[0])
+            return scalar, collection
         value = rhs.strip().rstrip(",").strip()
         if value.startswith("(") and value.endswith(")"):
             value = value[1:-1].strip()
+        # An anonymous struct literal is read before
+        # the named-literal branch, whose name pattern
+        # would otherwise swallow the struct keyword
+        # itself and seed nothing.
+        anonymous = re.match(
+            r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?\s*)?(struct\s*\{)",
+            value,
+        )
+        if anonymous is not None:
+            balanced = _go_balanced_braces(
+                value, anonymous.end()
+            )
+            if balanced is not None and value[
+                balanced[1]:
+            ].lstrip().startswith("{"):
+                found = _go_embedded_type_kind(
+                    value[anonymous.start(2):balanced[1]],
+                    embedded_type_map, alias_kinds,
+                )
+                if found is not None:
+                    if anonymous.group(1):
+                        if value.endswith("]") and re.search(
+                            r"\}\s*" + _GO_INDEX + r"$", value
+                        ):
+                            scalar.update(found[0])
+                        else:
+                            collection.update(found[0])
+                    else:
+                        scalar.update(found[0])
+            return scalar, collection
         literal = re.match(
             r"&?\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\{",
             value,
@@ -7398,21 +7506,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     collection.update(entry[0])
                 else:
                     scalar.update(entry[0])
-            return scalar, collection
-        anonymous = re.match(r"&?\s*(struct\s*\{)", value)
-        if anonymous is not None:
-            balanced = _go_balanced_braces(
-                value, anonymous.end()
-            )
-            if balanced is not None and value[
-                balanced[1]:
-            ].lstrip().startswith("{"):
-                found = _go_embedded_type_kind(
-                    value[anonymous.start(1):balanced[1]],
-                    embedded_type_map, alias_kinds,
-                )
-                if found is not None:
-                    scalar.update(found[0])
             return scalar, collection
         collection_literal = re.match(
             r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
@@ -7745,6 +7838,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # Addr: / v — joins the same way, so the field
     # and its value are read together; a non-target
     # field such as Password: keeps its own line.
+    # An anonymous struct type split across lines —
+    # var s struct { / *http.Client / } — is one
+    # declaration too: while its brace is unclosed
+    # the following lines join it (newline kept, so
+    # its field declarations stay separate), or the
+    # variable it declares seeds nothing. A named
+    # type declaration keeps its own lines; its
+    # fields are read from the file text instead.
     logical: list[tuple[int, str]] = []
     in_block = False
     in_raw = False
@@ -7757,7 +7858,44 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         prev_stripped = _GO_STRING_LITERAL.sub(
             '""', prev_code
         ).rstrip()
+        anon_open = False
+        for struct_match in re.finditer(
+            r"\bstruct\s*\{", prev_stripped
+        ):
+            rest = prev_stripped[struct_match.end():]
+            depth = 1
+            for char in rest:
+                if char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            if depth == 0:
+                continue
+            prefix = prev_stripped[:struct_match.start()]
+            if re.search(
+                r"\btype\s+[A-Za-z_]\w*"
+                r"(?:\[[^\]]*\])?\s*=?\s*$",
+                prefix,
+            ):
+                continue
+            if re.search(
+                r"(?:\bvar\s+(?:\(\s*)?)?[A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*"
+                r"\s+(?:\.\.\.)?"
+                r"(?:\[\s*\d*\s*\]\s*|map\s*\[[^\]]+\]\s*)?"
+                r"\*?\s*$"
+                r"|(?:[:=]=?|\(|,|\[|\breturn\s+)\s*&?\s*"
+                r"(?:\[\s*\d*\s*\]\s*\*?\s*"
+                r"|map\s*\[[^\]]+\]\s*\*?\s*)?$",
+                prefix,
+            ):
+                anon_open = True
+                break
         if logical and (
+            anon_open
+            or
             (
                 re.search(r"[A-Za-z_)\]]\.$", prev_stripped)
                 and not prev_stripped.endswith("..")
@@ -7782,7 +7920,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ):
             logical[-1] = (
                 logical[-1][0],
-                prev_code.rstrip() + code.strip(),
+                prev_code.rstrip()
+                + ("\n" if anon_open else "")
+                + code.strip(),
             )
         else:
             logical.append((line_no, code))
@@ -8041,12 +8181,79 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "never interpolate untrusted input into the URL.",
                     )
                 )
+        # A sink reached directly on a type-asserted
+        # value — x.(*http.Client).Get(v),
+        # x.([]*net.Dialer)[0].Dial(...) — or on an
+        # anonymous struct literal embedding the
+        # value — (struct { *http.Client }{}).Get(v)
+        # — names its receiver type inline, so it is
+        # collected here once for both sink families
+        # below. The asserted or literal type must
+        # be the value (or a struct embedding it)
+        # and the method must belong to that kind;
+        # another type, a defined type and a method
+        # of another family stay clean.
+        direct_sink_args: list[tuple[str, str, list[str]]] = []
+        for match in re.finditer(
+            r"\.\(\s*([^()]+?)\s*\)\s*(\[[^\]]*\])?\s*"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            type_text, index, method = match.groups()
+            kinds: set[str] = set()
+            plain = _go_param_type_kind(type_text, alias_kinds)
+            if plain is not None and plain[1] == bool(index):
+                kinds.add(plain[0])
+            embedded = _go_embedded_type_kind(
+                type_text, embedded_type_map, alias_kinds
+            )
+            if embedded is not None and embedded[1] == bool(
+                index
+            ):
+                kinds.update(embedded[0])
+            args = _go_split_args(line[match.end():])
+            for kind in kinds:
+                if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
+                    direct_sink_args.append((kind, method, args))
+        for match in re.finditer(
+            r"\(?\s*&?\s*"
+            r"((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*\*?\s*)?"
+            r"(struct\s*\{(?:[^{}]|\{[^{}]*\})*\})"
+            r"\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"\s*(\[[^\]]*\])?\s*\)?\s*"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            collection_prefix, type_text, index, method = (
+                match.groups()
+            )
+            if bool(collection_prefix) != bool(index):
+                continue
+            embedded = _go_embedded_type_kind(
+                type_text, embedded_type_map, alias_kinds
+            )
+            if embedded is None:
+                continue
+            args = _go_split_args(line[match.end():])
+            for kind in embedded[0]:
+                if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
+                    direct_sink_args.append((kind, method, args))
         # No url_build_guarded and no call-read
         # stand-down here: no call-site pattern owns
         # an arbitrary receiver, so a concatenated
         # URL or an inline request read handed to a
         # remembered client must flag here or nowhere.
-        http_client_args: list[str] = []
+        http_client_args: list[str] = [
+            args[0]
+            for kind, _method, args in direct_sink_args
+            if kind == "client" and args
+        ]
         for match in _GO_HTTP_CLIENT_VAR_SINK.finditer(line):
             if match.group(1) in http_client_vars:
                 args = _go_split_args(line[match.end():])
@@ -8535,6 +8742,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
                 if len(args) > index:
                     network_args.append(args[index])
+        for kind, method, args in direct_sink_args:
+            if kind == "client":
+                continue
+            index = (
+                3 if method == "LookupSRV"
+                else 2 if method == "LookupPort"
+                else 2 if method == "DialContext"
+                else 1
+            )
+            if len(args) > index:
+                network_args.append(args[index])
         if any(
             _go_arg_output_tainted(
                 arg,
@@ -9812,6 +10030,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         seeded[embedded_kind].add(
                             names[found_embedded[1]]
                         )
+                # A comma-ok type assertion — cl, ok :=
+                # x.(*http.Client) — hands the asserted
+                # value to the first name and the bool
+                # to the second; a map element of a
+                # remembered collection twins it. The
+                # value and collection classifiers
+                # already refuse a helper result at any
+                # other position, so seeding the first
+                # name here cannot steal a later one.
+                if names[0] != "_":
+                    kind = value_kind(parts[0])
+                    if kind is not None:
+                        var_sets[kind].add(names[0])
+                    coll_kind = collection_kind(parts[0])
+                    if coll_kind is not None:
+                        collection_var_sets[coll_kind].add(
+                            names[0]
+                        )
+                    seed_embedded_var(names[0], parts[0])
             elif len(parts) == len(names):
                 for name, part in zip(names, parts, strict=True):
                     kind = value_kind(part)
@@ -10145,6 +10382,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
                 r"\s+(.+)$",
                 decl_line,
+                re.DOTALL,
             ) if decl_line else None
             if var_decl is not None:
                 type_text = (

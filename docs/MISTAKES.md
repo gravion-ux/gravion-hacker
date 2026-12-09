@@ -2911,3 +2911,53 @@ request-named target clean.
 
 Rule: an embedded value's methods are the outer
 value's methods — promotion names the same sink.
+
+## 2026-12-09 — Multi-line anonymous struct audited clean
+
+An anonymous struct embedding the client, dialer
+or resolver seeded nothing when its type split
+across lines, and the assigned and direct literal
+spellings seeded nothing at all, so each reached
+a request-named target clean.
+
+- Rejected: `var s struct {` / `*http.Client` /
+  `}` with `s.Get(v)` after a request read
+  reported nothing; the pointer, grouped-name,
+  var-block, assigned-literal, direct-literal,
+  collection, parameter, closure, field and
+  dialer/resolver spellings audited clean the
+  same way.
+- Corrected: the anonymous type is read whole in
+  every position, so each spelling flags its SSRF
+  title. Another package's value, a fixed target,
+  a request value as the network name and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_anonymous_struct_multiline_flagged`.
+
+Rule: a type split across lines is the same type
+— line breaks name no new value.
+
+## 2026-12-09 — Type-asserted value audited clean
+
+A type-asserted client, dialer or resolver was
+remembered in no position, so the asserted value
+reached a request-named target clean.
+
+- Rejected: `cl := x.(*http.Client)` with
+  `cl.Get(v)` after a request read reported
+  nothing; the comma-ok, direct, alias, embedded,
+  anonymous-struct, collection, field, map-element
+  and dialer/resolver spellings audited clean the
+  same way.
+- Corrected: an assertion hands back exactly the
+  asserted type, so each spelling flags its SSRF
+  title. Another package's value, a defined type
+  without the alias `=`, a fixed target, a request
+  value as the network name, a collection asserted
+  without an element and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_type_asserted_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink was asserted out of an
+interface first.

@@ -10120,6 +10120,254 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_anonymous_struct_multiline_flagged(self):
+        # An anonymous struct embedding the client,
+        # dialer or resolver seeded nothing when its
+        # type split across lines — var s struct { /
+        # *http.Client / } — and the assigned and
+        # direct literal spellings seeded nothing at
+        # all, so each reached a request-named target
+        # clean. Each spelling now flags; another
+        # package's value, a fixed target, a request
+        # value as the network name and a clean
+        # reassignment stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        for code in (
+            handler(
+                'var s struct {\n        *http.Client\n'
+                '    }\n    s.Get(v)'
+            ),
+            handler(
+                'var s *struct {\n        *http.Client\n'
+                '    }\n    s.Get(v)'
+            ),
+            handler(
+                'var s, t struct {\n        *http.Client\n'
+                '    }\n    t.Get(v)'
+            ),
+            handler(
+                'var (\n        s struct {\n'
+                '            *http.Client\n        }\n'
+                '    )\n    s.Get(v)'
+            ),
+            handler(
+                'var s struct {\n        Name string\n'
+                '        *http.Client\n    }\n    s.Get(v)'
+            ),
+            handler(
+                's := struct {\n        *http.Client\n'
+                '    }{}\n    s.Get(v)'
+            ),
+            handler('s := struct { *http.Client }{}\n'
+                    '    s.Get(v)'),
+            handler(
+                '(struct {\n        *http.Client\n'
+                '    }{}).Get(v)'
+            ),
+            handler('(struct { *http.Client }{}).Get(v)'),
+            handler(
+                'var ss []struct {\n        *http.Client\n'
+                '    }\n    ss[0].Get(v)'
+            ),
+            handler(
+                'ss := []struct {\n        *http.Client\n'
+                '    }{{}}\n    ss[0].Get(v)'
+            ),
+            'func h(r *http.Request, s struct {\n'
+            '    *http.Client\n}) {\n'
+            '    v := r.FormValue("u")\n    s.Get(v)\n}',
+            handler(
+                'f := func(s struct {\n'
+                '        *http.Client\n'
+                '    }) { s.Get(v) }\n    _ = f'
+            ),
+            'type T struct {\n    inner struct {\n'
+            '        *http.Client\n    }\n}\n'
+            + handler('var t T\n    t.inner.Get(v)'),
+            'type T struct { inner struct '
+            '{ *http.Client } }\n'
+            + handler('var t T\n    t.inner.Get(v)'),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s struct {\n        *net.Dialer\n'
+            '    }\n    s.Dial("tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s struct {\n        *net.Resolver\n'
+            '    }\n    s.LookupHost(ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'var s struct {\n        *other.Client\n'
+                '    }\n    s.Get(v)'
+            ),
+            handler(
+                'var s struct {\n        *http.Client\n'
+                '    }\n'
+                '    s.Get("https://example.com")'
+            ),
+            handler(
+                's := struct {\n        *http.Client\n'
+                '    }{}\n'
+                '    s = struct {\n        Name string\n'
+                '    }{}\n    s.Get(v)'
+            ),
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s struct {\n        *net.Dialer\n'
+            '    }\n    s.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_type_asserted_value_flagged(self):
+        # A type-asserted client, dialer or resolver
+        # — cl := x.(*http.Client), the comma-ok and
+        # direct spellings included — was remembered
+        # in no position, so each reached a
+        # request-named target clean. Each spelling
+        # now flags; another package's value, a
+        # defined type without the alias =, a fixed
+        # target, a request value as the network
+        # name, a collection asserted without an
+        # element and a clean reassignment stay
+        # clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            handler(
+                'var x any\n    cl := x.(*http.Client)\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n    cl := x.(http.Client)\n'
+                '    cl.Get(v)'
+            ),
+            handler('var x any\n    x.(*http.Client).Get(v)'),
+            handler(
+                'var x any\n'
+                '    cl, ok := x.(*http.Client)\n'
+                '    _ = ok\n    cl.Get(v)'
+            ),
+            'type MyFetch = http.Client\n'
+            + handler(
+                'var x any\n    cl := x.(*MyFetch)\n'
+                '    cl.Get(v)'
+            ),
+            embedded + handler(
+                'var x any\n    s := x.(S)\n    s.Get(v)'
+            ),
+            embedded + handler(
+                'var x any\n    x.(S).Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    s := x.(struct { *http.Client })\n'
+                '    s.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    cls := x.([]*http.Client)\n'
+                '    cls[0].Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    x.([]*http.Client)[0].Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    s.fetch = x.(*http.Client)\n'
+                '    s.fetch.Get(v)'
+            ),
+            handler(
+                'var m map[string]any\n'
+                '    cl := m["k"].(*http.Client)\n'
+                '    cl.Get(v)'
+            ),
+            'func get() any { return nil }\n'
+            + handler(
+                'cl := get().(*http.Client)\n    cl.Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n    var x any\n'
+            '    d := x.(*net.Dialer)\n'
+            '    d.Dial("tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n    var x any\n'
+            '    x.(*net.Resolver).LookupHost(ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'var x any\n    cl := x.(*other.Client)\n'
+                '    cl.Get(v)'
+            ),
+            'type MyFetch http.Client\n'
+            + handler(
+                'var x any\n    cl := x.(*MyFetch)\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    x.(*http.Client)'
+                '.Get("https://example.com")'
+            ),
+            handler(
+                'var x any\n'
+                '    x.([]*http.Client).Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    cl := x.(*http.Client)\n'
+                '    cl = nil\n    cl.Get(v)'
+            ),
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n    var x any\n'
+            '    x.(*net.Dialer).Dial(a, '
+            '"example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
