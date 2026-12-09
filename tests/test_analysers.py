@@ -9591,6 +9591,290 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_closure_and_named_result_flagged(self):
+        # A client, dialer or resolver bound by a
+        # closure literal's parameters or named
+        # results — or by a declaration's named
+        # result — reached a request-named target
+        # clean: only declaration parameters seeded
+        # the body, and an immediate closure even
+        # reset the captured locals like a
+        # declaration. Each spelling now flags; a
+        # func type with no body, an unnamed result,
+        # another type, a fixed target and a request
+        # value as the network name stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        for code in (
+            handler(
+                'f := func(cl *http.Client) { cl.Get(v) }'
+                '\n    _ = f'
+            ),
+            handler(
+                'func(cl *http.Client) { cl.Get(v) }(nil)'
+            ),
+            handler(
+                'go func(cl *http.Client) { cl.Get(v) }(nil)'
+            ),
+            handler(
+                'defer func(cl *http.Client) {'
+                ' cl.Get(v) }(nil)'
+            ),
+            handler(
+                'run(func(cl *http.Client) { cl.Get(v) })'
+            ),
+            handler(
+                'f := func(clients []*http.Client) {'
+                ' clients[0].Get(v) }\n    _ = f'
+            ),
+            handler(
+                'f := func(clients ...*http.Client) {'
+                ' clients[0].Get(v) }\n    _ = f'
+            ),
+            handler(
+                'f := func() (cl *http.Client) {'
+                ' cl.Get(v); return }\n    _ = f'
+            ),
+            handler(
+                'f := func(cl *http.Client) {\n'
+                '        cl.Get(v)\n    }\n    _ = f'
+            ),
+            handler(
+                'cl := &http.Client{}\n'
+                '    func() { cl.Get(v) }()'
+            ),
+            'func h(r *http.Request) (cl *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return\n}',
+            'func h(r *http.Request) '
+            '(cl *http.Client, err error) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return\n}',
+            'func h(r *http.Request) '
+            '(a, cl *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return\n}',
+            'func h(r *http.Request) '
+            '(clients []*http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    clients[0].Get(v)\n    return\n}',
+            'type MyClient = http.Client\n'
+            'func h(r *http.Request) (cl *MyClient) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    f := func(d *net.Dialer) {'
+            ' d.Dial("tcp", a) }\n    _ = f\n}',
+            'func h(c *gin.Context) (d *net.Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial("tcp", a)\n    return\n}',
+            'func h(c *gin.Context) '
+            '(rs *net.Resolver, err error) {\n'
+            '    a := c.Query("a")\n'
+            '    rs.LookupHost(ctx, a)\n    return\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'f := func(cl *other.Client) { cl.Get(v) }'
+                '\n    _ = f'
+            ),
+            handler(
+                'f := func(clients []*http.Client) {'
+                ' clients.Get(v) }\n    _ = f'
+            ),
+            'func h(r *http.Request, '
+            'fn func(cl *http.Client)) {\n'
+            '    v := r.FormValue("u")\n    cl.Get(v)\n}',
+            'type F = func(cl *http.Client)\n'
+            + handler('cl.Get(v)'),
+            'func h(r *http.Request) '
+            '(*http.Client, error) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return nil, nil\n}',
+            'func h(r *http.Request) (cl *other.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl.Get(v)\n    return\n}',
+            'func h() (cl *http.Client) {\n'
+            '    cl.Get("https://example.com")\n'
+            '    return\n}',
+            'func h(c *gin.Context) (d *net.Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial(a, "example.com:80")\n    return\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_alias_typed_value_flagged(self):
+        # An alias of the client, dialer or resolver
+        # type was recognised only in a parameter
+        # list, so an alias-typed variable, struct
+        # field or helper result — and a constructor,
+        # literal, make or inline literal under the
+        # alias name — reached a request-named target
+        # clean. Each spelling now flags; a defined
+        # type without the alias =, a conflicting
+        # alias, a pointer through a pointer or
+        # collection alias, a fixed target and a
+        # request value as the network name stay
+        # clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        alias = 'type MyClient = http.Client\n'
+        for code in (
+            alias + handler('var cl *MyClient\n    cl.Get(v)'),
+            alias + handler('var cl MyClient\n    cl.Get(v)'),
+            alias + handler(
+                'var a, cl *MyClient\n    cl.Get(v)'
+            ),
+            alias + handler(
+                'var cl *MyClient = nil\n    cl.Get(v)'
+            ),
+            alias + handler('cl := &MyClient{}\n    cl.Get(v)'),
+            alias + handler('cl := MyClient{}\n    cl.Get(v)'),
+            alias + handler('cl := new(MyClient)\n    cl.Get(v)'),
+            alias + handler('(&MyClient{}).Get(v)'),
+            alias
+            + 'type S struct { fetch *MyClient }\n'
+            + handler('var s S\n    s.fetch.Get(v)'),
+            alias
+            + 'type S struct { clients []*MyClient }\n'
+            + handler('var s S\n    s.clients[0].Get(v)'),
+            'type Clients = []*http.Client\n'
+            + 'type S struct { clients Clients }\n'
+            + handler('var s S\n    s.clients[0].Get(v)'),
+            alias
+            + 'func newClient() *MyClient { return nil }\n'
+            + handler('cl := newClient()\n    cl.Get(v)'),
+            alias
+            + 'func newClient() *MyClient { return nil }\n'
+            + handler('newClient().Get(v)'),
+            alias
+            + 'func newClient() (*MyClient, error) '
+            '{ return nil, nil }\n'
+            + handler('cl, err := newClient()\n    cl.Get(v)'),
+            'type Clients = []*http.Client\n'
+            + 'func newClients() Clients { return nil }\n'
+            + handler(
+                'clients := newClients()\n'
+                '    clients[0].Get(v)'
+            ),
+            alias
+            + 'func newClients() []*MyClient { return nil }\n'
+            + handler(
+                'clients := newClients()\n'
+                '    clients[0].Get(v)'
+            ),
+            'type Clients = []*http.Client\n'
+            + handler(
+                'var clients Clients\n    clients[0].Get(v)'
+            ),
+            'type Clients = []*http.Client\n'
+            + handler(
+                'clients := Clients{{}}\n'
+                '    clients[0].Get(v)'
+            ),
+            'type Clients = []*http.Client\n'
+            + handler(
+                'clients := make(Clients, 0)\n'
+                '    clients[0].Get(v)'
+            ),
+            alias + handler(
+                'var clients []*MyClient\n'
+                '    clients[0].Get(v)'
+            ),
+            alias + handler(
+                'clients := []*MyClient{{}}\n'
+                '    clients[0].Get(v)'
+            ),
+            alias + handler(
+                'clients := make([]*MyClient, 0)\n'
+                '    clients[0].Get(v)'
+            ),
+            'type Clients = []*http.Client\n'
+            + handler(
+                'var clients Clients\n'
+                '    for _, cl := range clients {'
+                ' cl.Get(v) }'
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        for code in (
+            'type MyDialer = net.Dialer\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *MyDialer\n    d.Dial("tcp", a)\n}',
+            'type MyResolver = net.Resolver\n'
+            'func newResolver() *MyResolver { return nil }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    rs := newResolver()\n'
+            '    rs.LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            'type MyClient http.Client\n'
+            + handler('var cl *MyClient\n    cl.Get(v)'),
+            'type MyClient http.Client\n'
+            + handler('cl := &MyClient{}\n    cl.Get(v)'),
+            'type MyClient http.Client\n'
+            + 'func newClient() *MyClient { return nil }\n'
+            + handler('cl := newClient()\n    cl.Get(v)'),
+            'type MyClient = http.Client\n'
+            'type MyClient = net.Dialer\n'
+            + handler('var cl *MyClient\n    cl.Get(v)'),
+            'type MyClient = *http.Client\n'
+            + handler('cl := &MyClient{}\n    cl.Get(v)'),
+            'type Clients = []*http.Client\n'
+            + handler(
+                'var clients *Clients\n    clients[0].Get(v)'
+            ),
+            alias
+            + 'type S struct { fetch *other.Client }\n'
+            + handler('var s S\n    s.fetch.Get(v)'),
+            alias + handler(
+                'var cl *MyClient\n'
+                '    cl.Get("https://example.com")'
+            ),
+            'type MyDialer = net.Dialer\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *MyDialer\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

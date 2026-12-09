@@ -2806,3 +2806,59 @@ parameter list.
 Rule: who chooses the target decides the finding,
 not the parameter's spelling — a variadic or alias
 type names the same sink.
+
+## 2026-12-09 — Closure and named-result clients audited clean
+
+Only a declaration's parameters seeded the body, so a
+client, dialer or resolver bound by a closure literal
+or by a named result reached a request-named target
+clean; an immediate closure even reset the captured
+locals like a declaration.
+
+- Rejected: `f := func(cl *http.Client) { cl.Get(v) }`,
+  `func(cl *http.Client) { cl.Get(v) }(nil)` and
+  `func h(r *http.Request) (cl *http.Client)` with
+  `cl.Get(v)` after a request read reported nothing;
+  the go, defer, argument, collection, variadic,
+  closure named-result, grouped and collection
+  named-result and dialer/resolver spellings audited
+  clean the same way.
+- Corrected: a closure literal binds its parameters
+  and named results while capturing the enclosing
+  locals, and a declaration's named result seeds its
+  body, so each spelling flags its SSRF title. A func
+  type with no body, an unnamed result, another type,
+  a fixed target and a request value as the network
+  name stay clean. Pinned by
+  `test_source_go_closure_and_named_result_flagged`.
+
+Rule: who chooses the target decides the finding, not
+where the sink is bound — a closure parameter or a
+named result names the same value as a parameter.
+
+## 2026-12-09 — Alias-typed client outside parameters audited clean
+
+An alias of the client, dialer or resolver type was
+recognised only in a parameter list, so the same
+value under its alias name in a variable, struct
+field or helper result reached a request-named
+target clean.
+
+- Rejected: `var cl *MyClient` with `cl.Get(v)` where
+  `type MyClient = http.Client`, a field declared
+  `fetch *MyClient`, and a helper declared
+  `func newClient() *MyClient` reported nothing after
+  a request read; the constructor, new, inline
+  literal, collection variable, literal, make, range
+  and dialer/resolver spellings audited clean the
+  same way.
+- Corrected: the alias names the value in every
+  position the plain type does, so each spelling
+  flags its SSRF title. A defined type without the
+  alias `=`, a conflicting alias, a pointer through
+  a pointer or collection alias, a fixed target and
+  a request value as the network name stay clean.
+  Pinned by `test_source_go_alias_typed_value_flagged`.
+
+Rule: an alias is the value under another name in
+every position, not only where it is handed in.
