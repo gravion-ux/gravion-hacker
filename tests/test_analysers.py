@@ -8985,6 +8985,213 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_network_value_in_struct_field_flagged(self):
+        # A client, dialer or resolver held in a struct
+        # field under an arbitrary field name fetched,
+        # dialled or resolved a request-named target
+        # clean: only known receiver names were sinks.
+        # The field path is now remembered from its
+        # assignment, composite literal (multi-line and
+        # nested included), constructor return or typed
+        # declaration, so each spelling flags; another
+        # receiver, another package, a fixed target, a
+        # request value as the network name and a clean
+        # field reassignment stay clean.
+        head = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+        )
+        for body in (
+            '    s.fetch = &http.Client{}\n    s.fetch.Get(v)\n}',
+            '    s := &Server{fetch: &http.Client{}}\n'
+            '    s.fetch.Get(v)\n}',
+            '    s := &Server{\n'
+            '        fetch: &http.Client{},\n    }\n'
+            '    s.fetch.Post(v, "text/plain", nil)\n}',
+            '    s := &Server{\n'
+            '        fetch: &http.Client{\n'
+            '            Timeout: time.Second,\n        },\n    }\n'
+            '    s.fetch.Get(v)\n}',
+            '    s.fetch = new(http.Client)\n    s.fetch.Get(v)\n}',
+            '    s.fetch = http.DefaultClient\n'
+            '    s.fetch.Head(v)\n}',
+            '    cl := &http.Client{}\n    s.fetch = cl\n'
+            '    s.fetch.Get(v)\n}',
+            '    s.fetch = &http.Client{}\n    cl := s.fetch\n'
+            '    cl.Get(v)\n}',
+            '    s.fetch = &http.Client{}\n'
+            '    s.fetch.Get("https://" + v)\n}',
+            '    s.fetch = &http.Client{}\n'
+            '    s.fetch.Get(r.FormValue("u"))\n}',
+            '    s.cfg.fetch = &http.Client{}\n'
+            '    s.cfg.fetch.Get(v)\n}',
+            '    s := &Server{cfg: Config{fetch: &http.Client{}}}\n'
+            '    s.cfg.fetch.Get(v)\n}',
+            '    s := &Server{\n        cfg: &Config{\n'
+            '            fetch: &http.Client{},\n        },\n    }\n'
+            '    s.cfg.fetch.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], body)
+        for code in (
+            'func NewServer() *Server {\n'
+            '    return &Server{fetch: &http.Client{}}\n}\n'
+            'func (s *Server) h(w http.ResponseWriter, '
+            'r *http.Request) {\n'
+            '    v := r.FormValue("u")\n    s.fetch.Get(v)\n}',
+            'func NewServer() *Server {\n'
+            '    srv := &Server{fetch: &http.Client{}}\n'
+            '    return srv\n}\n'
+            'func (s *Server) h(w http.ResponseWriter, '
+            'r *http.Request) {\n'
+            '    v := r.FormValue("u")\n    s.fetch.Get(v)\n}',
+            'type Server struct {\n    fetch *http.Client\n}\n'
+            'func (s *Server) h(w http.ResponseWriter, '
+            'r *http.Request) {\n'
+            '    v := r.FormValue("u")\n    s.fetch.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        net_head = 'func h(c *gin.Context) {\n    a := c.Query("a")\n'
+        for body in (
+            '    s.d = &net.Dialer{}\n    s.d.Dial("tcp", a)\n}',
+            '    s := &Server{d: &net.Dialer{}}\n'
+            '    s.d.DialContext(ctx, "tcp", a)\n}',
+            '    s.rs = &net.Resolver{}\n'
+            '    s.rs.LookupHost(ctx, a)\n}',
+            '    s := &Server{rs: net.DefaultResolver}\n'
+            '    s.rs.LookupSRV(ctx, "sip", "tcp", a)\n}',
+        ):
+            titles = [f.title for f in audit_source(net_head + body)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                body,
+            )
+        for body in (
+            '    s.fetch = &http.Client{}\n    t.fetch.Get(v)\n}',
+            '    s.fetch = &other.Client{}\n    s.fetch.Get(v)\n}',
+            '    s.fetch = &http.Client{}\n    s.fetch = other\n'
+            '    s.fetch.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, [], body)
+        for code in (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    s.fetch = &http.Client{}\n'
+            '    s.fetch.Get("https://example.com")\n}',
+            net_head
+            + '    s.d = &other.Dialer{}\n'
+            '    s.d.Dial("tcp", a)\n}',
+            net_head
+            + '    s.d = &net.Dialer{}\n'
+            '    s.d.Dial(a, "example.com:80")\n}',
+            net_head
+            + '    s.rs = &net.Resolver{}\n'
+            '    s.rs.LookupHost(ctx, "example.com")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_network_value_from_helper_flagged(self):
+        # A client, dialer or resolver handed back by a
+        # helper fetched, dialled or resolved a
+        # request-named target clean: the caller's
+        # variable carried no constructor to remember.
+        # The helper's declared result type now names
+        # the value (pair, named-result, method, direct
+        # call and defined-after-use spellings included),
+        # so each spelling flags; another result type, a
+        # fixed target, a request value as the network
+        # name and a clean reassignment stay clean.
+        head = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+        )
+        helper = (
+            'func newClient() *http.Client '
+            '{ return &http.Client{} }\n'
+        )
+        for code in (
+            helper + head + '    cl := newClient()\n    cl.Get(v)\n}',
+            'func newClient() *http.Client {\n'
+            '    return http.DefaultClient\n}\n'
+            + head + '    cl := newClient()\n    cl.Get(v)\n}',
+            helper + head + '    newClient().Get(v)\n}',
+            'func newClient() (*http.Client, error) '
+            '{ return &http.Client{}, nil }\n'
+            + head
+            + '    cl, err := newClient()\n    _ = err\n'
+            '    cl.Get(v)\n}',
+            'func newClient() (error, *http.Client) '
+            '{ return nil, &http.Client{} }\n'
+            + head
+            + '    err, cl := newClient()\n    _ = err\n'
+            '    cl.Get(v)\n}',
+            head + '    cl := newClient()\n    cl.Get(v)\n}\n' + helper,
+            'func (s *Server) makeClient() *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    cl := s.makeClient()\n    cl.Get(v)\n}',
+            'func (s *Server) makeClient() *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    s.makeClient().Get(v)\n}',
+            'func newClient() (cl *http.Client) {\n'
+            '    cl = &http.Client{}\n    return\n}\n'
+            + head + '    cl := newClient()\n    cl.Get(v)\n}',
+            'func newClient(cfg Config) *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    newClient(cfg).Get(v)\n}',
+            helper + head
+            + '    cl := newClient()\n    c2 := cl\n    c2.Get(v)\n}',
+            helper + head
+            + '    cl := newClient()\n'
+            '    cl.Get("https://" + v)\n}',
+            helper + head
+            + '    s.fetch = newClient()\n    s.fetch.Get(v)\n}',
+            helper + head
+            + '    s := &Server{fetch: newClient()}\n'
+            '    s.fetch.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        net_head = 'func h(c *gin.Context) {\n    a := c.Query("a")\n'
+        for code in (
+            'func makeDialer() *net.Dialer '
+            '{ return &net.Dialer{} }\n'
+            + net_head + '    d := makeDialer()\n'
+            '    d.Dial("tcp", a)\n}',
+            'func makeResolver() *net.Resolver '
+            '{ return net.DefaultResolver }\n'
+            + net_head + '    makeResolver().LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            'func newClient() *other.Client '
+            '{ return &other.Client{} }\n'
+            + head + '    cl := newClient()\n    cl.Get(v)\n}',
+            helper
+            + 'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    cl := newClient()\n'
+            '    cl.Get("https://example.com")\n}',
+            helper + head
+            + '    cl := newClient()\n    cl = other\n'
+            '    cl.Get(v)\n}',
+            head + '    cl := makeThing()\n    cl.Get(v)\n}',
+            'func makeDialer() *net.Dialer '
+            '{ return &net.Dialer{} }\n'
+            + net_head + '    d := makeDialer()\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

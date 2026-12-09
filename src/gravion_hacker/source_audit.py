@@ -5056,6 +5056,54 @@ _GO_RESOLVER_INLINE_SINK = re.compile(
     r"\.(LookupHost|LookupIPAddr|LookupAddr|LookupCNAME"
     r"|LookupMX|LookupNS|LookupTXT|LookupSRV|LookupPort)\s*\("
 )
+# The same values held in a struct field under an
+# arbitrary field name — s.fetch.Get(v) where fetch
+# was assigned a client in a constructor or literal
+# — or handed back by a helper whose declared result
+# is the client, dialer or resolver type —
+# cl := newClient(); cl.Get(v), or the direct
+# newClient().Get(v) — fetch, dial and resolve
+# exactly like the variable spellings. Field paths
+# and helper names are remembered from their
+# assignments and declarations, so the same method
+# on another receiver stays clean.
+_GO_HTTP_CLIENT_FIELD_SINK = re.compile(
+    r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
+    r"\.(?:Get|Post|Head|PostForm)\s*\("
+)
+_GO_HTTP_CLIENT_HELPER_SINK = re.compile(
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\([^()]*\)"
+    r"\.(?:Get|Post|Head|PostForm)\s*\("
+)
+_GO_DIALER_FIELD_SINK = re.compile(
+    r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
+    r"\.(DialContext|Dial)\s*\("
+)
+_GO_DIALER_HELPER_SINK = re.compile(
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\([^()]*\)"
+    r"\.(DialContext|Dial)\s*\("
+)
+_GO_RESOLVER_FIELD_SINK = re.compile(
+    r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
+    r"\.(LookupHost|LookupIPAddr|LookupAddr"
+    r"|LookupCNAME|LookupMX|LookupNS|LookupTXT|LookupSRV"
+    r"|LookupPort)\s*\("
+)
+_GO_RESOLVER_HELPER_SINK = re.compile(
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\([^()]*\)"
+    r"\.(LookupHost|LookupIPAddr|LookupAddr|LookupCNAME"
+    r"|LookupMX|LookupNS|LookupTXT|LookupSRV|LookupPort)\s*\("
+)
+_GO_FIELD_ASSIGN = re.compile(
+    r"^\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
+    r"\s*=(?!=)\s*(.+)$"
+)
+_GO_LITERAL_FIELD = re.compile(
+    r"^\s*([A-Za-z_]\w*)\s*:\s*(.+?)\s*,?$", re.DOTALL
+)
+_GO_COMPOSITE_LITERAL = re.compile(
+    r"^&?\s*(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*\s*\{"
+)
 # A response header value copied from request
 # data lets the caller steer response headers
 # (cache poisoning, reflected header values):
@@ -5808,6 +5856,168 @@ def _go_statements(line: str) -> list[str]:
     return statements
 
 
+
+_GO_NETWORK_TYPES = {
+    "http.Client": "client",
+    "net.Dialer": "dialer",
+    "net.Resolver": "resolver",
+}
+_GO_NETWORK_TYPE_RE = re.compile(
+    r"\b(http\.Client|net\.Dialer|net\.Resolver)\b"
+)
+
+
+def _go_helper_return_kinds(
+    text: str,
+) -> dict[str, tuple[str, int]]:
+    """Map helper names to the network value they return.
+
+    A helper declared to return a standard client,
+    dialer or resolver — func newClient() *http.Client,
+    the (client, error) pair, a named result, or a
+    method spelling — hands back that value whatever
+    its body builds, so a caller holding the result
+    holds the sink. The result index is kept for the
+    pair spelling. A name declared with conflicting
+    results is dropped rather than guessed."""
+    kinds: dict[str, tuple[str, int] | None] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        depth = 1
+        index = match.end()
+        while index < len(text) and depth:
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+            index += 1
+        if depth:
+            continue
+        rest = text[index:index + 300]
+        brace = rest.find("{")
+        signature = rest[:brace] if brace >= 0 else rest
+        if "func" in signature:
+            continue
+        signature = signature.strip()
+        found: tuple[str, int] | None = None
+        if signature.startswith("(") and signature.endswith(")"):
+            for position, part in enumerate(
+                _go_split_args(signature[1:-1])
+            ):
+                type_match = _GO_NETWORK_TYPE_RE.search(part)
+                if type_match is not None:
+                    found = (
+                        _GO_NETWORK_TYPES[type_match.group(1)],
+                        position,
+                    )
+                    break
+        else:
+            type_match = _GO_NETWORK_TYPE_RE.search(signature)
+            if type_match is not None:
+                found = (_GO_NETWORK_TYPES[type_match.group(1)], 0)
+        if found is None:
+            continue
+        name = match.group(1)
+        if name in kinds and kinds[name] != found:
+            kinds[name] = None
+        else:
+            kinds[name] = found
+    return {
+        name: kind for name, kind in kinds.items() if kind is not None
+    }
+
+
+def _go_struct_field_kinds(text: str) -> dict[str, str]:
+    """Map struct field names to their network type.
+
+    A field declared fetch *http.Client (or the dialer
+    and resolver twins) is that value on any receiver
+    of the struct, so s.fetch is the sink without an
+    assignment to remember. A field name declared with
+    conflicting types in different structs is dropped
+    rather than guessed."""
+    kinds: dict[str, str | None] = {}
+    for match in re.finditer(r"\bstruct\s*\{", text):
+        depth = 1
+        index = match.end()
+        while index < len(text) and depth:
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+            index += 1
+        body = text[match.end():index - 1]
+        for declaration in re.split(r"[;\n]", body):
+            field_match = re.match(
+                r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+\*?(http\.Client|net\.Dialer|net\.Resolver)\b",
+                declaration,
+            )
+            if field_match is None:
+                continue
+            kind = _GO_NETWORK_TYPES[field_match.group(2)]
+            for name in field_match.group(1).split(","):
+                name = name.strip()
+                if name in kinds and kinds[name] != kind:
+                    kinds[name] = None
+                else:
+                    kinds[name] = kind
+    return {
+        name: kind for name, kind in kinds.items() if kind is not None
+    }
+
+
+def _go_network_value_kind(
+    rhs: str,
+    var_sets: dict[str, set[str]],
+    field_sets: dict[str, set[str]],
+    field_name_kinds: dict[str, str],
+    helper_kinds: dict[str, tuple[str, int]],
+) -> str | None:
+    """The network kind a right-hand side hands over, if any:
+    a constructor, new, a default value, an alias of a
+    remembered variable or field, or a helper call whose
+    declared result is the value."""
+    value = rhs.strip().rstrip(",").strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    constructor = re.match(
+        r"&?\s*(http\.Client|net\.Dialer|net\.Resolver)\s*\{",
+        value,
+    ) or re.match(
+        r"new\s*\(\s*(http\.Client|net\.Dialer|net\.Resolver)\s*\)$",
+        value,
+    )
+    if constructor is not None:
+        return _GO_NETWORK_TYPES[constructor.group(1)]
+    bare = value.lstrip("&").strip()
+    if bare == "http.DefaultClient":
+        return "client"
+    if bare == "net.DefaultResolver":
+        return "resolver"
+    for kind, names in var_sets.items():
+        if bare in names:
+            return kind
+    for kind, paths in field_sets.items():
+        if bare in paths:
+            return kind
+    if re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", bare):
+        return field_name_kinds.get(bare.rsplit(".", 1)[1])
+    helper = re.fullmatch(
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+        value,
+        re.DOTALL,
+    )
+    if helper is not None:
+        found = helper_kinds.get(helper.group(1))
+        if found is not None and found[1] == 0:
+            return found[0]
+    return None
+
+
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
@@ -5825,6 +6035,112 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     http_client_vars: set[str] = set()
     dialer_vars: set[str] = set()
     resolver_vars: set[str] = set()
+    # Field paths (s.fetch) and helper results are
+    # file-level memory: a constructor assigns the
+    # field in one function and a method fetches
+    # through it in another, so unlike the local
+    # variables above they do not reset at a func
+    # boundary. A clean field reassignment drops
+    # the path; a typed struct field name is kept
+    # by its declaration.
+    http_client_fields: set[str] = set()
+    dialer_fields: set[str] = set()
+    resolver_fields: set[str] = set()
+    var_sets = {
+        "client": http_client_vars,
+        "dialer": dialer_vars,
+        "resolver": resolver_vars,
+    }
+    field_sets = {
+        "client": http_client_fields,
+        "dialer": dialer_fields,
+        "resolver": resolver_fields,
+    }
+    helper_kinds = _go_helper_return_kinds(text)
+    field_name_kinds = _go_struct_field_kinds(text)
+    # Unclosed composite literals being walked:
+    # (field-path prefix, or None for a returned
+    # literal whose fields are remembered by name,
+    # or "" for a nested value whose own fields
+    # are not struct fields of the outer value).
+    pending_literals: list[str | None] = []
+
+    def value_kind(rhs: str) -> str | None:
+        return _go_network_value_kind(
+            rhs, var_sets, field_sets,
+            field_name_kinds, helper_kinds,
+        )
+
+    def remember_field(prefix: str | None, field: str,
+                       rhs: str) -> None:
+        kind = value_kind(rhs)
+        if prefix is None:
+            # A returned constructor literal: the
+            # receiver is whoever the caller holds,
+            # so the field name carries the memory.
+            if kind is not None:
+                if field_name_kinds.get(field, kind) != kind:
+                    field_name_kinds.pop(field, None)
+                else:
+                    field_name_kinds[field] = kind
+            return
+        path = f"{prefix}.{field}"
+        for name, paths in field_sets.items():
+            if name == kind:
+                paths.add(path)
+            else:
+                paths.discard(path)
+        if kind is None and _GO_COMPOSITE_LITERAL.match(
+            rhs.strip()
+        ):
+            remember_literal(path, rhs)
+
+    def remember_literal(prefix: str | None, rhs: str) -> None:
+        opening = rhs.find("{")
+        if opening < 0:
+            return
+        depth = 0
+        closing = -1
+        for index in range(opening, len(rhs)):
+            if rhs[index] == "{":
+                depth += 1
+            elif rhs[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        body = rhs[opening + 1:closing if closing >= 0 else len(rhs)]
+        for part in _go_split_args(body):
+            field_match = _GO_LITERAL_FIELD.match(part.strip())
+            if field_match is not None:
+                remember_field(
+                    prefix, field_match.group(1),
+                    field_match.group(2),
+                )
+        if closing < 0:
+            # The literal continues on later lines;
+            # each unclosed brace gets a stack entry
+            # so its closing line pops the right one.
+            # A nested literal opened as the last
+            # field carries its field path; any other
+            # extra brace is a value's own fields.
+            pending_literals.append(prefix)
+            nested = re.search(
+                r"([A-Za-z_]\w*)\s*:\s*&?"
+                r"(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*\s*\{\s*$",
+                body,
+            )
+            for _ in range(depth - 1):
+                if nested is not None and prefix:
+                    pending_literals.append(
+                        f"{prefix}.{nested.group(1)}"
+                    )
+                    nested = None
+                elif nested is not None:
+                    pending_literals.append(None)
+                    nested = None
+                else:
+                    pending_literals.append("")
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
     # literal, brace depth, in a slice-valued
@@ -5940,7 +6256,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             http_client_vars = set()
             dialer_vars = set()
             resolver_vars = set()
+            var_sets = {
+                "client": http_client_vars,
+                "dialer": dialer_vars,
+                "resolver": resolver_vars,
+            }
             pending_cache_opts = []
+            pending_literals = []
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -6114,6 +6436,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             args = _go_split_args(line[match.end():])
             if args:
                 http_client_args.append(args[0])
+        for match in _GO_HTTP_CLIENT_FIELD_SINK.finditer(line):
+            path = match.group(1)
+            if path in http_client_fields or (
+                field_name_kinds.get(path.rsplit(".", 1)[1])
+                == "client"
+            ):
+                args = _go_split_args(line[match.end():])
+                if args:
+                    http_client_args.append(args[0])
+        for match in _GO_HTTP_CLIENT_HELPER_SINK.finditer(line):
+            if helper_kinds.get(match.group(1)) == ("client", 0):
+                args = _go_split_args(line[match.end():])
+                if args:
+                    http_client_args.append(args[0])
         if any(
             _go_arg_tainted(
                 arg,
@@ -6325,6 +6661,51 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     continue
                 args = _go_split_args(line[match.end():])
                 method = match.group(method_group)
+                index = (
+                    3
+                    if method == "LookupSRV"
+                    else 2
+                    if method == "LookupPort"
+                    else 1
+                )
+                if len(args) > index:
+                    network_args.append(args[index])
+        for match in _GO_DIALER_FIELD_SINK.finditer(line):
+            path = match.group(1)
+            if path in dialer_fields or (
+                field_name_kinds.get(path.rsplit(".", 1)[1])
+                == "dialer"
+            ):
+                args = _go_split_args(line[match.end():])
+                index = 2 if match.group(2) == "DialContext" else 1
+                if len(args) > index:
+                    network_args.append(args[index])
+        for match in _GO_DIALER_HELPER_SINK.finditer(line):
+            if helper_kinds.get(match.group(1)) == ("dialer", 0):
+                args = _go_split_args(line[match.end():])
+                index = 2 if match.group(2) == "DialContext" else 1
+                if len(args) > index:
+                    network_args.append(args[index])
+        for pattern, kind in (
+            (_GO_RESOLVER_FIELD_SINK, "field"),
+            (_GO_RESOLVER_HELPER_SINK, "helper"),
+        ):
+            for match in pattern.finditer(line):
+                if kind == "field":
+                    path = match.group(1)
+                    known = path in resolver_fields or (
+                        field_name_kinds.get(
+                            path.rsplit(".", 1)[1]
+                        ) == "resolver"
+                    )
+                else:
+                    known = helper_kinds.get(
+                        match.group(1)
+                    ) == ("resolver", 0)
+                if not known:
+                    continue
+                args = _go_split_args(line[match.end():])
+                method = match.group(2)
                 index = (
                     3
                     if method == "LookupSRV"
@@ -7395,6 +7776,83 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             cache_field_match.group(2), tainted, reader_vars, extra_read
         ):
             cache_target_vars.add(cache_field_match.group(1))
+        # A field line inside an unclosed composite
+        # literal — fetch: &http.Client{}, — assigns
+        # the field exactly like a field assignment;
+        # a closing line pops the literal it closes.
+        if pending_literals:
+            stripped = line.strip()
+            code = _GO_STRING_LITERAL.sub('""', line)
+            delta = code.count("{") - code.count("}")
+            prefix = pending_literals[-1]
+            field_match = (
+                _GO_LITERAL_FIELD.match(stripped)
+                if prefix != ""
+                else None
+            )
+            if delta < 0 and field_match is None:
+                for _ in range(min(-delta, len(pending_literals))):
+                    pending_literals.pop()
+            elif field_match is not None:
+                rhs = field_match.group(2)
+                remember_field(
+                    prefix, field_match.group(1), rhs
+                )
+                if delta > 0 and not (
+                    value_kind(rhs) is None
+                    and _GO_COMPOSITE_LITERAL.match(rhs.strip())
+                ):
+                    # The value's own literal continues;
+                    # its fields are not outer fields.
+                    pending_literals.append("")
+                if delta < 0:
+                    for _ in range(
+                        min(-delta, len(pending_literals))
+                    ):
+                        pending_literals.pop()
+        # A returned constructor literal — return
+        # &Server{fetch: &http.Client{}} — or a
+        # returned local built from one hands the
+        # field to whoever holds the result, so the
+        # field name is remembered for the method
+        # that later fetches through it.
+        return_match = re.match(r"^\s*return\s+(.+)$", line)
+        if return_match is not None:
+            returned = return_match.group(1).strip()
+            if _GO_COMPOSITE_LITERAL.match(returned) and (
+                value_kind(returned) is None
+            ):
+                remember_literal(None, returned)
+            elif re.fullmatch(r"&?[A-Za-z_]\w*\s*\}?", returned):
+                local = returned.lstrip("&").rstrip("}").strip()
+                for kind, paths in field_sets.items():
+                    for path in list(paths):
+                        if path.startswith(local + "."):
+                            field = path.rsplit(".", 1)[1]
+                            if field_name_kinds.get(
+                                field, kind
+                            ) != kind:
+                                field_name_kinds.pop(field, None)
+                            else:
+                                field_name_kinds[field] = kind
+        # A field assignment — s.fetch = &http.Client{},
+        # a helper result, or an alias — remembers the
+        # path; any other value drops it, exactly as a
+        # clean reassignment drops a variable.
+        field_assign = _GO_FIELD_ASSIGN.match(line)
+        if field_assign is not None:
+            path, rhs = field_assign.group(1), field_assign.group(2)
+            kind = value_kind(rhs)
+            for name, paths in field_sets.items():
+                if name == kind:
+                    paths.add(path)
+                else:
+                    paths.discard(path)
+            if kind is None and _GO_COMPOSITE_LITERAL.match(
+                rhs.strip()
+            ):
+                remember_literal(path, rhs)
+            continue
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
             name, rhs = append_match.group(1), append_match.group(2)
@@ -7438,6 +7896,29 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 and clone_match.group(1) in template_vars
             ):
                 template_vars.add(names[0])
+            # A helper returning (client, error) hands
+            # the value to the result at its declared
+            # index; several right-hand sides each hand
+            # theirs to their own name.
+            if len(parts) == 1:
+                helper = re.fullmatch(
+                    r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+                    r"\s*\(.*\)",
+                    parts[0].strip(),
+                    re.DOTALL,
+                )
+                found = (
+                    helper_kinds.get(helper.group(1))
+                    if helper is not None
+                    else None
+                )
+                if found is not None and found[1] < len(names):
+                    var_sets[found[0]].add(names[found[1]])
+            elif len(parts) == len(names):
+                for name, part in zip(names, parts, strict=True):
+                    kind = value_kind(part)
+                    if kind is not None:
+                        var_sets[kind].add(name)
             if len(parts) == 1 and _GO_MULTIPART_REQUEST_READER.search(
                 parts[0]
             ):
@@ -7625,41 +8106,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 resty_client_vars.add(name)
             else:
                 resty_client_vars.discard(name)
-            if (
-                re.match(
-                    r"(?:&?\s*http\.Client\s*\{"
-                    r"|new\s*\(\s*http\.Client\s*\))",
-                    rhs.strip(),
-                )
-                or bare_rhs == "http.DefaultClient"
-                or bare_rhs in http_client_vars
+            # A constructor, default value, alias of a
+            # remembered variable or field, or helper
+            # result remembers the name; any other
+            # assignment drops the memory. A composite
+            # literal remembers its network fields
+            # under the variable's path instead.
+            kind = value_kind(rhs)
+            for name_kind, names_set in var_sets.items():
+                if name_kind == kind:
+                    names_set.add(name)
+                else:
+                    names_set.discard(name)
+            if kind is None and _GO_COMPOSITE_LITERAL.match(
+                rhs.strip()
             ):
-                http_client_vars.add(name)
-            else:
-                http_client_vars.discard(name)
-            if (
-                re.match(
-                    r"(?:&?\s*net\.Dialer\s*\{"
-                    r"|new\s*\(\s*net\.Dialer\s*\))",
-                    rhs.strip(),
-                )
-                or bare_rhs in dialer_vars
-            ):
-                dialer_vars.add(name)
-            else:
-                dialer_vars.discard(name)
-            if (
-                re.match(
-                    r"(?:&?\s*net\.Resolver\s*\{"
-                    r"|new\s*\(\s*net\.Resolver\s*\))",
-                    rhs.strip(),
-                )
-                or bare_rhs == "net.DefaultResolver"
-                or bare_rhs in resolver_vars
-            ):
-                resolver_vars.add(name)
-            else:
-                resolver_vars.discard(name)
+                remember_literal(name, rhs)
             # A decoder built over the request body
             # or over tainted bytes is remembered, so
             # its Decode(&req) fills req with taint;

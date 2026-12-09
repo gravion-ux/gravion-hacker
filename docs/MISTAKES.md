@@ -2653,3 +2653,51 @@ clean.
 Rule: a remembered constructor names the sink
 whatever the variable is called — only the address
 or host argument is inspected.
+
+## 2026-12-09 — Client in a struct field audited clean
+
+Only known receiver names were network sinks, so a
+client, dialer or resolver held in a struct field
+under any other field name reached a request-named
+target clean.
+
+- Rejected: `s.fetch = &http.Client{}; s.fetch.Get(v)`,
+  the composite-literal, multi-line, nested,
+  constructor-return and typed-declaration spellings,
+  and the dialer and resolver twins reported nothing
+  after a request read.
+- Corrected: the field path is remembered from its
+  assignment or literal (the field name from a
+  constructor return or typed declaration), so each
+  spelling flags its SSRF title. Another receiver,
+  another package, a fixed target, a request value
+  as the network name and a clean field reassignment
+  stay clean. Pinned by
+  `test_source_go_network_value_in_struct_field_flagged`.
+
+Rule: who chooses the target decides the finding,
+not the field's name — a remembered assignment
+names the sink whatever the field is called.
+
+## 2026-12-09 — Client returned from a helper audited clean
+
+A variable assigned from a helper carried no
+constructor to remember, so a client, dialer or
+resolver handed back by a helper reached a
+request-named target clean.
+
+- Rejected: `cl := newClient(); cl.Get(v)` where the
+  helper returns `&http.Client{}` reported nothing;
+  the default-client, direct-call, error-pair,
+  named-result, method and dialer/resolver spellings
+  audited clean the same way.
+- Corrected: the helper's declared result type names
+  the value, so each spelling flags its SSRF title.
+  Another result type, a fixed target, a request
+  value as the network name and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_network_value_from_helper_flagged`.
+
+Rule: a declared result type names the sink the
+helper hands back — the caller's variable needs no
+constructor of its own.
