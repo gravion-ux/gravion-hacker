@@ -7620,6 +7620,662 @@ def _go_closure_channel_kinds(
     return found
 
 
+# An interface whose method set carries the exact
+# signature of a client, dialer or resolver method
+# is that sink under an interface name: a Getter
+# interface declaring Get(string) (*http.Response,
+# error) fetches whatever URL it is handed, and
+# embedding that interface in a struct or another
+# interface promotes the same method. Only the
+# exact signature counts — a Get returning another
+# type, an embedded interface from another package
+# whose methods are not in the file, a method of
+# another family and an own method shadowing the
+# promoted one name no sink here.
+_GO_INTERFACE_METHOD_SIGNATURES = {
+    "Get": (
+        "client", ("string",), ("*http.Response", "error"),
+    ),
+    "Head": (
+        "client", ("string",), ("*http.Response", "error"),
+    ),
+    "Post": (
+        "client",
+        ("string", "string", "io.Reader"),
+        ("*http.Response", "error"),
+    ),
+    "PostForm": (
+        "client",
+        ("string", "url.Values"),
+        ("*http.Response", "error"),
+    ),
+    "Dial": (
+        "dialer",
+        ("string", "string"),
+        ("net.Conn", "error"),
+    ),
+    "DialContext": (
+        "dialer",
+        ("context.Context", "string", "string"),
+        ("net.Conn", "error"),
+    ),
+    "LookupHost": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]string", "error"),
+    ),
+    "LookupIPAddr": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]net.IPAddr", "error"),
+    ),
+    "LookupAddr": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]string", "error"),
+    ),
+    "LookupCNAME": (
+        "resolver",
+        ("context.Context", "string"),
+        ("string", "error"),
+    ),
+    "LookupMX": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]*net.MX", "error"),
+    ),
+    "LookupNS": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]*net.NS", "error"),
+    ),
+    "LookupTXT": (
+        "resolver",
+        ("context.Context", "string"),
+        ("[]string", "error"),
+    ),
+    "LookupSRV": (
+        "resolver",
+        ("context.Context", "string", "string", "string"),
+        ("string", "[]*net.SRV", "error"),
+    ),
+    "LookupPort": (
+        "resolver",
+        ("context.Context", "string", "string"),
+        ("int", "error"),
+    ),
+}
+
+
+def _go_type_list_types(inner: str) -> tuple[str, ...]:
+    """The types of a parameter or result list, in
+    order, grouped names expanded: (a, b string)
+    names two strings, and a named result keeps
+    only its type."""
+    types: list[str] = []
+    for names, type_text in _go_typed_list_raw_slots(inner):
+        compact = re.sub(r"\s+", "", type_text)
+        types.extend([compact] * max(len(names), 1))
+    return tuple(types)
+
+
+def _go_interface_body_methods(
+    body: str,
+    known: dict[str, tuple],
+) -> frozenset[tuple[str, str]]:
+    """Sink methods an interface body declares or
+    embeds: a method whose signature matches the
+    client, dialer or resolver method exactly, or
+    an embedded interface name carrying one. A
+    direct declaration shadows an embedded method
+    of the same name, exact or not."""
+    direct: set[tuple[str, str]] = set()
+    declared: set[str] = set()
+    embedded: set[tuple[str, str]] = set()
+    for declaration in _go_top_level_declarations(body):
+        method = re.match(
+            r"([A-Za-z_]\w*)\s*\(", declaration
+        )
+        if method is not None:
+            name = method.group(1)
+            declared.add(name)
+            signature = _GO_INTERFACE_METHOD_SIGNATURES.get(
+                name
+            )
+            if signature is None:
+                continue
+            balanced = _go_balanced_parens(
+                declaration, method.end()
+            )
+            if balanced is None:
+                continue
+            if _go_type_list_types(balanced[0]) != (
+                signature[1]
+            ):
+                continue
+            rest = declaration[balanced[1]:].strip()
+            if rest.startswith("(") and rest.endswith(")"):
+                results = _go_type_list_types(rest[1:-1])
+            elif rest:
+                results = (re.sub(r"\s+", "", rest),)
+            else:
+                results = ()
+            if results == signature[2]:
+                direct.add((signature[0], name))
+            continue
+        embedded_name = re.fullmatch(
+            r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", declaration
+        )
+        if embedded_name is not None:
+            entry = known.get(embedded_name.group(1))
+            if (
+                entry is not None
+                and not entry[1]
+                and not entry[2]
+                and not entry[3]
+            ):
+                embedded.update(entry[0])
+    return frozenset(
+        direct
+        | {
+            item for item in embedded
+            if item[1] not in declared
+        }
+    )
+
+
+def _go_full_type_declarations(
+    text: str,
+) -> list[tuple[str, str]]:
+    """Type declarations with a multi-line interface
+    or struct right-hand side kept whole, grouped
+    declarations included."""
+    declarations: list[tuple[str, str]] = []
+
+    def split_top_level(body: str) -> list[str]:
+        parts: list[str] = []
+        current: list[str] = []
+        depth = 0
+        for char in body:
+            if char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth = max(0, depth - 1)
+            if depth == 0 and char in ";\n":
+                part = "".join(current).strip()
+                if part:
+                    parts.append(part)
+                current = []
+            else:
+                current.append(char)
+        part = "".join(current).strip()
+        if part:
+            parts.append(part)
+        return parts
+
+    def add(declaration: str) -> None:
+        match = re.match(
+            r"([A-Za-z_]\w*)\s*"
+            r"(?:\[[^\]]*(?:\s|~|\|)[^\]]*\])?\s*=?\s*(.+)$",
+            declaration.strip(),
+            re.DOTALL,
+        )
+        if match is not None:
+            declarations.append(
+                (match.group(1), match.group(2).strip())
+            )
+
+    index = 0
+    for match in re.finditer(r"\btype\s+", text):
+        if match.start() < index:
+            continue
+        rest = text[match.end():]
+        if rest.startswith("("):
+            balanced = _go_balanced_parens(text, match.end() + 1)
+            if balanced is None:
+                continue
+            for declaration in split_top_level(balanced[0]):
+                add(declaration)
+            index = balanced[1]
+            continue
+        # One declaration: its right-hand side runs
+        # to the end of the line, or through the
+        # balanced body of an interface or struct.
+        line_end = text.find("\n", match.end())
+        if line_end < 0:
+            line_end = len(text)
+        declaration = text[match.end():line_end]
+        body = re.search(
+            r"\b(?:interface|struct)\s*\{", declaration
+        )
+        if body is not None:
+            balanced = _go_balanced_braces(
+                text, match.end() + body.end()
+            )
+            if balanced is not None:
+                declaration = text[
+                    match.end():balanced[1]
+                ]
+                index = balanced[1]
+        add(declaration)
+    return declarations
+
+
+def _go_interface_type_entry(
+    typ: str,
+    known: dict[str, tuple],
+) -> tuple | None:
+    """The interface-method entry a type names, as
+    (methods, collection, pointer, struct-like): an
+    interface type, a struct type embedding one, an
+    alias or defined type of either, a collection
+    or variadic of one, or the anonymous interface
+    and struct spellings. A pointer to an interface
+    and a collection of pointers to one name no
+    value here."""
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if inner.startswith(("interface", "struct")):
+            break
+        value = inner
+    variadic = value.startswith("...")
+    if variadic:
+        value = value[3:].strip()
+    collection = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)$",
+        value,
+        re.DOTALL,
+    )
+    if collection is not None:
+        if variadic:
+            return None
+        element = _go_interface_type_entry(
+            collection.group(1), known
+        )
+        if element is None or element[1]:
+            return None
+        if element[2] and not element[3]:
+            return None
+        return (element[0], True, False, element[3])
+    pointer = value.startswith("*")
+    if pointer:
+        value = value[1:].strip()
+    anonymous_interface = re.fullmatch(
+        r"interface\s*\{(.*)\}", value, re.DOTALL
+    )
+    if anonymous_interface is not None:
+        if pointer:
+            return None
+        methods = _go_interface_body_methods(
+            anonymous_interface.group(1), known
+        )
+        if not methods:
+            return None
+        return (methods, variadic, False, False)
+    anonymous_struct = re.fullmatch(
+        r"struct\s*\{(.*)\}", value, re.DOTALL
+    )
+    if anonymous_struct is not None:
+        methods = _go_struct_body_interface_methods(
+            anonymous_struct.group(1), known
+        )
+        if not methods:
+            return None
+        return (methods, variadic, pointer, True)
+    named = re.fullmatch(
+        r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", value
+    )
+    if named is None:
+        return None
+    entry = known.get(named.group(1))
+    if entry is None:
+        return None
+    methods, is_collection, is_pointer, struct_like = entry
+    if is_collection:
+        if pointer or variadic:
+            return None
+        return entry
+    if pointer and (is_pointer or not struct_like):
+        return None
+    return (
+        methods,
+        variadic,
+        is_pointer or pointer,
+        struct_like,
+    )
+
+
+def _go_struct_body_interface_methods(
+    body: str,
+    known: dict[str, tuple],
+) -> frozenset[tuple[str, str]]:
+    """Sink methods a struct body promotes through
+    an embedded interface (or a struct embedding
+    one). Embedding two sources of the same method
+    makes the selector ambiguous, so that method
+    seeds nothing."""
+    counts: dict[tuple[str, str], int] = {}
+    for declaration in _go_top_level_declarations(body):
+        embedded = _go_embedded_declaration(declaration)
+        if embedded is None:
+            continue
+        pointer, type_name = embedded
+        if "." in type_name:
+            continue
+        entry = known.get(type_name)
+        if entry is None or entry[1]:
+            continue
+        if pointer and (entry[2] or not entry[3]):
+            continue
+        for item in entry[0]:
+            counts[item] = counts.get(item, 0) + 1
+    return frozenset(
+        item for item, count in counts.items() if count == 1
+    )
+
+
+def _go_interface_type_map(text: str) -> dict[str, tuple]:
+    """Map type names to their interface-method
+    entry: interface types declaring or embedding
+    an exact sink signature, struct types embedding
+    such an interface, and aliases, defined types
+    and collections of either. An own method
+    shadows the promoted method of the same name.
+    A name declared with conflicting types is
+    dropped rather than guessed."""
+    declarations = _go_full_type_declarations(text)
+    shadowed: dict[str, set[str]] = {}
+    for match in re.finditer(
+        r"\bfunc\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?\s*"
+        r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\)\s*"
+        r"([A-Za-z_]\w*)\s*\(",
+        text,
+    ):
+        if match.group(2) in _GO_INTERFACE_METHOD_SIGNATURES:
+            shadowed.setdefault(match.group(1), set()).add(
+                match.group(2)
+            )
+    kinds: dict[str, tuple | None] = {}
+    for _ in range(len(declarations) + 2):
+        changed = False
+        known = {
+            name: entry
+            for name, entry in kinds.items()
+            if entry is not None
+        }
+        for name, rhs in declarations:
+            if name in kinds and kinds[name] is None:
+                continue
+            entry = _go_interface_type_entry(rhs, known)
+            if entry is None:
+                continue
+            methods = frozenset(
+                item for item in entry[0]
+                if item[1] not in shadowed.get(name, set())
+            )
+            if not methods:
+                continue
+            entry = (methods, entry[1], entry[2], entry[3])
+            if name in kinds and kinds[name] != entry:
+                kinds[name] = None
+                changed = True
+            elif name not in kinds:
+                kinds[name] = entry
+                changed = True
+        if not changed:
+            break
+    return {
+        name: entry
+        for name, entry in kinds.items() if entry is not None
+    }
+
+
+def _go_interface_field_name_methods(
+    text: str,
+    type_map: dict[str, tuple],
+) -> tuple[
+    dict[str, frozenset[tuple[str, str]]],
+    dict[str, frozenset[tuple[str, str]]],
+]:
+    """Map struct field names to the interface
+    methods they hold, scalar and collection: a
+    field declared with an interface type, a struct
+    embedding one, or the embedded field itself.
+    A field name declared with conflicting types is
+    dropped rather than guessed."""
+    scalar: dict[str, list] = {}
+    collection: dict[str, list] = {}
+    for _name, body in _go_struct_bodies(text):
+        for declaration in _go_top_level_declarations(body):
+            embedded = _go_embedded_declaration(declaration)
+            if embedded is not None:
+                pointer, type_name = embedded
+                if "." in type_name:
+                    continue
+                entry = type_map.get(type_name)
+                found = None
+                if entry is not None and not entry[1] and not (
+                    pointer and (entry[2] or not entry[3])
+                ):
+                    found = entry[0]
+                scalar.setdefault(type_name, []).append(found)
+                continue
+            field_match = re.match(
+                r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(.+)$",
+                declaration,
+                re.DOTALL,
+            )
+            if field_match is None:
+                continue
+            type_text = field_match.group(2).split("`")[0]
+            entry = _go_interface_type_entry(
+                type_text.strip(), type_map
+            )
+            target = (
+                collection
+                if entry is not None and entry[1]
+                else scalar
+            )
+            for field in field_match.group(1).split(","):
+                target.setdefault(field.strip(), []).append(
+                    entry[0] if entry is not None else None
+                )
+
+    def settle(declarations):
+        settled = {}
+        for field, entries in declarations.items():
+            first = entries[0]
+            if first and all(
+                entry == first for entry in entries
+            ):
+                settled[field] = first
+        return settled
+
+    return settle(scalar), settle(collection)
+
+
+def _go_helper_interface_methods(
+    text: str,
+    type_map: dict[str, tuple],
+) -> dict[str, tuple[frozenset, int, bool]]:
+    """Map helper names to the interface value they
+    return, its result index and whether it is a
+    collection. A name declared with conflicting
+    results is dropped rather than guessed."""
+    kinds: dict[str, tuple | None] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 300]
+        brace = rest.find("{")
+        signature = rest[:brace] if brace >= 0 else rest
+        if "func" in signature:
+            continue
+        signature = signature.strip()
+        found = None
+        if signature.startswith("(") and signature.endswith(")"):
+            position = 0
+            for names, type_text in _go_typed_list_raw_slots(
+                signature[1:-1]
+            ):
+                entry = _go_interface_type_entry(
+                    type_text, type_map
+                )
+                if entry is not None:
+                    found = (entry[0], position, entry[1])
+                    break
+                position += max(len(names), 1)
+        else:
+            entry = _go_interface_type_entry(
+                signature, type_map
+            )
+            if entry is not None:
+                found = (entry[0], 0, entry[1])
+        if found is None:
+            continue
+        name = match.group(1)
+        if name in kinds and kinds[name] != found:
+            kinds[name] = None
+        else:
+            kinds[name] = found
+    return {
+        name: entry
+        for name, entry in kinds.items() if entry is not None
+    }
+
+
+def _go_signature_interface_methods(
+    params: str,
+    rest: str,
+    type_map: dict[str, tuple],
+) -> list[tuple[str, frozenset, bool]]:
+    """Interface values a signature binds in its
+    body: typed parameters and named results."""
+    found: list[tuple[str, frozenset, bool]] = []
+
+    def collect(inner: str) -> None:
+        for names, type_text in _go_typed_list_raw_slots(
+            inner
+        ):
+            entry = _go_interface_type_entry(
+                type_text, type_map
+            )
+            if entry is not None:
+                found.extend(
+                    (name, entry[0], entry[1])
+                    for name in names if name != "_"
+                )
+
+    collect(params)
+    rest = rest.lstrip()
+    if rest.startswith("("):
+        balanced = _go_balanced_parens(rest, 1)
+        if balanced is not None:
+            collect(balanced[0])
+    return found
+
+
+def _go_param_interface_methods(
+    line: str,
+    type_map: dict[str, tuple],
+) -> list[tuple[str, frozenset, bool]]:
+    """Interface values a func declaration binds,
+    receiver included."""
+    match = re.match(
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return []
+    balanced = _go_balanced_parens(line, match.end())
+    if balanced is None:
+        return []
+    found = _go_signature_interface_methods(
+        balanced[0], line[balanced[1]:], type_map
+    )
+    if match.group(1):
+        found.extend(
+            _go_signature_interface_methods(
+                match.group(1), "", type_map
+            )
+        )
+    return found
+
+
+def _go_closure_interface_methods(
+    line: str,
+    type_map: dict[str, tuple],
+) -> list[tuple[str, frozenset, bool]]:
+    """Interface values a closure literal binds,
+    mirroring the network-value closure seeding."""
+    found: list[tuple[str, frozenset, bool]] = []
+    for match in re.finditer(r"(?<![\w.])func\s*\(", line):
+        prefix = line[:match.start()].rstrip()
+        if prefix and not (
+            prefix.endswith((
+                ":=", "=", "(", ",", "{", ";", ":", "[",
+                "<-",
+            ))
+            or re.search(r"\b(?:return|go|defer)$", prefix)
+        ):
+            continue
+        balanced = _go_balanced_parens(line, match.end())
+        if balanced is None:
+            continue
+        seeds = _go_signature_interface_methods(
+            balanced[0], line[balanced[1]:], type_map
+        )
+        rest = line[balanced[1]:].lstrip()
+        if rest.startswith("("):
+            results = _go_balanced_parens(rest, 1)
+            if results is not None:
+                rest = rest[results[1]:].lstrip()
+        elif rest and not rest.startswith("{"):
+            result = re.match(
+                r"(?:\*|\[\]|map\[[^\]]+\])\s*"
+                r"[A-Za-z_][\w.]*\s*(?=\{)",
+                rest,
+            )
+            if result is not None:
+                rest = rest[result.end():].lstrip()
+        if rest.startswith("{"):
+            found.extend(seeds)
+    return found
+
+
+def _go_method_value_collection_type_names(
+    text: str,
+) -> set[str]:
+    """Type names declared as a collection of func
+    values, aliases of one included, so a literal
+    under the name holds method values by element."""
+    declarations = _go_full_type_declarations(text)
+    names: set[str] = set()
+    for _ in range(len(declarations) + 1):
+        changed = False
+        for name, rhs in declarations:
+            if name in names:
+                continue
+            value = rhs.strip()
+            if re.match(
+                r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*func\s*\(",
+                value,
+            ) or value in names:
+                names.add(name)
+                changed = True
+        if not changed:
+            break
+    return names
+
+
 def _go_network_value_kind(
     rhs: str,
     var_sets: dict[str, set[str]],
@@ -7995,6 +8651,27 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             channel_type_map, parse_channel_collection,
         )
     )
+    # An interface carrying an exact sink signature
+    # (or a struct embedding one) is that sink under
+    # its method name only, so its memory is kept by
+    # method beside the value sets above.
+    interface_type_map = _go_interface_type_map(text)
+    (
+        interface_field_name_methods,
+        interface_field_name_collection_methods,
+    ) = _go_interface_field_name_methods(
+        text, interface_type_map
+    )
+    helper_interface_methods = _go_helper_interface_methods(
+        text, interface_type_map
+    )
+    method_value_collection_type_names = (
+        _go_method_value_collection_type_names(text)
+    )
+    interface_vars: dict[str, frozenset] = {}
+    interface_collection_vars: dict[str, frozenset] = {}
+    interface_fields: dict[str, frozenset] = {}
+    interface_collection_fields: dict[str, frozenset] = {}
     channel_var_kinds: dict[
         str, tuple[frozenset[str], frozenset[str]]
     ] = {}
@@ -8017,6 +8694,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     method_value_fields: dict[
         str, tuple[str, str, bool]
     ] = {}
+    # A collection of method values holds the sink
+    # by element, and a returned literal's method
+    # value field is remembered by field name, with
+    # a clean reassignment of one path overriding
+    # the name memory for that path alone.
+    method_value_collection_vars: dict[
+        str, tuple[str, str, bool]
+    ] = {}
+    method_value_collection_fields: dict[
+        str, tuple[str, str, bool]
+    ] = {}
+    method_value_field_names: dict[
+        str, tuple[str, str, bool]
+    ] = {}
+    method_value_collection_field_names: dict[
+        str, tuple[str, str, bool]
+    ] = {}
+    method_value_clean_paths: set[str] = set()
+    method_value_collection_clean_paths: set[str] = set()
     # Unclosed composite literals being walked:
     # (field-path prefix, or None for a returned
     # literal whose fields are remembered by name,
@@ -8525,6 +9221,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             return method_value_vars[value]
         if value in method_value_fields:
             return method_value_fields[value]
+        element = re.fullmatch(
+            r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
+            + _GO_INDEX,
+            value,
+        )
+        if element is not None and ":" not in value:
+            base = element.group(1)
+            if base in method_value_collection_vars:
+                return method_value_collection_vars[base]
+            if base in method_value_collection_fields:
+                return method_value_collection_fields[base]
+            if "." in base and (
+                base not in method_value_collection_clean_paths
+            ):
+                return method_value_collection_field_names.get(
+                    base.rsplit(".", 1)[1]
+                )
+            return None
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ) and value not in method_value_clean_paths:
+            found = method_value_field_names.get(
+                value.rsplit(".", 1)[1]
+            )
+            if found is not None:
+                return found
         match = re.fullmatch(
             r"(.+)\.(Get|Post|Head|PostForm|DialContext"
             r"|Dial|LookupHost|LookupIPAddr|LookupAddr"
@@ -8572,7 +9294,378 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         kinds.update(embedded_rhs_kinds(receiver)[0])
         if needed in kinds:
             return needed, method, False
+        interface = interface_rhs_methods(receiver)
+        if (
+            interface is not None
+            and not interface[1]
+            and (needed, method) in interface[0]
+        ):
+            return needed, method, False
         return None
+
+    def interface_rhs_methods(
+        rhs: str,
+    ) -> tuple[frozenset, bool] | None:
+        """Interface sink methods a right-hand side
+        hands over, and whether it is a collection:
+        a remembered variable, field or element, a
+        typed field, a helper result, an asserted
+        or converted value, a literal of a struct
+        embedding the interface, a collection
+        literal or make, an append or a slice. A
+        plain client, dialer or resolver value hands
+        over every method of its kind, so assigning
+        it to an interface name keeps the methods
+        that name declares."""
+        asserted = _go_asserted_type(rhs)
+        if asserted is not None:
+            entry = _go_interface_type_entry(
+                asserted, interface_type_map
+            )
+            if entry is not None:
+                return entry[0], entry[1]
+            return None
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" not in inner and "<-" not in inner:
+                value = inner
+            else:
+                break
+        bare = value.lstrip("&").strip()
+        if bare in interface_vars:
+            return interface_vars[bare], False
+        if bare in interface_collection_vars:
+            return interface_collection_vars[bare], True
+        if bare in interface_fields:
+            return interface_fields[bare], False
+        if bare in interface_collection_fields:
+            return interface_collection_fields[bare], True
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", bare
+        ):
+            last = bare.rsplit(".", 1)[1]
+            if last in interface_field_name_methods:
+                return interface_field_name_methods[last], False
+            if last in interface_field_name_collection_methods:
+                return (
+                    interface_field_name_collection_methods[last],
+                    True,
+                )
+        element = re.fullmatch(
+            r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
+            + _GO_INDEX,
+            value,
+        )
+        if element is not None:
+            base = element.group(1)
+            sliced = ":" in value[value.rfind("["):]
+            methods = interface_collection_vars.get(base)
+            if methods is None:
+                methods = interface_collection_fields.get(base)
+            if methods is None and "." in base:
+                methods = (
+                    interface_field_name_collection_methods.get(
+                        base.rsplit(".", 1)[1]
+                    )
+                )
+            if methods is not None:
+                return methods, sliced
+            return None
+        literal = re.match(
+            r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?\s*(?:[A-Za-z_]\w*"
+            r"|interface\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"|struct\s*\{(?:[^{}]|\{[^{}]*\})*\})"
+            r"|[A-Za-z_]\w*)\s*\{",
+            value,
+        )
+        if literal is not None:
+            entry = _go_interface_type_entry(
+                literal.group(1), interface_type_map
+            )
+            if entry is not None:
+                if value.endswith("]") and re.search(
+                    r"\}\s*" + _GO_INDEX + r"$", value
+                ):
+                    return entry[0], False
+                return entry[0], entry[1]
+            # A literal of another type is no
+            # interface value, whatever it holds.
+            if not value.startswith(("append", "make")):
+                plain = value_kind(rhs)
+                if plain is None:
+                    return None
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                entry = _go_interface_type_entry(
+                    parts[0], interface_type_map
+                )
+                if entry is not None:
+                    return entry[0], entry[1]
+            return None
+        append = re.match(r"append\s*\(", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                base = interface_rhs_methods(
+                    parts[0].rstrip(".").strip()
+                )
+                if base is not None and base[1]:
+                    return base
+                for part in parts[1:]:
+                    found = interface_rhs_methods(
+                        part.rstrip(".").strip()
+                    )
+                    if found is not None and not found[1]:
+                        return found[0], True
+            return None
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)"
+            r"(\s*" + _GO_INDEX + r")?",
+            value,
+            re.DOTALL,
+        )
+        if helper is not None:
+            name = helper.group(1)
+            entry = interface_type_map.get(name)
+            if entry is not None and not helper.group(2):
+                # A conversion to the interface or
+                # embedding struct type.
+                return entry[0], entry[1]
+            found = helper_interface_methods.get(name)
+            if found is not None and found[1] == 0:
+                if helper.group(2):
+                    return (
+                        (found[0], False) if found[2] else None
+                    )
+                return found[0], found[2]
+        plain = value_kind(rhs)
+        if plain is not None:
+            return frozenset(
+                (kind, method)
+                for method, kind in (
+                    _GO_EMBEDDED_METHOD_KINDS.items()
+                )
+                if kind == plain
+            ), False
+        coll_plain = collection_kind(rhs)
+        if coll_plain is not None:
+            return frozenset(
+                (kind, method)
+                for method, kind in (
+                    _GO_EMBEDDED_METHOD_KINDS.items()
+                )
+                if kind == coll_plain
+            ), True
+        embedded_scalar, embedded_coll = embedded_rhs_kinds(
+            rhs
+        )
+        if embedded_scalar or embedded_coll:
+            kinds = embedded_scalar or embedded_coll
+            return frozenset(
+                (kind, method)
+                for method, kind in (
+                    _GO_EMBEDDED_METHOD_KINDS.items()
+                )
+                if kind in kinds
+            ), bool(embedded_coll and not embedded_scalar)
+        return None
+
+    def method_value_collection_kind(
+        rhs: str,
+    ) -> tuple[str, str, bool] | None:
+        """The sink a collection of method values
+        holds by element, if any: a slice, array or
+        map literal of method values (under a func
+        collection type name included), an alias of
+        a remembered collection or field, an append
+        onto one or of a method value, or a slice
+        of one. Elements naming different sinks
+        with different target positions seed
+        nothing rather than a guess."""
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" not in inner and "<-" not in inner:
+                value = inner
+            else:
+                break
+        if value in method_value_collection_vars:
+            return method_value_collection_vars[value]
+        if value in method_value_collection_fields:
+            return method_value_collection_fields[value]
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ) and value not in (
+            method_value_collection_clean_paths
+        ):
+            found = method_value_collection_field_names.get(
+                value.rsplit(".", 1)[1]
+            )
+            if found is not None:
+                return found
+        sliced = re.fullmatch(
+            r"(.+)\[[^\]]*:[^\]]*\]", value, re.DOTALL
+        )
+        if sliced is not None:
+            return method_value_collection_kind(
+                sliced.group(1)
+            )
+        append = re.match(r"append\s*\(", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                found = method_value_collection_kind(
+                    parts[0].rstrip(".").strip()
+                )
+                if found is not None:
+                    return found
+                for part in parts[1:]:
+                    found = method_value_kind(
+                        part.rstrip(".").strip()
+                    )
+                    if found is not None:
+                        return found
+            return None
+        literal = re.match(
+            r"&?\s*(?:(?:\[\s*\d*\s*\]"
+            r"|map\s*\[[^\]]+\])\s*func\s*\(.*\)"
+            r"(?:\s*\([^)]*\)|\s*[A-Za-z_][\w.\[\]*]*)?"
+            r"|([A-Za-z_]\w*))\s*\{",
+            value,
+            re.DOTALL,
+        )
+        if literal is None:
+            return None
+        if literal.group(1) is not None and (
+            literal.group(1)
+            not in method_value_collection_type_names
+        ):
+            return None
+        # The literal body opens at the brace the
+        # type spelling ends with.
+        opening = literal.end() - 1
+        balanced = _go_balanced_braces(value, opening + 1)
+        body = (
+            balanced[0] if balanced is not None
+            else value[opening + 1:]
+        )
+        entries = []
+        for part in _go_split_args(body):
+            part = part.strip()
+            if not part:
+                continue
+            keyed = re.match(
+                r"(?:\"[^\"]*\"|`[^`]*`|\d+"
+                r"|[A-Za-z_]\w*)\s*:\s*(.+)$",
+                part,
+                re.DOTALL,
+            )
+            element = (
+                keyed.group(1).strip()
+                if keyed is not None else part
+            )
+            found = method_value_kind(element)
+            if found is not None:
+                entries.append(found)
+        if not entries:
+            return None
+        first = entries[0]
+        for entry in entries[1:]:
+            if entry != first:
+                return None
+        return first
+
+    def remember_interface_field(
+        prefix: str | None,
+        field: str,
+        rhs: str,
+    ) -> None:
+        found = interface_rhs_methods(rhs)
+        if prefix is None:
+            if found is None:
+                return
+            target = (
+                interface_field_name_collection_methods
+                if found[1]
+                else interface_field_name_methods
+            )
+            if target.get(field, found[0]) != found[0]:
+                target.pop(field, None)
+            else:
+                target[field] = found[0]
+            return
+        path = f"{prefix}.{field}"
+        if found is not None and not found[1]:
+            methods = found[0]
+            declared = interface_field_name_methods.get(field)
+            if declared is not None:
+                methods = methods & declared
+            if methods:
+                interface_fields[path] = methods
+            else:
+                interface_fields.pop(path, None)
+        else:
+            interface_fields.pop(path, None)
+        if found is not None and found[1]:
+            methods = found[0]
+            declared = (
+                interface_field_name_collection_methods.get(
+                    field
+                )
+            )
+            if declared is not None:
+                methods = methods & declared
+            if methods:
+                interface_collection_fields[path] = methods
+            else:
+                interface_collection_fields.pop(path, None)
+        else:
+            interface_collection_fields.pop(path, None)
+
+    def remember_method_value_field(
+        prefix: str | None,
+        field: str,
+        rhs: str,
+    ) -> None:
+        found = method_value_kind(rhs)
+        found_coll = method_value_collection_kind(rhs)
+        if prefix is None:
+            if found is not None:
+                if method_value_field_names.get(
+                    field, found
+                ) != found:
+                    method_value_field_names.pop(field, None)
+                else:
+                    method_value_field_names[field] = found
+            if found_coll is not None:
+                if method_value_collection_field_names.get(
+                    field, found_coll
+                ) != found_coll:
+                    method_value_collection_field_names.pop(
+                        field, None
+                    )
+                else:
+                    method_value_collection_field_names[field] = (
+                        found_coll
+                    )
+            return
+        path = f"{prefix}.{field}"
+        if found is not None:
+            method_value_fields[path] = found
+            method_value_clean_paths.discard(path)
+        else:
+            method_value_fields.pop(path, None)
+            method_value_clean_paths.add(path)
+        if found_coll is not None:
+            method_value_collection_fields[path] = found_coll
+            method_value_collection_clean_paths.discard(path)
+        else:
+            method_value_collection_fields.pop(path, None)
+            method_value_collection_clean_paths.add(path)
 
     def remember_field(prefix: str | None, field: str,
                        rhs: str) -> None:
@@ -8633,6 +9726,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     channel_collection_field_name_kinds[field] = (
                         channel_collection
                     )
+            remember_interface_field(None, field, rhs)
+            remember_method_value_field(None, field, rhs)
             return
         path = f"{prefix}.{field}"
         for name, paths in field_sets.items():
@@ -8658,11 +9753,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
         else:
             channel_collection_field_kinds.pop(path, None)
-        method_value = method_value_kind(rhs)
-        if method_value is not None:
-            method_value_fields[path] = method_value
-        else:
-            method_value_fields.pop(path, None)
+        remember_interface_field(prefix, field, rhs)
+        remember_method_value_field(prefix, field, rhs)
         if kind is None and coll_kind is None and (
             _GO_COMPOSITE_LITERAL.match(rhs.strip())
         ):
@@ -8903,6 +9995,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             channel_var_kinds = {}
             channel_collection_var_kinds = {}
             method_value_vars = {}
+            method_value_collection_vars = {}
+            interface_vars = {}
+            interface_collection_vars = {}
             type_switch_stack = []
             # A parameter typed as the network value
             # (or a collection, variadic or alias of
@@ -8951,6 +10046,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 channel_collection_var_kinds[param_name] = (
                     scalar, collection
                 )
+            for param_name, methods, param_coll in (
+                _go_param_interface_methods(
+                    line, interface_type_map
+                )
+                + _go_closure_interface_methods(
+                    line, interface_type_map
+                )
+            ):
+                seeded_methods = (
+                    interface_collection_vars
+                    if param_coll else interface_vars
+                )
+                seeded_methods[param_name] = methods
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -9003,6 +10111,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             channel_collection_var_kinds[param_name] = (
                 scalar, collection
             )
+        for param_name, methods, param_coll in (
+            _go_closure_interface_methods(
+                line, interface_type_map
+            )
+        ):
+            seeded_methods = (
+                interface_collection_vars
+                if param_coll else interface_vars
+            )
+            seeded_methods[param_name] = methods
         # A type switch binds its variable to the
         # case's type: switch cl := x.(type) with
         # case *http.Client makes cl the client in
@@ -9051,6 +10169,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_vars[top[0]] = snap[4]
                     else:
                         method_value_vars.pop(top[0], None)
+                    if snap[5] is not None:
+                        method_value_collection_vars[top[0]] = (
+                            snap[5]
+                        )
+                    else:
+                        method_value_collection_vars.pop(
+                            top[0], None
+                        )
+                    if snap[6] is not None:
+                        interface_vars[top[0]] = snap[6]
+                    else:
+                        interface_vars.pop(top[0], None)
+                    if snap[7] is not None:
+                        interface_collection_vars[top[0]] = (
+                            snap[7]
+                        )
+                    else:
+                        interface_collection_vars.pop(
+                            top[0], None
+                        )
                 continue
             break
         switch_line = _GO_STRING_LITERAL.sub('""', line)
@@ -9086,6 +10224,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     channel_var_kinds.get(bound_name),
                     channel_collection_var_kinds.get(bound_name),
                     method_value_vars.get(bound_name),
+                    method_value_collection_vars.get(bound_name),
+                    interface_vars.get(bound_name),
+                    interface_collection_vars.get(bound_name),
                 )
                 for names in var_sets.values():
                     names.discard(bound_name)
@@ -9096,6 +10237,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     bound_name, None
                 )
                 method_value_vars.pop(bound_name, None)
+                method_value_collection_vars.pop(
+                    bound_name, None
+                )
+                interface_vars.pop(bound_name, None)
+                interface_collection_vars.pop(bound_name, None)
             type_switch_stack.append([
                 bound_name,
                 brace_depth + 1,
@@ -9193,6 +10339,33 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         bound_name, None
                     )
                 method_value_vars.pop(bound_name, None)
+                method_value_collection_vars.pop(
+                    bound_name, None
+                )
+                interface_entry = None
+                if len(types) == 1:
+                    interface_entry = _go_interface_type_entry(
+                        types[0].strip(), interface_type_map
+                    )
+                if interface_entry is not None:
+                    seeded_methods = (
+                        interface_collection_vars
+                        if interface_entry[1] else interface_vars
+                    )
+                    seeded_methods[bound_name] = (
+                        interface_entry[0]
+                    )
+                    other_methods = (
+                        interface_vars
+                        if interface_entry[1]
+                        else interface_collection_vars
+                    )
+                    other_methods.pop(bound_name, None)
+                else:
+                    interface_vars.pop(bound_name, None)
+                    interface_collection_vars.pop(
+                        bound_name, None
+                    )
         # Ranging a remembered zip reader's File
         # slice binds each caller-packed entry, so
         # the entry name taints before the sinks
@@ -9229,6 +10402,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
             if element_var != "_":
                 method_value_vars.pop(element_var, None)
+                method_value_collection_vars.pop(
+                    element_var, None
+                )
+                interface_vars.pop(element_var, None)
+                interface_collection_vars.pop(element_var, None)
                 channel_var_kinds.pop(element_var, None)
                 channel_collection_var_kinds.pop(
                     element_var, None
@@ -9238,6 +10416,33 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         names.add(element_var)
                     else:
                         names.discard(element_var)
+                mv_entry = (
+                    method_value_collection_vars.get(base)
+                    or method_value_collection_fields.get(base)
+                )
+                if mv_entry is None and "." in base and (
+                    base
+                    not in method_value_collection_clean_paths
+                ):
+                    mv_entry = (
+                        method_value_collection_field_names.get(
+                            base.rsplit(".", 1)[1]
+                        )
+                    )
+                if mv_entry is not None:
+                    method_value_vars[element_var] = mv_entry
+                iface_methods = (
+                    interface_collection_vars.get(base)
+                    or interface_collection_fields.get(base)
+                )
+                if iface_methods is None and "." in base:
+                    iface_methods = (
+                        interface_field_name_collection_methods.get(
+                            base.rsplit(".", 1)[1]
+                        )
+                    )
+                if iface_methods is not None:
+                    interface_vars[element_var] = iface_methods
         # Ranging a collection of channels binds
         # each channel, so receiving from the range
         # variable holds the value; the index
@@ -9511,6 +10716,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 index
             ):
                 kinds.update(embedded[0])
+            interface_entry = _go_interface_type_entry(
+                type_text, interface_type_map
+            )
+            if interface_entry is not None and (
+                interface_entry[1] == bool(index)
+            ):
+                kinds.update(
+                    kind
+                    for kind, name in interface_entry[0]
+                    if name == method
+                )
             args = _go_split_args(line[match.end():])
             for kind in kinds:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
@@ -9535,10 +10751,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             embedded = _go_embedded_type_kind(
                 type_text, embedded_type_map, alias_kinds
             )
-            if embedded is None:
+            interface_entry = _go_interface_type_entry(
+                type_text, interface_type_map
+            )
+            if embedded is None and interface_entry is None:
                 continue
             args = _go_split_args(line[match.end():])
-            for kind in embedded[0]:
+            kinds = set(embedded[0]) if embedded else set()
+            if interface_entry is not None:
+                kinds.update(
+                    kind
+                    for kind, name in interface_entry[0]
+                    if name == method
+                )
+            for kind in kinds:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
                     direct_sink_args.append((kind, method, args))
         # A sink reached directly on a channel
@@ -9568,6 +10794,99 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             for kind in kinds:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
                     direct_sink_args.append((kind, method, args))
+        # An interface sink — g.Get(v) where g holds
+        # an interface carrying the exact signature,
+        # a field, element or helper result of one,
+        # or a literal of a struct embedding one —
+        # is collected with the direct sinks; only
+        # the method the interface declares counts.
+        for match in re.finditer(
+            r"(?<![\w.])([A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)*)(\[[^\]]*\])?"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            receiver, index, method = match.groups()
+            needed = _GO_EMBEDDED_METHOD_KINDS[method]
+            methods = None
+            if index:
+                methods = interface_collection_vars.get(
+                    receiver
+                ) or interface_collection_fields.get(receiver)
+                if methods is None and "." in receiver:
+                    methods = (
+                        interface_field_name_collection_methods.get(
+                            receiver.rsplit(".", 1)[1]
+                        )
+                    )
+            elif "." in receiver:
+                methods = interface_fields.get(receiver)
+                if methods is None:
+                    methods = (
+                        interface_field_name_methods.get(
+                            receiver.rsplit(".", 1)[1]
+                        )
+                    )
+            else:
+                methods = interface_vars.get(receiver)
+            if methods is not None and (
+                needed, method
+            ) in methods:
+                direct_sink_args.append((
+                    needed,
+                    method,
+                    _go_split_args(line[match.end():]),
+                ))
+        for match in re.finditer(
+            r"(?<![\w.])(?:[A-Za-z_]\w*\.)?"
+            r"([A-Za-z_]\w*)\s*\([^()]*\)"
+            r"(\[[^\]]*\])?"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            name, index, method = match.groups()
+            needed = _GO_EMBEDDED_METHOD_KINDS[method]
+            found = helper_interface_methods.get(name)
+            if (
+                found is not None
+                and found[1] == 0
+                and found[2] == bool(index)
+                and (needed, method) in found[0]
+            ):
+                direct_sink_args.append((
+                    needed,
+                    method,
+                    _go_split_args(line[match.end():]),
+                ))
+        for match in re.finditer(
+            r"\(?\s*&?\s*([A-Za-z_]\w*)"
+            r"(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"\s*(\[[^\]]*\])?\s*\)?"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            name, index, method = match.groups()
+            needed = _GO_EMBEDDED_METHOD_KINDS[method]
+            entry = interface_type_map.get(name)
+            if (
+                entry is not None
+                and entry[1] == bool(index)
+                and (needed, method) in entry[0]
+            ):
+                direct_sink_args.append((
+                    needed,
+                    method,
+                    _go_split_args(line[match.end():]),
+                ))
         # A method value call — get(v) where get was
         # taken from a remembered value, a field
         # holding one, or a method expression on
@@ -9597,6 +10916,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ):
             path = match.group(1)
             entry = method_value_fields.get(path)
+            if entry is None and (
+                path not in method_value_clean_paths
+            ):
+                entry = method_value_field_names.get(
+                    path.rsplit(".", 1)[1]
+                )
             if entry is None:
                 receiver, _dot, method = path.rpartition(".")
                 needed = _GO_EMBEDDED_METHOD_KINDS.get(method)
@@ -9633,6 +10958,56 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 _go_split_args(line[match.end():]),
                 entry[2],
             ))
+        for match in re.finditer(
+            r"(?<![\w.])([A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)*)\[[^\]]*\]\s*\(",
+            line,
+        ):
+            base = match.group(1)
+            entry = method_value_collection_vars.get(base)
+            if entry is None:
+                entry = method_value_collection_fields.get(base)
+            if entry is None and "." in base and (
+                base not in method_value_collection_clean_paths
+            ):
+                entry = (
+                    method_value_collection_field_names.get(
+                        base.rsplit(".", 1)[1]
+                    )
+                )
+            if entry is not None:
+                method_value_calls.append((
+                    entry[0],
+                    entry[1],
+                    _go_split_args(line[match.end():]),
+                    entry[2],
+                ))
+        for match in re.finditer(
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*func\s*\([^)]*\)[^{]*\{([^{}]*)\}"
+            r"\s*\[[^\]]*\]\s*\(",
+            line,
+        ):
+            for part in _go_split_args(match.group(1)):
+                keyed = re.match(
+                    r"(?:\"[^\"]*\"|`[^`]*`|\d+"
+                    r"|[A-Za-z_]\w*)\s*:\s*(.+)$",
+                    part.strip(),
+                    re.DOTALL,
+                )
+                element = (
+                    keyed.group(1).strip()
+                    if keyed is not None else part.strip()
+                )
+                entry = method_value_kind(element)
+                if entry is not None:
+                    method_value_calls.append((
+                        entry[0],
+                        entry[1],
+                        _go_split_args(line[match.end():]),
+                        entry[2],
+                    ))
+                    break
         for match in re.finditer(
             r"\(\s*\*?\s*"
             r"(http\.Client|net\.Dialer|net\.Resolver"
@@ -11330,6 +12705,68 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 field_name_collection_kinds[
                                     field
                                 ] = kind
+                for path, entry in list(
+                    method_value_fields.items()
+                ):
+                    if path.startswith(local + "."):
+                        field = path.rsplit(".", 1)[1]
+                        if method_value_field_names.get(
+                            field, entry
+                        ) != entry:
+                            method_value_field_names.pop(
+                                field, None
+                            )
+                        else:
+                            method_value_field_names[field] = entry
+                for path, entry in list(
+                    method_value_collection_fields.items()
+                ):
+                    if path.startswith(local + "."):
+                        field = path.rsplit(".", 1)[1]
+                        if (
+                            method_value_collection_field_names.get(
+                                field, entry
+                            ) != entry
+                        ):
+                            method_value_collection_field_names.pop(
+                                field, None
+                            )
+                        else:
+                            method_value_collection_field_names[
+                                field
+                            ] = entry
+                for path, methods in list(
+                    interface_fields.items()
+                ):
+                    if path.startswith(local + "."):
+                        field = path.rsplit(".", 1)[1]
+                        if interface_field_name_methods.get(
+                            field, methods
+                        ) != methods:
+                            interface_field_name_methods.pop(
+                                field, None
+                            )
+                        else:
+                            interface_field_name_methods[field] = (
+                                methods
+                            )
+                for path, methods in list(
+                    interface_collection_fields.items()
+                ):
+                    if path.startswith(local + "."):
+                        field = path.rsplit(".", 1)[1]
+                        if (
+                            interface_field_name_collection_methods.get(
+                                field, methods
+                            ) != methods
+                        ):
+                            interface_field_name_collection_methods.pop(
+                                field, None
+                            )
+                        else:
+                            interface_field_name_collection_methods[
+                                field
+                            ] = methods
         # A field assignment — s.fetch = &http.Client{},
         # a helper result, or an alias — remembers the
         # path; any other value drops it, exactly as a
@@ -11365,11 +12802,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
             else:
                 channel_collection_field_kinds.pop(path, None)
-            method_value = method_value_kind(rhs)
-            if method_value is not None:
-                method_value_fields[path] = method_value
-            else:
-                method_value_fields.pop(path, None)
+            remember_interface_field(
+                path.rpartition(".")[0],
+                path.rpartition(".")[2],
+                rhs,
+            )
+            remember_method_value_field(
+                path.rpartition(".")[0],
+                path.rpartition(".")[2],
+                rhs,
+            )
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -11408,6 +12850,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     channel_collection_var_kinds[base] = (
                         stored_channel
+                    )
+            stored_method = method_value_kind(
+                element_assign.group(2)
+            )
+            if stored_method is not None:
+                if "." in base:
+                    method_value_collection_fields[base] = (
+                        stored_method
+                    )
+                    method_value_collection_clean_paths.discard(
+                        base
+                    )
+                else:
+                    method_value_collection_vars[base] = (
+                        stored_method
+                    )
+            stored_interface = interface_rhs_methods(
+                element_assign.group(2)
+            )
+            if (
+                stored_interface is not None
+                and not stored_interface[1]
+            ):
+                if "." in base:
+                    interface_collection_fields[base] = (
+                        stored_interface[0]
+                    )
+                else:
+                    interface_collection_vars[base] = (
+                        stored_interface[0]
                     )
             continue
         append_match = _GO_APPEND_ASSIGN.match(line)
@@ -11454,6 +12926,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 channel_var_kinds.pop(name, None)
                 channel_collection_var_kinds.pop(name, None)
                 method_value_vars.pop(name, None)
+                method_value_collection_vars.pop(name, None)
+                interface_vars.pop(name, None)
+                interface_collection_vars.pop(name, None)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -11568,6 +13043,38 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     channel = channel_expr_kinds(parts[0])
                     if channel is not None:
                         channel_var_kinds[names[0]] = channel
+                    interface = interface_rhs_methods(parts[0])
+                    if interface is not None:
+                        seeded_methods = (
+                            interface_collection_vars
+                            if interface[1] else interface_vars
+                        )
+                        seeded_methods[names[0]] = interface[0]
+                    helper_interface = (
+                        helper_interface_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None
+                    )
+                    if (
+                        helper_interface is not None
+                        and helper_interface[1] < len(names)
+                    ):
+                        seeded_methods = (
+                            interface_collection_vars
+                            if helper_interface[2]
+                            else interface_vars
+                        )
+                        seeded_methods[
+                            names[helper_interface[1]]
+                        ] = helper_interface[0]
+                    mv_collection = (
+                        method_value_collection_kind(parts[0])
+                    )
+                    if mv_collection is not None:
+                        method_value_collection_vars[
+                            names[0]
+                        ] = mv_collection
             elif len(parts) == len(names):
                 for name, part in zip(names, parts, strict=True):
                     kind = value_kind(part)
@@ -11593,6 +13100,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value = method_value_kind(part)
                     if method_value is not None and name != "_":
                         method_value_vars[name] = method_value
+                    mv_collection = (
+                        method_value_collection_kind(part)
+                    )
+                    if mv_collection is not None and name != "_":
+                        method_value_collection_vars[name] = (
+                            mv_collection
+                        )
+                    interface = interface_rhs_methods(part)
+                    if interface is not None and name != "_":
+                        seeded_methods = (
+                            interface_collection_vars
+                            if interface[1] else interface_vars
+                        )
+                        seeded_methods[name] = interface[0]
             if len(parts) == 1 and _GO_MULTIPART_REQUEST_READER.search(
                 parts[0]
             ):
@@ -11821,6 +13342,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_vars[name] = method_value
             else:
                 method_value_vars.pop(name, None)
+            mv_collection = method_value_collection_kind(rhs)
+            if mv_collection is not None:
+                method_value_collection_vars[name] = (
+                    mv_collection
+                )
+            else:
+                method_value_collection_vars.pop(name, None)
+            interface = interface_rhs_methods(rhs)
+            if interface is not None and not interface[1]:
+                methods = interface[0]
+                declared = interface_vars.get(name)
+                if declared is not None:
+                    methods = methods & declared
+                if methods:
+                    interface_vars[name] = methods
+                else:
+                    interface_vars.pop(name, None)
+            else:
+                interface_vars.pop(name, None)
+            if interface is not None and interface[1]:
+                methods = interface[0]
+                declared = interface_collection_vars.get(name)
+                if declared is not None:
+                    methods = methods & declared
+                if methods:
+                    interface_collection_vars[name] = methods
+                else:
+                    interface_collection_vars.pop(name, None)
+            else:
+                interface_collection_vars.pop(name, None)
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -11970,6 +13521,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         if decl_rhs.strip()
                         else None
                     )
+                    mv_collection_decl = (
+                        method_value_collection_kind(decl_rhs)
+                        if decl_rhs.strip()
+                        else None
+                    )
+                    interface_decl = _go_interface_type_entry(
+                        type_text, interface_type_map
+                    )
                     for decl_name in var_decl.group(1).split(","):
                         decl_name = decl_name.strip()
                         if decl_name == "_":
@@ -11979,6 +13538,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             decl_name, None
                         )
                         method_value_vars.pop(decl_name, None)
+                        method_value_collection_vars.pop(
+                            decl_name, None
+                        )
+                        interface_vars.pop(decl_name, None)
+                        interface_collection_vars.pop(
+                            decl_name, None
+                        )
                         if channel_decl is not None:
                             channel_var_kinds[decl_name] = (
                                 channel_decl
@@ -11990,6 +13556,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         if method_decl is not None:
                             method_value_vars[decl_name] = (
                                 method_decl
+                            )
+                        if mv_collection_decl is not None:
+                            method_value_collection_vars[
+                                decl_name
+                            ] = mv_collection_decl
+                        if interface_decl is not None:
+                            seeded_methods = (
+                                interface_collection_vars
+                                if interface_decl[1]
+                                else interface_vars
+                            )
+                            seeded_methods[decl_name] = (
+                                interface_decl[0]
                             )
                         if decl_kind is not None:
                             seeded = (

@@ -3,6 +3,49 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Embedded interface methods audited clean
+
+The client check knew a struct embedding `*http.Client`, but not an
+interface carrying the exact client signature: a `Getter` interface
+declaring `Get(string) (*http.Response, error)`, embedded in a struct
+or another interface, promoted the same fetch under a name no check
+remembered.
+
+- Rejected: `var g Getter; g.Get(v)`, `type S struct { Getter }` with
+  `s.Get(v)`, and the dialer and resolver twins produced no finding.
+- Corrected: an interface whose method set carries the exact sink
+  signature now flags in variable, parameter, field, collection,
+  helper, asserted, literal and embedded spellings, with another
+  package's embedded interface, a mismatched signature, a fixed
+  target, a network-name argument, a wrong-family method, a
+  shadowing own method, an ambiguous double embedding and a clean
+  reassignment staying clean. Pinned by
+  `test_source_go_embedded_interface_method_flagged`.
+
+Rule: when a type promotes a sink method, the promoted selector is
+the sink — an interface with the exact signature promotes it exactly
+as an embedded value does.
+
+## 2026-12-09 — Method values in collections audited clean
+
+A method value taken from a client was remembered under a plain name
+or a field path, but not held in a collection or in a returned
+literal's field: `fns := []func(string) (*http.Response, error){cl.Get}`
+followed by `fns[0](v)`, and `return &T{fetchFn: cl.Get}` followed by
+`x.fetchFn(v)`, reached a request-named target clean.
+
+- Rejected: slice, map, append, element-assignment and range
+  spellings of a held method value, and the returned-literal field
+  by name, produced no finding.
+- Corrected: those spellings now flag for clients, dialers and
+  resolvers, with another package's value, a defined type, a fixed
+  target, a network-name argument, a wrong-family method and a
+  clean reassignment staying clean. Pinned by
+  `test_source_go_method_value_collection_flagged`.
+
+Rule: a sink held by element or by field name is still the sink —
+remembering only the plain name leaves the collection spelling open.
+
 ## 2026-12-08 — Process-launch sinks beyond exec.Command audited clean
 
 The command check knew `exec.Command`, but not the other process

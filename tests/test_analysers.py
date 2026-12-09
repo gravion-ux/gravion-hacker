@@ -11213,6 +11213,265 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_embedded_interface_method_flagged(self):
+        # An interface carrying the exact signature
+        # of a client, dialer or resolver method —
+        # and a struct or interface embedding one —
+        # was remembered in no position, so the
+        # promoted call reached a request-named
+        # target clean. Each spelling now flags;
+        # another package's embedded interface, a
+        # signature that does not match, a fixed
+        # target, a request value as the network
+        # name, a method of another family, an own
+        # method shadowing the promoted one, an
+        # ambiguous double embedding and a clean
+        # reassignment stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code in (
+            getter + handler('var g Getter\n    g.Get(v)'),
+            getter + 'type S struct { Getter }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + 'type Fetcher interface { Getter }\n'
+            + handler('var f Fetcher\n    f.Get(v)'),
+            handler(
+                'var g interface { '
+                'Get(string) (*http.Response, error) }\n'
+                '    g.Get(v)'
+            ),
+            getter
+            + 'func h(r *http.Request, g Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    g.Get(v)\n}',
+            getter + 'type T struct { fetch Getter }\n'
+            + handler('var t T\n    t.fetch.Get(v)'),
+            getter + handler(
+                'var gs []Getter\n    gs[0].Get(v)'
+            ),
+            getter + 'type MyGetter = Getter\n'
+            + handler('var g MyGetter\n    g.Get(v)'),
+            getter + 'type S struct { Getter }\n'
+            + handler('S{}.Get(v)'),
+            getter
+            + 'func getGetter() Getter { return nil }\n'
+            + handler('getGetter().Get(v)'),
+            getter + handler(
+                'var x any\n    x.(Getter).Get(v)'
+            ),
+            getter + handler(
+                'var g Getter\n    get := g.Get\n    get(v)'
+            ),
+            getter + handler(
+                'var gs []Getter\n'
+                '    for _, g := range gs { g.Get(v) }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'type Dialer interface { '
+            'Dial(string, string) (net.Conn, error) }\n'
+            'func h(c *gin.Context, d Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial("tcp", a)\n}',
+            'type Resolver interface { '
+            'LookupHost(context.Context, string) '
+            '([]string, error) }\n'
+            'func h(c *gin.Context, res Resolver) {\n'
+            '    a := c.Query("a")\n'
+            '    res.LookupHost(ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            'type S struct { other.Getter }\n'
+            + handler('var s S\n    s.Get(v)'),
+            'type Getter interface { '
+            'Get(string) (string, error) }\n'
+            + handler('var g Getter\n    g.Get(v)'),
+            getter + handler(
+                'var g Getter\n'
+                '    g.Get("https://example.com")'
+            ),
+            getter + handler(
+                'var g Getter\n'
+                '    g.Post(v, "text/plain", nil)'
+            ),
+            getter + 'type S struct { Getter }\n'
+            'func (s S) Get(string) '
+            '(*http.Response, error) '
+            '{ return nil, nil }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter
+            + 'type Getter2 interface { '
+            'Get(string) (*http.Response, error) }\n'
+            'type S struct { Getter; Getter2 }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + handler(
+                'var g Getter\n    g = nil\n    g.Get(v)'
+            ),
+            'type Dialer interface { '
+            'Dial(string, string) (net.Conn, error) }\n'
+            'func h(c *gin.Context, d Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_method_value_collection_flagged(self):
+        # A method value held in a collection — or
+        # in a returned literal's field, remembered
+        # by field name — was tracked in no
+        # position, so calling the element or the
+        # field reached a request-named target
+        # clean. Each spelling now flags; another
+        # package's value, a defined type, a fixed
+        # target, a request value as the network
+        # name, a method of another family and a
+        # clean reassignment stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fn = 'func(string) (*http.Response, error)'
+        for code in (
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    fns[0](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := map[string]{fn}'
+                '{"a": cl.Get}\n'
+                '    fns["a"](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    var fns []{fn}\n'
+                '    fns = append(fns, cl.Get)\n'
+                '    fns[0](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := make([]{fn}, 1)\n'
+                '    fns[0] = cl.Get\n'
+                '    fns[0](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    for _, fn := range fns { fn(v) }'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    s.fetchFns = []{fn}{{cl.Get}}\n'
+                '    s.fetchFns[0](v)'
+            ),
+            'type Fns []' + fn + '\n' + handler(
+                'var cl *http.Client\n'
+                '    fns := Fns{cl.Get}\n'
+                '    fns[0](v)'
+            ),
+            'func newT(cl *http.Client) *T {\n'
+            '    return &T{fetchFn: cl.Get}\n}\n'
+            + handler('x.fetchFn(v)'),
+            'func newT(cl *http.Client) *T {\n'
+            '    return &T{\n'
+            f'        fetchFns: []{fn}{{cl.Get}},\n'
+            '    }\n}\n'
+            + handler('x.fetchFns[0](v)'),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    fns := []func(string, string) '
+            '(net.Conn, error){d.Dial}\n'
+            '    fns[0]("tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var res *net.Resolver\n'
+            '    fns := map[string]func('
+            'context.Context, string) '
+            '([]string, error){"a": res.LookupHost}\n'
+            '    fns["a"](ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'var cl *other.Client\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    fns[0](v)'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'var cl *MyFetch\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    fns[0](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    fns[0]("https://example.com")'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                f'    fns := []{fn}{{cl.Get}}\n'
+                '    fns = nil\n'
+                '    fns[0](v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    fns := []func(string, string) '
+                '(net.Conn, error){cl.Dial}\n'
+                '    fns[0]("tcp", v)'
+            ),
+            'func newT(cl *http.Client) *T {\n'
+            '    return &T{fetchFn: cl.Get}\n}\n'
+            + handler('x.fetchFn = nil\n    x.fetchFn(v)'),
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    fns := []func(string, string) '
+            '(net.Conn, error){d.Dial}\n'
+            '    fns[0](a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
