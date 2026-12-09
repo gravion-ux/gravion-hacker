@@ -2961,3 +2961,56 @@ reached a request-named target clean.
 Rule: who chooses the target decides the finding,
 not whether the sink was asserted out of an
 interface first.
+
+## 2026-12-09 — Channel-received value audited clean
+
+A client, dialer or resolver received from a
+channel was remembered in no position, so the
+received value reached a request-named target
+clean.
+
+- Rejected: `ch := make(chan *http.Client)` with
+  `cl := <-ch` and `cl.Get(v)` after a request
+  read reported nothing; the parameter, var,
+  direct, range, select, comma-ok, collection,
+  embedded, alias, field, helper, asserted,
+  closure and dialer/resolver spellings audited
+  clean the same way.
+- Corrected: a channel hands back exactly its
+  element type, so each spelling flags its SSRF
+  title. Another package's value, a defined
+  element type, a send-only channel, a fixed
+  target, a request value as the network name,
+  a collection received without an element and
+  clean reassignments stay clean. Pinned by
+  `test_source_go_channel_received_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink arrived over a channel.
+
+## 2026-12-09 — Method value audited clean
+
+A method value taken from a client, dialer or
+resolver was remembered in no position, so the
+plain call reached a request-named target
+clean; a method expression on the type audited
+clean the same way.
+
+- Rejected: `get := cl.Get` with `get(v)` after
+  a request read reported nothing; the field,
+  element, helper, asserted, literal, embedded,
+  alias, method-expression and dialer/resolver
+  spellings audited clean the same way.
+- Corrected: a method value is the sink under a
+  plain name, and a method expression's receiver
+  rides as its first argument, so each spelling
+  flags its SSRF title. Another package's value,
+  a defined type, a fixed target, a request
+  value as the network name or as the receiver,
+  a method of another family and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_method_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink was detached from its
+receiver first.

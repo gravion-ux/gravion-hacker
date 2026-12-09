@@ -10368,6 +10368,422 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_channel_received_value_flagged(self):
+        # A channel-received client, dialer or
+        # resolver — cl := <-ch — was remembered in
+        # no position, so the received value reached
+        # a request-named target clean. Each
+        # spelling now flags; another package's
+        # value, a defined element type, a send-only
+        # channel, a fixed target, a request value
+        # as the network name, a collection received
+        # without an element and clean reassignments
+        # stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            'func h(r *http.Request, ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-ch\n    cl.Get(v)\n}',
+            'func h(r *http.Request, ch <-chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-ch\n    cl.Get(v)\n}',
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client, 1)\n'
+                '    cl, ok := <-ch\n    _ = ok\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var ch chan *http.Client\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'var (\n        ch chan *http.Client\n'
+                '    )\n    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'var ch, ch2 chan *http.Client\n'
+                '    cl := <-ch2\n    cl.Get(v)'
+            ),
+            'func h(r *http.Request, ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    (<-ch).Get(v)\n}',
+            'func h(r *http.Request, ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    for cl := range ch {\n'
+            '        cl.Get(v)\n    }\n}',
+            'func h(r *http.Request, ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    select {\n    case cl := <-ch:\n'
+            '        cl.Get(v)\n    }\n}',
+            'func h(r *http.Request, ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    select {\n    case cl, ok := <-ch:\n'
+            '        _ = ok\n        cl.Get(v)\n    }\n}',
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    if cl := <-ch; cl != nil {\n'
+                '        cl.Get(v)\n    }'
+            ),
+            'func h(r *http.Request, ch chan []*http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cls := <-ch\n    cls[0].Get(v)\n}',
+            'func h(r *http.Request, ch chan []*http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    (<-ch)[0].Get(v)\n}',
+            embedded
+            + 'func h(r *http.Request, ch chan S) {\n'
+            '    v := r.FormValue("u")\n'
+            '    s := <-ch\n    s.Get(v)\n}',
+            embedded + handler(
+                'ch := make(chan []*S)\n'
+                '    ss := <-ch\n    ss[0].Get(v)'
+            ),
+            handler(
+                'ch := make(chan struct { *http.Client })\n'
+                '    s := <-ch\n    s.Get(v)'
+            ),
+            'type MyFetch = http.Client\n' + handler(
+                'ch := make(chan *MyFetch)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            'type Ch = chan *http.Client\n' + handler(
+                'var ch Ch\n    cl := <-ch\n    cl.Get(v)'
+            ),
+            'type Ch chan *http.Client\n' + handler(
+                'var ch Ch\n    cl := <-ch\n    cl.Get(v)'
+            ),
+            'type T struct { ch chan *http.Client }\n'
+            + handler(
+                'var t T\n    cl := <-t.ch\n    cl.Get(v)'
+            ),
+            handler(
+                's.ch = make(chan *http.Client)\n'
+                '    cl := <-s.ch\n    cl.Get(v)'
+            ),
+            'func getCh() chan *http.Client { return nil }\n'
+            + handler('cl := <-getCh()\n    cl.Get(v)'),
+            'func getCh() (chan *http.Client, error) {\n'
+            '    return nil, nil\n}\n' + handler(
+                'ch, err := getCh()\n    _ = err\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    cl := <-x.(chan *http.Client)\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    ch := x.(chan *http.Client)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    ch2 := ch\n    cl := <-ch2\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    s.fetch = <-ch\n    s.fetch.Get(v)'
+            ),
+            handler(
+                'f := func(ch chan *http.Client) {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }\n    _ = f'
+            ),
+            'func h(r *http.Request) (ch chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-ch\n    cl.Get(v)\n    return\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    ch := make(chan *net.Dialer)\n'
+            '    d := <-ch\n    d.Dial("tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    ch := make(chan *net.Resolver)\n'
+            '    (<-ch).LookupHost(ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            'func h(r *http.Request, ch chan *other.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-ch\n    cl.Get(v)\n}',
+            'type MyFetch http.Client\n' + handler(
+                'ch := make(chan *MyFetch)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            'func h(r *http.Request, ch chan<- *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-ch\n    cl.Get(v)\n}',
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    cl := <-ch\n'
+                '    cl.Get("https://example.com")'
+            ),
+            handler(
+                'ch := make(chan []*http.Client)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    cl := <-ch\n    cl = nil\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    ch = make(chan string)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    ch := make(chan *net.Dialer)\n'
+            '    d := <-ch\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_method_value_flagged(self):
+        # A method value taken from a client, dialer
+        # or resolver — get := cl.Get, then get(v) —
+        # was remembered in no position, so the
+        # plain call reached a request-named target
+        # clean; a method expression on the type
+        # audited clean the same way. Each spelling
+        # now flags; another package's value, a
+        # defined type, a fixed target, a request
+        # value as the network name or as a method
+        # expression's receiver, a method of another
+        # family and a clean reassignment stay
+        # clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            handler(
+                'var cl *http.Client\n'
+                '    get := cl.Get\n    get(v)'
+            ),
+            handler(
+                'cl := &http.Client{}\n'
+                '    get := cl.Get\n    get(v)'
+            ),
+            handler(
+                'get := http.DefaultClient.Get\n    get(v)'
+            ),
+            'func h(r *http.Request, cl *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    get := cl.Get\n    get(v)\n}',
+            embedded + handler(
+                'var s S\n    get := s.Get\n    get(v)'
+            ),
+            handler(
+                's.fetch = &http.Client{}\n'
+                '    get := s.fetch.Get\n    get(v)'
+            ),
+            'type T struct { fetch *http.Client }\n'
+            + handler(
+                'var t T\n    get := t.fetch.Get\n'
+                '    get(v)'
+            ),
+            handler(
+                'var cls []*http.Client\n'
+                '    get := cls[0].Get\n    get(v)'
+            ),
+            'func getClient() *http.Client { return nil }\n'
+            + handler(
+                'get := getClient().Get\n    get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    get := x.(*http.Client).Get\n'
+                '    get(v)'
+            ),
+            handler(
+                'get := (&http.Client{}).Get\n    get(v)'
+            ),
+            embedded + handler(
+                'get := S{}.Get\n    get(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := cl.Get\n    get2 := get\n'
+                '    get2(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    s.fetchFn = cl.Get\n'
+                '    s.fetchFn(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    s.fetchFn = cl.Get\n'
+                '    get := s.fetchFn\n    get(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    s := T{fetchFn: cl.Get}\n'
+                '    s.fetchFn(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    var get func(string) '
+                '(*http.Response, error) = cl.Get\n'
+                '    get(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := (*http.Client).Get\n'
+                '    get(cl, v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := http.Client.Get\n'
+                '    get(cl, v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    (*http.Client).Get(cl, v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    http.Client.Get(cl, v)'
+            ),
+            'type MyFetch = http.Client\n' + handler(
+                'var cl *http.Client\n'
+                '    get := (*MyFetch).Get\n'
+                '    get(cl, v)'
+            ),
+            embedded + handler(
+                'var s S\n    get := (*S).Get\n'
+                '    get(s, v)'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    get := (<-ch).Get\n    get(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    post := cl.Post\n'
+                '    post(v, "text/plain", nil)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    dial := d.Dial\n'
+            '    dial("tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    dial := d.DialContext\n'
+            '    dial(ctx, "tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var res *net.Resolver\n'
+            '    lookup := res.LookupHost\n'
+            '    lookup(ctx, a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var res *net.Resolver\n'
+            '    lookup := res.LookupSRV\n'
+            '    lookup(ctx, "s", "tcp", a)\n}',
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    dial := (*net.Dialer).Dial\n'
+            '    dial(d, "tcp", a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'var cl *other.Client\n'
+                '    get := cl.Get\n    get(v)'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'var cl *MyFetch\n'
+                '    get := cl.Get\n    get(v)'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'var cl *MyFetch\n'
+                '    get := (*MyFetch).Get\n'
+                '    get(cl, v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := cl.Get\n'
+                '    get("https://example.com")'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := cl.Get\n    get = nil\n'
+                '    get(v)'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := (*http.Client).Get\n'
+                '    get(cl, "https://example.com")'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    get := (*http.Client).Get\n'
+                '    get(v, "https://example.com")'
+            ),
+            handler(
+                'var cl *http.Client\n'
+                '    dial := cl.Dial\n'
+                '    dial("tcp", v)'
+            ),
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var d *net.Dialer\n'
+            '    dial := d.Dial\n'
+            '    dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

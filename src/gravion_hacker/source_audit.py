@@ -7092,6 +7092,403 @@ def _go_asserted_type(rhs: str) -> str | None:
     return asserted
 
 
+# A channel hands back exactly its element type:
+# receiving from a chan *http.Client (or the
+# dialer, resolver, collection, alias, embedded
+# struct and anonymous struct twins) is holding
+# that value, and ranging the channel binds it
+# the same way. A send-only channel receives
+# nothing, and a channel of another package's
+# value or of a defined type hands back no sink
+# here. The pair returned is (scalar kinds,
+# collection kinds) of the element; a channel
+# whose element names no network value returns
+# two empty sets, and a type that is no channel
+# at all returns None.
+def _go_channel_element_kinds(
+    typ: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ] | None = None,
+) -> tuple[frozenset[str], frozenset[str]] | None:
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    named = (channel_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if re.match(r"chan\s*<-", value):
+        return frozenset(), frozenset()
+    match = re.fullmatch(
+        r"(?:<-\s*)?chan\s+(.+)", value, re.DOTALL
+    )
+    if match is None:
+        return None
+    element = match.group(1).strip()
+    scalar: set[str] = set()
+    collection: set[str] = set()
+    plain = _go_param_type_kind(element, alias_kinds)
+    if plain is not None:
+        target = collection if plain[1] else scalar
+        target.add(plain[0])
+    embedded = _go_embedded_type_kind(
+        element, embedded_type_map, alias_kinds
+    )
+    if embedded is not None:
+        target = collection if embedded[1] else scalar
+        target.update(embedded[0])
+    return frozenset(scalar), frozenset(collection)
+
+
+def _go_channel_type_map(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
+    """Map channel type names to their element kinds.
+
+    An alias or a defined type naming a channel —
+    type Ch = chan *http.Client, type Ch chan
+    *net.Dialer, or a name for another such type,
+    in a grouped declaration included — receives
+    exactly its element, so a value of that type
+    is a channel of the value. A name declared
+    with conflicting types is dropped.
+    """
+    declarations: list[tuple[str, str]] = [
+        (match.group(1), match.group(2))
+        for match in re.finditer(
+            r"\btype\s+([A-Za-z_]\w*)\s*=?\s*([^\n;]+)",
+            text,
+        )
+    ]
+    for match in re.finditer(r"\btype\s*\(", text):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        for declaration in re.split(r"[;\n]", balanced[0]):
+            grouped = re.match(
+                r"\s*([A-Za-z_]\w*)\s*=?\s*(.+)$",
+                declaration,
+            )
+            if grouped is not None:
+                declarations.append(
+                    (grouped.group(1), grouped.group(2))
+                )
+    kinds: dict[
+        str, tuple[frozenset[str], frozenset[str]] | None
+    ] = {}
+    for _ in range(len(declarations) + 1):
+        changed = False
+        known = {
+            name: kind
+            for name, kind in kinds.items() if kind is not None
+        }
+        for name, rhs in declarations:
+            found = _go_channel_element_kinds(
+                rhs, alias_kinds, embedded_type_map, known
+            )
+            if found is None:
+                continue
+            if name in kinds and kinds[name] != found:
+                if kinds[name] is not None:
+                    kinds[name] = None
+                    changed = True
+            elif name not in kinds:
+                kinds[name] = found
+                changed = True
+        if not changed:
+            break
+    return {
+        name: kind for name, kind in kinds.items()
+        if kind is not None
+    }
+
+
+def _go_channel_field_name_kinds(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ],
+) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
+    """Map struct field names to their channel kinds.
+
+    A field declared ch chan *http.Client (or a
+    channel type name, grouped names and an
+    embedded channel type included) receives the
+    value on any receiver of the struct. A field
+    name declared with conflicting types is
+    dropped rather than guessed.
+    """
+    declarations: dict[
+        str,
+        list[tuple[frozenset[str], frozenset[str]] | None],
+    ] = {}
+    for _name, body in _go_struct_bodies(text):
+        for declaration in _go_top_level_declarations(body):
+            embedded_decl = _go_embedded_declaration(
+                declaration
+            )
+            if embedded_decl is not None:
+                _pointer, type_name = embedded_decl
+                if type_name in channel_type_map:
+                    declarations.setdefault(
+                        type_name, []
+                    ).append(channel_type_map[type_name])
+                continue
+            field_match = re.match(
+                r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(.+)$",
+                declaration,
+                re.DOTALL,
+            )
+            if field_match is None:
+                continue
+            found = _go_channel_element_kinds(
+                field_match.group(2).strip(),
+                alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+            for field in field_match.group(1).split(","):
+                declarations.setdefault(
+                    field.strip(), []
+                ).append(found)
+    settled: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ] = {}
+    for field, entries in declarations.items():
+        first = entries[0]
+        if first is not None and all(
+            entry == first for entry in entries
+        ):
+            settled[field] = first
+    return settled
+
+
+def _go_helper_channel_kinds(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ],
+) -> dict[
+    str, tuple[frozenset[str], frozenset[str], int]
+]:
+    """Map helper names to the channel they return.
+
+    A helper declared to return a channel of the
+    client, dialer or resolver (the pair spelling
+    and a named result included) hands back that
+    channel, so receiving from its result holds
+    the value. A name declared with conflicting
+    results is dropped.
+    """
+    kinds: dict[
+        str,
+        tuple[frozenset[str], frozenset[str], int] | None,
+    ] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 300]
+        brace = rest.find("{")
+        signature = rest[:brace] if brace >= 0 else rest
+        if "func" in signature:
+            continue
+        signature = signature.strip()
+        found = None
+        if signature.startswith("(") and signature.endswith(
+            ")"
+        ):
+            position = 0
+            for names, type_text in _go_typed_list_raw_slots(
+                signature[1:-1]
+            ):
+                entry = _go_channel_element_kinds(
+                    type_text,
+                    alias_kinds,
+                    embedded_type_map,
+                    channel_type_map,
+                )
+                if entry is not None:
+                    found = (entry[0], entry[1], position)
+                    break
+                position += max(len(names), 1)
+        else:
+            entry = _go_channel_element_kinds(
+                signature,
+                alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+            if entry is not None:
+                found = (entry[0], entry[1], 0)
+        if found is None:
+            continue
+        name = match.group(1)
+        if name in kinds and kinds[name] != found:
+            kinds[name] = None
+        else:
+            kinds[name] = found
+    return {
+        name: kind for name, kind in kinds.items()
+        if kind is not None
+    }
+
+
+def _go_signature_channel_kinds(
+    params: str,
+    rest: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ],
+) -> list[
+    tuple[str, frozenset[str], frozenset[str]]
+]:
+    """Channels a signature binds in its body: typed
+    parameters and named results alike."""
+    found: list[
+        tuple[str, frozenset[str], frozenset[str]]
+    ] = []
+
+    def collect(inner: str) -> None:
+        for names, type_text in _go_typed_list_raw_slots(
+            inner
+        ):
+            entry = _go_channel_element_kinds(
+                type_text,
+                alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+            if entry is not None:
+                found.extend(
+                    (name, entry[0], entry[1])
+                    for name in names if name != "_"
+                )
+
+    collect(params)
+    rest = rest.lstrip()
+    if rest.startswith("("):
+        balanced = _go_balanced_parens(rest, 1)
+        if balanced is not None:
+            collect(balanced[0])
+    return found
+
+
+def _go_param_channel_kinds(
+    line: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ],
+) -> list[tuple[str, frozenset[str], frozenset[str]]]:
+    """Channels a func declaration binds: a parameter
+    or named result typed as a channel of the value
+    receives it for the whole body."""
+    match = re.match(
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return []
+    balanced = _go_balanced_parens(line, match.end())
+    if balanced is None:
+        return []
+    return _go_signature_channel_kinds(
+        balanced[0],
+        line[balanced[1]:],
+        alias_kinds,
+        embedded_type_map,
+        channel_type_map,
+    )
+
+
+def _go_closure_channel_kinds(
+    line: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict[
+        str, tuple[frozenset[str], bool, bool]
+    ],
+    channel_type_map: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ],
+) -> list[tuple[str, frozenset[str], frozenset[str]]]:
+    """Channels a closure literal binds, mirroring the
+    network-value closure seeding: a func type with
+    no body binds nothing."""
+    found: list[
+        tuple[str, frozenset[str], frozenset[str]]
+    ] = []
+    for match in re.finditer(r"(?<![\w.])func\s*\(", line):
+        prefix = line[:match.start()].rstrip()
+        if prefix and not (
+            prefix.endswith((
+                ":=", "=", "(", ",", "{", ";", ":", "[",
+                "<-",
+            ))
+            or re.search(r"\b(?:return|go|defer)$", prefix)
+        ):
+            continue
+        balanced = _go_balanced_parens(line, match.end())
+        if balanced is None:
+            continue
+        rest = line[balanced[1]:].lstrip()
+        results_rest = rest
+        if rest.startswith("("):
+            results = _go_balanced_parens(rest, 1)
+            if results is not None:
+                results_rest = rest[results[1]:].lstrip()
+        elif rest and not rest.startswith("{"):
+            result = re.match(
+                r"(?:\*|\[\]|map\[[^\]]+\]"
+                r"|(?:<-\s*)?chan\s+\*?)"
+                r"\s*[A-Za-z_][\w.]*\s*(?=\{)",
+                rest,
+            )
+            if result is not None:
+                results_rest = rest[result.end():].lstrip()
+        if not results_rest.startswith("{"):
+            continue
+        found.extend(
+            _go_signature_channel_kinds(
+                balanced[0],
+                line[balanced[1]:],
+                alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+        )
+    return found
+
+
 def _go_network_value_kind(
     rhs: str,
     var_sets: dict[str, set[str]],
@@ -7417,6 +7814,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds
     )
+    # A channel of the value hands the value back
+    # on receive, and a method value taken from
+    # the value is the sink under a plain name:
+    # both memories below remember which names
+    # hold which, exactly as the variable sets
+    # remember the value itself. Channel and
+    # method-value fields are file-level memory
+    # like the other fields; the variables reset
+    # at a func boundary.
+    channel_type_map = _go_channel_type_map(
+        text, alias_kinds, embedded_type_map
+    )
+    channel_field_name_kinds = _go_channel_field_name_kinds(
+        text, alias_kinds, embedded_type_map,
+        channel_type_map,
+    )
+    helper_channel_kinds = _go_helper_channel_kinds(
+        text, alias_kinds, embedded_type_map,
+        channel_type_map,
+    )
+    channel_var_kinds: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ] = {}
+    channel_field_kinds: dict[
+        str, tuple[frozenset[str], frozenset[str]]
+    ] = {}
+    method_value_vars: dict[str, tuple[str, str, bool]] = {}
+    method_value_fields: dict[
+        str, tuple[str, str, bool]
+    ] = {}
     # Unclosed composite literals being walked:
     # (field-path prefix, or None for a returned
     # literal whose fields are remembered by name,
@@ -7425,7 +7852,91 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     pending_literals: list[str | None] = []
     in_var_block = False
 
+    def channel_expr_kinds(
+        expr: str,
+    ) -> tuple[frozenset[str], frozenset[str]] | None:
+        """Element kinds of a channel expression, if
+        it is one: a remembered channel variable or
+        field, a typed channel field, a make of a
+        channel type, a helper returning a channel,
+        an asserted channel, or a conversion to a
+        channel type name."""
+        value = expr.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" not in inner and "<-" not in inner:
+                value = inner
+            else:
+                break
+        if value in channel_var_kinds:
+            return channel_var_kinds[value]
+        if value in channel_field_kinds:
+            return channel_field_kinds[value]
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ):
+            return channel_field_name_kinds.get(
+                value.rsplit(".", 1)[1]
+            )
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                return _go_channel_element_kinds(
+                    parts[0],
+                    alias_kinds,
+                    embedded_type_map,
+                    channel_type_map,
+                )
+            return None
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            return _go_channel_element_kinds(
+                asserted,
+                alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"\s*\(.*\)",
+            value,
+            re.DOTALL,
+        )
+        if helper is not None:
+            name = helper.group(1)
+            if name in channel_type_map:
+                return channel_type_map[name]
+            found = helper_channel_kinds.get(name)
+            if found is not None and found[2] == 0:
+                return found[0], found[1]
+        return None
+
+    def receive_kinds(
+        rhs: str,
+    ) -> tuple[set[str], set[str]] | None:
+        """Network kinds a channel receive hands over,
+        as (scalar kinds, collection kinds), or None
+        when the right-hand side is no receive."""
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if inner.startswith("<-"):
+                value = inner
+            else:
+                break
+        if not value.startswith("<-"):
+            return None
+        found = channel_expr_kinds(value[2:])
+        if found is None:
+            return set(), set()
+        return set(found[0]), set(found[1])
+
     def value_kind(rhs: str) -> str | None:
+        received = receive_kinds(rhs)
+        if received is not None:
+            scalar = sorted(received[0])
+            return scalar[0] if scalar else None
         return _go_network_value_kind(
             rhs, var_sets, field_sets,
             field_name_kinds, helper_kinds,
@@ -7435,6 +7946,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def collection_kind(rhs: str) -> str | None:
+        received = receive_kinds(rhs)
+        if received is not None:
+            collection = sorted(received[1])
+            return collection[0] if collection else None
         return _go_network_collection_kind(
             rhs, collection_var_sets, collection_field_sets,
             field_name_collection_kinds,
@@ -7449,7 +7964,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         literal, conversion or new of an embedding
         struct type, a collection literal or make of
         one, a remembered variable, field or element,
-        or a helper returning one."""
+        a helper returning one, or a channel receive
+        handing one back."""
+        received = receive_kinds(rhs)
+        if received is not None:
+            return received
         scalar: set[str] = set()
         collection: set[str] = set()
         asserted = _go_asserted_type(rhs)
@@ -7676,6 +8195,89 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             and found[2] == collection
         )
 
+    def method_value_kind(
+        rhs: str,
+    ) -> tuple[str, str, bool] | None:
+        """The sink a method value names, if any, as
+        (kind, method, receiver-is-an-argument): a
+        method taken from a remembered client,
+        dialer or resolver — cl.Get, s.fetch.Dial,
+        clients[0].LookupHost, a helper result, a
+        default value, a literal, an asserted or
+        channel-received value, or an embedded
+        struct's promoted method — an alias of a
+        remembered method value, or a method
+        expression on the type itself —
+        (*http.Client).Get — whose call hands the
+        receiver as its first argument. Another
+        package's value, a defined type and a
+        method of another family name no sink."""
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if re.search(
+                r"\.(?:Get|Post|Head|PostForm|DialContext"
+                r"|Dial|LookupHost|LookupIPAddr|LookupAddr"
+                r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+                r"|LookupSRV|LookupPort)$",
+                inner,
+            ):
+                value = inner
+            else:
+                break
+        if value in method_value_vars:
+            return method_value_vars[value]
+        if value in method_value_fields:
+            return method_value_fields[value]
+        match = re.fullmatch(
+            r"(.+)\.(Get|Post|Head|PostForm|DialContext"
+            r"|Dial|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)",
+            value,
+            re.DOTALL,
+        )
+        if match is None:
+            return None
+        receiver, method = match.group(1).strip(), match.group(2)
+        needed = _GO_EMBEDDED_METHOD_KINDS[method]
+        # A method expression names the type, not a
+        # value: (*http.Client).Get, http.Client.Get,
+        # an alias or embedding struct type name.
+        type_receiver = receiver
+        while (
+            type_receiver.startswith("(")
+            and type_receiver.endswith(")")
+        ):
+            type_receiver = type_receiver[1:-1].strip()
+        type_receiver = type_receiver.lstrip("*").strip()
+        generic = re.fullmatch(
+            r"([A-Za-z_]\w*)(?:\[[^\]]*\])?", type_receiver
+        )
+        type_kinds: set[str] = set()
+        if type_receiver in _GO_NETWORK_TYPES:
+            type_kinds.add(_GO_NETWORK_TYPES[type_receiver])
+        elif generic is not None and not any(
+            generic.group(1) in names
+            for names in var_sets.values()
+        ):
+            alias = alias_kinds.get(generic.group(1))
+            if alias is not None and not alias[1]:
+                type_kinds.add(alias[0])
+            entry = embedded_type_map.get(generic.group(1))
+            if entry is not None and not entry[1]:
+                type_kinds.update(entry[0])
+        if needed in type_kinds:
+            return needed, method, True
+        kinds: set[str] = set()
+        plain = value_kind(receiver)
+        if plain is not None:
+            kinds.add(plain)
+        kinds.update(embedded_rhs_kinds(receiver)[0])
+        if needed in kinds:
+            return needed, method, False
+        return None
+
     def remember_field(prefix: str | None, field: str,
                        rhs: str) -> None:
         kind = value_kind(rhs)
@@ -7734,6 +8336,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             else:
                 paths.discard(path)
         seed_embedded_field(path, rhs)
+        channel = channel_expr_kinds(rhs)
+        if channel is not None:
+            channel_field_kinds[path] = channel
+        else:
+            channel_field_kinds.pop(path, None)
+        method_value = method_value_kind(rhs)
+        if method_value is not None:
+            method_value_fields[path] = method_value
+        else:
+            method_value_fields.pop(path, None)
         if kind is None and coll_kind is None and (
             _GO_COMPOSITE_LITERAL.match(rhs.strip())
         ):
@@ -7965,11 +8577,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             pending_cache_opts = []
             pending_literals = []
             in_var_block = False
+            channel_var_kinds = {}
+            method_value_vars = {}
             # A parameter typed as the network value
             # (or a collection, variadic or alias of
             # it) holds the sink for the whole body,
             # so it seeds the reset locals from the
-            # declaration itself.
+            # declaration itself; a parameter typed
+            # as a channel of the value receives it.
             for param_name, param_kind, param_coll in (
                 _go_param_network_kinds(
                     line, alias_kinds, embedded_type_map
@@ -7983,6 +8598,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if param_coll else var_sets
                 )
                 seeded[param_kind].add(param_name)
+            for param_name, scalar, collection in (
+                _go_param_channel_kinds(
+                    line, alias_kinds, embedded_type_map,
+                    channel_type_map,
+                )
+                + _go_closure_channel_kinds(
+                    line, alias_kinds, embedded_type_map,
+                    channel_type_map,
+                )
+            ):
+                channel_var_kinds[param_name] = (
+                    scalar, collection
+                )
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -8016,6 +8644,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 collection_var_sets if param_coll else var_sets
             )
             seeded[param_kind].add(param_name)
+        for param_name, scalar, collection in (
+            _go_closure_channel_kinds(
+                line, alias_kinds, embedded_type_map,
+                channel_type_map,
+            )
+        ):
+            channel_var_kinds[param_name] = (
+                scalar, collection
+            )
         # Ranging a remembered zip reader's File
         # slice binds each caller-packed entry, so
         # the entry name taints before the sinks
@@ -8051,11 +8688,99 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     base.rsplit(".", 1)[1]
                 )
             if element_var != "_":
+                method_value_vars.pop(element_var, None)
+                channel_var_kinds.pop(element_var, None)
                 for kind_name, names in var_sets.items():
                     if kind_name == range_kind:
                         names.add(element_var)
                     else:
                         names.discard(element_var)
+        # Ranging a channel binds each received
+        # value, so the range variable is the
+        # network value inside the loop; ranging a
+        # remembered collection with one variable
+        # binds only its index, which holds no
+        # sink. A select case receiving from the
+        # channel, and an if/for/switch init
+        # receiving from it, bind the value the
+        # same way before the sinks below read the
+        # statement.
+        channel_range = re.match(
+            r"^\s*for\s+([A-Za-z_]\w*)\s*:?=\s*range\s+"
+            r"(.+?)(?:\s*\{.*)?$",
+            line,
+        )
+        if channel_range is not None:
+            range_name = channel_range.group(1)
+            range_expr = channel_range.group(2).strip()
+            found = channel_expr_kinds(range_expr)
+            if range_name != "_":
+                if found is not None:
+                    method_value_vars.pop(range_name, None)
+                    channel_var_kinds.pop(range_name, None)
+                    for kind_name, names in var_sets.items():
+                        if kind_name in found[0]:
+                            names.add(range_name)
+                        else:
+                            names.discard(range_name)
+                    for kind_name, names in (
+                        collection_var_sets.items()
+                    ):
+                        if kind_name in found[1]:
+                            names.add(range_name)
+                        else:
+                            names.discard(range_name)
+                elif any(
+                    range_expr in names
+                    for names in collection_var_sets.values()
+                ) or any(
+                    range_expr in paths
+                    for paths in collection_field_sets.values()
+                ):
+                    method_value_vars.pop(range_name, None)
+                    channel_var_kinds.pop(range_name, None)
+                    for names in var_sets.values():
+                        names.discard(range_name)
+                    for names in collection_var_sets.values():
+                        names.discard(range_name)
+        case_receive = re.match(
+            r"^\s*case\s+([A-Za-z_]\w*)"
+            r"(?:\s*,\s*([A-Za-z_]\w*))?\s*:?=\s*"
+            r"(<-.+?)\s*:(?:\s|$)",
+            line,
+        )
+        init_receive = re.match(
+            r"^\s*(?:if|for|switch)\s+([A-Za-z_]\w*)"
+            r"(?:\s*,\s*([A-Za-z_]\w*))?\s*:?=\s*"
+            r"(<-[^;]+?)(?:;|$)",
+            line,
+        )
+        for receive_match in (case_receive, init_receive):
+            if receive_match is None:
+                continue
+            received = receive_kinds(receive_match.group(3))
+            if received is None:
+                continue
+            for index, name in enumerate((
+                receive_match.group(1),
+                receive_match.group(2),
+            )):
+                if not name or name == "_":
+                    continue
+                method_value_vars.pop(name, None)
+                channel_var_kinds.pop(name, None)
+                for kind_name, names in var_sets.items():
+                    if index == 0 and kind_name in received[0]:
+                        names.add(name)
+                    else:
+                        names.discard(name)
+                for kind_name, names in (
+                    collection_var_sets.items()
+                ):
+                    if index == 0 and kind_name in received[1]:
+                        names.add(name)
+                    else:
+                        names.discard(name)
         # A multi-line cache options literal: fields
         # arriving while it is unclosed are read at
         # its top level only, so a nested literal's
@@ -8244,6 +8969,134 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             for kind in embedded[0]:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
                     direct_sink_args.append((kind, method, args))
+        # A sink reached directly on a channel
+        # receive — (<-ch).Get(v), (<-ch)[0].Dial
+        # — names its channel inline, so it joins
+        # the direct sinks above; the received
+        # element (or its element, with an index)
+        # must be the value and the method must
+        # belong to that kind.
+        for match in re.finditer(
+            r"\(\s*(<-.+?)\)\s*(\[[^\]]*\])?\s*"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            received = receive_kinds(match.group(1))
+            if received is None:
+                continue
+            kinds = (
+                received[1] if match.group(2)
+                else received[0]
+            )
+            method = match.group(3)
+            args = _go_split_args(line[match.end():])
+            for kind in kinds:
+                if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
+                    direct_sink_args.append((kind, method, args))
+        # A method value call — get(v) where get was
+        # taken from a remembered value, a field
+        # holding one, or a method expression on
+        # the type — is the sink under a plain
+        # name, collected here once for both sink
+        # families below. The receiver rides as
+        # the first argument only for a method
+        # expression, shifting the target index.
+        method_value_calls: list[
+            tuple[str, str, list[str], bool]
+        ] = []
+        for match in re.finditer(
+            r"(?<![\w.])([A-Za-z_]\w*)\s*\(", line
+        ):
+            entry = method_value_vars.get(match.group(1))
+            if entry is not None:
+                method_value_calls.append((
+                    entry[0],
+                    entry[1],
+                    _go_split_args(line[match.end():]),
+                    entry[2],
+                ))
+        for match in re.finditer(
+            r"(?<![\w.])"
+            r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*\(",
+            line,
+        ):
+            path = match.group(1)
+            entry = method_value_fields.get(path)
+            if entry is None:
+                receiver, _dot, method = path.rpartition(".")
+                needed = _GO_EMBEDDED_METHOD_KINDS.get(method)
+                if needed is None:
+                    continue
+                type_kinds: set[str] = set()
+                if receiver in _GO_NETWORK_TYPES:
+                    type_kinds.add(
+                        _GO_NETWORK_TYPES[receiver]
+                    )
+                elif re.fullmatch(
+                    r"[A-Za-z_]\w*", receiver
+                ) and not any(
+                    receiver in names
+                    for names in var_sets.values()
+                ):
+                    alias = alias_kinds.get(receiver)
+                    if alias is not None and not alias[1]:
+                        type_kinds.add(alias[0])
+                    embedded_entry = embedded_type_map.get(
+                        receiver
+                    )
+                    if (
+                        embedded_entry is not None
+                        and not embedded_entry[1]
+                    ):
+                        type_kinds.update(embedded_entry[0])
+                if needed not in type_kinds:
+                    continue
+                entry = (needed, method, True)
+            method_value_calls.append((
+                entry[0],
+                entry[1],
+                _go_split_args(line[match.end():]),
+                entry[2],
+            ))
+        for match in re.finditer(
+            r"\(\s*\*?\s*"
+            r"(http\.Client|net\.Dialer|net\.Resolver"
+            r"|[A-Za-z_]\w*(?:\[[^\]]*\])?)\s*\)\s*"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            receiver, method = match.group(1), match.group(2)
+            needed = _GO_EMBEDDED_METHOD_KINDS[method]
+            type_kinds = set()
+            if receiver in _GO_NETWORK_TYPES:
+                type_kinds.add(_GO_NETWORK_TYPES[receiver])
+            else:
+                name = receiver.split("[")[0]
+                if not any(
+                    name in names for names in var_sets.values()
+                ):
+                    alias = alias_kinds.get(name)
+                    if alias is not None and not alias[1]:
+                        type_kinds.add(alias[0])
+                    embedded_entry = embedded_type_map.get(name)
+                    if (
+                        embedded_entry is not None
+                        and not embedded_entry[1]
+                    ):
+                        type_kinds.update(embedded_entry[0])
+            if needed in type_kinds:
+                method_value_calls.append((
+                    needed,
+                    method,
+                    _go_split_args(line[match.end():]),
+                    True,
+                ))
         # No url_build_guarded and no call-read
         # stand-down here: no call-site pattern owns
         # an arbitrary receiver, so a concatenated
@@ -8254,6 +9107,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             for kind, _method, args in direct_sink_args
             if kind == "client" and args
         ]
+        http_client_args.extend(
+            args[1 if shift else 0]
+            for kind, _method, args, shift
+            in method_value_calls
+            if kind == "client"
+            and len(args) > (1 if shift else 0)
+        )
         for match in _GO_HTTP_CLIENT_VAR_SINK.finditer(line):
             if match.group(1) in http_client_vars:
                 args = _go_split_args(line[match.end():])
@@ -8751,6 +9611,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else 2 if method == "DialContext"
                 else 1
             )
+            if len(args) > index:
+                network_args.append(args[index])
+        for kind, method, args, shift in method_value_calls:
+            if kind == "client":
+                continue
+            index = (
+                3 if method == "LookupSRV"
+                else 2 if method == "LookupPort"
+                else 2 if method == "DialContext"
+                else 1
+            ) + (1 if shift else 0)
             if len(args) > index:
                 network_args.append(args[index])
         if any(
@@ -9908,6 +10779,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     paths.discard(path)
             seed_embedded_field(path, rhs, embedded_kinds)
+            channel = channel_expr_kinds(rhs)
+            if channel is not None:
+                channel_field_kinds[path] = channel
+            else:
+                channel_field_kinds.pop(path, None)
+            method_value = method_value_kind(rhs)
+            if method_value is not None:
+                method_value_fields[path] = method_value
+            else:
+                method_value_fields.pop(path, None)
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -9977,6 +10858,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 http_client_collection_vars.discard(name)
                 dialer_collection_vars.discard(name)
                 resolver_collection_vars.discard(name)
+                channel_var_kinds.pop(name, None)
+                method_value_vars.pop(name, None)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -10030,11 +10913,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         seeded[embedded_kind].add(
                             names[found_embedded[1]]
                         )
+                found_channel = (
+                    helper_channel_kinds.get(helper.group(1))
+                    if helper is not None
+                    else None
+                )
+                if (
+                    found_channel is not None
+                    and found_channel[2] < len(names)
+                    and names[found_channel[2]] != "_"
+                ):
+                    channel_var_kinds[
+                        names[found_channel[2]]
+                    ] = (found_channel[0], found_channel[1])
                 # A comma-ok type assertion — cl, ok :=
                 # x.(*http.Client) — hands the asserted
                 # value to the first name and the bool
-                # to the second; a map element of a
-                # remembered collection twins it. The
+                # to the second; a comma-ok channel
+                # receive and a map element of a
+                # remembered collection twin it. The
                 # value and collection classifiers
                 # already refuse a helper result at any
                 # other position, so seeding the first
@@ -10058,6 +10955,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if coll_kind is not None:
                         collection_var_sets[coll_kind].add(name)
                     seed_embedded_var(name, part)
+                    channel = channel_expr_kinds(part)
+                    if channel is not None and name != "_":
+                        channel_var_kinds[name] = channel
+                    method_value = method_value_kind(part)
+                    if method_value is not None and name != "_":
+                        method_value_vars[name] = method_value
             if len(parts) == 1 and _GO_MULTIPART_REQUEST_READER.search(
                 parts[0]
             ):
@@ -10267,6 +11170,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     names_set.discard(name)
             seed_embedded_var(name, rhs, embedded_kinds)
+            channel = channel_expr_kinds(rhs)
+            if channel is not None:
+                channel_var_kinds[name] = channel
+            else:
+                channel_var_kinds.pop(name, None)
+            method_value = method_value_kind(rhs)
+            if method_value is not None:
+                method_value_vars[name] = method_value
+            else:
+                method_value_vars.pop(name, None)
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -10385,9 +11298,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 re.DOTALL,
             ) if decl_line else None
             if var_decl is not None:
-                type_text = (
-                    var_decl.group(2).split("=")[0].strip()
+                type_text, _eq, decl_rhs = (
+                    var_decl.group(2).partition("=")
                 )
+                type_text = type_text.strip()
                 if not type_text.startswith("..."):
                     decl_kind = _go_param_type_kind(
                         type_text, alias_kinds
@@ -10395,10 +11309,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     embedded_decl = _go_embedded_type_kind(
                         type_text, embedded_type_map, alias_kinds
                     )
+                    channel_decl = _go_channel_element_kinds(
+                        type_text,
+                        alias_kinds,
+                        embedded_type_map,
+                        channel_type_map,
+                    )
+                    method_decl = (
+                        method_value_kind(decl_rhs)
+                        if decl_rhs.strip()
+                        else None
+                    )
                     for decl_name in var_decl.group(1).split(","):
                         decl_name = decl_name.strip()
                         if decl_name == "_":
                             continue
+                        channel_var_kinds.pop(decl_name, None)
+                        method_value_vars.pop(decl_name, None)
+                        if channel_decl is not None:
+                            channel_var_kinds[decl_name] = (
+                                channel_decl
+                            )
+                        if method_decl is not None:
+                            method_value_vars[decl_name] = (
+                                method_decl
+                            )
                         if decl_kind is not None:
                             seeded = (
                                 collection_var_sets
