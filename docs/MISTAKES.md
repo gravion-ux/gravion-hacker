@@ -3,6 +3,59 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Case clause declarations leaked into the next clause
+
+A name declared in one switch or select clause binds for
+that clause only, but its snapshot rode the whole-switch
+scope, so it kept the clause's value in every later clause
+and a shadowed outer name never came back there; a
+declaration riding the case colon seeded inside and was
+then restored away in the same statement.
+
+- Rejected: `case 1: cl := &http.Client{}` followed by
+  `case 2: cl.Get(v)` flagged, the var, typed-var, dialer,
+  select, default and request-data spellings leaked the
+  same way, an outer client shadowed in one clause stayed
+  clean in the next, and the case-riding declaration
+  audited clean inside its own clause.
+- Corrected: the clause snapshots its own declarations
+  and restores them at the next clause and at the close,
+  so each leaked spelling stays clean while the inside
+  use, an assignment to an outer name, a value handed out
+  and the restored outer name still flag. Pinned by
+  `test_source_go_case_clause_scope_clean`.
+
+Rule: a clause is a scope of its own — the next clause
+reads the outer name, not the previous clause's value.
+
+## 2026-12-10 — Closure parameters leaked past the body
+
+A closure parameter or named result binds for the body
+only, but its seeded memory was never restored, so the
+name kept the parameter's value after the closure; a
+parameter of another package's type or a plain string
+never shadowed the outer name inside either, and a
+parameter beside a single unnamed result type seeded
+nothing at all.
+
+- Rejected: `f := func(cl *http.Client) { ... }` followed
+  by `cl.Get(v)` flagged; the dialer, interface,
+  collection, channel, grouped, immediate, defer and
+  named-result spellings leaked the same way, an outer
+  client shadowed by another package's parameter flagged
+  inside, and request data shadowed by a string
+  parameter flagged inside.
+- Corrected: the bound names snapshot and clear whatever
+  the outer names held and restore it when the body
+  closes, so each leaked spelling stays clean while the
+  inside use, an assignment to an outer name, a value
+  handed out and the restored outer name still flag.
+  Pinned by `test_source_go_closure_param_scope_clean`.
+
+Rule: a parameter is the sink only inside the body that
+bound it — the closure boundary is part of who chooses
+the target.
+
 ## 2026-12-09 — Block and range scope leaked past the block
 
 A name declared inside a plain block (or an if, for or else

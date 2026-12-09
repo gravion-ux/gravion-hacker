@@ -13076,6 +13076,244 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_case_clause_scope_clean(self):
+        # A name declared in one switch or select
+        # clause leaked into the next clause at the
+        # same depth, and a shadowed outer name
+        # never came back there; a declaration
+        # riding the case colon seeded nothing
+        # inside its own clause either. The clause
+        # now snapshots and restores its own
+        # declarations at the next clause and at
+        # the close, while the inside use, an
+        # assignment to an outer name and a value
+        # handed out still flag.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        for code, count in (
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  cl := &http.Client{}\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    switch 1 {\n case 1:\n'
+                '  cl := &other.Client{}\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  cl := &http.Client{}\n'
+                '  _ = cl\n default:\n'
+                '  cl.Get(v)\n }'
+            ), 0),
+            (handler(
+                'ch := make(chan int)\n'
+                '    select {\n case <-ch:\n'
+                '  cl := &http.Client{}\n'
+                '  _ = cl\n default:\n'
+                '  cl.Get(v)\n }'
+            ), 0),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  x := v\n  cl0.Get(x)\n'
+                ' case 2:\n  cl0.Get(x)\n }'
+            ), 1),
+            (handler(
+                'x := v\n    switch 1 {\n'
+                ' case 1:\n'
+                '  x := "https://example.com"\n'
+                '  cl0.Get(x)\n case 2:\n'
+                '  cl0.Get(x)\n }'
+            ), 1),
+            (handler(
+                'switch 1 { case 1: '
+                'cl := &http.Client{}; cl.Get(v); '
+                'case 2: cl.Get(v) }'
+            ), 1),
+            (handler(
+                'switch 1 {\n'
+                ' case 1: cl := &http.Client{}\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  var cl = &http.Client{}\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'switch 1 {\n'
+                ' case 1: var cl *http.Client\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  d := &net.Dialer{}\n'
+                '  _ = d\n case 2:\n'
+                '  d.Dial("tcp", v)\n }'
+            ), 0),
+            (handler(
+                'var cl *http.Client\n'
+                '    switch 1 {\n case 1:\n'
+                '  cl := &other.Client{}\n'
+                '  _ = cl\n case 2:\n'
+                '  cl = &http.Client{}\n }\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var y *http.Client\n'
+                '    switch 1 {\n case 1:\n'
+                '  cl := &http.Client{}\n'
+                '  y = cl\n case 2:\n'
+                '  y.Get(v)\n }'
+            ), 1),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  cl := &http.Client{}\n'
+                '  cl.Get("https://example.com")\n'
+                ' case 2:\n  cl.Get(v)\n }'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_closure_param_scope_clean(self):
+        # A closure parameter or named result kept
+        # its seeded memory after the body closed,
+        # and a parameter of another package's
+        # type or a plain string never shadowed
+        # the outer name inside. The bound names
+        # now snapshot, clear and restore with the
+        # body, while the inside use, an assignment
+        # to an outer name and a value handed out
+        # still flag.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+            (handler(
+                'f := func(cl *http.Client) '
+                '{ cl.Get(v) }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    f := func(cl *other.Client) '
+                '{ cl.Get(v) }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'f := func() (cl *http.Client) '
+                '{ cl.Get(v); return nil }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'f := func(d *net.Dialer) '
+                '{ _ = d }\n'
+                '    _ = f\n    d.Dial("tcp", v)'
+            ), 0),
+            (handler(
+                'f := func(g Getter) { _ = g }\n'
+                '    _ = f\n    g.Get(v)',
+                getter,
+            ), 0),
+            (handler(
+                'f := func(cls []*http.Client) '
+                '{ _ = cls }\n'
+                '    _ = f\n    cls[0].Get(v)'
+            ), 0),
+            (handler(
+                'f := func(ch chan *http.Client) '
+                '{ _ = ch }\n'
+                '    _ = f\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ), 0),
+            (handler(
+                'f := func(cl, cl2 *http.Client) '
+                '{ _ = cl }\n'
+                '    _ = f\n    cl2.Get(v)'
+            ), 0),
+            (handler(
+                'func(cl *http.Client) '
+                '{ _ = cl }(&http.Client{})\n'
+                '    cl.Get(v)'
+            ), 0),
+            (handler(
+                'defer func(cl *http.Client) '
+                '{ _ = cl }(&http.Client{})\n'
+                '    cl.Get(v)'
+            ), 0),
+            (handler(
+                'f := func(cl *http.Client) {\n'
+                '        cl.Get(v)\n    }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'f := func() {\n'
+                '        g := func(cl *http.Client) '
+                '{ _ = cl }\n'
+                '        _ = g\n'
+                '        cl.Get(v)\n    }\n'
+                '    _ = f'
+            ), 0),
+            (handler(
+                'x := v\n'
+                '    f := func(x string) '
+                '{ cl0.Get(x) }\n'
+                '    _ = f\n    cl0.Get(x)'
+            ), 1),
+            (handler(
+                'f := func(cl *http.Client) '
+                '*http.Client { cl.Get(v); '
+                'return nil }\n'
+                '    _ = f\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var y *http.Client\n'
+                '    f := func(cl *http.Client) '
+                '{ y = cl }\n'
+                '    _ = f\n    y.Get(v)'
+            ), 1),
+            (handler(
+                'f := func(cl *other.Client) '
+                '{ cl.Get(v) }\n    _ = f'
+            ), 0),
+            (handler(
+                'f := func(cl *http.Client) '
+                '{ cl.Get("https://example.com") }\n'
+                '    _ = f'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and

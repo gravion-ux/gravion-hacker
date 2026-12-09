@@ -7126,8 +7126,95 @@ def _go_closure_network_kinds(
             balanced[0], line[balanced[1]:], alias_kinds,
             type_map, reconcile,
         )
+        if rest and not rest.startswith("{"):
+            # A single unnamed result type may ride
+            # before the body brace, exactly as the
+            # channel and interface spellings already
+            # allow; it binds no name, so the
+            # parameters still seed inside.
+            result = re.match(
+                r"(?:\*|\[\]|map\[[^\]]+\])\s*"
+                r"[A-Za-z_][\w.]*\s*(?=\{)",
+                rest,
+            )
+            if result is not None:
+                rest = rest[result.end():].lstrip()
         if rest.startswith("{"):
             found.extend(seeds)
+    return found
+
+
+def _go_closure_bound_names(
+    line: str,
+) -> list[tuple[list[str], int]]:
+    """Names a closure literal binds, with its
+    body brace index: parameters and named results
+    alike, whatever their type, so a parameter of
+    another package's type or a plain string still
+    shadows the outer name inside the body. A func
+    type with no body binds nothing."""
+    found: list[tuple[list[str], int]] = []
+    for match in re.finditer(r"(?<![\w.])func\s*\(", line):
+        prefix = line[:match.start()].rstrip()
+        if prefix and not (
+            prefix.endswith((
+                ":=", "=", "(", ",", "{", ";", ":", "[",
+                "<-",
+            ))
+            or re.search(
+                r"\b(?:return|go|defer)$", prefix
+            )
+        ):
+            continue
+        balanced = _go_balanced_parens(line, match.end())
+        if balanced is None:
+            continue
+        names: list[str] = []
+        for slot_names, _type in _go_typed_list_raw_slots(
+            balanced[0]
+        ):
+            names.extend(
+                name for name in slot_names if name != "_"
+            )
+        rest = line[balanced[1]:]
+        stripped = rest.lstrip()
+        if stripped.startswith("("):
+            results = _go_balanced_parens(stripped, 1)
+            if results is not None:
+                for slot_names, _type in (
+                    _go_typed_list_raw_slots(results[0])
+                ):
+                    names.extend(
+                        name for name in slot_names
+                        if name != "_"
+                    )
+        brace = _go_body_brace_index(rest)
+        if brace < 0:
+            continue
+        # The brace must belong to this signature,
+        # not a later block: only a result type may
+        # ride between the parameters and it.
+        between = rest[:brace].strip()
+        if between and not (
+            between.startswith("(")
+            or re.fullmatch(
+                r"(?:\*|\[\s*\d*\s*\]|map\[[^\]]+\]"
+                r"|chan\s+(?:<-|\*|[\w.]+)|<-\s*chan\s+"
+                r"(?:\*|[\w.]+)|[A-Za-z_][\w.]*)"
+                r"(?:\s*\*?\s*[A-Za-z_][\w.]*)?",
+                between,
+            )
+            or re.match(
+                r"(?:struct|interface)\s*\{.*\}\s*$",
+                between, re.DOTALL,
+            )
+            or re.match(
+                r"func\s*\(.*\)\s*(?:\(.*\))?\s*$",
+                between, re.DOTALL,
+            )
+        ):
+            continue
+        found.append((names, balanced[1] + brace))
     return found
 
 
@@ -10294,14 +10381,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     interface_channel_collection_field_methods: dict[
         str, tuple[frozenset, frozenset]
     ] = {}
-    # Type switches and selects being walked: each
+    # Switches and selects being walked: each
     # entry is [bound name or None, body brace
     # depth, entered, snapshot of the shadowed
-    # name, select-case bindings or None]. A
-    # select case binds its receive names for
+    # name, clause bindings]. A clause binds its
+    # receive names and the names it declares for
     # that clause only, so their shadowed memory
     # is restored at the next clause and when
-    # the select closes.
+    # the switch or select closes.
     type_switch_stack: list[list] = []
     # If/for/switch init receives being walked:
     # each entry is [body brace depth, entered,
@@ -12363,11 +12450,136 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             line = line[brace + 1:].strip()
             if not line:
                 continue
+        # An if/for/switch init receive binds its
+        # names for that statement only: once the
+        # body has been entered and the brace depth
+        # drops below it, the shadowed outer memory
+        # is restored, so a use after the statement
+        # reads the outer name, not the received
+        # value. The else branch sits at the body
+        # depth, so it keeps the binding. The
+        # header fragments before the body brace
+        # sit below the body depth too, so the
+        # scope counts as entered only once a
+        # fragment opens the body brace or the
+        # depth reaches the body. A composite
+        # literal brace in a for condition —
+        # len([]int{1}) > 0 — is not the body
+        # brace, so it does not enter the scope.
+        # A scope entered in the same statement as
+        # an outer declaration — f := func(cl
+        # *http.Client) { ... } — sits below that
+        # declaration's own entry, whose depth the
+        # walk is still inside, so the loop above
+        # never reaches it: restore any entered
+        # scope the brace depth has already left,
+        # wherever it sits in the stack.
+        for index in range(
+            len(init_scope_stack) - 1, -1, -1
+        ):
+            entry = init_scope_stack[index]
+            if entry[1] and brace_depth < entry[0]:
+                init_scope_stack.pop(index)
+                for name, snap in entry[2].items():
+                    restore_name(name, snap)
+        while init_scope_stack:
+            top = init_scope_stack[-1]
+            if top[1] and brace_depth < top[0]:
+                init_scope_stack.pop()
+                for name, snap in top[2].items():
+                    restore_name(name, snap)
+                continue
+            if not top[1] and (
+                brace_depth >= top[0]
+                or re.search(
+                    r"(?:^|[\s;)])\{(?:\s|$|[A-Za-z_])",
+                    _GO_STRING_LITERAL.sub('""', line),
+                )
+            ):
+                top[1] = True
+            break
+        # A type switch binds its variable to the
+        # case's type: switch cl := x.(type) with
+        # case *http.Client makes cl the client in
+        # that clause, and the dialer, resolver,
+        # collection, alias, embedded struct,
+        # channel and channel-collection twins bind
+        # the same way. A multi-type case and the
+        # default clause keep the switched value's
+        # own type, so they bind no sink, and a
+        # plain switch or select clause never binds
+        # the outer variable. The shadowed name's
+        # memory is restored when the switch closes.
+        while type_switch_stack:
+            top = type_switch_stack[-1]
+            if brace_depth >= top[1]:
+                top[2] = True
+            if top[2] and brace_depth < top[1]:
+                type_switch_stack.pop()
+                if top[0] is not None and top[3] is not None:
+                    restore_name(top[0], top[3])
+                if len(top) > 4 and top[4]:
+                    for name, snap in top[4].items():
+                        restore_name(name, snap)
+                continue
+            break
+        # A clause's own declarations bind for that
+        # clause only: the next case or default at
+        # the switch or select depth restores
+        # whatever those names held before, so a
+        # use in a later clause reads the outer
+        # memory, not the earlier clause's value,
+        # and a shadowed outer name comes back.
+        if (
+            type_switch_stack
+            and len(type_switch_stack[-1]) > 4
+            and type_switch_stack[-1][4]
+            and brace_depth == type_switch_stack[-1][1]
+            and re.match(
+                r"\s*(?:case\b|default\s*:)", line
+            )
+        ):
+            for name, snap in (
+                type_switch_stack[-1][4].items()
+            ):
+                restore_name(name, snap)
+            type_switch_stack[-1][4] = {}
         # A closure literal binds its parameters
         # and named results the same way while
         # capturing the enclosing locals, so it
         # seeds without a reset — a sink riding on
         # the closure line itself must see it.
+        # Its parameters and named results bind for
+        # the body only: snapshot and clear whatever
+        # the outer names held — a parameter of
+        # another package's type, a plain string or
+        # a method value shadows just as a client
+        # parameter does — seed the body's own
+        # values below, and restore the outer
+        # memory when the body closes, so a use
+        # after the closure reads the outer name
+        # again instead of the parameter.
+        for bound_names, body_brace in (
+            _go_closure_bound_names(line)
+        ):
+            if not bound_names:
+                continue
+            prefix = _GO_STRING_LITERAL.sub(
+                '""', line[:body_brace + 1]
+            )
+            init_scope_stack.append([
+                brace_depth
+                + prefix.count("{") - prefix.count("}"),
+                True,
+                {
+                    name: snapshot_name(name)
+                    for name in bound_names
+                },
+            ])
+            for name in bound_names:
+                clear_name(name)
+                tainted.discard(name)
+                url_tainted.discard(name)
         for param_name, param_kind, param_coll in (
             _go_closure_network_kinds(
                     line, alias_kinds, embedded_type_map,
@@ -12427,63 +12639,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if param_coll else interface_vars
             )
             seeded_methods[param_name] = methods
-        # An if/for/switch init receive binds its
-        # names for that statement only: once the
-        # body has been entered and the brace depth
-        # drops below it, the shadowed outer memory
-        # is restored, so a use after the statement
-        # reads the outer name, not the received
-        # value. The else branch sits at the body
-        # depth, so it keeps the binding. The
-        # header fragments before the body brace
-        # sit below the body depth too, so the
-        # scope counts as entered only once a
-        # fragment opens the body brace or the
-        # depth reaches the body. A composite
-        # literal brace in a for condition —
-        # len([]int{1}) > 0 — is not the body
-        # brace, so it does not enter the scope.
-        while init_scope_stack:
-            top = init_scope_stack[-1]
-            if top[1] and brace_depth < top[0]:
-                init_scope_stack.pop()
-                for name, snap in top[2].items():
-                    restore_name(name, snap)
-                continue
-            if not top[1] and (
-                brace_depth >= top[0]
-                or re.search(
-                    r"(?:^|[\s;)])\{(?:\s|$|[A-Za-z_])",
-                    _GO_STRING_LITERAL.sub('""', line),
-                )
-            ):
-                top[1] = True
-            break
-        # A type switch binds its variable to the
-        # case's type: switch cl := x.(type) with
-        # case *http.Client makes cl the client in
-        # that clause, and the dialer, resolver,
-        # collection, alias, embedded struct,
-        # channel and channel-collection twins bind
-        # the same way. A multi-type case and the
-        # default clause keep the switched value's
-        # own type, so they bind no sink, and a
-        # plain switch or select clause never binds
-        # the outer variable. The shadowed name's
-        # memory is restored when the switch closes.
-        while type_switch_stack:
-            top = type_switch_stack[-1]
-            if brace_depth >= top[1]:
-                top[2] = True
-            if top[2] and brace_depth < top[1]:
-                type_switch_stack.pop()
-                if top[0] is not None and top[3] is not None:
-                    restore_name(top[0], top[3])
-                if len(top) > 4 and top[4]:
-                    for name, snap in top[4].items():
-                        restore_name(name, snap)
-                continue
-            break
         # A name declared inside a block binds for
         # that block only: a plain block, an if, for
         # or else body, a case clause or a closure
@@ -12503,6 +12658,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # entered at once.
         scope_names = None
         scope_depth = brace_depth
+        pending_clause_snapshots = None
         decl_match = None
         var_match = None
         range_decl = re.search(
@@ -12541,7 +12697,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if decl_match is None:
                 var_match = re.search(
-                    r"(?:^|\{)\s*var\s+(?:\(\s*)?"
+                    r"(?:^|\{|(?:case\b[^:]*|default\s*):)"
+                    r"\s*var\s+(?:\(\s*)?"
                     r"([A-Za-z_]\w*"
                     r"(?:\s*,\s*[A-Za-z_]\w*)*)\b",
                     line,
@@ -12568,7 +12725,44 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 for name in scope_names.split(",")
                 if name.strip() and name.strip() != "_"
             }
-            if snapshots:
+            # A declaration directly in a case or
+            # default clause binds for that clause
+            # only, not the whole switch: register
+            # its snapshot with the clause so the
+            # next clause (or the switch close)
+            # restores it, instead of the init-scope
+            # stack, which would keep it until the
+            # switch closes and leak it into every
+            # later clause. A declaration riding the
+            # switch opener's own first clause
+            # registers with the entry pushed below.
+            clause_bindings = None
+            if range_decl is None and snapshots:
+                if (
+                    type_switch_stack
+                    and len(type_switch_stack[-1]) > 4
+                    and isinstance(
+                        type_switch_stack[-1][4], dict
+                    )
+                    and scope_depth
+                    == type_switch_stack[-1][1]
+                ):
+                    clause_bindings = (
+                        type_switch_stack[-1][4]
+                    )
+                elif re.search(
+                    r"\b(?:switch|select)\b.*\{\s*"
+                    r"(?:case\b[^:]*|default\s*):",
+                    line[:found_decl.start(1)],
+                ):
+                    pending_clause_snapshots = {}
+                    clause_bindings = (
+                        pending_clause_snapshots
+                    )
+            if clause_bindings is not None:
+                for name, snap in snapshots.items():
+                    clause_bindings.setdefault(name, snap)
+            elif snapshots:
                 init_scope_stack.append([
                     scope_depth, True, snapshots,
                 ])
@@ -12617,6 +12811,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
             elif var_match is not None and (
                 "{" in line[:var_match.start(1)]
+                or ":" in line[:var_match.start(1)]
             ):
                 # The typed spelling after the brace
                 # — { var cl *http.Client; ... } —
@@ -12747,15 +12942,24 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 clear_name(bound_name)
                 tainted.discard(bound_name)
                 url_tainted.discard(bound_name)
+            switch_keyword = re.search(
+                r"\b(?:switch|select)\b", switch_line
+            )
+            switch_prefix = (
+                switch_line[:switch_keyword.start()]
+                if switch_keyword is not None else ""
+            )
             type_switch_stack.append([
                 bound_name,
-                brace_depth + 1,
+                brace_depth
+                + switch_prefix.count("{")
+                - switch_prefix.count("}")
+                + 1,
                 "{" in switch_line,
                 snapshot,
-                {} if (
-                    bound_name is None
-                    and re.search(r"\bselect\b", switch_line)
-                ) else None,
+                pending_clause_snapshots
+                if pending_clause_snapshots is not None
+                else {},
             ])
         if type_switch_stack and type_switch_stack[-1][0]:
             bound_name = type_switch_stack[-1][0]
@@ -13340,26 +13544,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         names.discard(range_name)
                     for names in collection_var_sets.values():
                         names.discard(range_name)
-        # A select case binds its receive names for
-        # that clause only: the next case or default
-        # clause at the select's own depth restores
-        # whatever those names held before, so a
-        # use in a later clause or after the select
-        # reads the outer memory, not the case's.
-        if (
-            type_switch_stack
-            and len(type_switch_stack[-1]) > 4
-            and type_switch_stack[-1][4]
-            and brace_depth == type_switch_stack[-1][1]
-            and re.match(
-                r"\s*(?:case\b|default\s*:)", line
-            )
-        ):
-            for name, snap in (
-                type_switch_stack[-1][4].items()
-            ):
-                restore_name(name, snap)
-            type_switch_stack[-1][4] = {}
         # A one-line select opens and receives in
         # the same statement — select { case cl :=
         # <-ch: cl.Get(v); default: } — under a
