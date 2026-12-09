@@ -6330,35 +6330,584 @@ def _go_param_type_kind(
         return None
     return (kind, variadic)
 
+# An embedded field promotes the embedded value's
+# methods to the outer struct: type S struct {
+# *http.Client } makes s.Get fetch and s.Client.Get
+# the explicit spelling of the same sink, and the
+# dialer and resolver twins dial and resolve the
+# same way. The maps below remember which struct
+# types embed which network value (directly, through
+# an alias, or through another embedded struct), so
+# a value of that struct type seeds like the value
+# itself. A defined type based on the value has no
+# promoted methods, an own method shadows the
+# promoted one, and embedding the same value twice
+# makes the promoted method ambiguous — each stays
+# clean rather than guessed.
+_GO_EMBEDDED_METHOD_KINDS = {
+    "Get": "client",
+    "Post": "client",
+    "Head": "client",
+    "PostForm": "client",
+    "Dial": "dialer",
+    "DialContext": "dialer",
+    "LookupHost": "resolver",
+    "LookupIPAddr": "resolver",
+    "LookupAddr": "resolver",
+    "LookupCNAME": "resolver",
+    "LookupMX": "resolver",
+    "LookupNS": "resolver",
+    "LookupTXT": "resolver",
+    "LookupSRV": "resolver",
+    "LookupPort": "resolver",
+}
+
+
+def _go_balanced_braces(
+    text: str, start: int,
+) -> tuple[str, int] | None:
+    """The text inside the brace opened just before
+    start, and the index just past its closing
+    brace."""
+    depth = 1
+    index = start
+    while index < len(text) and depth:
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+        index += 1
+    if depth:
+        return None
+    return text[start:index - 1], index
+
+
+def _go_struct_bodies(
+    text: str,
+) -> list[tuple[str | None, str]]:
+    """Every struct body in the file with the type
+    name it declares, if any: a direct type
+    declaration, a grouped declaration, or an
+    anonymous struct type (name None)."""
+    bodies: list[tuple[str | None, str]] = []
+    named_starts: dict[int, str] = {}
+    for match in re.finditer(
+        r"\btype\s+([A-Za-z_]\w*)\s*"
+        r"(?:\[[^\]]*\])?\s*=?\s*struct\s*\{",
+        text,
+    ):
+        named_starts[match.end()] = match.group(1)
+    for match in re.finditer(r"\btype\s*\(", text):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        inner_start = match.end()
+        for grouped in re.finditer(
+            r"(?:^|[;\n])\s*([A-Za-z_]\w*)\s*"
+            r"(?:\[[^\]]*\])?\s*=?\s*struct\s*\{",
+            balanced[0],
+        ):
+            named_starts[inner_start + grouped.end()] = (
+                grouped.group(1)
+            )
+    for match in re.finditer(r"\bstruct\s*\{", text):
+        balanced = _go_balanced_braces(text, match.end())
+        if balanced is None:
+            continue
+        bodies.append(
+            (named_starts.get(match.end()), balanced[0])
+        )
+    return bodies
+
+
+def _go_top_level_declarations(body: str) -> list[str]:
+    """A struct body's own field declarations, with
+    nested brace blocks (an anonymous struct or
+    interface field's body) blanked so their fields
+    are not read as the outer struct's."""
+    chars: list[str] = []
+    depth = 0
+    for char in body:
+        if char == "{":
+            depth += 1
+            chars.append(" ")
+        elif char == "}":
+            depth = max(0, depth - 1)
+            chars.append(" ")
+        elif depth:
+            chars.append("\n" if char == "\n" else " ")
+        else:
+            chars.append(char)
+    declarations = []
+    for declaration in re.split(r"[;\n]", "".join(chars)):
+        declaration = declaration.split("`")[0]
+        declaration = re.sub(r"//.*$", "", declaration)
+        declaration = declaration.strip().rstrip(",").strip()
+        if declaration:
+            declarations.append(declaration)
+    return declarations
+
+
+def _go_embedded_declaration(
+    declaration: str,
+) -> tuple[bool, str] | None:
+    """Whether a struct declaration is an embedded
+    field — a bare type name with no field name —
+    and its pointer flag and type name. A named
+    field, a collection and a qualified type from
+    another package embed nothing here."""
+    match = re.fullmatch(
+        r"(\*?)\s*"
+        r"(http\.Client|net\.Dialer|net\.Resolver"
+        r"|[A-Za-z_]\w*)",
+        declaration,
+    )
+    if match is None:
+        return None
+    return bool(match.group(1)), match.group(2)
+
+
+def _go_embedded_type_maps(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+) -> tuple[
+    dict[str, tuple[frozenset[str], bool, bool]],
+    dict[str, frozenset[str]],
+    dict[str, frozenset[str]],
+]:
+    """Maps for embedded network values.
+
+    The first maps a named type to the network
+    kinds a value of that type promotes, whether
+    the type is a collection of such values, and
+    whether it is already a pointer: struct types
+    embedding the value, aliases of those structs,
+    and aliases of collections of them. The second
+    maps a field name to the kinds it holds where
+    the field is an embedded value or a named field
+    of an embedding struct type; the third is the
+    collection twin. A field name declared with
+    conflicting types is dropped rather than
+    guessed, exactly as a plain field name is.
+    """
+    bodies = _go_struct_bodies(text)
+    # Embedded declarations per named struct type.
+    embedded: dict[str, list[tuple[bool, str]]] = {}
+    conflicted: set[str] = set()
+    for name, body in bodies:
+        if name is None:
+            continue
+        declarations = [
+            found
+            for declaration in _go_top_level_declarations(body)
+            if (found := _go_embedded_declaration(declaration))
+            is not None
+        ]
+        if name in embedded and embedded[name] != declarations:
+            conflicted.add(name)
+        else:
+            embedded[name] = declarations
+    for name in conflicted:
+        embedded.pop(name, None)
+    # An own method shadows the promoted method of
+    # its family, so that kind seeds nothing.
+    shadowed: dict[str, set[str]] = {}
+    for match in re.finditer(
+        r"\bfunc\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?\s*"
+        r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\)\s*"
+        r"([A-Za-z_]\w*)\s*\(",
+        text,
+    ):
+        kind = _GO_EMBEDDED_METHOD_KINDS.get(match.group(2))
+        if kind is not None:
+            shadowed.setdefault(match.group(1), set()).add(kind)
+
+    def direct_kinds(
+        declarations: list[tuple[bool, str]],
+        known: dict[str, tuple[frozenset[str], bool, bool]],
+    ) -> frozenset[str]:
+        counts: dict[str, int] = {}
+        for pointer, type_name in declarations:
+            kinds: frozenset[str] = frozenset()
+            if type_name in _GO_NETWORK_TYPES:
+                kinds = frozenset({_GO_NETWORK_TYPES[type_name]})
+            elif type_name in alias_kinds:
+                kind, is_collection, is_pointer = (
+                    alias_kinds[type_name]
+                )
+                if not is_collection and not (
+                    pointer and is_pointer
+                ):
+                    kinds = frozenset({kind})
+            elif type_name in known:
+                found, is_collection, is_pointer = known[type_name]
+                if not is_collection and not (
+                    pointer and is_pointer
+                ):
+                    kinds = found
+            for kind in kinds:
+                counts[kind] = counts.get(kind, 0) + 1
+        return frozenset(
+            kind for kind, count in counts.items() if count == 1
+        )
+
+    # Alias declarations naming a struct type, a
+    # pointer to one, a collection of one, or an
+    # anonymous struct embedding the value.
+    alias_declarations: list[tuple[str, str]] = [
+        (match.group(1), match.group(2))
+        for match in re.finditer(
+            r"\btype\s+([A-Za-z_]\w*)\s*=\s*([^\n;]+)", text
+        )
+    ]
+    for match in re.finditer(r"\btype\s*\(", text):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        for declaration in re.split(r"[;\n]", balanced[0]):
+            grouped = re.match(
+                r"\s*([A-Za-z_]\w*)\s*=\s*(.+)$", declaration
+            )
+            if grouped is not None:
+                alias_declarations.append(
+                    (grouped.group(1), grouped.group(2))
+                )
+
+    type_map: dict[str, tuple[frozenset[str], bool, bool]] = {}
+    for _ in range(len(embedded) + len(alias_declarations) + 2):
+        changed = False
+        for name, declarations in embedded.items():
+            kinds = direct_kinds(declarations, type_map) - (
+                shadowed.get(name, set())
+            )
+            if not kinds:
+                continue
+            entry = (frozenset(kinds), False, False)
+            if type_map.get(name) != entry:
+                type_map[name] = entry
+                changed = True
+        for name, rhs in alias_declarations:
+            if name in embedded:
+                continue
+            found = _go_embedded_type_kind(
+                rhs, type_map, alias_kinds
+            )
+            if found is None:
+                continue
+            kinds, is_collection = found
+            pointer = rhs.strip().startswith("*")
+            entry = (kinds, is_collection, pointer)
+            if name in type_map and type_map[name] != entry:
+                continue
+            if type_map.get(name) != entry:
+                type_map[name] = entry
+                changed = True
+        if not changed:
+            break
+
+    # Field-name maps, with every declaration of the
+    # name read so a conflicting declaration drops it.
+    scalar_declarations: dict[str, list[frozenset[str] | None]] = {}
+    collection_declarations: dict[
+        str, list[frozenset[str] | None]
+    ] = {}
+    for _name, body in bodies:
+        for declaration in _go_top_level_declarations(body):
+            embedded_decl = _go_embedded_declaration(declaration)
+            if embedded_decl is not None:
+                pointer, type_name = embedded_decl
+                field = type_name.rsplit(".", 1)[-1]
+                kinds = direct_kinds(
+                    [(pointer, type_name)], type_map
+                )
+                scalar_declarations.setdefault(field, []).append(
+                    kinds or None
+                )
+                continue
+            field_match = re.match(
+                r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(.+)$",
+                declaration,
+            )
+            if field_match is None:
+                continue
+            type_text = field_match.group(2).strip()
+            found = _go_embedded_type_kind(
+                type_text, type_map, alias_kinds
+            )
+            if found is not None:
+                kinds, is_collection = found
+                target = (
+                    collection_declarations
+                    if is_collection
+                    else scalar_declarations
+                )
+                for field in field_match.group(1).split(","):
+                    target.setdefault(field.strip(), []).append(
+                        kinds
+                    )
+                continue
+            plain = _go_param_type_kind(type_text, alias_kinds)
+            target = (
+                collection_declarations
+                if plain is not None and plain[1]
+                else scalar_declarations
+            )
+            for field in field_match.group(1).split(","):
+                target.setdefault(field.strip(), []).append(
+                    frozenset({plain[0]})
+                    if plain is not None
+                    else None
+                )
+
+    def settle(
+        declarations: dict[str, list[frozenset[str] | None]],
+    ) -> dict[str, frozenset[str]]:
+        settled: dict[str, frozenset[str]] = {}
+        for field, entries in declarations.items():
+            first = entries[0]
+            if first and all(entry == first for entry in entries):
+                settled[field] = first
+        return settled
+
+    return (
+        type_map,
+        settle(scalar_declarations),
+        settle(collection_declarations),
+    )
+
+
+def _go_embedded_type_kind(
+    typ: str,
+    type_map: dict[str, tuple[frozenset[str], bool, bool]],
+    alias_kinds: dict[str, tuple[str, bool, bool]] | None = None,
+) -> tuple[frozenset[str], bool] | None:
+    """The network kinds a type promotes through an
+    embedded field, and whether the type holds a
+    collection of such values: an embedding struct
+    type or its alias, a pointer, collection,
+    variadic or generic spelling of one, or an
+    anonymous struct embedding the value. The plain
+    network types themselves return None — the
+    plain classification already owns them."""
+    alias_kinds = alias_kinds or {}
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    variadic = value.startswith("...")
+    if variadic:
+        value = value[3:].strip()
+    anonymous = re.fullmatch(
+        r"(\*?)\s*struct\s*\{(.*)\}", value, re.DOTALL
+    )
+    if anonymous is not None:
+        if variadic:
+            return None
+        counts: dict[str, int] = {}
+        for declaration in _go_top_level_declarations(
+            anonymous.group(2)
+        ):
+            embedded_decl = _go_embedded_declaration(declaration)
+            if embedded_decl is None:
+                continue
+            pointer, type_name = embedded_decl
+            kinds: frozenset[str] = frozenset()
+            if type_name in _GO_NETWORK_TYPES:
+                kinds = frozenset({_GO_NETWORK_TYPES[type_name]})
+            elif type_name in alias_kinds:
+                kind, is_collection, is_pointer = (
+                    alias_kinds[type_name]
+                )
+                if not is_collection and not (
+                    pointer and is_pointer
+                ):
+                    kinds = frozenset({kind})
+            elif type_name in type_map:
+                found, is_collection, is_pointer = (
+                    type_map[type_name]
+                )
+                if not is_collection and not (
+                    pointer and is_pointer
+                ):
+                    kinds = found
+            for kind in kinds:
+                counts[kind] = counts.get(kind, 0) + 1
+        kinds = frozenset(
+            kind for kind, count in counts.items() if count == 1
+        )
+        return (kinds, False) if kinds else None
+    collection = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*"
+        r"(\*?)\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?",
+        value,
+    )
+    if collection is not None:
+        if variadic:
+            return None
+        entry = type_map.get(collection.group(2))
+        if entry is None or entry[1]:
+            return None
+        if collection.group(1) and entry[2]:
+            return None
+        return entry[0], True
+    scalar = re.fullmatch(
+        r"(\*?)\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?", value
+    )
+    if scalar is None:
+        return None
+    entry = type_map.get(scalar.group(2))
+    if entry is None:
+        return None
+    kinds, is_collection, is_pointer = entry
+    if is_collection:
+        if scalar.group(1) or variadic:
+            return None
+        return kinds, True
+    if scalar.group(1) and is_pointer:
+        return None
+    return kinds, variadic
+
+
+def _go_typed_list_raw_slots(
+    inner: str,
+) -> list[tuple[list[str], str]]:
+    """Slots of a parameter or result list with each
+    slot's type text kept, in order. Grouped names
+    share one slot's type; a bare name left without
+    a typed partner is an unnamed result of that
+    type."""
+    slots: list[tuple[list[str], str]] = []
+    pending: list[str] = []
+
+    def flush_pending() -> None:
+        for name in pending:
+            slots.append(([], name))
+        pending.clear()
+
+    for part in _go_split_args(inner):
+        part = part.strip()
+        if not part:
+            continue
+        if re.fullmatch(r"[A-Za-z_]\w*", part):
+            pending.append(part)
+            continue
+        typed = re.match(
+            r"^([A-Za-z_]\w*)\s+(.+)$", part, re.DOTALL
+        )
+        if typed is not None and typed.group(1) not in (
+            "chan", "func", "interface", "map", "struct",
+        ):
+            slots.append(
+                ([*pending, typed.group(1)], typed.group(2))
+            )
+            pending = []
+            continue
+        flush_pending()
+        slots.append(([], part))
+    flush_pending()
+    return slots
+
+
+def _go_helper_embedded_kinds(
+    text: str,
+    type_map: dict[str, tuple[frozenset[str], bool, bool]],
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+) -> dict[str, tuple[frozenset[str], int, bool]]:
+    """Map helper names to the embedding struct value
+    they return: a helper declared to return a
+    struct type embedding the client, dialer or
+    resolver (or a collection of one, or the pair
+    spelling) hands back the promoted sink. A name
+    declared with conflicting results is dropped."""
+    kinds: dict[str, tuple[frozenset[str], int, bool] | None] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 300]
+        brace = rest.find("{")
+        signature = rest[:brace] if brace >= 0 else rest
+        if "func" in signature:
+            continue
+        signature = signature.strip()
+        found: tuple[frozenset[str], int, bool] | None = None
+        if signature.startswith("(") and signature.endswith(")"):
+            position = 0
+            for names, type_text in _go_typed_list_raw_slots(
+                signature[1:-1]
+            ):
+                entry = _go_embedded_type_kind(
+                    type_text, type_map, alias_kinds
+                )
+                if entry is not None:
+                    found = (entry[0], position, entry[1])
+                    break
+                position += max(len(names), 1)
+        else:
+            entry = _go_embedded_type_kind(
+                signature, type_map, alias_kinds
+            )
+            if entry is not None:
+                found = (entry[0], 0, entry[1])
+        if found is None:
+            continue
+        name = match.group(1)
+        if name in kinds and kinds[name] != found:
+            kinds[name] = None
+        else:
+            kinds[name] = found
+    return {
+        name: kind for name, kind in kinds.items() if kind is not None
+    }
+
+
 
 def _go_signature_network_kinds(
     params: str,
     rest: str,
     alias_kinds: dict[str, tuple[str, bool, bool]],
+    type_map: (
+        dict[str, tuple[frozenset[str], bool, bool]] | None
+    ) = None,
 ) -> tuple[list[tuple[str, str, bool]], str]:
     """Network values a signature binds in its body:
-    typed parameters and named results alike. The
-    text after the signature is returned so a
+    typed parameters and named results alike, and a
+    parameter or result whose struct type embeds the
+    value, whose promoted methods are the same sink.
+    The text after the signature is returned so a
     closure caller can require its body brace."""
+    type_map = type_map or {}
     found: list[tuple[str, str, bool]] = []
-    for names, kind in _go_typed_list_slots(params, alias_kinds):
-        if kind is not None:
-            found.extend(
-                (name, kind[0], kind[1])
-                for name in names if name != "_"
+
+    def collect(inner: str) -> None:
+        for names, type_text in _go_typed_list_raw_slots(inner):
+            kind = _go_param_type_kind(type_text, alias_kinds)
+            if kind is not None:
+                found.extend(
+                    (name, kind[0], kind[1])
+                    for name in names if name != "_"
+                )
+                continue
+            embedded = _go_embedded_type_kind(
+                type_text, type_map, alias_kinds
             )
+            if embedded is not None:
+                found.extend(
+                    (name, embedded_kind, embedded[1])
+                    for name in names if name != "_"
+                    for embedded_kind in embedded[0]
+                )
+
+    collect(params)
     rest = rest.lstrip()
     if rest.startswith("("):
         balanced = _go_balanced_parens(rest, 1)
         if balanced is not None:
-            for names, kind in _go_typed_list_slots(
-                balanced[0], alias_kinds
-            ):
-                if kind is not None:
-                    found.extend(
-                        (name, kind[0], kind[1])
-                        for name in names if name != "_"
-                    )
+            collect(balanced[0])
             rest = rest[balanced[1]:].lstrip()
     return found, rest
 
@@ -6366,6 +6915,9 @@ def _go_signature_network_kinds(
 def _go_param_network_kinds(
     line: str,
     alias_kinds: dict[str, tuple[str, bool, bool]],
+    type_map: (
+        dict[str, tuple[frozenset[str], bool, bool]] | None
+    ) = None,
 ) -> list[tuple[str, str, bool]]:
     """Network values a func declaration binds.
 
@@ -6376,12 +6928,13 @@ def _go_param_network_kinds(
     to remember, so it is seeded where the func
     reset clears the locals; a named result —
     func h(r) (cl *http.Client) — is the same
-    value under its result name. The receiver
-    seeds nothing, an unnamed result names no
+    value under its result name. A receiver whose
+    struct type embeds the value holds the promoted
+    sink the same way; an unnamed result names no
     variable, and a parameter whose type is a
     func taking a client holds no client itself."""
     match = re.match(
-        r"\s*func\s+(?:\([^)]*\)\s*)?"
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
         r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
         line,
     )
@@ -6391,14 +6944,25 @@ def _go_param_network_kinds(
     if balanced is None:
         return []
     found, _rest = _go_signature_network_kinds(
-        balanced[0], line[balanced[1]:], alias_kinds
+        balanced[0], line[balanced[1]:], alias_kinds, type_map
     )
+    receiver = match.group(1)
+    if receiver:
+        receiver_found, _receiver_rest = (
+            _go_signature_network_kinds(
+                receiver, "", alias_kinds, type_map
+            )
+        )
+        found.extend(receiver_found)
     return found
 
 
 def _go_closure_network_kinds(
     line: str,
     alias_kinds: dict[str, tuple[str, bool, bool]],
+    type_map: (
+        dict[str, tuple[frozenset[str], bool, bool]] | None
+    ) = None,
 ) -> list[tuple[str, str, bool]]:
     """Network values a closure literal binds.
 
@@ -6430,7 +6994,8 @@ def _go_closure_network_kinds(
         if balanced is None:
             continue
         seeds, rest = _go_signature_network_kinds(
-            balanced[0], line[balanced[1]:], alias_kinds
+            balanced[0], line[balanced[1]:], alias_kinds,
+            type_map,
         )
         if rest.startswith("{"):
             found.extend(seeds)
@@ -6771,12 +7336,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     field_name_collection_kinds = _go_struct_field_kinds(
         text, alias_kinds, collection=True
     )
+    # Embedded fields promote the embedded value's
+    # methods: a struct embedding the client, dialer
+    # or resolver (or a struct that does) is that
+    # sink under its own type, and the explicit
+    # embedded field name is the same value.
+    (
+        embedded_type_map,
+        embedded_field_name_kinds,
+        embedded_field_name_collection_kinds,
+    ) = _go_embedded_type_maps(text, alias_kinds)
+    helper_embedded_kinds = _go_helper_embedded_kinds(
+        text, embedded_type_map, alias_kinds
+    )
     # Unclosed composite literals being walked:
     # (field-path prefix, or None for a returned
     # literal whose fields are remembered by name,
     # or "" for a nested value whose own fields
     # are not struct fields of the outer value).
     pending_literals: list[str | None] = []
+    in_var_block = False
 
     def value_kind(rhs: str) -> str | None:
         return _go_network_value_kind(
@@ -6792,6 +7371,216 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             rhs, collection_var_sets, collection_field_sets,
             field_name_collection_kinds,
             helper_collection_kinds, value_kind, alias_kinds,
+        )
+
+    def embedded_rhs_kinds(
+        rhs: str,
+    ) -> tuple[set[str], set[str]]:
+        """Network kinds an embedded-field value hands
+        over, as (scalar kinds, collection kinds): a
+        literal, conversion or new of an embedding
+        struct type, a collection literal or make of
+        one, a remembered variable, field or element,
+        or a helper returning one."""
+        scalar: set[str] = set()
+        collection: set[str] = set()
+        value = rhs.strip().rstrip(",").strip()
+        if value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        literal = re.match(
+            r"&?\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\{",
+            value,
+        )
+        if literal is not None:
+            entry = embedded_type_map.get(literal.group(1))
+            if entry is not None and not entry[2]:
+                if entry[1]:
+                    collection.update(entry[0])
+                else:
+                    scalar.update(entry[0])
+            return scalar, collection
+        anonymous = re.match(r"&?\s*(struct\s*\{)", value)
+        if anonymous is not None:
+            balanced = _go_balanced_braces(
+                value, anonymous.end()
+            )
+            if balanced is not None and value[
+                balanced[1]:
+            ].lstrip().startswith("{"):
+                found = _go_embedded_type_kind(
+                    value[anonymous.start(1):balanced[1]],
+                    embedded_type_map, alias_kinds,
+                )
+                if found is not None:
+                    scalar.update(found[0])
+            return scalar, collection
+        collection_literal = re.match(
+            r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?\s*[A-Za-z_]\w*(?:\[[^\]]*\])?)\s*\{",
+            value,
+        )
+        if collection_literal is not None:
+            found = _go_embedded_type_kind(
+                collection_literal.group(1),
+                embedded_type_map, alias_kinds,
+            )
+            if found is not None:
+                if value.endswith("]") and re.search(
+                    r"\}\s*" + _GO_INDEX + r"$", value
+                ):
+                    scalar.update(found[0])
+                else:
+                    collection.update(found[0])
+            return scalar, collection
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                found = _go_embedded_type_kind(
+                    parts[0], embedded_type_map, alias_kinds
+                )
+                if found is not None:
+                    target = collection if found[1] else scalar
+                    target.update(found[0])
+            return scalar, collection
+        new_value = re.fullmatch(
+            r"new\s*\(\s*([A-Za-z_]\w*)"
+            r"(?:\[[^\]]*\])?\s*\)",
+            value,
+        )
+        if new_value is not None:
+            entry = embedded_type_map.get(new_value.group(1))
+            if entry is not None and not entry[1] and not entry[2]:
+                scalar.update(entry[0])
+            return scalar, collection
+        append = re.match(r"append\s*\(", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                _scalar, found_collection = embedded_rhs_kinds(
+                    parts[0]
+                )
+                collection.update(found_collection)
+            return scalar, collection
+        bare = value.lstrip("&").strip()
+        for kind, names in var_sets.items():
+            if bare in names:
+                scalar.add(kind)
+        for kind, paths in field_sets.items():
+            if bare in paths:
+                scalar.add(kind)
+        for kind, names in collection_var_sets.items():
+            if bare in names:
+                collection.add(kind)
+        for kind, paths in collection_field_sets.items():
+            if bare in paths:
+                collection.add(kind)
+        if re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", bare):
+            last = bare.rsplit(".", 1)[1]
+            scalar.update(
+                embedded_field_name_kinds.get(last, ())
+            )
+            collection.update(
+                embedded_field_name_collection_kinds.get(
+                    last, ()
+                )
+            )
+            return scalar, collection
+        element = re.fullmatch(
+            r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
+            + _GO_INDEX,
+            value,
+        )
+        if element is not None:
+            base = element.group(1)
+            sliced = ":" in value[value.rfind("["):]
+            for kind, names in collection_var_sets.items():
+                if base in names:
+                    (collection if sliced else scalar).add(kind)
+            for kind, paths in collection_field_sets.items():
+                if base in paths:
+                    (collection if sliced else scalar).add(kind)
+            if "." in base:
+                found = (
+                    embedded_field_name_collection_kinds.get(
+                        base.rsplit(".", 1)[1], ()
+                    )
+                )
+                (collection if sliced else scalar).update(found)
+            return scalar, collection
+        helper_element = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)\s*"
+            + _GO_INDEX,
+            value,
+            re.DOTALL,
+        )
+        if helper_element is not None:
+            found = helper_embedded_kinds.get(
+                helper_element.group(1)
+            )
+            if found is not None and found[1] == 0 and found[2]:
+                scalar.update(found[0])
+            return scalar, collection
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+            value,
+            re.DOTALL,
+        )
+        if helper is not None:
+            name = helper.group(1)
+            entry = embedded_type_map.get(name)
+            if entry is not None:
+                # A conversion to the embedding type.
+                target = collection if entry[1] else scalar
+                target.update(entry[0])
+                return scalar, collection
+            found = helper_embedded_kinds.get(name)
+            if found is not None and found[1] == 0:
+                target = collection if found[2] else scalar
+                target.update(found[0])
+        return scalar, collection
+
+    def seed_embedded_var(
+        name: str,
+        rhs: str,
+        kinds: tuple[set[str], set[str]] | None = None,
+    ) -> None:
+        scalar, collection = kinds or embedded_rhs_kinds(rhs)
+        for kind in scalar:
+            var_sets[kind].add(name)
+        for kind in collection:
+            collection_var_sets[kind].add(name)
+
+    def seed_embedded_field(
+        path: str,
+        rhs: str,
+        kinds: tuple[set[str], set[str]] | None = None,
+    ) -> None:
+        scalar, collection = kinds or embedded_rhs_kinds(rhs)
+        for kind in scalar:
+            field_sets[kind].add(path)
+        for kind in collection:
+            collection_field_sets[kind].add(path)
+
+    def embedded_field_known(
+        path: str, kind: str, *, collection: bool = False,
+    ) -> bool:
+        field_map = (
+            embedded_field_name_collection_kinds
+            if collection
+            else embedded_field_name_kinds
+        )
+        return kind in field_map.get(path.rsplit(".", 1)[1], ())
+
+    def embedded_helper_known(
+        name: str, kind: str, *, collection: bool = False,
+    ) -> bool:
+        found = helper_embedded_kinds.get(name)
+        return bool(
+            found is not None
+            and kind in found[0]
+            and found[1] == 0
+            and found[2] == collection
         )
 
     def remember_field(prefix: str | None, field: str,
@@ -6814,6 +7603,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     field_name_collection_kinds.pop(field, None)
                 else:
                     field_name_collection_kinds[field] = coll_kind
+            scalar, collection = embedded_rhs_kinds(rhs)
+            if scalar:
+                existing = embedded_field_name_kinds.get(field)
+                if existing is None or existing == frozenset(
+                    scalar
+                ):
+                    embedded_field_name_kinds[field] = frozenset(
+                        scalar
+                    )
+                else:
+                    embedded_field_name_kinds.pop(field, None)
+            if collection:
+                existing = (
+                    embedded_field_name_collection_kinds.get(field)
+                )
+                if existing is None or existing == frozenset(
+                    collection
+                ):
+                    embedded_field_name_collection_kinds[field] = (
+                        frozenset(collection)
+                    )
+                else:
+                    embedded_field_name_collection_kinds.pop(
+                        field, None
+                    )
             return
         path = f"{prefix}.{field}"
         for name, paths in field_sets.items():
@@ -6826,6 +7640,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 paths.add(path)
             else:
                 paths.discard(path)
+        seed_embedded_field(path, rhs)
         if kind is None and coll_kind is None and (
             _GO_COMPOSITE_LITERAL.match(rhs.strip())
         ):
@@ -7009,14 +7824,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             }
             pending_cache_opts = []
             pending_literals = []
+            in_var_block = False
             # A parameter typed as the network value
             # (or a collection, variadic or alias of
             # it) holds the sink for the whole body,
             # so it seeds the reset locals from the
             # declaration itself.
             for param_name, param_kind, param_coll in (
-                _go_param_network_kinds(line, alias_kinds)
-                + _go_closure_network_kinds(line, alias_kinds)
+                _go_param_network_kinds(
+                    line, alias_kinds, embedded_type_map
+                )
+                + _go_closure_network_kinds(
+                    line, alias_kinds, embedded_type_map
+                )
             ):
                 seeded = (
                     collection_var_sets
@@ -7048,7 +7868,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # seeds without a reset — a sink riding on
         # the closure line itself must see it.
         for param_name, param_kind, param_coll in (
-            _go_closure_network_kinds(line, alias_kinds)
+            _go_closure_network_kinds(
+                    line, alias_kinds, embedded_type_map
+                )
         ):
             seeded = (
                 collection_var_sets if param_coll else var_sets
@@ -7248,12 +8070,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if path in http_client_fields or (
                 field_name_kinds.get(path.rsplit(".", 1)[1])
                 == "client"
-            ):
+            ) or embedded_field_known(path, "client"):
                 args = _go_split_args(line[match.end():])
                 if args:
                     http_client_args.append(args[0])
         for match in _GO_HTTP_CLIENT_HELPER_SINK.finditer(line):
-            if helper_kinds.get(match.group(1)) == ("client", 0):
+            if helper_kinds.get(match.group(1)) == (
+                "client", 0
+            ) or embedded_helper_known(match.group(1), "client"):
                 args = _go_split_args(line[match.end():])
                 if args:
                     http_client_args.append(args[0])
@@ -7270,6 +8094,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 field_name_collection_kinds.get(
                     path.rsplit(".", 1)[1]
                 ) == "client"
+            ) or embedded_field_known(
+                path, "client", collection=True
             ):
                 args = _go_split_args(line[match.end():])
                 if args:
@@ -7285,7 +8111,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ):
             if helper_collection_kinds.get(match.group(1)) == (
                 "client", 0
+            ) or embedded_helper_known(
+                match.group(1), "client", collection=True
             ):
+                args = _go_split_args(line[match.end():])
+                if args:
+                    http_client_args.append(args[0])
+        for match in re.finditer(
+            r"\(?\s*&?\s*([A-Za-z_]\w*)"
+            r"(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"\s*\)?\s*\.(?:Get|Post|Head|PostForm)\s*\(",
+            line,
+        ):
+            entry = embedded_type_map.get(match.group(1))
+            if entry is not None and "client" in entry[0] \
+                    and not entry[1]:
                 args = _go_split_args(line[match.end():])
                 if args:
                     http_client_args.append(args[0])
@@ -7537,13 +8377,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if path in dialer_fields or (
                 field_name_kinds.get(path.rsplit(".", 1)[1])
                 == "dialer"
-            ):
+            ) or embedded_field_known(path, "dialer"):
                 args = _go_split_args(line[match.end():])
                 index = 2 if match.group(2) == "DialContext" else 1
                 if len(args) > index:
                     network_args.append(args[index])
         for match in _GO_DIALER_HELPER_SINK.finditer(line):
-            if helper_kinds.get(match.group(1)) == ("dialer", 0):
+            if helper_kinds.get(match.group(1)) == (
+                "dialer", 0
+            ) or embedded_helper_known(match.group(1), "dialer"):
                 args = _go_split_args(line[match.end():])
                 index = 2 if match.group(2) == "DialContext" else 1
                 if len(args) > index:
@@ -7559,11 +8401,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         field_name_kinds.get(
                             path.rsplit(".", 1)[1]
                         ) == "resolver"
-                    )
+                    ) or embedded_field_known(path, "resolver")
                 else:
                     known = helper_kinds.get(
                         match.group(1)
-                    ) == ("resolver", 0)
+                    ) == ("resolver", 0) or embedded_helper_known(
+                        match.group(1), "resolver"
+                    )
                 if not known:
                     continue
                 args = _go_split_args(line[match.end():])
@@ -7589,6 +8433,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 field_name_collection_kinds.get(
                     path.rsplit(".", 1)[1]
                 ) == "dialer"
+            ) or embedded_field_known(
+                path, "dialer", collection=True
             ):
                 args = _go_split_args(line[match.end():])
                 index = 2 if match.group(2) == "DialContext" else 1
@@ -7602,6 +8448,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for match in _GO_DIALER_HELPER_ELEMENT_SINK.finditer(line):
             if helper_collection_kinds.get(match.group(1)) == (
                 "dialer", 0
+            ) or embedded_helper_known(
+                match.group(1), "dialer", collection=True
             ):
                 args = _go_split_args(line[match.end():])
                 index = 2 if match.group(2) == "DialContext" else 1
@@ -7627,6 +8475,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         or field_name_collection_kinds.get(
                             path.rsplit(".", 1)[1]
                         ) == "resolver"
+                        or embedded_field_known(
+                            path, "resolver", collection=True
+                        )
                     )
                     method = match.group(2)
                 elif kind == "inline":
@@ -7635,7 +8486,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     known = helper_collection_kinds.get(
                         match.group(1)
-                    ) == ("resolver", 0)
+                    ) == ("resolver", 0) or embedded_helper_known(
+                        match.group(1), "resolver", collection=True
+                    )
                     method = match.group(2)
                 if not known:
                     continue
@@ -7645,6 +8498,39 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if method == "LookupSRV"
                     else 2
                     if method == "LookupPort"
+                    else 1
+                )
+                if len(args) > index:
+                    network_args.append(args[index])
+        for match in re.finditer(
+            r"\(?\s*&?\s*([A-Za-z_]\w*)"
+            r"(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"\s*\)?\s*\.(DialContext|Dial)\s*\(",
+            line,
+        ):
+            entry = embedded_type_map.get(match.group(1))
+            if entry is not None and "dialer" in entry[0] \
+                    and not entry[1]:
+                args = _go_split_args(line[match.end():])
+                index = 2 if match.group(2) == "DialContext" else 1
+                if len(args) > index:
+                    network_args.append(args[index])
+        for match in re.finditer(
+            r"\(?\s*&?\s*([A-Za-z_]\w*)"
+            r"(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}"
+            r"\s*\)?\s*\.(LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            entry = embedded_type_map.get(match.group(1))
+            if entry is not None and "resolver" in entry[0] \
+                    and not entry[1]:
+                args = _go_split_args(line[match.end():])
+                method = match.group(2)
+                index = (
+                    3 if method == "LookupSRV"
+                    else 2 if method == "LookupPort"
                     else 1
                 )
                 if len(args) > index:
@@ -8797,11 +9683,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 else:
                     paths.discard(path)
             coll_kind = collection_kind(rhs)
+            embedded_kinds = embedded_rhs_kinds(rhs)
             for name, paths in collection_field_sets.items():
                 if name == coll_kind:
                     paths.add(path)
                 else:
                     paths.discard(path)
+            seed_embedded_field(path, rhs, embedded_kinds)
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -8818,11 +9706,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if element_assign is not None:
             base = element_assign.group(1)
             kind = value_kind(element_assign.group(2))
-            if kind is not None:
+            embedded_scalar, _embedded_coll = embedded_rhs_kinds(
+                element_assign.group(2)
+            )
+            kinds = ({kind} if kind is not None else set()) | (
+                embedded_scalar
+            )
+            for element_kind in kinds:
                 if "." in base:
-                    collection_field_sets[kind].add(base)
+                    collection_field_sets[element_kind].add(base)
                 else:
-                    collection_var_sets[kind].add(base)
+                    collection_var_sets[element_kind].add(base)
             continue
         append_match = _GO_APPEND_ASSIGN.match(line)
         if append_match is not None:
@@ -8900,6 +9794,24 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     collection_var_sets[found_coll[0]].add(
                         names[found_coll[1]]
                     )
+                found_embedded = (
+                    helper_embedded_kinds.get(helper.group(1))
+                    if helper is not None
+                    else None
+                )
+                if (
+                    found_embedded is not None
+                    and found_embedded[1] < len(names)
+                ):
+                    seeded = (
+                        collection_var_sets
+                        if found_embedded[2]
+                        else var_sets
+                    )
+                    for embedded_kind in found_embedded[0]:
+                        seeded[embedded_kind].add(
+                            names[found_embedded[1]]
+                        )
             elif len(parts) == len(names):
                 for name, part in zip(names, parts, strict=True):
                     kind = value_kind(part)
@@ -8908,6 +9820,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     coll_kind = collection_kind(part)
                     if coll_kind is not None:
                         collection_var_sets[coll_kind].add(name)
+                    seed_embedded_var(name, part)
             if len(parts) == 1 and _GO_MULTIPART_REQUEST_READER.search(
                 parts[0]
             ):
@@ -9102,6 +10015,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # literal remembers its network fields
             # under the variable's path instead.
             kind = value_kind(rhs)
+            embedded_kinds = embedded_rhs_kinds(rhs)
             for name_kind, names_set in var_sets.items():
                 if name_kind == kind:
                     names_set.add(name)
@@ -9115,6 +10029,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     names_set.add(name)
                 else:
                     names_set.discard(name)
+            seed_embedded_var(name, rhs, embedded_kinds)
             if kind is None and coll_kind is None and (
                 _GO_COMPOSITE_LITERAL.match(rhs.strip())
             ):
@@ -9202,17 +10117,35 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         else:
             # A typed declaration — var cl http.Client,
             # var cl *http.Client = ..., an alias of
-            # the value or of a collection of it, or
-            # grouped names sharing the type — names
-            # the same remembered value without a
-            # plain assignment for the block above
-            # to read.
+            # the value or of a collection of it, a
+            # struct type embedding the value, or
+            # grouped names sharing the type, in a
+            # grouped var block included — names the
+            # same remembered value without a plain
+            # assignment for the block above to read.
+            decl_line = line.strip()
+            if re.fullmatch(r"var\s*\(", decl_line):
+                in_var_block = True
+                decl_line = ""
+            elif decl_line == ")" and in_var_block:
+                in_var_block = False
+                decl_line = ""
+            elif decl_line.startswith("var ("):
+                in_var_block = True
+                decl_line = decl_line[5:].strip()
+            elif decl_line.startswith("var "):
+                decl_line = decl_line[4:].strip()
+            elif in_var_block:
+                if decl_line.endswith(")"):
+                    in_var_block = False
+                    decl_line = decl_line[:-1].strip()
+            else:
+                decl_line = ""
             var_decl = re.match(
-                r"^\s*var\s+"
-                r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
                 r"\s+(.+)$",
-                line,
-            )
+                decl_line,
+            ) if decl_line else None
             if var_decl is not None:
                 type_text = (
                     var_decl.group(2).split("=")[0].strip()
@@ -9221,17 +10154,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     decl_kind = _go_param_type_kind(
                         type_text, alias_kinds
                     )
-                    if decl_kind is not None:
-                        seeded = (
-                            collection_var_sets
-                            if decl_kind[1] else var_sets
-                        )
-                        for decl_name in (
-                            var_decl.group(1).split(",")
-                        ):
-                            decl_name = decl_name.strip()
-                            if decl_name != "_":
-                                seeded[decl_kind[0]].add(
+                    embedded_decl = _go_embedded_type_kind(
+                        type_text, embedded_type_map, alias_kinds
+                    )
+                    for decl_name in var_decl.group(1).split(","):
+                        decl_name = decl_name.strip()
+                        if decl_name == "_":
+                            continue
+                        if decl_kind is not None:
+                            seeded = (
+                                collection_var_sets
+                                if decl_kind[1] else var_sets
+                            )
+                            seeded[decl_kind[0]].add(decl_name)
+                        if embedded_decl is not None:
+                            seeded = (
+                                collection_var_sets
+                                if embedded_decl[1] else var_sets
+                            )
+                            for embedded_kind in embedded_decl[0]:
+                                seeded[embedded_kind].add(
                                     decl_name
                                 )
     return findings

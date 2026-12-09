@@ -2862,3 +2862,52 @@ target clean.
 
 Rule: an alias is the value under another name in
 every position, not only where it is handed in.
+
+## 2026-12-09 — Explicit embedded field audited clean
+
+An embedded client, dialer or resolver was not
+recognised in a struct declaration, so the explicit
+embedded field spelling reached a request-named
+target clean.
+
+- Rejected: `type S struct { *http.Client }` with
+  `s.Client.Get(v)` after a request read reported
+  nothing; the value, multi-line, alias-embedded,
+  nested-struct and dialer/resolver spellings
+  audited clean the same way.
+- Corrected: the embedded declaration names the
+  field, so `s.Client.Get(v)` and its twins flag
+  their SSRF titles. Another package's value, a
+  defined type without the alias `=`, a conflicting
+  field declaration, a fixed target and a request
+  value as the network name stay clean. Pinned by
+  `test_source_go_embedded_field_explicit_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink is reached through its
+embedded field name.
+
+## 2026-12-09 — Promoted embedded method audited clean
+
+The promoted spelling of the same embedded value
+was recognised in no position, so a struct value
+embedding the client, dialer or resolver reached a
+request-named target clean.
+
+- Rejected: `type S struct { *http.Client }` with
+  `var s S` and `s.Get(v)` after a request read
+  reported nothing; the parameter, receiver,
+  closure, named-result, field, helper-result,
+  collection, literal and dialer/resolver spellings
+  audited clean the same way.
+- Corrected: a value whose struct type embeds the
+  network value holds the promoted sink, so each
+  spelling flags its SSRF title. Another type, a
+  defined type, an own method shadowing the
+  promoted one, an ambiguous double embedding, a
+  fixed target, a request value as the network
+  name and a clean reassignment stay clean. Pinned
+  by `test_source_go_embedded_promoted_method_flagged`.
+
+Rule: an embedded value's methods are the outer
+value's methods — promotion names the same sink.

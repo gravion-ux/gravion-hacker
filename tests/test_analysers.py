@@ -9875,6 +9875,251 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_embedded_field_explicit_flagged(self):
+        # An embedded client, dialer or resolver was
+        # not recognised in a struct declaration, so
+        # the explicit embedded field spelling —
+        # s.Client.Get(v) where S embeds *http.Client
+        # — reached a request-named target clean. Each
+        # spelling now flags; another package's value,
+        # a defined type without the alias =, a
+        # conflicting field declaration, a fixed target
+        # and a request value as the network name stay
+        # clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            embedded + handler(
+                'var s S\n    s.Client.Get(v)'
+            ),
+            'type S struct { http.Client }\n'
+            + handler('var s S\n    s.Client.Get(v)'),
+            'type S struct {\n    *http.Client\n}\n'
+            + handler('var s S\n    s.Client.Get(v)'),
+            'type MyFetch = http.Client\n'
+            'type S struct { *MyFetch }\n'
+            + handler('var s S\n    s.MyFetch.Get(v)'),
+            embedded
+            + 'type T struct { S }\n'
+            + handler('var t T\n    t.S.Get(v)'),
+            embedded
+            + 'type T struct { S }\n'
+            + handler('var t T\n    t.S.Client.Get(v)'),
+            embedded + handler(
+                'var s S\n    s.Client.Get(v)\n'
+                '    s.Client.Post(v, "text/plain", nil)'
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn(
+                "SSRF-prone dynamic URL", titles, code
+            )
+            self.assertEqual(
+                titles.count("SSRF-prone dynamic URL"),
+                2 if "Post" in code else 1,
+                code,
+            )
+        for code in (
+            'type S struct { *net.Dialer }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n    s.Dialer.Dial("tcp", a)\n}',
+            'type S struct { *net.Resolver }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n'
+            '    s.Resolver.LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            'type S struct { *other.Client }\n'
+            + handler('var s S\n    s.Client.Get(v)'),
+            'type MyFetch http.Client\n'
+            'type S struct { *MyFetch }\n'
+            + handler('var s S\n    s.MyFetch.Get(v)'),
+            embedded
+            + 'type T struct { Client *other.Client }\n'
+            + handler('var s S\n    s.Client.Get(v)'),
+            embedded + handler(
+                'var s S\n'
+                '    s.Client.Get("https://example.com")'
+            ),
+            'type S struct { *net.Dialer }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n'
+            '    s.Dialer.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_embedded_promoted_method_flagged(self):
+        # The promoted spelling of the same embedded
+        # value — s.Get(v) on a struct embedding the
+        # client — audited clean in every position the
+        # plain value is recognised: variable,
+        # parameter, receiver, closure, named result,
+        # field, helper result, collection and literal.
+        # Each spelling now flags; another type, a
+        # defined type, an own method shadowing the
+        # promoted one, an ambiguous double embedding,
+        # a fixed target, a request value as the
+        # network name and a clean reassignment stay
+        # clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            embedded + handler('var s S\n    s.Get(v)'),
+            embedded + handler('var s *S\n    s.Get(v)'),
+            embedded + handler(
+                'var (\n        s S\n    )\n    s.Get(v)'
+            ),
+            embedded + handler('s := S{}\n    s.Get(v)'),
+            embedded + handler('s := &S{}\n    s.Get(v)'),
+            embedded + handler('s := new(S)\n    s.Get(v)'),
+            embedded + handler('S{}.Get(v)'),
+            embedded + handler('(&S{}).Get(v)'),
+            handler(
+                'var s struct { *http.Client }\n'
+                '    s.Get(v)'
+            ),
+            'type S[T any] struct { *http.Client }\n'
+            + handler('var s S[int]\n    s.Get(v)'),
+            embedded
+            + 'type T = S\n'
+            + handler('var t T\n    t.Get(v)'),
+            embedded
+            + 'type T struct { S }\n'
+            + handler('var t T\n    t.Get(v)'),
+            embedded
+            + 'type T struct { inner S }\n'
+            + handler('var t T\n    t.inner.Get(v)'),
+            embedded
+            + 'func newS() S { return S{} }\n'
+            + handler('s := newS()\n    s.Get(v)'),
+            embedded
+            + 'func newS() S { return S{} }\n'
+            + handler('newS().Get(v)'),
+            embedded
+            + 'func newS() (S, error) '
+            '{ return S{}, nil }\n'
+            + handler(
+                's, err := newS()\n    _ = err\n    s.Get(v)'
+            ),
+            embedded + handler(
+                'var ss []S\n    ss[0].Get(v)'
+            ),
+            embedded + handler(
+                'ss := []S{{}}\n    ss[0].Get(v)'
+            ),
+            embedded + handler(
+                'var ss []S\n'
+                '    for _, s := range ss { s.Get(v) }'
+            ),
+            embedded
+            + 'type T struct { inners []S }\n'
+            + handler('var t T\n    t.inners[0].Get(v)'),
+            embedded + handler(
+                'f := func(s S) { s.Get(v) }\n    _ = f'
+            ),
+            'type S struct { *http.Client }\n'
+            'func h(r *http.Request, s S) {\n'
+            '    v := r.FormValue("u")\n    s.Get(v)\n}',
+            'type S struct { *http.Client }\n'
+            'func (s S) h(r *http.Request) {\n'
+            '    v := r.FormValue("u")\n    s.Get(v)\n}',
+            'type S struct { *http.Client }\n'
+            'func h(r *http.Request) (s S) {\n'
+            '    v := r.FormValue("u")\n'
+            '    s.Get(v)\n    return\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles, ["SSRF-prone dynamic URL"], code
+            )
+        for code in (
+            'type S struct { *net.Dialer }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n    s.Dial("tcp", a)\n}',
+            'type S struct { *net.Resolver }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n    s.LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        both = (
+            'type S struct { *http.Client; *net.Dialer }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n    s.Get(a)\n'
+            '    s.Dial("tcp", a)\n}'
+        )
+        self.assertEqual(
+            [f.title for f in audit_source(both)],
+            [
+                "SSRF-prone dynamic URL",
+                "SSRF-prone dynamic network address",
+            ],
+            both,
+        )
+        for code in (
+            'type T struct { *other.Client }\n'
+            + handler('var s T\n    s.Get(v)'),
+            embedded
+            + 'type T S\n'
+            + handler('var t T\n    t.Get(v)'),
+            'type MyFetch http.Client\n'
+            'type S struct { *MyFetch }\n'
+            + handler('var s S\n    s.Get(v)'),
+            embedded
+            + 'func (s S) Get(u string) {}\n'
+            + handler('var s S\n    s.Get(v)'),
+            'type A struct { *http.Client }\n'
+            'type B struct { *http.Client }\n'
+            'type S struct { A; B }\n'
+            + handler('var s S\n    s.Get(v)'),
+            embedded + handler(
+                'var s S\n    s.Get("https://example.com")'
+            ),
+            embedded + handler(
+                's := S{}\n    s = nil\n    s.Get(v)'
+            ),
+            'type S struct { *net.Dialer }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    var s S\n'
+            '    s.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
