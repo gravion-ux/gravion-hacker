@@ -3631,3 +3631,56 @@ clean shadow never gave the outer taint back.
 Rule: who chooses the target decides the
 finding, and a name chooses it only inside
 the scope that bound it.
+
+## 2026-12-10 — Struct-field method value audited clean
+
+A struct field declared with the exact signature
+of a client, dialer or resolver method was
+remembered in no position, so calling it through
+the struct reached a request-named target clean.
+
+- Rejected: `type S struct { get func(string)
+  (*http.Response, error) }` with `s.get(v)`
+  after a request read reported nothing; the
+  grouped, collection, alias, anonymous struct,
+  nested, embedded, dialer and resolver
+  spellings audited clean the same way.
+- Corrected: a field declared with that exact
+  signature holds the fetch or dial on any
+  receiver, so each spelling flags its SSRF
+  title. An inexact or conflicting field,
+  another package's type, a fixed target, the
+  bare field name and a clean reassignment of
+  that path stay clean. Pinned by
+  `test_source_go_struct_field_method_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink was declared as a field
+first.
+
+## 2026-12-10 — Channel-of-method-value receive audited clean
+
+A method value received from a channel of that
+exact signature was remembered in no position,
+so the received value reached a request-named
+target clean.
+
+- Rejected: `var ch chan func(string)
+  (*http.Response, error)` with `get := <-ch`
+  and `get(v)` after a request read reported
+  nothing; the make, alias, collection element,
+  range, select, comma-ok, init, parameter,
+  closure, field, helper, asserted, direct-call
+  and dialer spellings audited clean the same
+  way.
+- Corrected: a channel hands back exactly its
+  element type, so each spelling flags its SSRF
+  title. A send-only or inexact channel, a
+  fixed target, a request value as the network
+  name, a conflicting type and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_channel_method_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink arrived over a channel
+first.

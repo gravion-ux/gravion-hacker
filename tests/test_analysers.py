@@ -13968,6 +13968,309 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_struct_field_method_value_flagged(self):
+        # A struct field declared with the exact
+        # signature of a client, dialer or resolver
+        # method seeded nothing, even though calling
+        # it through the struct is that fetch or
+        # dial; only an assignment or literal naming
+        # a remembered method value seeded. It now
+        # seeds from the declaration, while an
+        # inexact or conflicting field, another
+        # package's type, a fixed target, the bare
+        # field name and a clean reassignment of
+        # that path stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        decl = f'type S struct {{ get {fetch} }}\n'
+        for code, count in (
+            (handler('var s S\n    s.get(v)', decl), 1),
+            (handler(
+                'var s S\n    s.get(v)',
+                f'type S struct {{\n get {fetch}\n}}\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.get2(v)',
+                f'type S struct {{ get, get2 {fetch} }}\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.gets[0](v)',
+                f'type S struct {{ gets []{fetch} }}\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.gets["a"](v)',
+                f'type S struct {{ gets map[string]{fetch} }}\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.get(v)',
+                f'type Getter = {fetch}\n'
+                'type S struct { get Getter }\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.gets[0](v)',
+                f'type Getters = []{fetch}\n'
+                'type S struct { gets Getters }\n',
+            ), 1),
+            (handler(
+                f'var s struct {{ get {fetch} }}\n'
+                '    s.get(v)'
+            ), 1),
+            (handler(
+                'var o O\n    o.s.get(v)',
+                decl + 'type O struct { s S }\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.Getter(v)',
+                f'type Getter = {fetch}\n'
+                'type S struct { Getter }\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.dial("tcp", v)',
+                'type S struct { dial func(string, string) '
+                '(net.Conn, error) }\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.lookup(ctx, v)',
+                'type S struct { lookup func(context.Context, '
+                'string) ([]string, error) }\n',
+            ), 1),
+            (
+                decl
+                + 'func h(s S, r *http.Request) { '
+                'v := r.FormValue("u"); s.get(v) }',
+                1,
+            ),
+            (handler(
+                'get := s.get\n    get(v)',
+                decl + 'var s S\n',
+            ), 1),
+            (handler(
+                'var s S\n    get := s.get\n    get(v)',
+                decl,
+            ), 1),
+            (handler(
+                'var s S\n'
+                '    for _, get := range s.gets {\n'
+                '        get(v)\n    }',
+                f'type S struct {{ gets []{fetch} }}\n',
+            ), 1),
+            (handler(
+                'var s S\n    s.get("https://example.com")',
+                decl,
+            ), 0),
+            (handler(
+                'var s S\n    s.get(v)',
+                'type S struct { get func(string) '
+                '(string, error) }\n',
+            ), 0),
+            (handler(
+                'var s S\n    s.get(v)',
+                decl
+                + 'type T struct { get func(int) error }\n',
+            ), 0),
+            (handler(
+                'var s S\n    s.get(v)',
+                decl + f'type T struct {{ get []{fetch} }}\n',
+            ), 0),
+            (handler(
+                'var s S\n    s.get(v)',
+                'type S struct { get other.Getter }\n',
+            ), 0),
+            (handler('get(v)', decl), 0),
+            (handler(
+                'var s S\n    s.get = nil\n    s.get(v)',
+                decl,
+            ), 0),
+            (handler(
+                'var s, t S\n    s.get = nil\n    t.get(v)',
+                decl,
+            ), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_channel_method_value_flagged(self):
+        # A channel of a method value seeded
+        # nothing on receive, even though the
+        # received value is exactly that fetch or
+        # dial; only a channel of the value itself
+        # or of an interface seeded. It now seeds
+        # the same way, while a send-only or inexact
+        # channel, a fixed target, a request value
+        # as the network name, a conflicting type
+        # and a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    get := <-ch\n    get(v)'
+            ), 1),
+            (handler(
+                f'ch := make(chan {fetch})\n'
+                '    get := <-ch\n    get(v)'
+            ), 1),
+            (handler(
+                f'var (\n ch chan {fetch}\n)\n'
+                '    get := <-ch\n    get(v)'
+            ), 1),
+            (handler(
+                'var ch chan Getter\n'
+                '    get := <-ch\n    get(v)',
+                f'type Getter = {fetch}\n',
+            ), 1),
+            (handler(
+                'var ch Ch\n    get := <-ch\n    get(v)',
+                f'type Ch = chan {fetch}\n',
+            ), 1),
+            (handler(
+                f'var ch chan []{fetch}\n'
+                '    gets := <-ch\n    gets[0](v)'
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    for get := range ch {\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    select {\n'
+                '    case get := <-ch:\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    get, ok := <-ch\n'
+                '    _ = ok\n    get(v)'
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    if get := <-ch; get != nil {\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n    (<-ch)(v)'
+            ), 1),
+            (handler(
+                f'var ch chan []{fetch}\n    (<-ch)[0](v)'
+            ), 1),
+            (
+                f'func h(ch chan {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'get := <-ch; get(v) }',
+                1,
+            ),
+            (handler(
+                f'f := func(ch chan {fetch}) '
+                '{ get := <-ch; get(v) }\n    _ = f'
+            ), 1),
+            (handler(
+                'var s S\n    get := <-s.ch\n    get(v)',
+                f'type S struct {{ ch chan {fetch} }}\n',
+            ), 1),
+            (handler(
+                'var s S\n    get := <-s.chs[0]\n    get(v)',
+                f'type S struct {{ chs []chan {fetch} }}\n',
+            ), 1),
+            (handler(
+                'get := <-mk()\n    get(v)',
+                f'func mk() chan {fetch} '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'ch, err := mk()\n    _ = err\n'
+                '    get := <-ch\n    get(v)',
+                f'func mk() (chan {fetch}, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                f'var chs []chan {fetch}\n'
+                '    get := <-chs[0]\n    get(v)'
+            ), 1),
+            (handler(
+                f'for _, ch := range []chan {fetch}{{}} {{\n'
+                '        get := <-ch\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'var x any\n'
+                f'    get := <-x.(chan {fetch})\n'
+                '    get(v)'
+            ), 1),
+            (handler(
+                'var ch chan func(string, string) '
+                '(net.Conn, error)\n'
+                '    dial := <-ch\n    dial("tcp", v)'
+            ), 1),
+            (handler(
+                f'var ch <-chan {fetch}\n'
+                '    get := <-ch\n    get(v)'
+            ), 1),
+            (handler(
+                'get := <-ch\n    get(v)',
+                f'var ch chan {fetch}\n',
+            ), 1),
+            (handler(
+                'get := <-chs[0]\n    get(v)',
+                f'var chs []chan {fetch}\n',
+            ), 1),
+            (handler(
+                f'var ch chan {fetch}\n'
+                '    get := <-ch\n'
+                '    get("https://example.com")'
+            ), 0),
+            (handler(
+                'var ch chan func(string) (string, error)\n'
+                '    get := <-ch\n    get(v)'
+            ), 0),
+            (handler(
+                f'var ch chan<- {fetch}\n'
+                '    get := <-ch\n    get(v)'
+            ), 0),
+            (handler(
+                'var ch chan func(string, string) '
+                '(net.Conn, error)\n'
+                '    dial := <-ch\n'
+                '    dial(v, "example.com:80")'
+            ), 0),
+            (handler(
+                'var ch Ch\n    get := <-ch\n    get(v)',
+                f'type Ch = chan {fetch}\n'
+                'func other() { type Ch chan int; '
+                '_ = Ch(nil) }\n',
+            ), 0),
+            (handler(
+                f'ch := make(chan {fetch})\n'
+                '    ch = make(chan int)\n'
+                '    get := <-ch\n    _ = get'
+            ), 0),
+            (handler(
+                f'{{ var ch chan {fetch}; _ = ch }}\n'
+                '    get := <-ch\n    get(v)'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and
