@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Anonymous mixed embedding flagged in place
+
+The ambiguous-method reconciliation ran for named structs and
+for anonymous literals and assertions, but an anonymous struct
+spelled in a parameter, field or channel position seeded both
+memories unreconciled, so the ambiguous selector flagged; a
+named channel type inverted it, flagging the ambiguous method
+while the remaining methods stayed clean.
+
+- Rejected: `s struct { *http.Client; Getter }` as a parameter,
+  a struct field of that type, and `chan struct { *http.Client;
+  Getter }` receives all flagged `s.Get(v)`; the closure,
+  collection, range, select, nested-embedded and dialer
+  spellings flagged the same way.
+- Corrected: those spellings reconcile against both maps
+  exactly as a named struct does, so the ambiguous selector
+  stays clean while `s.Post(v, ...)`, the explicit
+  `s.Client.Get(v)` / `s.Getter.Get(v)` and a shallower source
+  still flag. Pinned by
+  `test_source_go_anonymous_mixed_embedding_clean`.
+
+Rule: who chooses the target decides the finding, and an
+ambiguous selector chooses nothing wherever its type is spelled.
+
+## 2026-12-09 — Select-case scope leaked past the clause
+
+A select case binds its receive name for that clause only, but
+the seeded memory was never restored, so the name kept the
+received value in later clauses and after the select; an outer
+name shadowed by another package's value also kept its
+interface memory inside the clause.
+
+- Rejected: `case cl := <-ch:` followed by `cl.Get(v)` in the
+  default clause, a later case, or after the select flagged;
+  the one-line, comma-ok and interface spellings leaked the
+  same way.
+- Corrected: the shadowed memory is snapshotted at the case
+  and restored at the next clause and when the select closes,
+  and an empty receive clears the interface memory, so each
+  leaked spelling stays clean while the case use itself, an
+  `=` assignment to an outer name, a value handed out of the
+  clause and the restored outer name still flag. Pinned by
+  `test_source_go_select_case_scope_clean`.
+
+Rule: a name is the sink only inside the scope that bound it —
+the clause boundary is part of who chooses the target.
+
 ## 2026-12-09 — Ambiguous embedded method flagged
 
 A struct embedding both a network value and an interface carrying

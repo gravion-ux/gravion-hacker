@@ -6672,7 +6672,12 @@ def _go_embedded_type_maps(
                 continue
             type_text = field_match.group(2).strip()
             found = _go_embedded_type_kind(
-                type_text, type_map, alias_kinds
+                type_text, type_map, alias_kinds,
+                (
+                    text, alias_kinds, type_map,
+                    interface_type_map,
+                ) if interface_type_map is not None
+                else None,
             )
             if found is not None:
                 kinds, is_collection = found
@@ -6720,6 +6725,7 @@ def _go_embedded_type_kind(
     typ: str,
     type_map: dict[str, tuple[frozenset[str], bool, bool]],
     alias_kinds: dict[str, tuple[str, bool, bool]] | None = None,
+    reconcile: tuple | None = None,
 ) -> tuple[frozenset[str], bool] | None:
     """The network kinds a type promotes through an
     embedded field, and whether the type holds a
@@ -6777,6 +6783,25 @@ def _go_embedded_type_kind(
         kinds = frozenset(
             kind for kind, count in counts.items() if count == 1
         )
+        if reconcile is not None and kinds:
+            # An anonymous struct embedding both a
+            # network value and an interface carrying
+            # the same method promotes it ambiguously,
+            # exactly as a named struct does: the
+            # whole kind no longer seeds, and the
+            # kind's remaining methods are remembered
+            # by method through the interface entry.
+            ambiguous, _remaining = (
+                _go_anonymous_struct_ambiguity(
+                    anonymous.group(3), reconcile
+                )
+            )
+            kinds = frozenset(
+                kind for kind in kinds
+                if kind not in {
+                    item[0] for item in ambiguous
+                }
+            )
         if not kinds:
             return None
         return kinds, bool(anonymous.group(1)) or variadic
@@ -6917,6 +6942,7 @@ def _go_signature_network_kinds(
     type_map: (
         dict[str, tuple[frozenset[str], bool, bool]] | None
     ) = None,
+    reconcile: tuple | None = None,
 ) -> tuple[list[tuple[str, str, bool]], str]:
     """Network values a signature binds in its body:
     typed parameters and named results alike, and a
@@ -6937,7 +6963,7 @@ def _go_signature_network_kinds(
                 )
                 continue
             embedded = _go_embedded_type_kind(
-                type_text, type_map, alias_kinds
+                type_text, type_map, alias_kinds, reconcile
             )
             if embedded is not None:
                 found.extend(
@@ -6962,6 +6988,7 @@ def _go_param_network_kinds(
     type_map: (
         dict[str, tuple[frozenset[str], bool, bool]] | None
     ) = None,
+    reconcile: tuple | None = None,
 ) -> list[tuple[str, str, bool]]:
     """Network values a func declaration binds.
 
@@ -6988,13 +7015,15 @@ def _go_param_network_kinds(
     if balanced is None:
         return []
     found, _rest = _go_signature_network_kinds(
-        balanced[0], line[balanced[1]:], alias_kinds, type_map
+        balanced[0], line[balanced[1]:], alias_kinds,
+        type_map, reconcile,
     )
     receiver = match.group(1)
     if receiver:
         receiver_found, _receiver_rest = (
             _go_signature_network_kinds(
-                receiver, "", alias_kinds, type_map
+                receiver, "", alias_kinds, type_map,
+                reconcile,
             )
         )
         found.extend(receiver_found)
@@ -7007,6 +7036,7 @@ def _go_closure_network_kinds(
     type_map: (
         dict[str, tuple[frozenset[str], bool, bool]] | None
     ) = None,
+    reconcile: tuple | None = None,
 ) -> list[tuple[str, str, bool]]:
     """Network values a closure literal binds.
 
@@ -7039,7 +7069,7 @@ def _go_closure_network_kinds(
             continue
         seeds, rest = _go_signature_network_kinds(
             balanced[0], line[balanced[1]:], alias_kinds,
-            type_map,
+            type_map, reconcile,
         )
         if rest.startswith("{"):
             found.extend(seeds)
@@ -7126,6 +7156,7 @@ def _go_channel_element_kinds(
     channel_type_map: dict[
         str, tuple[frozenset[str], frozenset[str]]
     ] | None = None,
+    reconcile: tuple | None = None,
 ) -> tuple[frozenset[str], frozenset[str]] | None:
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
@@ -7148,40 +7179,12 @@ def _go_channel_element_kinds(
         target = collection if plain[1] else scalar
         target.add(plain[0])
     embedded = _go_embedded_type_kind(
-        element, embedded_type_map, alias_kinds
+        element, embedded_type_map, alias_kinds, reconcile
     )
     if embedded is not None:
         target = collection if embedded[1] else scalar
         target.update(embedded[0])
     return frozenset(scalar), frozenset(collection)
-
-
-def _go_type_declarations(
-    text: str,
-) -> list[tuple[str, str]]:
-    """Type declarations as (name, right-hand side),
-    grouped declarations included."""
-    declarations: list[tuple[str, str]] = [
-        (match.group(1), match.group(2))
-        for match in re.finditer(
-            r"\btype\s+([A-Za-z_]\w*)\s*=?\s*([^\n;]+)",
-            text,
-        )
-    ]
-    for match in re.finditer(r"\btype\s*\(", text):
-        balanced = _go_balanced_parens(text, match.end())
-        if balanced is None:
-            continue
-        for declaration in re.split(r"[;\n]", balanced[0]):
-            grouped = re.match(
-                r"\s*([A-Za-z_]\w*)\s*=?\s*(.+)$",
-                declaration,
-            )
-            if grouped is not None:
-                declarations.append(
-                    (grouped.group(1), grouped.group(2))
-                )
-    return declarations
 
 
 def _go_channel_type_map(
@@ -7190,6 +7193,7 @@ def _go_channel_type_map(
     embedded_type_map: dict[
         str, tuple[frozenset[str], bool, bool]
     ],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
     """Map channel type names to their element kinds.
 
@@ -7201,7 +7205,7 @@ def _go_channel_type_map(
     is a channel of the value. A name declared
     with conflicting types is dropped.
     """
-    declarations = _go_type_declarations(text)
+    declarations = _go_full_type_declarations(text)
     kinds: dict[
         str, tuple[frozenset[str], frozenset[str]] | None
     ] = {}
@@ -7213,7 +7217,8 @@ def _go_channel_type_map(
         }
         for name, rhs in declarations:
             found = _go_channel_element_kinds(
-                rhs, alias_kinds, embedded_type_map, known
+                rhs, alias_kinds, embedded_type_map, known,
+                reconcile,
             )
             if found is None:
                 continue
@@ -7257,6 +7262,7 @@ def _go_channel_collection_element_kinds(
     collection_type_map: dict[
         str, tuple[frozenset[str], frozenset[str]]
     ] | None = None,
+    reconcile: tuple | None = None,
 ) -> tuple[frozenset[str], frozenset[str]] | None:
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
@@ -7272,6 +7278,7 @@ def _go_channel_collection_element_kinds(
             alias_kinds,
             embedded_type_map,
             channel_type_map,
+            reconcile,
         )
     match = re.fullmatch(
         r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
@@ -7286,6 +7293,7 @@ def _go_channel_collection_element_kinds(
         alias_kinds,
         embedded_type_map,
         channel_type_map,
+        reconcile,
     )
 
 
@@ -7298,6 +7306,7 @@ def _go_channel_collection_type_map(
     channel_type_map: dict[
         str, tuple[frozenset[str], frozenset[str]]
     ],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
     """Map collection-of-channels type names to
     their element kinds: type Chs []chan
@@ -7305,7 +7314,7 @@ def _go_channel_collection_type_map(
     another such type, in a grouped declaration
     included. A name declared with conflicting
     types is dropped."""
-    declarations = _go_type_declarations(text)
+    declarations = _go_full_type_declarations(text)
     kinds: dict[
         str, tuple[frozenset[str], frozenset[str]] | None
     ] = {}
@@ -7322,6 +7331,7 @@ def _go_channel_collection_type_map(
                 embedded_type_map,
                 channel_type_map,
                 known,
+                reconcile,
             )
             if found is None:
                 continue
@@ -7876,6 +7886,7 @@ def _go_full_type_declarations(
 def _go_interface_type_entry(
     typ: str,
     known: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> tuple | None:
     """The interface-method entry a type names, as
     (methods, collection, pointer, struct-like): an
@@ -7903,7 +7914,7 @@ def _go_interface_type_entry(
         if variadic:
             return None
         element = _go_interface_type_entry(
-            collection.group(1), known
+            collection.group(1), known, reconcile
         )
         if element is None or element[1]:
             return None
@@ -7932,6 +7943,25 @@ def _go_interface_type_entry(
         methods = _go_struct_body_interface_methods(
             anonymous_struct.group(1), known
         )
+        if reconcile is not None:
+            # The ambiguous method leaves the entry
+            # and the suppressed kind's remaining
+            # methods join it, mirroring the named
+            # struct reconciliation.
+            ambiguous, remaining = (
+                _go_anonymous_struct_ambiguity(
+                    anonymous_struct.group(1), reconcile
+                )
+            )
+            if ambiguous:
+                suppressed = {item[0] for item in ambiguous}
+                methods = frozenset(
+                    item for item in methods
+                    if item not in ambiguous
+                ) | frozenset(
+                    item for item in remaining
+                    if item[0] in suppressed
+                )
         if not methods:
             return None
         return (methods, variadic, pointer, True)
@@ -8341,15 +8371,15 @@ def _go_apply_ambiguous_promotions(
             )
 
 
-def _go_struct_body_ambiguous_methods(
+def _go_struct_body_promoted_sources(
     body: str,
     text: str,
     alias_kinds: dict[str, tuple[str, bool, bool]],
     embedded_type_map: dict,
     interface_type_map: dict,
-) -> frozenset:
-    """Ambiguous promoted methods of an anonymous
-    struct body, by the same depth rule."""
+) -> dict[tuple[str, str], list[int]]:
+    """Depths at which each sink method is
+    promoted to an anonymous struct body."""
     sources: dict[tuple[str, str], list[int]] = {}
     named = _go_promoted_method_sources(
         text, alias_kinds, embedded_type_map,
@@ -8386,6 +8416,22 @@ def _go_struct_body_ambiguous_methods(
         for item, depths in named.get(type_name, {}).items():
             for depth in depths:
                 sources.setdefault(item, []).append(depth + 1)
+    return sources
+
+
+def _go_struct_body_ambiguous_methods(
+    body: str,
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict,
+    interface_type_map: dict,
+) -> frozenset:
+    """Ambiguous promoted methods of an anonymous
+    struct body, by the same depth rule."""
+    sources = _go_struct_body_promoted_sources(
+        body, text, alias_kinds, embedded_type_map,
+        interface_type_map,
+    )
     return frozenset(
         item
         for item, depths in sources.items()
@@ -8393,9 +8439,46 @@ def _go_struct_body_ambiguous_methods(
     )
 
 
+def _go_anonymous_struct_ambiguity(
+    body: str,
+    reconcile: tuple,
+) -> tuple[frozenset, frozenset]:
+    """Ambiguous and remaining promoted methods of
+    an anonymous struct body. The reconcile tuple
+    is (text, alias kinds, embedded type map,
+    interface type map) of the file being read.
+    Fewer than two embedded declarations cannot
+    promote one method from two sources at the
+    same depth here — a single embedded struct
+    was already reconciled under its own name."""
+    embedded_count = sum(
+        1
+        for declaration in _go_top_level_declarations(body)
+        if _go_embedded_declaration(declaration) is not None
+    )
+    if embedded_count < 2:
+        return frozenset(), frozenset()
+    sources = _go_struct_body_promoted_sources(
+        body, reconcile[0], reconcile[1],
+        reconcile[2], reconcile[3],
+    )
+    ambiguous = frozenset(
+        item
+        for item, depths in sources.items()
+        if depths.count(min(depths)) > 1
+    )
+    remaining = frozenset(
+        item
+        for item, depths in sources.items()
+        if depths.count(min(depths)) == 1
+    )
+    return ambiguous, remaining
+
+
 def _go_interface_field_name_methods(
     text: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> tuple[
     dict[str, frozenset[tuple[str, str]]],
     dict[str, frozenset[tuple[str, str]]],
@@ -8433,7 +8516,7 @@ def _go_interface_field_name_methods(
                 continue
             type_text = field_match.group(2).split("`")[0]
             entry = _go_interface_type_entry(
-                type_text.strip(), type_map
+                type_text.strip(), type_map, reconcile
             )
             target = (
                 collection
@@ -8517,6 +8600,7 @@ def _go_signature_interface_methods(
     params: str,
     rest: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> list[tuple[str, frozenset, bool]]:
     """Interface values a signature binds in its
     body: typed parameters and named results."""
@@ -8527,7 +8611,7 @@ def _go_signature_interface_methods(
             inner
         ):
             entry = _go_interface_type_entry(
-                type_text, type_map
+                type_text, type_map, reconcile
             )
             if entry is not None:
                 found.extend(
@@ -8547,6 +8631,7 @@ def _go_signature_interface_methods(
 def _go_param_interface_methods(
     line: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> list[tuple[str, frozenset, bool]]:
     """Interface values a func declaration binds,
     receiver included."""
@@ -8561,12 +8646,13 @@ def _go_param_interface_methods(
     if balanced is None:
         return []
     found = _go_signature_interface_methods(
-        balanced[0], line[balanced[1]:], type_map
+        balanced[0], line[balanced[1]:], type_map,
+        reconcile,
     )
     if match.group(1):
         found.extend(
             _go_signature_interface_methods(
-                match.group(1), "", type_map
+                match.group(1), "", type_map, reconcile
             )
         )
     return found
@@ -8575,6 +8661,7 @@ def _go_param_interface_methods(
 def _go_closure_interface_methods(
     line: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> list[tuple[str, frozenset, bool]]:
     """Interface values a closure literal binds,
     mirroring the network-value closure seeding."""
@@ -8593,7 +8680,8 @@ def _go_closure_interface_methods(
         if balanced is None:
             continue
         seeds = _go_signature_interface_methods(
-            balanced[0], line[balanced[1]:], type_map
+            balanced[0], line[balanced[1]:], type_map,
+            reconcile,
         )
         rest = line[balanced[1]:].lstrip()
         if rest.startswith("("):
@@ -8634,6 +8722,7 @@ def _go_channel_interface_methods(
     channel_type_map: dict[
         str, tuple[frozenset, frozenset]
     ] | None = None,
+    reconcile: tuple | None = None,
 ) -> tuple[frozenset, frozenset] | None:
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
@@ -8652,7 +8741,7 @@ def _go_channel_interface_methods(
     if match is None:
         return None
     entry = _go_interface_type_entry(
-        match.group(1).strip(), type_map
+        match.group(1).strip(), type_map, reconcile
     )
     if entry is None:
         return frozenset(), frozenset()
@@ -8664,6 +8753,7 @@ def _go_channel_interface_methods(
 def _go_channel_interface_type_map(
     text: str,
     type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset, frozenset]]:
     """Map channel type names to the interface
     methods they receive: type Ch chan Getter,
@@ -8683,7 +8773,7 @@ def _go_channel_interface_type_map(
         }
         for name, rhs in declarations:
             found = _go_channel_interface_methods(
-                rhs, type_map, known
+                rhs, type_map, known, reconcile
             )
             if found is None:
                 continue
@@ -8717,6 +8807,7 @@ def _go_channel_collection_interface_methods(
     collection_type_map: dict[
         str, tuple[frozenset, frozenset]
     ] | None = None,
+    reconcile: tuple | None = None,
 ) -> tuple[frozenset, frozenset] | None:
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
@@ -8729,7 +8820,8 @@ def _go_channel_collection_interface_methods(
         return named
     if value.startswith("..."):
         return _go_channel_interface_methods(
-            value[3:].strip(), type_map, channel_type_map
+            value[3:].strip(), type_map, channel_type_map,
+            reconcile,
         )
     match = re.fullmatch(
         r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)",
@@ -8739,7 +8831,8 @@ def _go_channel_collection_interface_methods(
     if match is None:
         return None
     return _go_channel_interface_methods(
-        match.group(1).strip(), type_map, channel_type_map
+        match.group(1).strip(), type_map,
+        channel_type_map, reconcile,
     )
 
 
@@ -8749,6 +8842,7 @@ def _go_channel_collection_interface_type_map(
     channel_type_map: dict[
         str, tuple[frozenset, frozenset]
     ],
+    reconcile: tuple | None = None,
 ) -> dict[str, tuple[frozenset, frozenset]]:
     """Map collection-of-channels type names to
     the interface methods an element channel
@@ -8767,7 +8861,8 @@ def _go_channel_collection_interface_type_map(
         for name, rhs in declarations:
             found = (
                 _go_channel_collection_interface_methods(
-                    rhs, type_map, channel_type_map, known
+                    rhs, type_map, channel_type_map, known,
+                    reconcile,
                 )
             )
             if found is None:
@@ -9954,6 +10049,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds
     )
+    # An anonymous struct embedding both a network
+    # value and an interface carrying the same
+    # method promotes it ambiguously wherever the
+    # type is spelled — parameter, field, channel
+    # element — so those spellings reconcile
+    # against both maps exactly as a named struct
+    # was reconciled while the maps were built.
+    reconcile = (
+        text, alias_kinds, embedded_type_map,
+        interface_type_map,
+    )
+
+    def parse_channel(typ, alias, embedded, chan_map):
+        return _go_channel_element_kinds(
+            typ, alias, embedded, chan_map, reconcile
+        )
     # A channel of the value hands the value back
     # on receive, and a method value taken from
     # the value is the sink under a plain name:
@@ -9964,15 +10075,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # like the other fields; the variables reset
     # at a func boundary.
     channel_type_map = _go_channel_type_map(
-        text, alias_kinds, embedded_type_map
+        text, alias_kinds, embedded_type_map, reconcile
     )
     channel_field_name_kinds = _go_channel_field_name_kinds(
         text, alias_kinds, embedded_type_map,
-        channel_type_map,
+        channel_type_map, parse_channel,
     )
     helper_channel_kinds = _go_helper_channel_kinds(
         text, alias_kinds, embedded_type_map,
-        channel_type_map,
+        channel_type_map, parse_channel,
     )
     # A collection of channels is remembered the
     # same way, one level out: its element is a
@@ -9981,14 +10092,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     channel_collection_type_map = (
         _go_channel_collection_type_map(
             text, alias_kinds, embedded_type_map,
-            channel_type_map,
+            channel_type_map, reconcile,
         )
     )
 
     def parse_channel_collection(typ, alias, embedded, chan_map):
         return _go_channel_collection_element_kinds(
             typ, alias, embedded, chan_map,
-            channel_collection_type_map,
+            channel_collection_type_map, reconcile,
         )
 
     channel_collection_field_name_kinds = (
@@ -10008,7 +10119,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         interface_field_name_methods,
         interface_field_name_collection_methods,
     ) = _go_interface_field_name_methods(
-        text, interface_type_map
+        text, interface_type_map, reconcile
     )
     helper_interface_methods = _go_helper_interface_methods(
         text, interface_type_map
@@ -10020,7 +10131,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # hands the channel back per element.
     interface_channel_type_map = (
         _go_channel_interface_type_map(
-            text, interface_type_map
+            text, interface_type_map, reconcile
         )
     )
 
@@ -10029,7 +10140,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     ):
         return _go_channel_interface_methods(
             typ, interface_type_map,
-            interface_channel_type_map,
+            interface_channel_type_map, reconcile,
         )
 
     interface_channel_field_name_methods = (
@@ -10048,7 +10159,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     interface_channel_collection_type_map = (
         _go_channel_collection_interface_type_map(
             text, interface_type_map,
-            interface_channel_type_map,
+            interface_channel_type_map, reconcile,
         )
     )
 
@@ -10059,6 +10170,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             typ, interface_type_map,
             interface_channel_type_map,
             interface_channel_collection_type_map,
+            reconcile,
         )
 
     interface_channel_collection_field_name_methods = (
@@ -10125,9 +10237,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     interface_channel_collection_field_methods: dict[
         str, tuple[frozenset, frozenset]
     ] = {}
-    # Type switches being walked: each entry is
-    # [bound name or None, body brace depth,
-    # entered, snapshot of the shadowed name].
+    # Type switches and selects being walked: each
+    # entry is [bound name or None, body brace
+    # depth, entered, snapshot of the shadowed
+    # name, select-case bindings or None]. A
+    # select case binds its receive names for
+    # that clause only, so their shadowed memory
+    # is restored at the next clause and when
+    # the select closes.
     type_switch_stack: list[list] = []
     brace_depth = 0
     prev_brace_delta = 0
@@ -10161,6 +10278,77 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # are not struct fields of the outer value).
     pending_literals: list[str | None] = []
     in_var_block = False
+
+    def snapshot_name(name):
+        return (
+            {
+                kind_name: name in names
+                for kind_name, names in var_sets.items()
+            },
+            {
+                kind_name: name in names
+                for kind_name, names in (
+                    collection_var_sets.items()
+                )
+            },
+            channel_var_kinds.get(name),
+            channel_collection_var_kinds.get(name),
+            method_value_vars.get(name),
+            method_value_collection_vars.get(name),
+            interface_vars.get(name),
+            interface_collection_vars.get(name),
+            interface_channel_var_methods.get(name),
+            interface_channel_collection_var_methods.get(
+                name
+            ),
+        )
+
+    def clear_name(name):
+        for names in var_sets.values():
+            names.discard(name)
+        for names in collection_var_sets.values():
+            names.discard(name)
+        channel_var_kinds.pop(name, None)
+        channel_collection_var_kinds.pop(name, None)
+        method_value_vars.pop(name, None)
+        method_value_collection_vars.pop(name, None)
+        interface_vars.pop(name, None)
+        interface_collection_vars.pop(name, None)
+        interface_channel_var_methods.pop(name, None)
+        interface_channel_collection_var_methods.pop(
+            name, None
+        )
+
+    def restore_name(name, snap):
+        for kind_name, names in var_sets.items():
+            if snap[0].get(kind_name):
+                names.add(name)
+            else:
+                names.discard(name)
+        for kind_name, names in (
+            collection_var_sets.items()
+        ):
+            if snap[1].get(kind_name):
+                names.add(name)
+            else:
+                names.discard(name)
+        for store, value in (
+            (channel_var_kinds, snap[2]),
+            (channel_collection_var_kinds, snap[3]),
+            (method_value_vars, snap[4]),
+            (method_value_collection_vars, snap[5]),
+            (interface_vars, snap[6]),
+            (interface_collection_vars, snap[7]),
+            (interface_channel_var_methods, snap[8]),
+            (
+                interface_channel_collection_var_methods,
+                snap[9],
+            ),
+        ):
+            if value is not None:
+                store[name] = value
+            else:
+                store.pop(name, None)
 
     def channel_collection_expr_kinds(
         expr: str,
@@ -10200,16 +10388,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     embedded_type_map,
                     channel_type_map,
                     channel_collection_type_map,
+                    reconcile,
                 )
             return None
         asserted = _go_asserted_type(value)
         if asserted is not None:
-            return _go_channel_collection_element_kinds(
+                return _go_channel_collection_element_kinds(
                 asserted,
                 alias_kinds,
                 embedded_type_map,
                 channel_type_map,
                 channel_collection_type_map,
+                reconcile,
             )
         literal = re.match(
             r"&?\s*((?:\[\s*\d*\s*\]"
@@ -10230,6 +10420,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 embedded_type_map,
                 channel_type_map,
                 channel_collection_type_map,
+                reconcile,
             )
             if found is not None:
                 return found
@@ -10320,15 +10511,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     alias_kinds,
                     embedded_type_map,
                     channel_type_map,
+                    reconcile,
                 )
             return None
         asserted = _go_asserted_type(value)
         if asserted is not None:
-            return _go_channel_element_kinds(
+                return _go_channel_element_kinds(
                 asserted,
                 alias_kinds,
                 embedded_type_map,
                 channel_type_map,
+                reconcile,
             )
         helper = re.fullmatch(
             r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
@@ -10388,16 +10581,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_type_map,
                         interface_channel_type_map,
                         interface_channel_collection_type_map,
+                        reconcile,
                     )
                 )
             return None
         asserted = _go_asserted_type(value)
         if asserted is not None:
-            return _go_channel_collection_interface_methods(
+                return _go_channel_collection_interface_methods(
                 asserted,
                 interface_type_map,
                 interface_channel_type_map,
                 interface_channel_collection_type_map,
+                reconcile,
             )
         literal = re.match(
             r"&?\s*((?:\[\s*\d*\s*\]"
@@ -10414,11 +10609,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
         if literal is not None:
             found = (
-                _go_channel_collection_interface_methods(
+                    _go_channel_collection_interface_methods(
                     literal.group(1),
                     interface_type_map,
                     interface_channel_type_map,
                     interface_channel_collection_type_map,
+                    reconcile,
                 )
             )
             if found is not None:
@@ -10515,14 +10711,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     parts[0],
                     interface_type_map,
                     interface_channel_type_map,
-                )
+                    reconcile,
+            )
             return None
         asserted = _go_asserted_type(value)
         if asserted is not None:
-            return _go_channel_interface_methods(
+                return _go_channel_interface_methods(
                 asserted,
                 interface_type_map,
                 interface_channel_type_map,
+                reconcile,
             )
         helper = re.fullmatch(
             r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
@@ -10622,7 +10820,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         asserted = _go_asserted_type(rhs)
         if asserted is not None:
             found = _go_embedded_type_kind(
-                asserted, embedded_type_map, alias_kinds
+                asserted, embedded_type_map, alias_kinds,
+                reconcile,
             )
             if found is not None:
                 target = collection if found[1] else scalar
@@ -10650,6 +10849,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 found = _go_embedded_type_kind(
                     value[anonymous.start(2):balanced[1]],
                     embedded_type_map, alias_kinds,
+                    reconcile,
                 )
                 if found is not None:
                     if anonymous.group(1):
@@ -10682,7 +10882,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if collection_literal is not None:
             found = _go_embedded_type_kind(
                 collection_literal.group(1),
-                embedded_type_map, alias_kinds,
+                embedded_type_map, alias_kinds, reconcile,
             )
             if found is not None:
                 if value.endswith("]") and re.search(
@@ -10697,7 +10897,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parts = _go_split_args(value[made.end():])
             if parts:
                 found = _go_embedded_type_kind(
-                    parts[0], embedded_type_map, alias_kinds
+                    parts[0], embedded_type_map, alias_kinds,
+                    reconcile,
                 )
                 if found is not None:
                     target = collection if found[1] else scalar
@@ -10996,7 +11197,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         asserted = _go_asserted_type(rhs)
         if asserted is not None:
             entry = _go_interface_type_entry(
-                asserted, interface_type_map
+                asserted, interface_type_map, reconcile
             )
             if entry is not None:
                 return entry[0], entry[1]
@@ -11058,7 +11259,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
         if literal is not None:
             entry = _go_interface_type_entry(
-                literal.group(1), interface_type_map
+                literal.group(1), interface_type_map,
+                reconcile,
             )
             if entry is not None:
                 if value.endswith("]") and re.search(
@@ -11077,7 +11279,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parts = _go_split_args(value[made.end():])
             if parts:
                 entry = _go_interface_type_entry(
-                    parts[0], interface_type_map
+                    parts[0], interface_type_map, reconcile
                 )
                 if entry is not None:
                     return entry[0], entry[1]
@@ -11776,10 +11978,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # as a channel of the value receives it.
             for param_name, param_kind, param_coll in (
                 _go_param_network_kinds(
-                    line, alias_kinds, embedded_type_map
+                    line, alias_kinds, embedded_type_map,
+                    reconcile,
                 )
                 + _go_closure_network_kinds(
-                    line, alias_kinds, embedded_type_map
+                    line, alias_kinds, embedded_type_map,
+                    reconcile,
                 )
             ):
                 seeded = (
@@ -11790,11 +11994,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             for param_name, scalar, collection in (
                 _go_param_channel_kinds(
                     line, alias_kinds, embedded_type_map,
-                    channel_type_map,
+                    channel_type_map, parse_channel,
                 )
                 + _go_closure_channel_kinds(
                     line, alias_kinds, embedded_type_map,
-                    channel_type_map,
+                    channel_type_map, parse_channel,
                 )
             ):
                 channel_var_kinds[param_name] = (
@@ -11847,10 +12051,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 ] = (scalar, collection)
             for param_name, methods, param_coll in (
                 _go_param_interface_methods(
-                    line, interface_type_map
+                    line, interface_type_map, reconcile
                 )
                 + _go_closure_interface_methods(
-                    line, interface_type_map
+                    line, interface_type_map, reconcile
                 )
             ):
                 seeded_methods = (
@@ -11884,7 +12088,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # the closure line itself must see it.
         for param_name, param_kind, param_coll in (
             _go_closure_network_kinds(
-                    line, alias_kinds, embedded_type_map
+                    line, alias_kinds, embedded_type_map,
+                    reconcile,
                 )
         ):
             seeded = (
@@ -11894,7 +12099,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for param_name, scalar, collection in (
             _go_closure_channel_kinds(
                 line, alias_kinds, embedded_type_map,
-                channel_type_map,
+                channel_type_map, parse_channel,
             )
         ):
             channel_var_kinds[param_name] = (
@@ -11932,7 +12137,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ] = (scalar, collection)
         for param_name, methods, param_coll in (
             _go_closure_interface_methods(
-                line, interface_type_map
+                line, interface_type_map, reconcile
             )
         ):
             seeded_methods = (
@@ -11959,71 +12164,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if top[2] and brace_depth < top[1]:
                 type_switch_stack.pop()
                 if top[0] is not None and top[3] is not None:
-                    snap = top[3]
-                    for kind_name, names in var_sets.items():
-                        if snap[0].get(kind_name):
-                            names.add(top[0])
-                        else:
-                            names.discard(top[0])
-                    for kind_name, names in (
-                        collection_var_sets.items()
-                    ):
-                        if snap[1].get(kind_name):
-                            names.add(top[0])
-                        else:
-                            names.discard(top[0])
-                    if snap[2] is not None:
-                        channel_var_kinds[top[0]] = snap[2]
-                    else:
-                        channel_var_kinds.pop(top[0], None)
-                    if snap[3] is not None:
-                        channel_collection_var_kinds[top[0]] = (
-                            snap[3]
-                        )
-                    else:
-                        channel_collection_var_kinds.pop(
-                            top[0], None
-                        )
-                    if snap[4] is not None:
-                        method_value_vars[top[0]] = snap[4]
-                    else:
-                        method_value_vars.pop(top[0], None)
-                    if snap[5] is not None:
-                        method_value_collection_vars[top[0]] = (
-                            snap[5]
-                        )
-                    else:
-                        method_value_collection_vars.pop(
-                            top[0], None
-                        )
-                    if snap[6] is not None:
-                        interface_vars[top[0]] = snap[6]
-                    else:
-                        interface_vars.pop(top[0], None)
-                    if snap[7] is not None:
-                        interface_collection_vars[top[0]] = (
-                            snap[7]
-                        )
-                    else:
-                        interface_collection_vars.pop(
-                            top[0], None
-                        )
-                    if snap[8] is not None:
-                        interface_channel_var_methods[
-                            top[0]
-                        ] = snap[8]
-                    else:
-                        interface_channel_var_methods.pop(
-                            top[0], None
-                        )
-                    if snap[9] is not None:
-                        interface_channel_collection_var_methods[
-                            top[0]
-                        ] = snap[9]
-                    else:
-                        interface_channel_collection_var_methods.pop(
-                            top[0], None
-                        )
+                    restore_name(top[0], top[3])
+                if len(top) > 4 and top[4]:
+                    for name, snap in top[4].items():
+                        restore_name(name, snap)
                 continue
             break
         switch_line = _GO_STRING_LITERAL.sub('""', line)
@@ -12045,57 +12189,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             bound_name = guard.group(1) if guard else None
             snapshot = None
             if bound_name is not None and bound_name != "_":
-                snapshot = (
-                    {
-                        kind_name: bound_name in names
-                        for kind_name, names in var_sets.items()
-                    },
-                    {
-                        kind_name: bound_name in names
-                        for kind_name, names in (
-                            collection_var_sets.items()
-                        )
-                    },
-                    channel_var_kinds.get(bound_name),
-                    channel_collection_var_kinds.get(bound_name),
-                    method_value_vars.get(bound_name),
-                    method_value_collection_vars.get(bound_name),
-                    interface_vars.get(bound_name),
-                    interface_collection_vars.get(bound_name),
-                    interface_channel_var_methods.get(
-                        bound_name
-                    ),
-                    interface_channel_collection_var_methods.get(
-                        bound_name
-                    ),
-                )
-                for names in var_sets.values():
-                    names.discard(bound_name)
-                for names in collection_var_sets.values():
-                    names.discard(bound_name)
-                channel_var_kinds.pop(bound_name, None)
-                channel_collection_var_kinds.pop(
-                    bound_name, None
-                )
-                method_value_vars.pop(bound_name, None)
-                method_value_collection_vars.pop(
-                    bound_name, None
-                )
-                interface_vars.pop(bound_name, None)
-                interface_collection_vars.pop(
-                    bound_name, None
-                )
-                interface_channel_var_methods.pop(
-                    bound_name, None
-                )
-                interface_channel_collection_var_methods.pop(
-                    bound_name, None
-                )
+                snapshot = snapshot_name(bound_name)
+                clear_name(bound_name)
             type_switch_stack.append([
                 bound_name,
                 brace_depth + 1,
                 "{" in switch_line,
                 snapshot,
+                {} if (
+                    bound_name is None
+                    and re.search(r"\bselect\b", switch_line)
+                ) else None,
             ])
         if type_switch_stack and type_switch_stack[-1][0]:
             bound_name = type_switch_stack[-1][0]
@@ -12142,7 +12246,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         target.add(plain[0])
                     embedded = _go_embedded_type_kind(
                         type_text, embedded_type_map,
-                        alias_kinds,
+                        alias_kinds, reconcile,
                     )
                     if embedded is not None:
                         target = (
@@ -12155,6 +12259,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         alias_kinds,
                         embedded_type_map,
                         channel_type_map,
+                        reconcile,
                     )
                     channel_collection = (
                         _go_channel_collection_element_kinds(
@@ -12163,6 +12268,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             embedded_type_map,
                             channel_type_map,
                             channel_collection_type_map,
+                            reconcile,
                         )
                     )
                     interface_channel = (
@@ -12170,6 +12276,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             type_text,
                             interface_type_map,
                             interface_channel_type_map,
+                            reconcile,
                         )
                     )
                     interface_channel_collection = (
@@ -12178,6 +12285,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_type_map,
                             interface_channel_type_map,
                             interface_channel_collection_type_map,
+                            reconcile,
                         )
                     )
                 for kind_name, names in var_sets.items():
@@ -12227,7 +12335,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_entry = None
                 if len(types) == 1:
                     interface_entry = _go_interface_type_entry(
-                        types[0].strip(), interface_type_map
+                        types[0].strip(), interface_type_map,
+                        reconcile,
                     )
                 if interface_entry is not None:
                     seeded_methods = (
@@ -12465,6 +12574,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         names.discard(range_name)
                     for names in collection_var_sets.values():
                         names.discard(range_name)
+        # A select case binds its receive names for
+        # that clause only: the next case or default
+        # clause at the select's own depth restores
+        # whatever those names held before, so a
+        # use in a later clause or after the select
+        # reads the outer memory, not the case's.
+        if (
+            type_switch_stack
+            and len(type_switch_stack[-1]) > 4
+            and type_switch_stack[-1][4]
+            and brace_depth == type_switch_stack[-1][1]
+            and re.match(
+                r"\s*(?:case\b|default\s*:)", line
+            )
+        ):
+            for name, snap in (
+                type_switch_stack[-1][4].items()
+            ):
+                restore_name(name, snap)
+            type_switch_stack[-1][4] = {}
         # A one-line select opens and receives in
         # the same statement — select { case cl :=
         # <-ch: cl.Get(v); default: } — under a
@@ -12490,30 +12619,69 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         for receive_match in (case_receive, init_receive):
             if receive_match is None:
                 continue
+            if (
+                receive_match is case_receive
+                and type_switch_stack
+                and len(type_switch_stack[-1]) > 4
+                and type_switch_stack[-1][4] is not None
+                and ":=" in line[
+                    :line.find("<-", receive_match.start())
+                ]
+            ):
+                # A := receive shadows the outer name
+                # for this clause; an = receive
+                # assigns it and keeps its memory.
+                for name in (
+                    receive_match.group(1),
+                    receive_match.group(2),
+                ):
+                    if (
+                        name and name != "_"
+                        and name not in (
+                            type_switch_stack[-1][4]
+                        )
+                    ):
+                        type_switch_stack[-1][4][name] = (
+                            snapshot_name(name)
+                        )
             received = receive_kinds(receive_match.group(3))
             if received is None:
                 continue
             interface_received = receive_interface_methods(
                 receive_match.group(3)
             )
-            if interface_received is not None and (
-                interface_received[0]
-                or interface_received[1]
-            ):
-                receive_name = receive_match.group(1)
-                if receive_name and receive_name != "_":
-                    if interface_received[0]:
+            if interface_received is not None:
+                # The received value replaces whatever
+                # interface memory the name held: an
+                # empty receive clears it, so a case
+                # shadowing an outer client with
+                # another package's value stays clean
+                # inside the clause.
+                for index, receive_name in enumerate((
+                    receive_match.group(1),
+                    receive_match.group(2),
+                )):
+                    if not receive_name or (
+                        receive_name == "_"
+                    ):
+                        continue
+                    if index == 0 and interface_received[0]:
                         interface_vars[receive_name] = (
                             interface_received[0]
                         )
                         interface_collection_vars.pop(
                             receive_name, None
                         )
-                    else:
+                    elif index == 0 and interface_received[1]:
                         interface_collection_vars[
                             receive_name
                         ] = interface_received[1]
                         interface_vars.pop(receive_name, None)
+                    else:
+                        interface_vars.pop(receive_name, None)
+                        interface_collection_vars.pop(
+                            receive_name, None
+                        )
             for index, name in enumerate((
                 receive_match.group(1),
                 receive_match.group(2),
@@ -12521,8 +12689,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if not name or name == "_":
                     continue
                 method_value_vars.pop(name, None)
+                method_value_collection_vars.pop(name, None)
                 channel_var_kinds.pop(name, None)
                 channel_collection_var_kinds.pop(name, None)
+                interface_channel_var_methods.pop(name, None)
+                interface_channel_collection_var_methods.pop(
+                    name, None
+                )
                 for kind_name, names in var_sets.items():
                     if index == 0 and kind_name in received[0]:
                         names.add(name)
@@ -15692,13 +15865,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         type_text, alias_kinds
                     )
                     embedded_decl = _go_embedded_type_kind(
-                        type_text, embedded_type_map, alias_kinds
+                        type_text, embedded_type_map,
+                        alias_kinds, reconcile,
                     )
                     channel_decl = _go_channel_element_kinds(
                         type_text,
                         alias_kinds,
                         embedded_type_map,
                         channel_type_map,
+                        reconcile,
                     )
                     channel_collection_decl = (
                         _go_channel_collection_element_kinds(
@@ -15707,6 +15882,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             embedded_type_map,
                             channel_type_map,
                             channel_collection_type_map,
+                            reconcile,
                         )
                     )
                     interface_channel_decl = (
@@ -15714,6 +15890,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             type_text,
                             interface_type_map,
                             interface_channel_type_map,
+                            reconcile,
                         )
                     )
                     if interface_channel_decl is None and (
@@ -15730,6 +15907,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_type_map,
                             interface_channel_type_map,
                             interface_channel_collection_type_map,
+                            reconcile,
                         )
                     )
                     if (
@@ -15752,7 +15930,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         else None
                     )
                     interface_decl = _go_interface_type_entry(
-                        type_text, interface_type_map
+                        type_text, interface_type_map,
+                        reconcile,
                     )
                     for decl_name in var_decl.group(1).split(","):
                         decl_name = decl_name.strip()
