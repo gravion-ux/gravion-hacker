@@ -5645,18 +5645,31 @@ def _go_split_args(text: str) -> list[str]:
     return args
 
 
-def _go_strip_comments(line: str) -> str:
-    """Remove `//` and same-line `/* */` comments from a Go
-    line, leaving comment markers inside string, raw-string
-    and rune literals intact, so a chain dot or an open
-    argument list hiding behind a trailing comment is
-    still seen — and the comment cannot swallow the
-    continuation joined onto the line."""
+def _go_strip_comments(
+    line: str, in_block: bool = False, in_raw: bool = False
+) -> tuple[str, bool, bool]:
+    """Remove `//` and `/* */` comments from a Go line,
+    carrying an unclosed block comment (and an unclosed
+    raw string, whose comment markers are literal text)
+    across lines, and leaving comment markers inside
+    string, raw-string and rune literals intact, so a
+    chain dot or an open argument list hiding behind a
+    trailing or multi-line comment is still seen — and
+    the comment cannot swallow the continuation joined
+    onto the line, nor flag a sink written inside it."""
     out: list[str] = []
-    quote: str | None = None
+    quote: str | None = "`" if in_raw else None
     escaped = False
     index = 0
     while index < len(line):
+        if in_block:
+            end = line.find("*/", index)
+            if end == -1:
+                return "".join(out), True, False
+            out.append(" ")
+            index = end + 2
+            in_block = False
+            continue
         char = line[index]
         if quote is not None:
             out.append(char)
@@ -5677,13 +5690,14 @@ def _go_strip_comments(line: str) -> str:
         elif line.startswith("/*", index):
             end = line.find("*/", index + 2)
             if end == -1:
-                break
+                out.append(" ")
+                return "".join(out), True, False
             out.append(" ")
             index = end + 2
         else:
             out.append(char)
             index += 1
-    return "".join(out)
+    return "".join(out), False, quote == "`"
 
 
 def _go_statements(line: str) -> list[str]:
@@ -5783,12 +5797,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # field commas keep their own lines for the
     # pending-literal walk) continues on the next
     # line, so Get( / v) and SetHeader("X", / "a")
-    # are one call.
+    # are one call. A block comment spanning lines
+    # between fragments joins the same way, with
+    # its state carried across lines (a raw string
+    # spanning lines keeps its markers literal), so
+    # the fragments around it are one chain and a
+    # sink written inside the comment flags nothing.
+    # An assignment or concatenation split after its
+    # operator — u := / v, u := "https://" + / v —
+    # is one statement too, so lines ending in an
+    # assignment operator or a lone `+` join as well.
     logical: list[tuple[int, str]] = []
+    in_block = False
+    in_raw = False
     for line_no, raw_line in enumerate(text.split("\n"), start=1):
-        code = _go_strip_comments(raw_line)
+        code, in_block, in_raw = _go_strip_comments(
+            raw_line, in_block, in_raw
+        )
         stripped = _GO_STRING_LITERAL.sub('""', code).strip()
-        prev_code = _go_strip_comments(logical[-1][1]) if logical else ""
+        prev_code = logical[-1][1] if logical else ""
         prev_stripped = _GO_STRING_LITERAL.sub(
             '""', prev_code
         ).rstrip()
@@ -5804,13 +5831,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 and prev_stripped.count("(")
                 > prev_stripped.count(")")
             )
+            or re.search(
+                r"(?::=|\+=|(?<![=!<>+\-*/%&|^])=(?!=)"
+                r"|(?<![+])\+(?![+]))$",
+                prev_stripped,
+            )
         ):
             logical[-1] = (
                 logical[-1][0],
                 prev_code.rstrip() + code.strip(),
             )
         else:
-            logical.append((line_no, raw_line))
+            logical.append((line_no, code))
     expanded: list[tuple[int, str]] = []
     for line_no, raw_line in logical:
         for statement in _go_statements(raw_line):

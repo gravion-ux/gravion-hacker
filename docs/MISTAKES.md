@@ -2465,3 +2465,49 @@ across lines audited clean fragment by fragment.
 Rule: a line break inside an argument list does not
 change who chooses the target — the call is one call,
 however it is wrapped.
+
+## 2026-12-09 — Multi-line block comment between chain fragments audited clean
+
+A same-line comment after a chain dot was stripped,
+but a block comment spanning lines between fragments
+broke the join and the chain audited clean — while a
+sink written inside such a comment flagged.
+
+- Rejected: `resty.New(). /* client` then `still */`
+  then `R().Get(v)`, the comment-before-leading-dot
+  and comment-only spellings and
+  `options.Client(). /* store` before `ApplyURI(v)`
+  produced no finding; a commented-out sink did.
+- Corrected: block-comment state is carried across
+  lines (raw-string markers stay literal), so each
+  spelling flags its target and a sink inside the
+  comment flags nothing. A fixed target, another
+  receiver and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_multiline_block_comment_chain_flagged`.
+
+Rule: a comment spanning lines beside a chain dot
+does not end the chain — and code inside a comment
+is not code, however many lines it spans.
+
+## 2026-12-09 — Assignment split after its operator audited clean
+
+An assignment or concatenation on one line flagged,
+but splitting after the operator audited clean
+fragment by fragment.
+
+- Rejected: `u :=` then `c.Query("u")`,
+  `u := "https://" +` then `v`, the `+=`, cache
+  target-field, cache field-assignment and command
+  spellings produced no finding.
+- Corrected: a line ending in an assignment
+  operator or a lone `+` joins the next line, so
+  each spelling flags its target. A fixed target,
+  another receiver, a clean reassignment and a
+  fixed cache target with a request password stay
+  clean. Pinned by
+  `test_source_go_operator_split_assignment_flagged`.
+
+Rule: a line break after an operator does not
+change who chooses the target — the assignment is
+one statement, however it is wrapped.
