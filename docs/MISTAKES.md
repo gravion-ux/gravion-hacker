@@ -3014,3 +3014,62 @@ clean the same way.
 Rule: who chooses the target decides the finding,
 not whether the sink was detached from its
 receiver first.
+
+## 2026-12-09 — Type-switch value audited clean
+
+A client, dialer or resolver bound by a type
+switch was remembered in no position, so the
+case value reached a request-named target
+clean.
+
+- Rejected: `switch cl := x.(type)` with
+  `case *http.Client:` and `cl.Get(v)` after a
+  request read reported nothing; the init
+  statement, one-line, collection, alias,
+  embedded, anonymous struct, channel,
+  channel-collection, method-value and
+  dialer/resolver spellings audited clean the
+  same way.
+- Corrected: a single-type case binds the
+  variable to exactly that type, so each
+  spelling flags its SSRF title. A multi-type
+  case, the default and nil clauses, another
+  package's value, a defined type, a fixed
+  target and a method of another family stay
+  clean, and a shadowed name's memory is
+  restored when the switch closes. Pinned by
+  `test_source_go_type_switch_value_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the sink was asserted out of an
+interface by a switch first.
+
+## 2026-12-09 — Channel-collection receive audited clean
+
+A client, dialer or resolver received from an
+element of a collection of channels was
+remembered in no position, so the received
+value reached a request-named target clean.
+
+- Rejected: `chs := []chan *http.Client{...}`
+  with `cl := <-chs[0]` and `cl.Get(v)` after
+  a request read reported nothing; the map,
+  parameter, variadic, var, make, alias type,
+  named channel element, field, helper,
+  asserted, append, element-assignment, range,
+  select, comma-ok, closure, embedded,
+  collection-element and dialer/resolver
+  spellings audited clean the same way.
+- Corrected: an element of a collection of
+  channels is the channel itself, so each
+  spelling flags its SSRF title. Another
+  package's value, a defined element type, a
+  send-only element channel, a fixed target, a
+  receive from the collection itself, the
+  range index and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_channel_collection_receive_flagged`.
+
+Rule: who chooses the target decides the finding,
+not whether the channel arrived inside a
+collection first.

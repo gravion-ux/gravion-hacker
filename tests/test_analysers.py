@@ -10784,6 +10784,435 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_type_switch_value_flagged(self):
+        # A type-switch bound client, dialer or
+        # resolver — switch cl := x.(type) with
+        # case *http.Client — was remembered in no
+        # position, so the case value reached a
+        # request-named target clean. Each spelling
+        # now flags; a multi-type case, the default
+        # and nil clauses, another package's value,
+        # a defined type and a fixed target stay
+        # clean, and a shadowed name's memory is
+        # restored when the switch closes.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch _ = x; cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) { '
+                'case *http.Client: cl.Get(v) }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cls := x.(type) {\n'
+                '    case []*http.Client:\n'
+                '        cls[0].Get(v)\n    }'
+            ),
+            'type MyFetch = http.Client\n' + handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *MyFetch:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            embedded + handler(
+                'var x any\n'
+                '    switch s := x.(type) {\n'
+                '    case S:\n'
+                '        s.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch s := x.(type) {\n'
+                '    case struct { *http.Client }:\n'
+                '        s.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch ch := x.(type) {\n'
+                '    case chan *http.Client:\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch chs := x.(type) {\n'
+                '    case []chan *http.Client:\n'
+                '        cl := <-chs[0]\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case string:\n'
+                '        _ = cl\n'
+                '    case *http.Client:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        get := cl.Get\n'
+                '        get(v)\n    }'
+            ),
+            handler(
+                'cl := &http.Client{}\n'
+                '    var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case string:\n'
+                '        _ = cl\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    ch := make(chan *http.Client)\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        select {\n'
+                '        case c2 := <-ch:\n'
+                '            _ = c2\n        }\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        switch y := x.(type) {\n'
+                '        case string:\n'
+                '            _ = y\n        }\n'
+                '        cl.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            handler(
+                'var x any\n'
+                '    switch d := x.(type) {\n'
+                '    case *net.Dialer:\n'
+                '        d.Dial("tcp", v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch rs := x.(type) {\n'
+                '    case *net.Resolver:\n'
+                '        rs.LookupHost(nil, v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client, *net.Dialer:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        _ = cl\n'
+                '    case string:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    default:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case nil:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *other.Client:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *MyFetch:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *http.Client:\n'
+                '        cl.Get("https://example.com")\n'
+                '    }'
+            ),
+            handler(
+                'var x any\n'
+                '    switch cl := x.(type) {\n'
+                '    case *net.Dialer:\n'
+                '        cl.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_channel_collection_receive_flagged(self):
+        # A client, dialer or resolver received
+        # from an element of a collection of
+        # channels — cl := <-chs[0] — was remembered
+        # in no position, so the received value
+        # reached a request-named target clean.
+        # Each spelling now flags; another
+        # package's value, a defined element type,
+        # a send-only element channel, a fixed
+        # target, a receive from the collection
+        # itself, the range index and a clean
+        # reassignment stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        for code in (
+            'func h(r *http.Request, '
+            'chs []chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-chs[0]\n    cl.Get(v)\n}',
+            'func h(r *http.Request, '
+            'chs ...chan *http.Client) {\n'
+            '    v := r.FormValue("u")\n'
+            '    cl := <-chs[0]\n    cl.Get(v)\n}',
+            handler(
+                'chs := []chan *http.Client'
+                '{make(chan *http.Client)}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    (<-chs[0]).Get(v)'
+            ),
+            handler(
+                'm := map[string]chan *http.Client{}\n'
+                '    cl := <-m["a"]\n    cl.Get(v)'
+            ),
+            handler(
+                'var chs []chan *http.Client\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'var (\n'
+                '        chs []chan *http.Client\n'
+                '    )\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := make([]chan *http.Client, 0)\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'type Chs []chan *http.Client\n' + handler(
+                'var chs Chs\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'type Chs = []chan *http.Client\n' + handler(
+                'chs := Chs{}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'type Ch = chan *http.Client\n' + handler(
+                'chs := []Ch{}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'type T struct { chs []chan *http.Client }\n'
+            + handler(
+                'var t T\n'
+                '    cl := <-t.chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                's.chs = []chan *http.Client{}\n'
+                '    cl := <-s.chs[0]\n    cl.Get(v)'
+            ),
+            'type T struct { chs []chan *http.Client }\n'
+            + handler(
+                't := T{chs: []chan *http.Client{}}\n'
+                '    cl := <-t.chs[0]\n    cl.Get(v)'
+            ),
+            'func getChs() []chan *http.Client '
+            '{ return nil }\n' + handler(
+                'chs := getChs()\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'func getChs() []chan *http.Client '
+            '{ return nil }\n' + handler(
+                'cl := <-getChs()[0]\n    cl.Get(v)'
+            ),
+            'func getChs() ([]chan *http.Client, error) '
+            '{\n    return nil, nil\n}\n' + handler(
+                'chs, err := getChs()\n    _ = err\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    chs := x.([]chan *http.Client)\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'var x any\n'
+                '    cl := <-x.([]chan *http.Client)[0]\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'var chs []chan *http.Client\n'
+                '    chs = append(chs, '
+                'make(chan *http.Client))\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := make([]chan *http.Client, 1)\n'
+                '    chs[0] = make(chan *http.Client)\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    chs2 := chs\n'
+                '    cl := <-chs2[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    sub := chs[:]\n'
+                '    cl := <-sub[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    cl, ok := <-chs[0]\n    _ = ok\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'm := map[string]chan *http.Client{}\n'
+                '    ch, ok := m["a"]\n    _ = ok\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    select {\n'
+                '    case cl := <-chs[0]:\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    for _, ch := range chs {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'f := func(chs []chan *http.Client) {\n'
+                '        cl := <-chs[0]\n'
+                '        cl.Get(v)\n    }\n    _ = f'
+            ),
+            embedded + handler(
+                'chs := []chan S{}\n'
+                '    s := <-chs[0]\n    s.Get(v)'
+            ),
+            handler(
+                'chs := []chan []*http.Client{}\n'
+                '    cls := <-chs[0]\n'
+                '    cls[0].Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            handler(
+                'm := make(map[string]chan *net.Dialer)\n'
+                '    d := <-m["a"]\n'
+                '    d.Dial("tcp", v)'
+            ),
+            handler(
+                'chs := []chan *net.Resolver{}\n'
+                '    rs := <-chs[0]\n'
+                '    rs.LookupHost(nil, v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'chs := []chan<- *http.Client{}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *other.Client{}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'chs := []chan *MyFetch{}\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    cl := <-chs[0]\n'
+                '    cl.Get("https://example.com")'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    chs = nil\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    cl := <-chs\n    cl.Get(v)'
+            ),
+            handler(
+                'chs := []chan *http.Client{}\n'
+                '    for ch := range chs {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'chs := []chan *net.Dialer{}\n'
+                '    d := <-chs[0]\n    d.Get(v)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
