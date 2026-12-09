@@ -5024,6 +5024,38 @@ _GO_RESOLVER_LOOKUP_SINK = re.compile(
     r"\bresolver\.(?:LookupHost|LookupIPAddr|LookupAddr"
     r"|LookupCNAME|LookupMX|LookupNS|LookupTXT)\s*\("
 )
+# A standard client, dialer or resolver held in an
+# arbitrary variable — cl := &http.Client{};
+# cl.Get(v) — fetches, dials or resolves exactly
+# like the named spellings above, but no receiver
+# name gives it away. Such values are remembered
+# from their constructors (aliases included), so
+# the same method on another receiver stays clean;
+# an inline literal receiver needs no memory.
+_GO_HTTP_CLIENT_VAR_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(?:Get|Post|Head|PostForm)\s*\("
+)
+_GO_HTTP_CLIENT_INLINE_SINK = re.compile(
+    r"\(\s*&\s*http\.Client\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)"
+    r"\.(?:Get|Post|Head|PostForm)\s*\("
+)
+_GO_DIALER_VAR_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(DialContext|Dial)\s*\("
+)
+_GO_DIALER_INLINE_SINK = re.compile(
+    r"\(\s*&\s*net\.Dialer\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)"
+    r"\.(DialContext|Dial)\s*\("
+)
+_GO_RESOLVER_VAR_SINK = re.compile(
+    r"\b([A-Za-z_]\w*)\.(LookupHost|LookupIPAddr|LookupAddr"
+    r"|LookupCNAME|LookupMX|LookupNS|LookupTXT|LookupSRV"
+    r"|LookupPort)\s*\("
+)
+_GO_RESOLVER_INLINE_SINK = re.compile(
+    r"\(\s*&\s*net\.Resolver\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)"
+    r"\.(LookupHost|LookupIPAddr|LookupAddr|LookupCNAME"
+    r"|LookupMX|LookupNS|LookupTXT|LookupSRV|LookupPort)\s*\("
+)
 # A response header value copied from request
 # data lets the caller steer response headers
 # (cache poisoning, reflected header values):
@@ -5790,6 +5822,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     fast_request_vars: set[str] = set()
     resty_client_vars: set[str] = set()
     resty_request_vars: set[str] = set()
+    http_client_vars: set[str] = set()
+    dialer_vars: set[str] = set()
+    resolver_vars: set[str] = set()
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
     # literal, brace depth, in a slice-valued
@@ -5902,6 +5937,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             fast_request_vars = set()
             resty_client_vars = set()
             resty_request_vars = set()
+            http_client_vars = set()
+            dialer_vars = set()
+            resolver_vars = set()
             pending_cache_opts = []
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
@@ -6061,6 +6099,42 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "never interpolate untrusted input into the URL.",
                     )
                 )
+        # No url_build_guarded and no call-read
+        # stand-down here: no call-site pattern owns
+        # an arbitrary receiver, so a concatenated
+        # URL or an inline request read handed to a
+        # remembered client must flag here or nowhere.
+        http_client_args: list[str] = []
+        for match in _GO_HTTP_CLIENT_VAR_SINK.finditer(line):
+            if match.group(1) in http_client_vars:
+                args = _go_split_args(line[match.end():])
+                if args:
+                    http_client_args.append(args[0])
+        for match in _GO_HTTP_CLIENT_INLINE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            if args:
+                http_client_args.append(args[0])
+        if any(
+            _go_arg_tainted(
+                arg,
+                url_tainted,
+                reader_vars=reader_vars,
+                extra_read=extra_read,
+            )
+            or _GO_CALL_READ.search(arg)
+            for arg in http_client_args
+        ) and ("SSRF-prone dynamic URL", line_no) not in seen:
+            seen.add(("SSRF-prone dynamic URL", line_no))
+            findings.append(
+                Finding(
+                    "source",
+                    "SSRF-prone dynamic URL",
+                    "high",
+                    f"{source}:{line_no}",
+                    "Build request URLs from validated parts; "
+                    "never interpolate untrusted input into the URL.",
+                )
+            )
         for pattern, url_index in (
             (_GO_NEW_REQUEST_CALL, 1),
             (_GO_NEW_REQUEST_CTX_CALL, 2),
@@ -6227,6 +6301,65 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         "request data name the host.",
                     )
                 )
+        network_args: list[str] = []
+        for match in _GO_DIALER_VAR_SINK.finditer(line):
+            if match.group(1) in dialer_vars:
+                args = _go_split_args(line[match.end():])
+                index = 2 if match.group(2) == "DialContext" else 1
+                if len(args) > index:
+                    network_args.append(args[index])
+        for match in _GO_DIALER_INLINE_SINK.finditer(line):
+            args = _go_split_args(line[match.end():])
+            index = 2 if match.group(1) == "DialContext" else 1
+            if len(args) > index:
+                network_args.append(args[index])
+        for pattern, receiver_group, method_group in (
+            (_GO_RESOLVER_VAR_SINK, 1, 2),
+            (_GO_RESOLVER_INLINE_SINK, None, 1),
+        ):
+            for match in pattern.finditer(line):
+                if (
+                    receiver_group is not None
+                    and match.group(receiver_group) not in resolver_vars
+                ):
+                    continue
+                args = _go_split_args(line[match.end():])
+                method = match.group(method_group)
+                index = (
+                    3
+                    if method == "LookupSRV"
+                    else 2
+                    if method == "LookupPort"
+                    else 1
+                )
+                if len(args) > index:
+                    network_args.append(args[index])
+        if any(
+            _go_arg_output_tainted(
+                arg,
+                tainted | url_tainted,
+                reader_vars,
+                extra_read,
+            )
+            for arg in network_args
+        ) and (
+            "SSRF-prone dynamic network address",
+            line_no,
+        ) not in seen:
+            seen.add(
+                ("SSRF-prone dynamic network address", line_no)
+            )
+            findings.append(
+                Finding(
+                    "source",
+                    "SSRF-prone dynamic network address",
+                    "high",
+                    f"{source}:{line_no}",
+                    "Dial and resolve only fixed or "
+                    "allow-listed addresses; never let "
+                    "request data name the host.",
+                )
+            )
         for match in _GO_EXEC_SINK.finditer(line):
             for arg in _go_split_args(line[match.end():]):
                 if _go_arg_tainted(arg, tainted, reader_vars=reader_vars, extra_read=extra_read):
@@ -7297,6 +7430,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 fast_request_vars.discard(name)
                 resty_client_vars.discard(name)
                 resty_request_vars.discard(name)
+                http_client_vars.discard(name)
+                dialer_vars.discard(name)
+                resolver_vars.discard(name)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -7489,6 +7625,41 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 resty_client_vars.add(name)
             else:
                 resty_client_vars.discard(name)
+            if (
+                re.match(
+                    r"(?:&?\s*http\.Client\s*\{"
+                    r"|new\s*\(\s*http\.Client\s*\))",
+                    rhs.strip(),
+                )
+                or bare_rhs == "http.DefaultClient"
+                or bare_rhs in http_client_vars
+            ):
+                http_client_vars.add(name)
+            else:
+                http_client_vars.discard(name)
+            if (
+                re.match(
+                    r"(?:&?\s*net\.Dialer\s*\{"
+                    r"|new\s*\(\s*net\.Dialer\s*\))",
+                    rhs.strip(),
+                )
+                or bare_rhs in dialer_vars
+            ):
+                dialer_vars.add(name)
+            else:
+                dialer_vars.discard(name)
+            if (
+                re.match(
+                    r"(?:&?\s*net\.Resolver\s*\{"
+                    r"|new\s*\(\s*net\.Resolver\s*\))",
+                    rhs.strip(),
+                )
+                or bare_rhs == "net.DefaultResolver"
+                or bare_rhs in resolver_vars
+            ):
+                resolver_vars.add(name)
+            else:
+                resolver_vars.discard(name)
             # A decoder built over the request body
             # or over tainted bytes is remembered, so
             # its Decode(&req) fills req with taint;
@@ -7569,6 +7740,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 url_tainted.add(name)
             else:
                 url_tainted.discard(name)
+        else:
+            # A typed declaration — var cl http.Client
+            # or var cl *http.Client = ... — names the
+            # same remembered value without a plain
+            # assignment for the block above to read.
+            var_decl = re.match(
+                r"^\s*var\s+([A-Za-z_]\w*)\s+\*?"
+                r"(http\.Client|net\.Dialer|net\.Resolver)\b",
+                line,
+            )
+            if var_decl is not None:
+                remembered = {
+                    "http.Client": http_client_vars,
+                    "net.Dialer": dialer_vars,
+                    "net.Resolver": resolver_vars,
+                }[var_decl.group(2)]
+                remembered.add(var_decl.group(1))
     return findings
 
 

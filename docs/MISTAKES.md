@@ -2604,3 +2604,52 @@ by method-name collision.
 Rule: a method name shared with a request reader
 is not a database sink — the receiver decides
 which one it is.
+
+## 2026-12-09 — Client in an arbitrary variable audited clean
+
+Only `http`, `client` and `*Client` receivers were
+known SSRF sinks, so a standard client held under
+any other name fetched a request-named URL clean.
+
+- Rejected: `cl := &http.Client{}; cl.Get(v)` after
+  a request read reported nothing; the value, alias,
+  concatenated, formatted, inline-read, post-form,
+  `new`, default-client alias, inline literal, typed
+  declaration and multi-line literal spellings
+  audited clean the same way.
+- Corrected: the client value is remembered from
+  its constructor, so each spelling flags
+  `SSRF-prone dynamic URL`. Another receiver, a
+  fixed target and clean reassignments stay clean.
+  Pinned by
+  `test_source_go_http_client_arbitrary_variable_flagged`.
+
+Rule: who chooses the URL decides the finding, not
+the receiver's name — a remembered constructor
+names the sink whatever the variable is called.
+
+## 2026-12-09 — Dialer or resolver in an arbitrary variable audited clean
+
+Only `dialer` and `resolver` receivers were known
+network sinks, so a dialer or resolver held under
+any other name reached a request-named address
+clean.
+
+- Rejected: `d := &net.Dialer{}; d.Dial("tcp", a)`
+  and `rs := &net.Resolver{}; rs.LookupHost(ctx, a)`
+  after a request read reported nothing; the value,
+  context, alias, `new`, inline literal, typed
+  declaration, service/port lookup and
+  default-resolver alias spellings audited clean
+  the same way.
+- Corrected: each value is remembered from its
+  constructor, so each spelling flags
+  `SSRF-prone dynamic network address`. Another
+  receiver, a fixed target, a request value riding
+  as the network name and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_dialer_resolver_arbitrary_variable_flagged`.
+
+Rule: a remembered constructor names the sink
+whatever the variable is called — only the address
+or host argument is inspected.

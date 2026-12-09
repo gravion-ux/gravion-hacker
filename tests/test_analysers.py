@@ -8858,6 +8858,133 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertIn("SQL string formatting", titles, code)
 
+    def test_source_go_http_client_arbitrary_variable_flagged(self):
+        # A standard client held in an arbitrary
+        # variable fetched a request-named URL clean:
+        # only http / client / *Client receivers were
+        # known. The value is now remembered from its
+        # constructor (aliases, typed declarations and
+        # an inline literal included), so each spelling
+        # flags; another receiver, a fixed target and
+        # clean reassignments stay clean.
+        head = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+        )
+        for body in (
+            '    cl := &http.Client{}\n    cl.Get(v)\n}',
+            '    cl := http.Client{Timeout: time.Second}\n'
+            '    cl.Post(v, "text/plain", nil)\n}',
+            '    cl := &http.Client{}\n    c2 := cl\n'
+            '    c2.Head(v)\n}',
+            '    cl := &http.Client{}\n'
+            '    cl.Get("https://" + v)\n}',
+            '    cl := &http.Client{}\n'
+            '    cl.Get(fmt.Sprintf("https://%s", v))\n}',
+            '    cl := &http.Client{}\n    cl.PostForm(v, nil)\n}',
+            '    cl := new(http.Client)\n    cl.Get(v)\n}',
+            '    cl := http.DefaultClient\n    cl.Get(v)\n}',
+            '    (&http.Client{}).Get(v)\n}',
+            '    var cl http.Client\n    cl.Get(v)\n}',
+            '    var cl *http.Client = &http.Client{}\n'
+            '    cl.Get(v)\n}',
+            '    cl := &http.Client{\n'
+            '        Timeout: time.Second,\n    }\n'
+            '    cl.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], body)
+        inline = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    cl := &http.Client{}\n'
+            '    cl.Get(r.FormValue("u"))\n}'
+        )
+        self.assertEqual(
+            [f.title for f in audit_source(inline)],
+            ["SSRF-prone dynamic URL"],
+        )
+        for body in (
+            '    cl := &other.Client{}\n    cl.Get(v)\n}',
+            '    cl := &http.Client{}\n    cl = other\n'
+            '    cl.Get(v)\n}',
+            '    cl := &http.Client{}\n'
+            '    v = "https://example.com"\n    cl.Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, [], body)
+        fixed = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    cl := &http.Client{}\n'
+            '    cl.Get("https://example.com")\n}'
+        )
+        self.assertEqual([f.title for f in audit_source(fixed)], [])
+
+    def test_source_go_dialer_resolver_arbitrary_variable_flagged(self):
+        # A dialer or resolver held in an arbitrary
+        # variable dialled or resolved a request-named
+        # address clean: only dialer / resolver
+        # receivers were known. Each value is now
+        # remembered from its constructor (aliases,
+        # typed declarations and inline literals
+        # included); another receiver, a fixed target,
+        # a request value as the network name and a
+        # clean reassignment stay clean.
+        head = (
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+        )
+        for body in (
+            '    d := &net.Dialer{}\n    d.Dial("tcp", a)\n}',
+            '    d := net.Dialer{Timeout: time.Second}\n'
+            '    d.Dial("tcp", a)\n}',
+            '    d := &net.Dialer{}\n'
+            '    d.DialContext(ctx, "tcp", a)\n}',
+            '    d := &net.Dialer{}\n    e := d\n'
+            '    e.Dial("tcp", a)\n}',
+            '    d := new(net.Dialer)\n    d.Dial("tcp", a)\n}',
+            '    (&net.Dialer{}).Dial("tcp", a)\n}',
+            '    var d net.Dialer\n    d.Dial("tcp", a)\n}',
+            '    rs := &net.Resolver{}\n'
+            '    rs.LookupHost(ctx, a)\n}',
+            '    rs := &net.Resolver{}\n    q := rs\n'
+            '    q.LookupIPAddr(ctx, a)\n}',
+            '    rs := &net.Resolver{}\n'
+            '    rs.LookupSRV(ctx, "sip", "tcp", a)\n}',
+            '    rs := &net.Resolver{}\n'
+            '    rs.LookupPort(ctx, "tcp", a)\n}',
+            '    rs := net.DefaultResolver\n'
+            '    rs.LookupHost(ctx, a)\n}',
+            '    (&net.Resolver{}).LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                body,
+            )
+        for body in (
+            '    d := &other.Dialer{}\n    d.Dial("tcp", a)\n}',
+            '    d := &net.Dialer{}\n'
+            '    d.Dial(a, "example.com:80")\n}',
+            '    d := &net.Dialer{}\n    d = other\n'
+            '    d.Dial("tcp", a)\n}',
+            '    rs := &other.Resolver{}\n'
+            '    rs.LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, [], body)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    d := &net.Dialer{}\n'
+            '    d.Dial("tcp", "example.com:80")\n}',
+            'func h(c *gin.Context) {\n'
+            '    rs := &net.Resolver{}\n'
+            '    rs.LookupHost(ctx, "example.com")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
