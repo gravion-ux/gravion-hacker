@@ -9395,6 +9395,202 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_network_value_parameter_flagged(self):
+        # A client, dialer or resolver handed in as a
+        # typed parameter reached a request-named
+        # target clean: only assignments, fields,
+        # helper results and collections built in the
+        # body were remembered, never the declaration.
+        # The parameter type now seeds the body (value,
+        # grouped-name, method, generic, multi-line,
+        # collection, element-alias and range spellings
+        # included), so each spelling flags; another
+        # parameter type, a fixed target, a request
+        # value as the network name, a func-typed
+        # parameter and the same name in the next
+        # function stay clean.
+        def handler(params, body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request, ' + params + ') {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        for code in (
+            handler('cl *http.Client', 'cl.Get(v)'),
+            handler('cl http.Client', 'cl.Get(v)'),
+            handler('cl *http.Client', 'cl.Post(v, "text/plain", nil)'),
+            handler('a, b *http.Client', 'b.Get(v)'),
+            handler('clients []*http.Client', 'clients[0].Get(v)'),
+            handler('clients [2]http.Client', 'clients[0].Get(v)'),
+            handler('m map[string]*http.Client', 'm["a"].Get(v)'),
+            handler('a, b []*http.Client', 'a[0].Get(v)'),
+            handler('cl *http.Client', 'c2 := cl\n    c2.Get(v)'),
+            handler(
+                'clients []*http.Client',
+                'cl := clients[0]\n    cl.Get(v)',
+            ),
+            handler(
+                'clients []*http.Client',
+                'for _, cl := range clients {\n'
+                '        cl.Get(v)\n    }',
+            ),
+            handler('cl *http.Client', 'cl.Get("https://" + v)'),
+            handler(
+                'cl *http.Client', 'cl.Get(r.FormValue("u"))'
+            ),
+            'func (s *Server) h(w http.ResponseWriter, '
+            'r *http.Request, cl *http.Client) {\n'
+            '    v := r.FormValue("u")\n    cl.Get(v)\n}',
+            'func h[T any](w http.ResponseWriter, '
+            'r *http.Request, cl *http.Client) {\n'
+            '    v := r.FormValue("u")\n    cl.Get(v)\n}',
+            'func h(\n    w http.ResponseWriter,\n'
+            '    r *http.Request,\n    cl *http.Client,\n) {\n'
+            '    v := r.FormValue("u")\n    cl.Get(v)\n}',
+            'func h(r *http.Request, cl *http.Client) '
+            '{ v := r.FormValue("u"); cl.Get(v) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        for code in (
+            'func h(c *gin.Context, d *net.Dialer) {\n'
+            '    a := c.Query("a")\n    d.Dial("tcp", a)\n}',
+            'func h(c *gin.Context, ds []*net.Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    ds[0].DialContext(ctx, "tcp", a)\n}',
+            'func h(c *gin.Context, rs *net.Resolver) {\n'
+            '    a := c.Query("a")\n'
+            '    rs.LookupHost(ctx, a)\n}',
+            'func h(c *gin.Context, '
+            'm map[string]*net.Resolver) {\n'
+            '    a := c.Query("a")\n'
+            '    m["a"].LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler('cl *other.Client', 'cl.Get(v)'),
+            handler('clients []*other.Client', 'clients[0].Get(v)'),
+            handler('fn func(cl *http.Client)', 'cl.Get(v)'),
+            handler('_ *http.Client', 'cl.Get(v)'),
+            handler('clients []*http.Client', 'clients.Get(v)'),
+            handler('cl *http.Client', 'cl[0].Get(v)'),
+            handler(
+                'clients []*http.Client',
+                'for cl := range clients {\n'
+                '        cl.Get(v)\n    }',
+            ),
+            'func h(cl *http.Client) {\n'
+            '    cl.Get("https://example.com")\n}',
+            'func h(clients []*http.Client) {\n'
+            '    clients[0].Get("https://example.com")\n}',
+            'func h(c *gin.Context, d *net.Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial(a, "example.com:80")\n}',
+            'func h(rs *net.Resolver) {\n'
+            '    rs.LookupHost(ctx, "example.com")\n}',
+            'func b(r *http.Request) {\n'
+            '    v := r.FormValue("u")\n    cl.Get(v)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_variadic_and_aliased_parameter_flagged(self):
+        # A variadic client parameter holds a slice of
+        # clients inside the body, and a parameter
+        # typed with an alias of the client, dialer or
+        # resolver type (or of a collection of it)
+        # holds that value under another name; both
+        # reached a request-named target clean. Each
+        # spelling now flags; a defined type without
+        # the alias =, a conflicting alias, a double
+        # pointer through a pointer alias, a fixed
+        # target and a request value as the network
+        # name stay clean.
+        def handler(params, body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request, ' + params + ') {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        for code in (
+            handler('clients ...*http.Client', 'clients[0].Get(v)'),
+            handler('clients ...http.Client', 'clients[0].Get(v)'),
+            handler(
+                'clients ...*http.Client',
+                'for _, cl := range clients {\n'
+                '        cl.Get(v)\n    }',
+            ),
+            'type MyClient = http.Client\n'
+            + handler('cl *MyClient', 'cl.Get(v)'),
+            'type MyClient = http.Client\n'
+            + handler('cl MyClient', 'cl.Get(v)'),
+            'type MyClient = *http.Client\n'
+            + handler('cl MyClient', 'cl.Get(v)'),
+            'type Clients = []*http.Client\n'
+            + handler('clients Clients', 'clients[0].Get(v)'),
+            'type ClientMap = map[string]*http.Client\n'
+            + handler('m ClientMap', 'm["a"].Get(v)'),
+            'type (\n    MyClient = http.Client\n'
+            '    MyDialer = net.Dialer\n)\n'
+            + handler('cl *MyClient', 'cl.Get(v)'),
+            'type A = http.Client\ntype B = A\n'
+            + handler('cl *B', 'cl.Get(v)'),
+            'type MyClient = http.Client\n'
+            'type Clients = []*MyClient\n'
+            + handler('clients Clients', 'clients[0].Get(v)'),
+            'type MyClient = http.Client\n'
+            + handler('clients ...*MyClient', 'clients[0].Get(v)'),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        for code in (
+            'func h(c *gin.Context, ds ...*net.Dialer) {\n'
+            '    a := c.Query("a")\n    ds[0].Dial("tcp", a)\n}',
+            'type MyDialer = net.Dialer\n'
+            'func h(c *gin.Context, d *MyDialer) {\n'
+            '    a := c.Query("a")\n    d.Dial("tcp", a)\n}',
+            'type MyResolver = net.Resolver\n'
+            'func h(c *gin.Context, rs *MyResolver) {\n'
+            '    a := c.Query("a")\n'
+            '    rs.LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler('clients ...*http.Client', 'clients.Get(v)'),
+            'type MyClient http.Client\n'
+            + handler('cl *MyClient', 'cl.Get(v)'),
+            'type MyClient = http.Client\n'
+            'type MyClient = net.Dialer\n'
+            + handler('cl *MyClient', 'cl.Get(v)'),
+            'type MyClient = *http.Client\n'
+            + handler('cl *MyClient', 'cl.Get(v)'),
+            'type Clients = []*http.Client\n'
+            'func h(clients Clients) {\n'
+            '    clients[0].Get("https://example.com")\n}',
+            'type MyDialer = net.Dialer\n'
+            'func h(c *gin.Context, d *MyDialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

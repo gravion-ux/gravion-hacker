@@ -2753,3 +2753,56 @@ a request-named target clean.
 Rule: a declared result type names the sink however
 the helper's own arguments are built — a nested call
 does not hide the value handed back.
+
+## 2026-12-09 — Client handed in as a parameter audited clean
+
+Only values built or assigned inside the body were
+remembered, so a client, dialer or resolver handed
+in as a typed parameter — or a collection of them —
+reached a request-named target clean.
+
+- Rejected: `func h(r *http.Request, cl *http.Client)`
+  with `cl.Get(v)` after a request read reported
+  nothing; the value, grouped-name, method, generic,
+  multi-line, slice/array/map collection,
+  element-alias, range and dialer/resolver spellings
+  audited clean the same way.
+- Corrected: the parameter type seeds the body at
+  the func reset, so each spelling flags its SSRF
+  title. Another parameter type, a fixed target, a
+  request value as the network name, a func-typed
+  parameter and the same name in the next function
+  stay clean. Pinned by
+  `test_source_go_network_value_parameter_flagged`.
+
+Rule: a declared parameter type names the sink the
+caller hands in — the body needs no constructor of
+its own.
+
+## 2026-12-09 — Variadic and aliased client parameters audited clean
+
+A variadic parameter holds a slice of its element
+type inside the body, and an alias of the client,
+dialer or resolver type is that value under another
+name, but neither spelling was recognised in a
+parameter list.
+
+- Rejected: `clients ...*http.Client` with
+  `clients[0].Get(v)`, and `cl *MyClient` where
+  `type MyClient = http.Client`, reported nothing
+  after a request read; the range, pointer-alias,
+  collection-alias, grouped-alias, alias-chain and
+  dialer/resolver spellings audited clean the same
+  way.
+- Corrected: a variadic parameter seeds a collection
+  and an alias-typed parameter seeds the aliased
+  value or collection, so each spelling flags its
+  SSRF title. A defined type without the alias `=`,
+  a conflicting alias, a double pointer through a
+  pointer alias, a fixed target and a request value
+  as the network name stay clean. Pinned by
+  `test_source_go_variadic_and_aliased_parameter_flagged`.
+
+Rule: who chooses the target decides the finding,
+not the parameter's spelling — a variadic or alias
+type names the same sink.

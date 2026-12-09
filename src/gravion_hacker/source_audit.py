@@ -6094,6 +6094,238 @@ def _go_struct_field_kinds(
     }
 
 
+def _go_network_alias_kinds(
+    text: str,
+) -> dict[str, tuple[str, bool, bool]]:
+    """Map type alias names to their network type.
+
+    An alias declared type MyClient = http.Client (or
+    the pointer, slice, array and map spellings, in a
+    grouped declaration or through another alias) is
+    that value under another name, so a parameter
+    typed with the alias holds the sink. The tuple is
+    (kind, collection, pointer). A name declared with
+    conflicting types is dropped rather than guessed.
+    A defined type (no =) is not an alias and keeps
+    its own methods, so it is not mapped."""
+    declarations: list[tuple[str, str]] = [
+        (match.group(1), match.group(2))
+        for match in re.finditer(
+            r"\btype\s+([A-Za-z_]\w*)\s*=\s*([^\n;]+)", text
+        )
+    ]
+    for match in re.finditer(r"\btype\s*\(", text):
+        depth = 1
+        index = match.end()
+        while index < len(text) and depth:
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+            index += 1
+        if depth:
+            continue
+        for declaration in re.split(
+            r"[;\n]", text[match.end():index - 1]
+        ):
+            grouped = re.match(
+                r"\s*([A-Za-z_]\w*)\s*=\s*(.+)$", declaration
+            )
+            if grouped is not None:
+                declarations.append(
+                    (grouped.group(1), grouped.group(2))
+                )
+
+    def classify(
+        rhs: str,
+        known: dict[str, tuple[str, bool, bool]],
+    ) -> tuple[str, bool, bool] | None:
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        collection = re.fullmatch(
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*"
+            r"(\*?)\s*(http\.Client|net\.Dialer"
+            r"|net\.Resolver|[A-Za-z_]\w*)",
+            value,
+        )
+        if collection is not None:
+            element = collection.group(2)
+            if element in _GO_NETWORK_TYPES:
+                return (_GO_NETWORK_TYPES[element], True, False)
+            alias = known.get(element)
+            if alias is not None and not alias[1] and not (
+                collection.group(1) and alias[2]
+            ):
+                return (alias[0], True, False)
+            return None
+        scalar = re.fullmatch(
+            r"(\*?)\s*(http\.Client|net\.Dialer"
+            r"|net\.Resolver|[A-Za-z_]\w*)",
+            value,
+        )
+        if scalar is None:
+            return None
+        name = scalar.group(2)
+        if name in _GO_NETWORK_TYPES:
+            return (
+                _GO_NETWORK_TYPES[name],
+                False,
+                bool(scalar.group(1)),
+            )
+        alias = known.get(name)
+        if alias is None or alias[1]:
+            return None
+        if scalar.group(1) and alias[2]:
+            return None
+        return (
+            alias[0],
+            False,
+            alias[2] or bool(scalar.group(1)),
+        )
+
+    kinds: dict[str, tuple[str, bool, bool] | None] = {}
+    for _ in range(len(declarations) + 1):
+        changed = False
+        known = {
+            name: kind
+            for name, kind in kinds.items() if kind is not None
+        }
+        for name, rhs in declarations:
+            found = classify(rhs, known)
+            if found is None:
+                continue
+            if name in kinds and kinds[name] != found:
+                if kinds[name] is not None:
+                    kinds[name] = None
+                    changed = True
+            elif name not in kinds:
+                kinds[name] = found
+                changed = True
+        if not changed:
+            break
+    return {
+        name: kind for name, kind in kinds.items() if kind is not None
+    }
+
+
+def _go_param_type_kind(
+    typ: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+) -> tuple[str, bool] | None:
+    """The network kind a parameter type names, if any,
+    and whether the parameter holds a collection of
+    that value. A variadic parameter holds a slice of
+    its element type inside the function."""
+    value = typ.strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    variadic = value.startswith("...")
+    if variadic:
+        value = value[3:].strip()
+    collection = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*\*?"
+        r"(http\.Client|net\.Dialer|net\.Resolver)",
+        value,
+    )
+    if collection is not None:
+        if variadic:
+            return None
+        return (_GO_NETWORK_TYPES[collection.group(1)], True)
+    scalar = re.fullmatch(
+        r"\*?\s*(http\.Client|net\.Dialer|net\.Resolver)",
+        value,
+    )
+    if scalar is not None:
+        return (_GO_NETWORK_TYPES[scalar.group(1)], variadic)
+    alias = re.fullmatch(r"(\*?)\s*([A-Za-z_]\w*)", value)
+    if alias is None:
+        return None
+    found = alias_kinds.get(alias.group(2))
+    if found is None:
+        return None
+    kind, is_collection, is_pointer = found
+    if is_collection:
+        if alias.group(1) or variadic:
+            return None
+        return (kind, True)
+    if alias.group(1) and is_pointer:
+        return None
+    return (kind, variadic)
+
+
+def _go_param_network_kinds(
+    line: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+) -> list[tuple[str, str, bool]]:
+    """Network values a func declaration's parameters hold.
+
+    A parameter declared cl *http.Client (or the
+    dialer, resolver, collection, variadic and alias
+    twins, grouped names included) is that value for
+    the whole body without an assignment to remember,
+    so it is seeded where the func reset clears the
+    locals. The receiver and the results are not
+    parameters and seed nothing; a parameter whose
+    type is a func taking a client holds no client
+    itself."""
+    match = re.match(
+        r"\s*func\s+(?:\([^)]*\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return []
+    depth = 1
+    index = match.end()
+    while index < len(line) and depth:
+        if line[index] == "(":
+            depth += 1
+        elif line[index] == ")":
+            depth -= 1
+        index += 1
+    if depth:
+        return []
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for char in line[match.end():index - 1]:
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    parts.append("".join(current))
+    found: list[tuple[str, str, bool]] = []
+    pending: list[str] = []
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if re.fullmatch(r"[A-Za-z_]\w*", part):
+            pending.append(part)
+            continue
+        typed = re.match(
+            r"^([A-Za-z_]\w*)\s+(.+)$", part, re.DOTALL
+        )
+        if typed is None:
+            pending = []
+            continue
+        names = [*pending, typed.group(1)]
+        pending = []
+        kind = _go_param_type_kind(typed.group(2), alias_kinds)
+        if kind is not None:
+            found.extend(
+                (name, kind[0], kind[1])
+                for name in names if name != "_"
+            )
+    return found
+
+
 def _go_network_value_kind(
     rhs: str,
     var_sets: dict[str, set[str]],
@@ -6340,6 +6572,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     field_name_collection_kinds = _go_struct_field_kinds(
         text, collection=True
     )
+    alias_kinds = _go_network_alias_kinds(text)
     # Unclosed composite literals being walked:
     # (field-path prefix, or None for a returned
     # literal whose fields are remembered by name,
@@ -6576,6 +6809,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             }
             pending_cache_opts = []
             pending_literals = []
+            # A parameter typed as the network value
+            # (or a collection, variadic or alias of
+            # it) holds the sink for the whole body,
+            # so it seeds the reset locals from the
+            # declaration itself.
+            for param_name, param_kind, param_coll in (
+                _go_param_network_kinds(line, alias_kinds)
+            ):
+                seeded = (
+                    collection_var_sets
+                    if param_coll else var_sets
+                )
+                seeded[param_kind].add(param_name)
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
