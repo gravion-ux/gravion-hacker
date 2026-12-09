@@ -9192,6 +9192,209 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_network_value_in_collection_flagged(self):
+        # A client, dialer or resolver held as a slice,
+        # array or map element fetched, dialled or
+        # resolved a request-named target clean: only
+        # the value itself was remembered, never the
+        # collection holding it. The collection is now
+        # remembered from its literal, make, typed
+        # declaration, append, element assignment,
+        # field, struct declaration or helper result
+        # (inline literal, element alias and range
+        # spellings included), so each spelling flags;
+        # another collection, another element type, a
+        # fixed target, a request value as the network
+        # name and a clean reassignment stay clean.
+        head = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+        )
+        for body in (
+            '    clients := []*http.Client{{}}\n'
+            '    clients[0].Get(v)\n}',
+            '    clients := []*http.Client{&http.Client{}}\n'
+            '    clients[0].Post(v, "text/plain", nil)\n}',
+            '    clients := [1]http.Client{{}}\n'
+            '    clients[0].Get(v)\n}',
+            '    m := map[string]*http.Client{"a": {}}\n'
+            '    m["a"].Get(v)\n}',
+            '    []*http.Client{{}}[0].Get(v)\n}',
+            '    map[string]*http.Client{"a": {}}["a"].Get(v)\n}',
+            '    clients := make([]*http.Client, 1)\n'
+            '    clients[0] = &http.Client{}\n'
+            '    clients[0].Get(v)\n}',
+            '    m := make(map[string]*http.Client)\n'
+            '    m["a"] = &http.Client{}\n    m["a"].Get(v)\n}',
+            '    var clients []*http.Client\n'
+            '    clients = append(clients, &http.Client{})\n'
+            '    clients[0].Get(v)\n}',
+            '    var m map[string]*http.Client\n'
+            '    m["a"].Get(v)\n}',
+            '    clients := []*http.Client{\n        {},\n    }\n'
+            '    clients[0].Get(v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    cl := clients[0]\n    cl.Get(v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    for _, cl := range clients {\n'
+            '        cl.Get(v)\n    }\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    clients[0].Get("https://" + v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    clients[0].Get(r.FormValue("u"))\n}',
+            '    s.clients = []*http.Client{{}}\n'
+            '    s.clients[0].Get(v)\n}',
+            '    s := &Server{clients: []*http.Client{{}}}\n'
+            '    s.clients[0].Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], body)
+        for code in (
+            'func newClients() []*http.Client { return nil }\n'
+            + head
+            + '    clients := newClients()\n'
+            '    clients[0].Get(v)\n}',
+            'func newClients() []*http.Client { return nil }\n'
+            + head + '    newClients()[0].Get(v)\n}',
+            'func newClients() ([]*http.Client, error) '
+            '{ return nil, nil }\n'
+            + head
+            + '    clients, err := newClients()\n    _ = err\n'
+            '    clients[0].Get(v)\n}',
+            'type Server struct {\n'
+            '    clients []*http.Client\n}\n'
+            'func (s *Server) h(w http.ResponseWriter, '
+            'r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+            '    s.clients[0].Get(v)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        net_head = 'func h(c *gin.Context) {\n    a := c.Query("a")\n'
+        for body in (
+            '    ds := []*net.Dialer{{}}\n'
+            '    ds[0].Dial("tcp", a)\n}',
+            '    []*net.Dialer{{}}[0].DialContext(ctx, "tcp", a)\n}',
+            '    m := map[string]*net.Resolver{"a": {}}\n'
+            '    m["a"].LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(net_head + body)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                body,
+            )
+        for body in (
+            '    clients := []*other.Client{{}}\n'
+            '    clients[0].Get(v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    other[0].Get(v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    clients = other\n    clients[0].Get(v)\n}',
+            '    clients := []*http.Client{{}}\n'
+            '    for cl := range clients {\n'
+            '        cl.Get(v)\n    }\n}',
+        ):
+            titles = [f.title for f in audit_source(head + body)]
+            self.assertEqual(titles, [], body)
+        for code in (
+            head
+            + '    clients := []*http.Client{{}}\n'
+            '    clients[0].Get("https://example.com")\n}',
+            'func newClients() []*http.Client { return nil }\n'
+            + head
+            + '    clients := newClients()\n'
+            '    clients.Get(v)\n}',
+            net_head
+            + '    ds := []*net.Dialer{{}}\n'
+            '    ds[0].Dial(a, "example.com:80")\n}',
+            net_head
+            + '    m := map[string]*net.Resolver{"a": {}}\n'
+            '    m["a"].LookupHost(ctx, "example.com")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_helper_nested_call_argument_flagged(self):
+        # A helper handing back a client, dialer or
+        # resolver audited clean when its own argument
+        # was a call — newClient(makeCfg()).Get(v) —
+        # because the direct-call pattern stopped at
+        # the first closing parenthesis. Nested call
+        # arguments now ride through, so each spelling
+        # flags; an unknown or other-typed helper, a
+        # fixed target and a request value as the
+        # network name stay clean.
+        head = (
+            'func h(w http.ResponseWriter, r *http.Request) {\n'
+            '    v := r.FormValue("u")\n'
+        )
+        for code in (
+            'func newClient(cfg Config) *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    newClient(makeCfg()).Get(v)\n}',
+            'func wrap(c *http.Client) *http.Client '
+            '{ return c }\n'
+            'func newClient() *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    wrap(newClient()).Get(v)\n}',
+            'func wrap(c *http.Client) *http.Client '
+            '{ return c }\n'
+            'func newClient() *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    wrap(wrap(newClient())).Get(v)\n}',
+            'func (s *Server) makeClient(cfg Config) '
+            '*http.Client { return &http.Client{} }\n'
+            + head + '    s.makeClient(makeCfg()).Get(v)\n}',
+            'func newClient(a, b string) *http.Client '
+            '{ return &http.Client{} }\n'
+            + head + '    newClient(f(v), g()).Get(v)\n}',
+            'func newClient(cfg Config) *http.Client '
+            '{ return &http.Client{} }\n'
+            + head
+            + '    newClient(makeCfg()).Get("https://" + v)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, ["SSRF-prone dynamic URL"], code)
+        net_head = 'func h(c *gin.Context) {\n    a := c.Query("a")\n'
+        for code in (
+            'func makeDialer(cfg Config) *net.Dialer '
+            '{ return &net.Dialer{} }\n'
+            + net_head
+            + '    makeDialer(makeCfg()).Dial("tcp", a)\n}',
+            'func makeResolver(cfg Config) *net.Resolver '
+            '{ return &net.Resolver{} }\n'
+            + net_head
+            + '    makeResolver(makeCfg()).LookupHost(ctx, a)\n}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles,
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            head + '    makeThing(makeCfg()).Get(v)\n}',
+            'func makeThing(cfg Config) *other.Client '
+            '{ return &other.Client{} }\n'
+            + head + '    makeThing(makeCfg()).Get(v)\n}',
+            'func newClient(cfg Config) *http.Client '
+            '{ return &http.Client{} }\n'
+            + 'func h(w http.ResponseWriter, '
+            'r *http.Request) {\n'
+            '    newClient(makeCfg()).Get('
+            '"https://example.com")\n}',
+            'func makeDialer(cfg Config) *net.Dialer '
+            '{ return &net.Dialer{} }\n'
+            + net_head
+            + '    makeDialer(makeCfg()).Dial(a, '
+            '"example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

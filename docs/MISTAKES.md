@@ -2701,3 +2701,55 @@ request-named target clean.
 Rule: a declared result type names the sink the
 helper hands back — the caller's variable needs no
 constructor of its own.
+
+## 2026-12-09 — Client in a slice or map audited clean
+
+Only the network value itself was remembered, never
+the collection holding it, so a client, dialer or
+resolver reached through a slice, array or map
+element reached a request-named target clean.
+
+- Rejected: `clients := []*http.Client{{}};
+  clients[0].Get(v)` and
+  `m := map[string]*http.Client{"a": {}};
+  m["a"].Get(v)` after a request read reported
+  nothing; the inline literal, make, typed
+  declaration, append, element assignment, field,
+  struct declaration, helper-returned collection,
+  element alias, range and dialer/resolver
+  spellings audited clean the same way.
+- Corrected: the collection is remembered from its
+  literal, make, declaration, assignment, field or
+  helper result, so each element spelling flags its
+  SSRF title. Another collection, another element
+  type, a fixed target, a request value as the
+  network name, the range index and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_network_value_in_collection_flagged`.
+
+Rule: who chooses the target decides the finding,
+not the container — a remembered collection names
+every element it holds.
+
+## 2026-12-09 — Helper with a nested call argument audited clean
+
+A helper handing back a client, dialer or resolver
+was recognised only when its argument list held no
+call of its own, so a nested call argument reached
+a request-named target clean.
+
+- Rejected: `newClient(makeCfg()).Get(v)` and
+  `wrap(newClient()).Get(v)` after a request read
+  reported nothing; the method, two-argument,
+  double-wrapped and dialer/resolver spellings
+  audited clean the same way.
+- Corrected: nested call arguments ride through the
+  direct-call pattern, so each spelling flags its
+  SSRF title. An unknown or other-typed helper, a
+  fixed target and a request value as the network
+  name stay clean. Pinned by
+  `test_source_go_helper_nested_call_argument_flagged`.
+
+Rule: a declared result type names the sink however
+the helper's own arguments are built — a nested call
+does not hide the value handed back.
