@@ -11909,6 +11909,309 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_ambiguous_embedded_method_clean(self):
+        # A struct embedding both a network value
+        # and an interface carrying the same method
+        # promotes it from two sources at the same
+        # depth, so the selector is ambiguous and
+        # was flagged anyway. The ambiguous method
+        # now stays clean in every spelling, while
+        # the value's other methods, the explicit
+        # embedded selectors and a shallower source
+        # still flag.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        mixed = getter + 'type S struct { *http.Client; Getter }\n'
+        for code in (
+            mixed + handler('var s S\n    s.Get(v)'),
+            getter + 'type S struct { Getter; *http.Client }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + 'type S struct {\n    *http.Client\n'
+            '    Getter\n}\n' + handler('var s S\n    s.Get(v)'),
+            'type DialerI interface { '
+            'Dial(string, string) (net.Conn, error) }\n'
+            'type S struct { *net.Dialer; DialerI }\n'
+            + handler('var s S\n    s.Dial("tcp", v)'),
+            'type Looker interface { LookupHost('
+            'context.Context, string) ([]string, error) }\n'
+            'type S struct { *net.Resolver; Looker }\n'
+            + handler('var s S\n    s.LookupHost(nil, v)'),
+            getter + 'type T struct { Getter }\n'
+            'type U struct { *http.Client }\n'
+            'type S struct { T; U }\n'
+            + handler('var s S\n    s.Get(v)'),
+            mixed + 'type A = S\n' + handler('var a A\n    a.Get(v)'),
+            mixed + 'type D S\n' + handler('var d D\n    d.Get(v)'),
+            mixed + 'type O struct { S }\n'
+            + handler('var o O\n    o.Get(v)'),
+            mixed + 'func makeS() S { return S{} }\n'
+            + handler('s := makeS()\n    s.Get(v)'),
+            mixed + handler(
+                'ch := make(chan S)\n    s := <-ch\n    s.Get(v)'
+            ),
+            mixed + 'type W struct { s S }\n'
+            + handler('var w2 W\n    w2.s.Get(v)'),
+            mixed + 'func h(w http.ResponseWriter, '
+            'r *http.Request, s S) {\n'
+            '    v := r.FormValue("u")\n    s.Get(v)\n}',
+            mixed + handler('S{}.Get(v)'),
+            mixed + handler('var x interface{}\n    x.(S).Get(v)'),
+            mixed + handler('ss := []S{{}}\n    ss[0].Get(v)'),
+            mixed + 'type SS []S\n'
+            + handler('var ss SS\n    ss[0].Get(v)'),
+            mixed + 'type SP *S\n' + handler('var s SP\n    s.Get(v)'),
+            getter + 'type Fetcher interface { Getter }\n'
+            'type S struct { *http.Client; Fetcher }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + 'type C = http.Client\n'
+            'type S struct { *C; Getter }\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + 'type (\n    S struct { *http.Client; Getter }\n)\n'
+            + handler('var s S\n    s.Get(v)'),
+            getter + handler(
+                '(struct { *http.Client; Getter }{}).Get(v)'
+            ),
+            getter + handler(
+                'var x interface{}\n'
+                '    x.(struct { *http.Client; Getter }).Get(v)'
+            ),
+            mixed + handler(
+                'var s S\n    get := s.Get\n    get(v)'
+            ),
+            mixed + handler(
+                'var s S\n    get := S.Get\n    get(s, v)'
+            ),
+            mixed + handler(
+                'var s S\n    s.Post("https://example.com", '
+                '"text/plain", nil)'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        for code, title in (
+            (mixed + handler(
+                'var s S\n    s.Post(v, "text/plain", nil)'
+            ), "SSRF-prone dynamic URL"),
+            (mixed + handler('var s S\n    s.Client.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + handler('var s S\n    s.Getter.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (getter + 'type T struct { Getter }\n'
+             'type S struct { *http.Client; T }\n'
+             + handler('var s S\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (getter + 'type T struct { *http.Client }\n'
+             'type S struct { Getter; T }\n'
+             + handler('var s S\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            ('type S struct { *http.Client }\n'
+             + handler('var s S\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (getter + 'type S struct { Getter }\n'
+             + handler('var s S\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + 'type A = S\n'
+             + handler('var a A\n    a.Post(v, "text/plain", nil)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + 'type SS []S\n'
+             + handler('var ss SS\n    ss[0].Post(v, "text/plain", nil)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + 'type SP *S\n'
+             + handler('var s SP\n    s.Post(v, "text/plain", nil)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + 'func makeS() S { return S{} }\n'
+             + handler('s := makeS()\n    s.Post(v, "text/plain", nil)'),
+             "SSRF-prone dynamic URL"),
+            (mixed + handler(
+                'ch := make(chan S)\n    s := <-ch\n'
+                '    s.Post(v, "text/plain", nil)'
+            ), "SSRF-prone dynamic URL"),
+            (mixed + handler(
+                'var s S\n    post := s.Post\n'
+                '    post(v, "text/plain", nil)'
+            ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                '(struct { *http.Client; Getter }{}).'
+                'Post(v, "text/plain", nil)'
+            ), "SSRF-prone dynamic URL"),
+            ('type Getter interface { Get(string) error }\n'
+             'type S struct { *http.Client; Getter }\n'
+             + handler('var s S\n    s.Get(v)'),
+             "SSRF-prone dynamic URL"),
+            ('type DialerI interface { '
+             'Dial(string, string) (net.Conn, error) }\n'
+             'type S struct { *http.Client; DialerI }\n'
+             + handler('var s S\n    s.Dial("tcp", v)'),
+             "SSRF-prone dynamic network address"),
+            ('type DialerI interface { '
+             'Dial(string, string) (net.Conn, error) }\n'
+             'type S struct { *net.Dialer; DialerI }\n'
+             + handler('var s S\n    s.DialContext(nil, "tcp", v)'),
+             "SSRF-prone dynamic network address"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+
+    def test_source_go_one_line_select_receive_flagged(self):
+        # A select opening and receiving on one
+        # line — select { case cl := <-ch: cl.Get(v);
+        # default: } — seeded nothing, so the plain
+        # client (and every twin) reached a
+        # request-named target clean. Each spelling
+        # now flags; a fixed target, another
+        # package's value, a send-only channel, the
+        # comma-ok variable, a request value as the
+        # network name and a wrong-family method
+        # stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, title in (
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl := <-ch: cl.Get(v); default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl := <-ch: cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    select{case cl:=<-ch:cl.Get(v)}'
+            ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'ch := make(chan Getter)\n'
+                '    select { case g := <-ch: g.Get(v); default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl, ok := <-ch: cl.Get(v); '
+                'default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *net.Dialer)\n'
+                '    select { case d := <-ch: d.Dial("tcp", v); '
+                'default: }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'ch := make(chan *net.Resolver)\n'
+                '    select { case rs := <-ch: '
+                'rs.LookupHost(nil, v); default: }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'chs := []chan *http.Client{make(chan *http.Client)}\n'
+                '    select { case cl := <-chs[0]: cl.Get(v); '
+                'default: }'
+            ), "SSRF-prone dynamic URL"),
+            ('type S struct { *http.Client }\n' + handler(
+                'ch := make(chan S)\n'
+                '    select { case s := <-ch: s.Get(v); default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan []*http.Client)\n'
+                '    select { case cls := <-ch: cls[0].Get(v); '
+                'default: }'
+            ), "SSRF-prone dynamic URL"),
+            (getter + handler(
+                'ch := make(chan []Getter)\n'
+                '    select { case gs := <-ch: gs[0].Get(v); '
+                'default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    loop: select { case cl := <-ch: cl.Get(v); '
+                'default: }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    for { select { case cl := <-ch: cl.Get(v); '
+                'default: } }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    if true { select { case cl := <-ch: '
+                'cl.Get(v); default: } }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    go func() { select { case cl := <-ch: '
+                'cl.Get(v); default: } }()'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl := <-ch: get := cl.Get; '
+                'get(v); default: }'
+            ), "SSRF-prone dynamic URL"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+        two = handler(
+            'ch := make(chan *http.Client)\n'
+            '    dch := make(chan *net.Dialer)\n'
+            '    select { case cl := <-ch: cl.Get(v); '
+            'case d := <-dch: d.Dial("tcp", v) }'
+        )
+        titles = [f.title for f in audit_source(two)]
+        self.assertIn("SSRF-prone dynamic URL", titles, two)
+        self.assertIn(
+            "SSRF-prone dynamic network address", titles, two
+        )
+        for code in (
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl := <-ch: '
+                'cl.Get("https://example.com"); default: }'
+            ),
+            handler(
+                'ch := make(chan *other.Client)\n'
+                '    select { case cl := <-ch: cl.Get(v); default: }'
+            ),
+            handler(
+                'ch := make(chan<- *http.Client)\n'
+                '    select { case cl := <-ch: cl.Get(v); default: }'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl, ok := <-ch: ok.Get(v); '
+                'default: }'
+            ),
+            handler(
+                'ch := make(chan *net.Dialer)\n'
+                '    select { case d := <-ch: '
+                'd.Dial(v, "example.com:80"); default: }'
+            ),
+            handler(
+                'ch := make(chan *http.Client)\n'
+                '    select { case cl := <-ch: cl.Dial("tcp", v); '
+                'default: }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

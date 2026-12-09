@@ -6496,6 +6496,7 @@ def _go_embedded_declaration(
 def _go_embedded_type_maps(
     text: str,
     alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict | None = None,
 ) -> tuple[
     dict[str, tuple[frozenset[str], bool, bool]],
     dict[str, frozenset[str]],
@@ -6630,6 +6631,17 @@ def _go_embedded_type_maps(
                 changed = True
         if not changed:
             break
+
+    # A method promoted from both an embedded
+    # network value and an embedded interface at
+    # the same depth is ambiguous and seeds
+    # nothing; reconcile both maps before the
+    # field-name maps below read either.
+    if interface_type_map is not None:
+        _go_apply_ambiguous_promotions(
+            text, alias_kinds, type_map,
+            interface_type_map,
+        )
 
     # Field-name maps, with every declaration of the
     # name read so a conflicting declaration drops it.
@@ -8029,6 +8041,356 @@ def _go_interface_type_map(text: str) -> dict[str, tuple]:
         name: entry
         for name, entry in kinds.items() if entry is not None
     }
+
+
+# A struct embedding both a network value and an
+# interface carrying the same method promotes
+# that method from two sources at the same depth,
+# so the selector is ambiguous and names no sink:
+# type S struct { *http.Client; Getter } cannot
+# call s.Get, while s.Post still reaches the
+# client and s.Client.Get / s.Getter.Get stay the
+# explicit spellings. The same holds through an
+# embedded struct on either side at equal depth;
+# a shallower source wins outright. The maps
+# above remember the two sides separately, so
+# the adjustment below reconciles them: an
+# ambiguous method leaves both maps, and the
+# network kind's remaining methods move into the
+# interface-method map, where they are remembered
+# by method exactly as an interface's are.
+def _go_kind_methods(kind: str) -> frozenset:
+    return frozenset(
+        (method_kind, method)
+        for method, method_kind
+        in _GO_EMBEDDED_METHOD_KINDS.items()
+        if method_kind == kind
+    )
+
+
+def _go_promoted_method_sources(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict,
+    interface_type_map: dict,
+) -> dict[str, dict[tuple[str, str], list[int]]]:
+    """For each named type, the depths at which
+    each sink method is promoted to it. An
+    embedded network value or interface promotes
+    at depth one, an embedded struct one deeper
+    than its own promotions, and an alias or
+    defined type keeps its underlying depths. An
+    own method shadows the promoted one."""
+    declarations: dict[str, list[str]] = {}
+    for name, rhs in _go_full_type_declarations(text):
+        declarations.setdefault(name, []).append(rhs)
+    shadowed: dict[str, set[str]] = {}
+    for match in re.finditer(
+        r"\bfunc\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?\s*"
+        r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\)\s*"
+        r"([A-Za-z_]\w*)\s*\(",
+        text,
+    ):
+        if match.group(2) in _GO_EMBEDDED_METHOD_KINDS:
+            shadowed.setdefault(match.group(1), set()).add(
+                match.group(2)
+            )
+    memo: dict[str, dict[tuple[str, str], list[int]]] = {}
+
+    def add(
+        sources: dict[tuple[str, str], list[int]],
+        methods,
+        depth: int,
+    ) -> None:
+        for item in methods:
+            sources.setdefault(item, []).append(depth)
+
+    def struct_body_sources(
+        body: str, visiting: frozenset,
+    ) -> dict[tuple[str, str], list[int]]:
+        sources: dict[tuple[str, str], list[int]] = {}
+        for declaration in _go_top_level_declarations(body):
+            embedded = _go_embedded_declaration(declaration)
+            if embedded is None:
+                continue
+            pointer, type_name = embedded
+            if type_name in _GO_NETWORK_TYPES:
+                add(
+                    sources,
+                    _go_kind_methods(
+                        _GO_NETWORK_TYPES[type_name]
+                    ),
+                    1,
+                )
+                continue
+            alias = alias_kinds.get(type_name)
+            if alias is not None:
+                if not alias[1] and not (
+                    pointer and alias[2]
+                ):
+                    add(sources, _go_kind_methods(alias[0]), 1)
+                continue
+            entry = interface_type_map.get(type_name)
+            if (
+                entry is not None
+                and not entry[1]
+                and not entry[3]
+            ):
+                if not pointer:
+                    add(sources, entry[0], 1)
+                continue
+            embedded_entry = embedded_type_map.get(type_name)
+            if embedded_entry is not None and (
+                embedded_entry[1]
+                or (pointer and embedded_entry[2])
+            ):
+                continue
+            if entry is not None and (
+                entry[1] or (pointer and entry[2])
+            ):
+                continue
+            if (
+                embedded_entry is None and entry is None
+            ):
+                continue
+            for item, depths in name_sources(
+                type_name, visiting
+            ).items():
+                for depth in depths:
+                    add(sources, [item], depth + 1)
+        return sources
+
+    def rhs_sources(
+        rhs: str, visiting: frozenset, owner: str,
+    ) -> dict[tuple[str, str], list[int]]:
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if inner.startswith(("interface", "struct")):
+                break
+            value = inner
+        alias = alias_kinds.get(owner)
+        if alias is not None and not alias[1]:
+            sources: dict[tuple[str, str], list[int]] = {}
+            add(sources, _go_kind_methods(alias[0]), 0)
+            return sources
+        struct_match = re.fullmatch(
+            r"struct\s*\{(.*)\}", value, re.DOTALL
+        )
+        if struct_match is not None:
+            return struct_body_sources(
+                struct_match.group(1), visiting
+            )
+        interface_match = re.fullmatch(
+            r"interface\s*\{(.*)\}", value, re.DOTALL
+        )
+        if interface_match is not None:
+            sources = {}
+            add(
+                sources,
+                _go_interface_body_methods(
+                    interface_match.group(1),
+                    interface_type_map,
+                ),
+                0,
+            )
+            return sources
+        collection = re.match(
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)$",
+            value,
+            re.DOTALL,
+        )
+        if collection is not None:
+            return rhs_sources(
+                collection.group(1), visiting, owner
+            )
+        named = re.fullmatch(
+            r"\*?\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?", value
+        )
+        if named is None:
+            return {}
+        type_name = named.group(1)
+        entry = interface_type_map.get(type_name)
+        if (
+            entry is not None
+            and not entry[1]
+            and not entry[3]
+        ):
+            sources = {}
+            add(sources, entry[0], 0)
+            return sources
+        if (
+            type_name in embedded_type_map
+            or entry is not None
+        ):
+            return {
+                item: list(depths)
+                for item, depths in name_sources(
+                    type_name, visiting
+                ).items()
+            }
+        return {}
+
+    def name_sources(
+        name: str, visiting: frozenset,
+    ) -> dict[tuple[str, str], list[int]]:
+        if name in memo:
+            return memo[name]
+        if name in visiting:
+            return {}
+        rhs_list = declarations.get(name, [])
+        if not rhs_list or len(set(rhs_list)) != 1:
+            memo[name] = {}
+            return {}
+        sources = rhs_sources(
+            rhs_list[0], visiting | {name}, name
+        )
+        for item in list(sources):
+            if item[1] in shadowed.get(name, set()):
+                del sources[item]
+        memo[name] = sources
+        return sources
+
+    return {
+        name: name_sources(name, frozenset())
+        for name in declarations
+    }
+
+
+def _go_apply_ambiguous_promotions(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict,
+    interface_type_map: dict,
+) -> None:
+    """Reconcile the embedded-value and interface
+    maps where a type promotes one method from
+    two sources at the same depth, in place."""
+    all_sources = _go_promoted_method_sources(
+        text, alias_kinds, embedded_type_map,
+        interface_type_map,
+    )
+    for name, sources in all_sources.items():
+        ambiguous = frozenset(
+            item
+            for item, depths in sources.items()
+            if depths.count(min(depths)) > 1
+        )
+        if not ambiguous:
+            continue
+        remaining = frozenset(
+            item
+            for item, depths in sources.items()
+            if depths.count(min(depths)) == 1
+        )
+        embedded_entry = embedded_type_map.get(name)
+        removed_kinds: set[str] = set()
+        if embedded_entry is not None:
+            removed_kinds = {
+                kind
+                for kind, _method in ambiguous
+                if kind in embedded_entry[0]
+            }
+            if removed_kinds:
+                kinds = frozenset(
+                    kind
+                    for kind in embedded_entry[0]
+                    if kind not in removed_kinds
+                )
+                if kinds:
+                    embedded_type_map[name] = (
+                        kinds,
+                        embedded_entry[1],
+                        embedded_entry[2],
+                    )
+                else:
+                    embedded_type_map.pop(name, None)
+        interface_entry = interface_type_map.get(name)
+        methods = frozenset(
+            item
+            for item in (
+                interface_entry[0]
+                if interface_entry is not None
+                else frozenset()
+            )
+            if item not in ambiguous
+        ) | frozenset(
+            item
+            for item in remaining
+            if item[0] in removed_kinds
+            or (
+                interface_entry is not None
+                and interface_entry[3]
+            )
+        )
+        if not methods:
+            interface_type_map.pop(name, None)
+        elif interface_entry is not None:
+            interface_type_map[name] = (
+                methods,
+                interface_entry[1],
+                interface_entry[2],
+                interface_entry[3],
+            )
+        elif embedded_entry is not None:
+            interface_type_map[name] = (
+                methods,
+                embedded_entry[1],
+                embedded_entry[2],
+                True,
+            )
+
+
+def _go_struct_body_ambiguous_methods(
+    body: str,
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    embedded_type_map: dict,
+    interface_type_map: dict,
+) -> frozenset:
+    """Ambiguous promoted methods of an anonymous
+    struct body, by the same depth rule."""
+    sources: dict[tuple[str, str], list[int]] = {}
+    named = _go_promoted_method_sources(
+        text, alias_kinds, embedded_type_map,
+        interface_type_map,
+    )
+    for declaration in _go_top_level_declarations(body):
+        embedded = _go_embedded_declaration(declaration)
+        if embedded is None:
+            continue
+        pointer, type_name = embedded
+        if type_name in _GO_NETWORK_TYPES:
+            methods = _go_kind_methods(
+                _GO_NETWORK_TYPES[type_name]
+            )
+            for item in methods:
+                sources.setdefault(item, []).append(1)
+            continue
+        alias = alias_kinds.get(type_name)
+        if alias is not None:
+            if not alias[1] and not (pointer and alias[2]):
+                for item in _go_kind_methods(alias[0]):
+                    sources.setdefault(item, []).append(1)
+            continue
+        entry = interface_type_map.get(type_name)
+        if (
+            entry is not None
+            and not entry[1]
+            and not entry[3]
+        ):
+            if not pointer:
+                for item in entry[0]:
+                    sources.setdefault(item, []).append(1)
+            continue
+        for item, depths in named.get(type_name, {}).items():
+            for depth in depths:
+                sources.setdefault(item, []).append(depth + 1)
+    return frozenset(
+        item
+        for item, depths in sources.items()
+        if depths.count(min(depths)) > 1
+    )
 
 
 def _go_interface_field_name_methods(
@@ -9568,6 +9930,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     field_name_collection_kinds = _go_struct_field_kinds(
         text, alias_kinds, collection=True
     )
+    # An interface carrying an exact sink signature
+    # (or a struct embedding one) is that sink under
+    # its method name only, so its memory is kept by
+    # method beside the value sets above. It is
+    # read first so a method promoted from both an
+    # embedded value and an embedded interface at
+    # the same depth can be reconciled as ambiguous
+    # while the embedded maps are built.
+    interface_type_map = _go_interface_type_map(text)
     # Embedded fields promote the embedded value's
     # methods: a struct embedding the client, dialer
     # or resolver (or a struct that does) is that
@@ -9577,7 +9948,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         embedded_type_map,
         embedded_field_name_kinds,
         embedded_field_name_collection_kinds,
-    ) = _go_embedded_type_maps(text, alias_kinds)
+    ) = _go_embedded_type_maps(
+        text, alias_kinds, interface_type_map
+    )
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds
     )
@@ -9631,11 +10004,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             channel_type_map, parse_channel_collection,
         )
     )
-    # An interface carrying an exact sink signature
-    # (or a struct embedding one) is that sink under
-    # its method name only, so its memory is kept by
-    # method beside the value sets above.
-    interface_type_map = _go_interface_type_map(text)
     (
         interface_field_name_methods,
         interface_field_name_collection_methods,
@@ -11320,7 +11688,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     expanded: list[tuple[int, str]] = []
     for line_no, raw_line in logical:
         for statement in _go_statements(raw_line):
-            if statement.strip():
+            if not statement.strip():
+                continue
+            # A select case receiving and acting in
+            # one statement — case cl := <-ch:
+            # get := cl.Get — splits at the case
+            # colon, so the received value seeds
+            # before the trailing statement is read
+            # exactly as on its own line.
+            case_split = re.match(
+                r"^(\s*(?:(?:[A-Za-z_]\w*\s*:\s*)?"
+                r"(?:\}?\s*(?:for|else)\s*\{|if[^{}]*\{"
+                r"|(?:go\s+|defer\s+)?func\s*\([^)]*\)"
+                r"[^{}]*\{)?\s*select\s*\{\s*)?"
+                r"case\s+[A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)?\s*:?=\s*"
+                r"<-\s*\(?\s*[A-Za-z_][\w.]*"
+                r"(?:\([^()]*\)|\[[^\]]*\])*\s*\)?"
+                r"\s*:)(?=\s*[A-Za-z_}])\s*(.+)$",
+                statement,
+            )
+            if case_split is not None and (
+                case_split.group(2).strip() not in ("}", "")
+            ):
+                expanded.append(
+                    (line_no, case_split.group(1))
+                )
+                expanded.append(
+                    (line_no, case_split.group(2))
+                )
+            else:
                 expanded.append((line_no, statement))
     for line_no, line in expanded:
         brace_depth += prev_brace_delta
@@ -12068,10 +12465,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         names.discard(range_name)
                     for names in collection_var_sets.values():
                         names.discard(range_name)
+        # A one-line select opens and receives in
+        # the same statement — select { case cl :=
+        # <-ch: cl.Get(v); default: } — under a
+        # label, a for/if/else block or a closure
+        # the same way, so the case may follow the
+        # select opener instead of starting the line.
         case_receive = re.match(
-            r"^\s*case\s+([A-Za-z_]\w*)"
+            r"^\s*(?:(?:[A-Za-z_]\w*\s*:\s*)?"
+            r"(?:\}?\s*(?:for|else)\s*\{|if[^{}]*\{"
+            r"|(?:go\s+|defer\s+)?func\s*\([^)]*\)"
+            r"[^{}]*\{)?\s*select\s*\{\s*)?"
+            r"case\s+([A-Za-z_]\w*)"
             r"(?:\s*,\s*([A-Za-z_]\w*))?\s*:?=\s*"
-            r"(<-.+?)\s*:(?:\s|$)",
+            r"(<-.+?)\s*:(?:\s|$|[A-Za-z_}])",
             line,
         )
         init_receive = re.match(
@@ -12297,6 +12704,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     for kind, name in interface_entry[0]
                     if name == method
                 )
+            anon_body = re.search(
+                r"struct\s*\{(.*)\}\s*$",
+                type_text.strip(),
+                re.DOTALL,
+            )
+            if anon_body is not None:
+                ambiguous = (
+                    _go_struct_body_ambiguous_methods(
+                        anon_body.group(1), text,
+                        alias_kinds, embedded_type_map,
+                        interface_type_map,
+                    )
+                )
+                kinds = {
+                    kind for kind in kinds
+                    if (kind, method) not in ambiguous
+                }
             args = _go_split_args(line[match.end():])
             for kind in kinds:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
@@ -12334,6 +12758,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     for kind, name in interface_entry[0]
                     if name == method
                 )
+            anon_body = re.fullmatch(
+                r"struct\s*\{(.*)\}", type_text.strip(),
+                re.DOTALL,
+            )
+            if anon_body is not None:
+                ambiguous = (
+                    _go_struct_body_ambiguous_methods(
+                        anon_body.group(1), text,
+                        alias_kinds, embedded_type_map,
+                        interface_type_map,
+                    )
+                )
+                kinds = {
+                    kind for kind in kinds
+                    if (kind, method) not in ambiguous
+                }
             for kind in kinds:
                 if _GO_EMBEDDED_METHOD_KINDS.get(method) == kind:
                     direct_sink_args.append((kind, method, args))

@@ -3,6 +3,49 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Ambiguous embedded method flagged
+
+A struct embedding both a network value and an interface carrying
+the same method promotes it from two sources at the same depth, so
+the selector is ambiguous and names no sink — but the two memories
+were reconciled nowhere, so the call flagged anyway.
+
+- Rejected: `type S struct { *http.Client; Getter }` with
+  `s.Get(v)` after a request read flagged; the dialer, resolver,
+  both-deeper, alias, defined, outer-struct, helper, channel,
+  field, parameter, literal, asserted, collection, method-value
+  and anonymous-literal spellings flagged the same way.
+- Corrected: an ambiguous method leaves both memories and the
+  value's remaining methods are remembered by method, so the
+  ambiguous selector stays clean while `s.Post(v)`, the explicit
+  `s.Client.Get(v)` / `s.Getter.Get(v)` and a shallower source
+  still flag. Pinned by
+  `test_source_go_ambiguous_embedded_method_clean`.
+
+Rule: who chooses the target decides the finding, and an ambiguous
+selector chooses nothing — it is not a sink at all.
+
+## 2026-12-09 — One-line select receive audited clean
+
+A select opening and receiving on one line seeded nothing: the
+case had to start the line, so the received value reached a
+request-named target clean.
+
+- Rejected: `select { case cl := <-ch: cl.Get(v); default: }`
+  after a request read reported nothing; the interface, comma-ok,
+  dialer, resolver, channel-collection, embedded, collection
+  element, label, for/if/closure and method-value spellings
+  audited clean the same way.
+- Corrected: the case may follow the select opener and the
+  trailing statement is read after the receive seeds, so each
+  spelling flags its SSRF title, with a fixed target, another
+  package's value, a send-only channel, the comma-ok variable, a
+  network-name argument and a wrong-family method staying clean.
+  Pinned by `test_source_go_one_line_select_receive_flagged`.
+
+Rule: who chooses the target decides the finding, not whether the
+select and its case share a line.
+
 ## 2026-12-09 — Channel-received interface value audited clean
 
 An interface carrying the exact client signature was remembered in
