@@ -12807,6 +12807,275 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_literal_collection_range_flagged(self):
+        # Ranging a collection expression that is
+        # no bare remembered name — a literal,
+        # make, append, asserted, sliced or
+        # helper-returned collection — seeded
+        # nothing, so the element reached a
+        # request-named target clean. The element
+        # now takes the collection's own
+        # classification inside the loop only;
+        # another package's or a defined element,
+        # a fixed target, the index or key name
+        # and a use after the loop stay clean,
+        # and a shadowed outer name comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, title in (
+            (handler(
+                'for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range '
+                '[]*http.Client{{}} { cl.Get(v) }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range '
+                'map[string]*http.Client{} {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range '
+                '[1]http.Client{{}} {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, d := range '
+                '[]*net.Dialer{{}} {\n'
+                '        d.Dial("tcp", v)\n    }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'for _, rs := range '
+                '[]*net.Resolver{{}} {\n'
+                '        rs.LookupHost(nil, v)\n    }'
+            ), "SSRF-prone dynamic network address"),
+            (handler(
+                'for _, g := range []Getter{} {\n'
+                '        g.Get(v)\n    }',
+                getter,
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, s := range []S{{}} {\n'
+                '        s.Get(v)\n    }',
+                'type S struct { *http.Client }\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range []*Alias{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type Alias = http.Client\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range '
+                'make([]*http.Client, 1) {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range append('
+                '[]*http.Client{}, &http.Client{}) {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, ch := range '
+                '[]chan *http.Client{} {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for cl := range '
+                'map[*http.Client]int{} {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range []*http.Client{\n'
+                '        {},\n    } {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cls := range '
+                '[][]*http.Client{{}} {\n'
+                '        cls[0].Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'base := &http.Client{}\n'
+                '    for _, get := range '
+                '[]func(string) '
+                '(*http.Response, error){base.Get} {\n'
+                '        get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'for _, cl := range mk() {\n'
+                '        cl.Get(v)\n    }',
+                'func mk() []*http.Client '
+                '{ return nil }\n',
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'var x any\n'
+                '    for _, cl := range '
+                'x.([]*http.Client) {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+            (handler(
+                'cls := []*http.Client{{}}\n'
+                '    for _, cl := range cls[:] {\n'
+                '        cl.Get(v)\n    }'
+            ), "SSRF-prone dynamic URL"),
+        ):
+            self.assertIn(
+                title, [f.title for f in audit_source(code)], code
+            )
+        for code in (
+            handler(
+                'for _, cl := range '
+                '[]*other.Client{{}} {\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'for _, cl := range []*MyClient{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type MyClient http.Client\n',
+            ),
+            handler(
+                'for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get('
+                '"https://example.com")\n    }'
+            ),
+            handler(
+                'for cl := range []*http.Client{{}} {\n'
+                '        cl.Get(v)\n    }'
+            ),
+            handler(
+                'for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get('
+                '"https://example.com")\n    }\n'
+                '    cl.Get(v)'
+            ),
+            handler(
+                'for _, d := range []*net.Dialer{{}} {\n'
+                '        d.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+        # Only the restored outer use flags when
+        # the loop shadows it with another
+        # package's element.
+        self.assertEqual(
+            len(audit_source(handler(
+                'cl := &http.Client{}\n'
+                '    for _, cl := range '
+                '[]*other.Client{{}} {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)'
+            ))),
+            1,
+        )
+
+    def test_source_go_taint_scope_clean(self):
+        # Request-data memory did not scope with
+        # the name it rode on: a tainted name
+        # declared inside a block or range kept
+        # flagging after it, a clean shadow of a
+        # tainted outer name never gave the taint
+        # back, and a brace, case, init or range
+        # declaration of request data seeded no
+        # taint inside its own scope. The taint
+        # now snapshots and restores with the
+        # name and seeds at those declarations,
+        # while a value handed out of the block
+        # and an assignment to an outer name
+        # still flag after it.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        for code, count in (
+            (handler(
+                '{\n        x := v\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'x := v\n    {\n'
+                '        x := "https://example.com"\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'for _, x := range []string{v} {\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'x := v\n'
+                '    for _, x := range '
+                '[]string{"a"} {\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'if x := v; true {\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'x := v\n'
+                '    if x := "https://example.com"; '
+                'true {\n        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                '{ x := v; cl.Get(x) }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'f := func() {\n'
+                '        x := v\n'
+                '        cl.Get(x)\n    }\n'
+                '    _ = f\n    cl.Get(x)'
+            ), 1),
+            (handler(
+                'var y string\n    {\n'
+                '        x := v\n'
+                '        y = x\n    }\n'
+                '    cl.Get(y)'
+            ), 1),
+            (handler(
+                'var x string\n    {\n'
+                '        x = v\n    }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                '{\n        x := "https://example.com"\n'
+                '        cl.Get(x)\n    }\n'
+                '    cl.Get(x)'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and

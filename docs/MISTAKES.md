@@ -3352,3 +3352,59 @@ value reached a request-named target clean.
 Rule: who chooses the target decides the finding,
 not whether the channel arrived inside a
 collection first.
+
+## 2026-12-09 — Literal collection range audited clean
+
+Ranging a collection expression that was no
+bare remembered name seeded no element memory,
+so the element reached a request-named target
+clean.
+
+- Rejected: `for _, cl := range
+  []*http.Client{{}}` with `cl.Get(v)` after a
+  request read reported nothing; the map,
+  array, dialer, resolver, interface,
+  embedded, alias, make, append, channel
+  collection, map-key, nested, method-value,
+  helper, asserted and sliced spellings
+  audited clean the same way.
+- Corrected: the element takes the ranged
+  collection's own classification inside the
+  loop only, so each spelling flags its SSRF
+  title. Another package's or a defined
+  element, a fixed target, the index name, a
+  wrong-family method and a use after the
+  loop stay clean, and a shadowed outer name
+  is restored. Pinned by
+  `test_source_go_literal_collection_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was held
+in a variable before it was ranged.
+
+## 2026-12-09 — Request-data scope leaked
+
+Request-data memory did not scope with the
+name it rode on, so taint declared inside a
+block or range kept flagging after it and a
+clean shadow never gave the outer taint back.
+
+- Rejected: a block declaring `x := v` and
+  using it inside flagged the use after the
+  block too, a clean block shadow of a
+  tainted outer name flagged neither use, and
+  brace, init and range declarations of
+  request data seeded no taint inside their
+  own scope.
+- Corrected: taint snapshots and restores
+  with the name and seeds at brace, case,
+  init and range declarations, so exactly
+  the inside use (or the restored outer use)
+  flags. A value handed out of the block and
+  an assignment to an outer name still flag
+  after it. Pinned by
+  `test_source_go_taint_scope_clean`.
+
+Rule: who chooses the target decides the
+finding, and a name chooses it only inside
+the scope that bound it.

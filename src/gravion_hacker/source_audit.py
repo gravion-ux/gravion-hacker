@@ -10367,6 +10367,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             interface_channel_collection_var_methods.get(
                 name
             ),
+            name in tainted,
+            name in url_tainted,
         )
 
     def clear_name(name):
@@ -10415,6 +10417,45 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 store[name] = value
             else:
                 store.pop(name, None)
+        # Request-data memory scopes with the name
+        # too: a tainted name declared inside a
+        # block, range or init statement is that
+        # block's value, so the outer name's taint
+        # (or lack of it) comes back when the
+        # scope closes instead of leaking past it.
+        if snap[10]:
+            tainted.add(name)
+        else:
+            tainted.discard(name)
+        if snap[11]:
+            url_tainted.add(name)
+        else:
+            url_tainted.discard(name)
+
+    def seed_taint_names(names, rhs):
+        """Seed request-data memory for a declaration
+        the plain assignment walk never reaches — a
+        brace, case or init binding — exactly as
+        the plain assignment of the same right-hand
+        side does: the first name takes the
+        right-hand side's taint and the rest stay
+        clean, so a shadowing clean value reads
+        clean inside its scope."""
+        taint, url_taint = _go_rhs_taint(
+            rhs, tainted, url_tainted,
+            reader_vars, extra_read,
+        )
+        for index, name in enumerate(names):
+            if not name or name == "_":
+                continue
+            if index == 0 and taint:
+                tainted.add(name)
+            else:
+                tainted.discard(name)
+            if index == 0 and url_taint:
+                url_tainted.add(name)
+            else:
+                url_tainted.discard(name)
 
     def channel_collection_expr_kinds(
         expr: str,
@@ -12555,6 +12596,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         or name != ranged.group(1)
                     ):
                         clear_name(name)
+                        tainted.discard(name)
+                        url_tainted.discard(name)
             elif decl_match is not None and (
                 "{" in line[:decl_match.start(1)]
                 or ":" in line[:decl_match.start(1)]
@@ -12567,6 +12610,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 # the same declaration on its own
                 # line does.
                 seed_network_names(
+                    declared_names, line[decl_match.end():]
+                )
+                seed_taint_names(
                     declared_names, line[decl_match.end():]
                 )
             elif var_match is not None and (
@@ -12590,6 +12636,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     for name in declared_names:
                         if name and name != "_":
                             clear_name(name)
+                            tainted.discard(name)
+                            url_tainted.discard(name)
                 decl_kind = _go_param_type_kind(
                     type_text, alias_kinds
                 )
@@ -12673,6 +12721,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 seed_network_names(
                     brace_names, line[brace_decl.end():]
                 )
+                seed_taint_names(
+                    brace_names, line[brace_decl.end():]
+                )
         switch_line = _GO_STRING_LITERAL.sub('""', line)
         if re.search(
             r"\b(?:switch|select)\b"
@@ -12694,6 +12745,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if bound_name is not None and bound_name != "_":
                 snapshot = snapshot_name(bound_name)
                 clear_name(bound_name)
+                tainted.discard(bound_name)
+                url_tainted.discard(bound_name)
             type_switch_stack.append([
                 bound_name,
                 brace_depth + 1,
@@ -12943,6 +12996,216 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
                 if iface_methods is not None:
                     interface_vars[element_var] = iface_methods
+        # Ranging an expression that is no bare
+        # remembered name — a literal, make, append,
+        # asserted, sliced or helper-returned
+        # collection — binds each element exactly
+        # as ranging the same collection held in a
+        # variable does; it seeded nothing, so the
+        # element reached a request-named target
+        # clean. The element takes the collection's
+        # own classification (network value,
+        # embedded struct, interface methods,
+        # channel, method value, or a nested
+        # collection), another package's or a
+        # defined element seeds nothing, and the
+        # key or index holds no sink. Ranging
+        # request-derived data taints the element
+        # (the map key under a single name) for
+        # the loop only; the snapshot above
+        # restores the outer names at its close.
+        expr_range = re.match(
+            r"^\s*for\s+([A-Za-z_]\w*)"
+            r"(?:\s*,\s*([A-Za-z_]\w*))?"
+            r"\s*:?=\s*range\s+(.+)$",
+            line,
+        )
+        if expr_range is not None:
+            range_expr = expr_range.group(3).strip()
+            body_brace = None
+            for brace_match in re.finditer(
+                r"[})\]]\s*\{", range_expr
+            ):
+                body_brace = brace_match
+            if body_brace is not None and (
+                range_expr[body_brace.end():].strip()
+                or range_expr[:body_brace.end() - 1]
+                .rstrip().endswith(("}", ")", "]"))
+            ):
+                range_expr = range_expr[
+                    :body_brace.end() - 1
+                ].rstrip()
+            key_name = expr_range.group(1)
+            element_name = expr_range.group(2)
+            single_name = element_name is None
+            if single_name:
+                element_name = key_name
+            range_taint, range_url_taint = _go_rhs_taint(
+                range_expr, tainted, url_tainted,
+                reader_vars, extra_read,
+            )
+            is_map_expr = bool(re.match(
+                r"&?\s*(?:map\s*\[|make\s*\(\s*map\s*\[)",
+                range_expr,
+            ))
+            if key_name != "_" and not single_name:
+                tainted.discard(key_name)
+                url_tainted.discard(key_name)
+            if element_name != "_":
+                if single_name and not is_map_expr:
+                    # A single name over a slice or
+                    # array is its index, and over a
+                    # channel its received value,
+                    # which the channel walk below
+                    # seeds; neither is request data
+                    # from the ranged expression.
+                    if channel_expr_kinds(
+                        range_expr
+                    ) is None and (
+                        interface_channel_expr_methods(
+                            range_expr
+                        ) is None
+                    ):
+                        tainted.discard(element_name)
+                        url_tainted.discard(element_name)
+                elif range_taint or range_url_taint:
+                    if range_taint:
+                        tainted.add(element_name)
+                    if range_url_taint:
+                        url_tainted.add(element_name)
+                elif not (
+                    zip_range is not None
+                    and element_name == zip_range.group(2)
+                ):
+                    tainted.discard(element_name)
+                    url_tainted.discard(element_name)
+            if (
+                not single_name
+                and collection_range is None
+                and element_name != "_"
+            ):
+                kind = collection_kind(range_expr)
+                embedded_coll = embedded_rhs_kinds(
+                    range_expr
+                )[1]
+                interface = interface_rhs_methods(
+                    range_expr
+                )
+                channel_coll = (
+                    channel_collection_expr_kinds(
+                        range_expr
+                    )
+                )
+                iface_channel_coll = (
+                    interface_channel_collection_expr_methods(
+                        range_expr
+                    )
+                )
+                mv_coll = method_value_collection_kind(
+                    range_expr
+                )
+                nested = re.match(
+                    r"&?\s*(?:\[\s*\d*\s*\]"
+                    r"|map\s*\[[^\]]+\])\s*"
+                    r"(\[\s*\d*\s*\]\s*\*?\s*[\w.]+"
+                    r"|map\s*\[[^\]]+\]\s*\*?\s*[\w.]+"
+                    r"|[A-Za-z_]\w*)\s*\{",
+                    range_expr,
+                ) or re.match(
+                    r"make\s*\(\s*"
+                    r"(?:\[\s*\]|map\s*\[[^\]]+\])\s*"
+                    r"(\[\s*\d*\s*\]\s*\*?\s*[\w.]+"
+                    r"|map\s*\[[^\]]+\]\s*\*?\s*[\w.]+"
+                    r"|[A-Za-z_]\w*)\b",
+                    range_expr,
+                )
+                nested_kind = None
+                nested_interface = None
+                nested_embedded = None
+                if nested is not None:
+                    inner = nested.group(1).strip()
+                    param = _go_param_type_kind(
+                        inner, alias_kinds
+                    )
+                    if param is not None and param[1]:
+                        nested_kind = param[0]
+                    entry = _go_interface_type_entry(
+                        inner, interface_type_map, reconcile
+                    )
+                    if entry is not None and entry[1]:
+                        nested_interface = entry[0]
+                    embedded = _go_embedded_type_kind(
+                        inner, embedded_type_map,
+                        alias_kinds, reconcile,
+                    )
+                    if embedded is not None and embedded[1]:
+                        nested_embedded = embedded[0]
+                clear_name(element_name)
+                if kind is not None:
+                    var_sets[kind].add(element_name)
+                for embedded_kind in embedded_coll:
+                    var_sets[embedded_kind].add(
+                        element_name
+                    )
+                if interface is not None and interface[1]:
+                    interface_vars[element_name] = (
+                        interface[0]
+                    )
+                if channel_coll is not None:
+                    channel_var_kinds[element_name] = (
+                        channel_coll
+                    )
+                if iface_channel_coll is not None:
+                    interface_channel_var_methods[
+                        element_name
+                    ] = iface_channel_coll
+                if mv_coll is not None:
+                    method_value_vars[element_name] = (
+                        mv_coll
+                    )
+                if nested_kind is not None:
+                    collection_var_sets[nested_kind].add(
+                        element_name
+                    )
+                if nested_interface is not None:
+                    interface_collection_vars[
+                        element_name
+                    ] = nested_interface
+                if nested_embedded is not None:
+                    for embedded_kind in nested_embedded:
+                        collection_var_sets[
+                            embedded_kind
+                        ].add(element_name)
+            elif (
+                single_name
+                and is_map_expr
+                and element_name != "_"
+            ):
+                # A single name over a map is its
+                # key, so a network-typed key is
+                # the sink inside the loop.
+                key_type = re.match(
+                    r"&?\s*map\s*\[([^\]]+)\]",
+                    range_expr,
+                )
+                if key_type is not None:
+                    param = _go_param_type_kind(
+                        key_type.group(1).strip(),
+                        alias_kinds,
+                    )
+                    clear_name(element_name)
+                    if param is not None and not param[1]:
+                        var_sets[param[0]].add(
+                            element_name
+                        )
+                    entry = _go_interface_type_entry(
+                        key_type.group(1).strip(),
+                        interface_type_map, reconcile,
+                    )
+                    if entry is not None and not entry[1]:
+                        interface_vars[element_name] = (
+                            entry[0]
+                        )
         # Ranging a collection of channels binds
         # each channel, so receiving from the range
         # variable holds the value; the index
@@ -13194,6 +13457,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         },
                     ])
                 seed_network_names(init_names, init_rhs)
+                seed_taint_names(
+                    init_names,
+                    _go_statements(init_rhs)[0]
+                    if _go_statements(init_rhs) else init_rhs,
+                )
         for receive_match in (case_receive, init_receive):
             if receive_match is None:
                 continue
@@ -13266,6 +13534,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )):
                 if not name or name == "_":
                     continue
+                tainted.discard(name)
+                url_tainted.discard(name)
                 method_value_vars.pop(name, None)
                 method_value_collection_vars.pop(name, None)
                 channel_var_kinds.pop(name, None)
