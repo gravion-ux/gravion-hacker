@@ -11472,6 +11472,443 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 [f.title for f in audit_source(code)], [], code
             )
 
+    def test_source_go_channel_received_interface_flagged(self):
+        # An interface value received from a
+        # channel — g := <-ch where ch is a chan
+        # Getter carrying the exact client
+        # signature — was remembered in no
+        # position, so the received value reached
+        # a request-named target clean. Each
+        # spelling now flags; another package's
+        # interface, a signature that does not
+        # match, a defined client type, a
+        # send-only channel, a fixed target, a
+        # request value as the network name, a
+        # method of another family, a collection
+        # received without an element and clean
+        # reassignments stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code in (
+            getter
+            + 'func h(r *http.Request, ch chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    g := <-ch\n    g.Get(v)\n}',
+            getter
+            + 'func h(r *http.Request, ch <-chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    g := <-ch\n    g.Get(v)\n}',
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan Getter, 1)\n'
+                '    g, ok := <-ch\n    _ = ok\n'
+                '    g.Get(v)'
+            ),
+            getter + handler(
+                'var ch chan Getter\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                'var (\n        ch chan Getter\n'
+                '    )\n    g := <-ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                'var ch, ch2 chan Getter\n'
+                '    g := <-ch2\n    g.Get(v)'
+            ),
+            getter
+            + 'func h(r *http.Request, ch chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    (<-ch).Get(v)\n}',
+            getter
+            + 'func h(r *http.Request, ch chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    for g := range ch {\n'
+            '        g.Get(v)\n    }\n}',
+            getter
+            + 'func h(r *http.Request, ch chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    select {\n    case g := <-ch:\n'
+            '        g.Get(v)\n    }\n}',
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    if g := <-ch; g != nil {\n'
+                '        g.Get(v)\n    }'
+            ),
+            handler(
+                'ch := make(chan interface { '
+                'Get(string) (*http.Response, error) })\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + 'type S struct { Getter }\n'
+            + handler(
+                'ch := make(chan S)\n'
+                '    s := <-ch\n    s.Get(v)'
+            ),
+            getter + 'type Fetcher interface { Getter }\n'
+            + handler(
+                'ch := make(chan Fetcher)\n'
+                '    f := <-ch\n    f.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan struct { Getter })\n'
+                '    s := <-ch\n    s.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan []Getter)\n'
+                '    gs := <-ch\n    gs[0].Get(v)'
+            ),
+            getter
+            + 'func h(r *http.Request, ch chan []Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    (<-ch)[0].Get(v)\n}',
+            getter + 'type T struct { ch chan Getter }\n'
+            + handler(
+                'var t T\n    g := <-t.ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                's.ch = make(chan Getter)\n'
+                '    g := <-s.ch\n    g.Get(v)'
+            ),
+            getter
+            + 'func getCh() chan Getter { return nil }\n'
+            + handler('g := <-getCh()\n    g.Get(v)'),
+            getter
+            + 'func getCh() (chan Getter, error) {\n'
+            '    return nil, nil\n}\n' + handler(
+                'ch, err := getCh()\n    _ = err\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + 'type MyGetter = Getter\n'
+            + handler(
+                'ch := make(chan MyGetter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + 'type MyGetter Getter\n'
+            + handler(
+                'ch := make(chan MyGetter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + 'type Ch = chan Getter\n'
+            + handler(
+                'var ch Ch\n    g := <-ch\n    g.Get(v)'
+            ),
+            getter + 'type Ch chan Getter\n'
+            + handler(
+                'var ch Ch\n    g := <-ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                'var x any\n'
+                '    g := <-x.(chan Getter)\n    g.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    ch2 := ch\n    g := <-ch2\n'
+                '    g.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    s.fetch = <-ch\n    s.fetch.Get(v)'
+            ),
+            getter + handler(
+                'f := func(ch chan Getter) {\n'
+                '        g := <-ch\n'
+                '        g.Get(v)\n    }\n    _ = f'
+            ),
+            getter
+            + 'func h(r *http.Request) (ch chan Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    g := <-ch\n    g.Get(v)\n    return\n}',
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n    get := g.Get\n'
+                '    get(v)'
+            ),
+            getter + handler(
+                'chs := []chan Getter{make(chan Getter)}\n'
+                '    g := <-chs[0]\n    g.Get(v)'
+            ),
+            getter + handler(
+                'var chs []chan Getter\n'
+                '    for _, ch := range chs {\n'
+                '        g := <-ch\n        g.Get(v)\n    }'
+            ),
+            getter + handler(
+                'var x any\n'
+                '    switch ch := x.(type) {\n'
+                '    case chan Getter:\n'
+                '        g := <-ch\n        g.Get(v)\n    }'
+            ),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'type Dialer interface { '
+            'Dial(string, string) (net.Conn, error) }\n'
+            'func h(c *gin.Context, ch chan Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d := <-ch\n    d.Dial("tcp", a)\n}',
+            'type Resolver interface { '
+            'LookupHost(context.Context, string) '
+            '([]string, error) }\n'
+            'func h(c *gin.Context, ch chan Resolver) {\n'
+            '    a := c.Query("a")\n'
+            '    res := <-ch\n'
+            '    res.LookupHost(ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            handler(
+                'ch := make(chan other.Getter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            'type Getter interface { '
+            'Get(string) (string, error) }\n'
+            + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            'type MyFetch http.Client\n' + handler(
+                'ch := make(chan *MyFetch)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ),
+            getter
+            + 'func h(r *http.Request, ch chan<- Getter) {\n'
+            '    v := r.FormValue("u")\n'
+            '    g := <-ch\n    g.Get(v)\n}',
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n'
+                '    g.Get("https://example.com")'
+            ),
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n'
+                '    g.Post(v, "text/plain", nil)'
+            ),
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    g := <-ch\n    g = nil\n'
+                '    g.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan Getter)\n'
+                '    ch = make(chan string)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            getter + handler(
+                'ch := make(chan []Getter)\n'
+                '    g := <-ch\n    g.Get(v)'
+            ),
+            'type Dialer interface { '
+            'Dial(string, string) (net.Conn, error) }\n'
+            'func h(c *gin.Context, ch chan Dialer) {\n'
+            '    a := c.Query("a")\n'
+            '    d := <-ch\n'
+            '    d.Dial(a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
+    def test_source_go_helper_method_value_collection_flagged(self):
+        # A helper returning a collection of
+        # method values was remembered in no
+        # position, so calling an element of its
+        # result reached a request-named target
+        # clean. Each spelling now flags; another
+        # package's value, a defined type, a fixed
+        # target, a request value as the network
+        # name, a method of another family and
+        # clean reassignments stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fn = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code in (
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler('getFns(cl)[0](v)'),
+            f'func getFns(cl *http.Client) map[string]{fn} '
+            f'{{ return map[string]{fn}'
+            '{"a": cl.Get} }\n'
+            + handler('fns := getFns(cl)\n    fns["a"](v)'),
+            f'func getFns(cl *http.Client) []{fn} {{\n'
+            f'    fns := []{fn}{{cl.Get}}\n'
+            '    return fns\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} {{\n'
+            f'    var fns []{fn}\n'
+            '    fns = append(fns, cl.Get)\n'
+            '    return fns\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} {{\n'
+            f'    fns := make([]{fn}, 1)\n'
+            '    fns[0] = cl.Get\n'
+            '    return fns\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) '
+            f'([]{fn}, error) '
+            f'{{ return []{fn}{{cl.Get}}, nil }}\n'
+            + handler(
+                'fns, err := getFns(cl)\n    _ = err\n'
+                '    fns[0](v)'
+            ),
+            f'func getFns(cl *http.Client) '
+            f'(error, []{fn}) '
+            f'{{ return nil, []{fn}{{cl.Get}} }}\n'
+            + handler(
+                'err, fns := getFns(cl)\n    _ = err\n'
+                '    fns[0](v)'
+            ),
+            f'func getFns(cl *http.Client) '
+            f'(fns []{fn}) {{\n'
+            f'    fns = []{fn}{{cl.Get}}\n'
+            '    return\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler(
+                'for _, fn := range getFns(cl) { fn(v) }'
+            ),
+            f'type Fns []{fn}\n'
+            'func getFns(cl *http.Client) Fns '
+            '{ return Fns{cl.Get} }\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler(
+                's.fns = getFns(cl)\n    s.fns[0](v)'
+            ),
+            f'func getFns() []{fn} {{\n'
+            '    cl := &http.Client{}\n'
+            f'    return []{fn}{{cl.Get}}\n}}\n'
+            + handler('fns := getFns()\n    fns[0](v)'),
+            f'func getFns() []{fn} '
+            f'{{ return []{fn}'
+            '{http.DefaultClient.Get} }\n'
+            + handler('fns := getFns()\n    fns[0](v)'),
+            getter
+            + f'func getFns(g Getter) []{fn} '
+            f'{{ return []{fn}{{g.Get}} }}\n'
+            + handler('fns := getFns(g)\n    fns[0](v)'),
+            'type S struct { *http.Client }\n'
+            + f'func getFns(s S) []{fn} '
+            f'{{ return []{fn}{{s.Get}} }}\n'
+            + handler('fns := getFns(s)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} {{\n'
+            f'    return []{fn}{{\n'
+            '        cl.Get,\n    }\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func inner(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            f'func getFns(cl *http.Client) []{fn} '
+            '{ return inner(cl) }\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic URL"],
+                code,
+            )
+        for code in (
+            'func getFns(d *net.Dialer) '
+            '[]func(string, string) (net.Conn, error) '
+            '{ return []func(string, string) '
+            '(net.Conn, error){d.Dial} }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    fns := getFns(d)\n'
+            '    fns[0]("tcp", a)\n}',
+            'func getFns(res *net.Resolver) '
+            '[]func(context.Context, string) '
+            '([]string, error) '
+            '{ return []func(context.Context, string) '
+            '([]string, error){res.LookupHost} }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    fns := getFns(res)\n'
+            '    fns[0](ctx, a)\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)],
+                ["SSRF-prone dynamic network address"],
+                code,
+            )
+        for code in (
+            f'func getFns(cl *other.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            'type MyFetch http.Client\n'
+            + f'func getFns(cl *MyFetch) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler(
+                'fns := getFns(cl)\n'
+                '    fns[0]("https://example.com")'
+            ),
+            'func getFns(cl *http.Client) '
+            '[]func(string, string) (net.Conn, error) '
+            '{ return []func(string, string) '
+            '(net.Conn, error){cl.Dial} }\n'
+            + handler('fns := getFns(cl)\n    fns[0]("tcp", v)'),
+            f'func getFns(cl *http.Client) []{fn} '
+            f'{{ return []{fn}{{cl.Get}} }}\n'
+            + handler(
+                'fns := getFns(cl)\n    fns = nil\n'
+                '    fns[0](v)'
+            ),
+            f'func getFns(cl *http.Client) []{fn} {{\n'
+            f'    fns := []{fn}{{cl.Get}}\n'
+            '    fns = nil\n    return fns\n}\n'
+            + handler('fns := getFns(cl)\n    fns[0](v)'),
+            'func getFns(d *net.Dialer) '
+            '[]func(string, string) (net.Conn, error) '
+            '{ return []func(string, string) '
+            '(net.Conn, error){d.Dial} }\n'
+            'func h(c *gin.Context) {\n'
+            '    a := c.Query("a")\n'
+            '    fns := getFns(d)\n'
+            '    fns[0](a, "example.com:80")\n}',
+        ):
+            self.assertEqual(
+                [f.title for f in audit_source(code)], [], code
+            )
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)

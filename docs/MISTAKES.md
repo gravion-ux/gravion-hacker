@@ -3,6 +3,49 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-09 — Channel-received interface value audited clean
+
+An interface carrying the exact client signature was remembered in
+variable, parameter, field, collection and helper positions, but not
+when it arrived over a channel: `g := <-ch` where `ch` is a
+`chan Getter` handed the fetch to a name no check remembered.
+
+- Rejected: parameter, make, var, direct, range, select, comma-ok,
+  anonymous-interface, embedded-struct, collection, field, helper,
+  alias, asserted, closure and dialer/resolver spellings of a
+  channel-received interface value produced no finding.
+- Corrected: a channel hands back exactly its element type, so each
+  spelling flags its SSRF title, with another package's interface, a
+  mismatched signature, a defined client type, a send-only channel, a
+  fixed target, a network-name argument, a wrong-family method, a
+  collection received without an element and clean reassignments
+  staying clean. Pinned by
+  `test_source_go_channel_received_interface_flagged`.
+
+Rule: who chooses the target decides the finding, not whether the
+interface value arrived over a channel first.
+
+## 2026-12-09 — Helper-returned method-value collection audited clean
+
+A method value held in a collection was remembered where the
+collection was built, but not when a helper built and returned it:
+`fns := getFns(cl)` followed by `fns[0](v)` reached a request-named
+target clean.
+
+- Rejected: slice, map, local, append, element-assignment, pair,
+  named-result, range, named-type, field, interface-parameter,
+  embedded-parameter and dialer/resolver spellings of a
+  helper-returned method-value collection produced no finding.
+- Corrected: the helper's own parameters and locals decide the
+  element it returns, so each spelling flags its SSRF title, with
+  another package's value, a defined type, a fixed target, a
+  network-name argument, a wrong-family method and clean
+  reassignments staying clean. Pinned by
+  `test_source_go_helper_method_value_collection_flagged`.
+
+Rule: a sink returned by element is still the sink — remembering
+only the collection built in place leaves the helper spelling open.
+
 ## 2026-12-09 — Embedded interface methods audited clean
 
 The client check knew a struct embedding `*http.Client`, but not an
