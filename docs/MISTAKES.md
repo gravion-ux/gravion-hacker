@@ -2425,3 +2425,43 @@ Rule: a connection target in a slice element on
 the next line is the same sink as the one-line
 field — who chooses the server decides, not
 where the line breaks fall.
+
+## 2026-12-09 — Chain comment after the dot audited clean
+
+A chain split at a bare dot flagged, but a trailing
+comment after the dot broke the join and the chain
+audited clean fragment by fragment.
+
+- Rejected: `resty.New(). // client` then `R().Get(v)`,
+  the block-comment and comment-before-leading-dot
+  spellings, a comment-only line between fragments and
+  `options.Client(). // store` before `ApplyURI(v)`
+  produced no finding.
+- Corrected: comments are stripped (string-aware) for
+  the join decision and from the joined text, so each
+  spelling flags its target and the comment cannot
+  swallow the continuation. A fixed target, another
+  receiver and a clean reassignment stay clean. Pinned
+  by `test_source_go_chain_comment_after_dot_flagged`.
+
+Rule: a comment beside a chain dot does not end the
+chain — the chain is one call, however it is annotated.
+
+## 2026-12-09 — Call arguments split across lines audited clean
+
+A call on one line flagged, but its arguments split
+across lines audited clean fragment by fragment.
+
+- Rejected: `http.Get(` then `v)`, the fluent-client,
+  setter-comma, document-store, cache-client and
+  command spellings produced no finding.
+- Corrected: a line ending in an open parenthesis or
+  an argument comma joins the next line, so each
+  spelling flags its target. A fixed target, another
+  receiver, a clean reassignment and a fixed cache
+  target with a request password stay clean. Pinned
+  by `test_source_go_call_arguments_split_flagged`.
+
+Rule: a line break inside an argument list does not
+change who chooses the target — the call is one call,
+however it is wrapped.

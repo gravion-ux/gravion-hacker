@@ -5645,6 +5645,47 @@ def _go_split_args(text: str) -> list[str]:
     return args
 
 
+def _go_strip_comments(line: str) -> str:
+    """Remove `//` and same-line `/* */` comments from a Go
+    line, leaving comment markers inside string, raw-string
+    and rune literals intact, so a chain dot or an open
+    argument list hiding behind a trailing comment is
+    still seen — and the comment cannot swallow the
+    continuation joined onto the line."""
+    out: list[str] = []
+    quote: str | None = None
+    escaped = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "\"'`":
+            quote = char
+            out.append(char)
+            index += 1
+        elif line.startswith("//", index):
+            break
+        elif line.startswith("/*", index):
+            end = line.find("*/", index + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            index = end + 2
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
 def _go_statements(line: str) -> list[str]:
     """Split a Go line into `;`-separated statements, keeping
     semicolons inside string, raw-string and rune literals
@@ -5729,21 +5770,44 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # -dot spelling — is one statement, so lines
     # ending in a chain dot or starting with one
     # are joined before the walk; otherwise each
-    # fragment audited clean on its own.
+    # fragment audited clean on its own. A trailing
+    # comment after the dot (or before a leading
+    # dot, or on its own line between fragments)
+    # does not end the chain either: comments are
+    # stripped for the join decision and from the
+    # joined text, so they cannot swallow the
+    # continuation. Call arguments split across
+    # lines join the same way — a line ending in
+    # an open parenthesis or an argument comma
+    # (inside parentheses, so composite-literal
+    # field commas keep their own lines for the
+    # pending-literal walk) continues on the next
+    # line, so Get( / v) and SetHeader("X", / "a")
+    # are one call.
     logical: list[tuple[int, str]] = []
     for line_no, raw_line in enumerate(text.split("\n"), start=1):
-        stripped = _GO_STRING_LITERAL.sub('""', raw_line).strip()
+        code = _go_strip_comments(raw_line)
+        stripped = _GO_STRING_LITERAL.sub('""', code).strip()
+        prev_code = _go_strip_comments(logical[-1][1]) if logical else ""
+        prev_stripped = _GO_STRING_LITERAL.sub(
+            '""', prev_code
+        ).rstrip()
         if logical and (
-            re.search(
-                r"[A-Za-z_)\]]\.$",
-                _GO_STRING_LITERAL.sub('""', logical[-1][1]).rstrip(),
+            (
+                re.search(r"[A-Za-z_)\]]\.$", prev_stripped)
+                and not prev_stripped.endswith("..")
             )
-            and not logical[-1][1].rstrip().endswith("..")
             or re.match(r"\.[A-Za-z_]", stripped)
+            or prev_stripped.endswith("(")
+            or (
+                prev_stripped.endswith(",")
+                and prev_stripped.count("(")
+                > prev_stripped.count(")")
+            )
         ):
             logical[-1] = (
                 logical[-1][0],
-                logical[-1][1].rstrip() + raw_line.strip(),
+                prev_code.rstrip() + code.strip(),
             )
         else:
             logical.append((line_no, raw_line))

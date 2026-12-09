@@ -8345,6 +8345,183 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_go_chain_comment_after_dot_flagged(self):
+        # A chain split at a bare dot flagged, but a
+        # trailing comment after the dot (or before a
+        # leading dot, or on its own line between
+        # fragments) broke the join and the chain
+        # audited clean. Each spelling now flags; a
+        # fixed target, another receiver and a clean
+        # reassignment stay clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New(). // client\n'
+                '        R(). // request\n'
+                '        Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New(). /* client */\n'
+                '        R().Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New() // client\n'
+                '        .R().Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New().\n'
+                '        // fetch it\n'
+                '        R().Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    options.Client(). // store\n'
+                '        ApplyURI(v)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New(). // Get(v)\n'
+            '        R().Get("https://example.com")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other. // client\n'
+            '        R().Get(v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "https://example.com"\n'
+            '    resty.New(). // client\n'
+            '        R().Get(v)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+
+    def test_source_go_call_arguments_split_flagged(self):
+        # A call on one line flagged, but arguments
+        # split across lines (after the open
+        # parenthesis or an argument comma) audited
+        # clean fragment by fragment. Each spelling
+        # now flags; a fixed target, another
+        # receiver, a clean reassignment and a fixed
+        # cache target with a request password stay
+        # clean.
+        for code, title in (
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    http.Get(\n'
+                '        v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New().R().Get(\n'
+                '        v,\n'
+                '    )\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    resty.New().SetHeader("X",\n'
+                '        "a").R().Get(v)\n'
+                '}',
+                "SSRF-prone dynamic URL",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    options.Client().ApplyURI(\n'
+                '        v)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    opts := &redis.Options{Addr: v}\n'
+                '    redis.NewClient(\n'
+                '        opts)\n'
+                '}',
+                "Database connection string from request input",
+            ),
+            (
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    exec.Command(\n'
+                '        v)\n'
+                '}',
+                "Command execution from request input",
+            ),
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles.count(title), 1, code)
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    resty.New().R().Get(\n'
+            '        "https://example.com")\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    other.Get(\n'
+            '        v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    v = "https://example.com"\n'
+            '    resty.New().R().Get(\n'
+            '        v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    opts := &redis.Options{'
+            'Addr: "localhost:6379", Password: v}\n'
+            '    redis.NewClient(\n'
+            '        opts)\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+        titles = [
+            f.title
+            for f in audit_source(
+                'func h(c *gin.Context) {\n'
+                '    v := c.Query("v")\n'
+                '    http.Get(\n'
+                '        "https://example.com")\n'
+                '}'
+            )
+        ]
+        self.assertNotIn("SSRF-prone dynamic URL", titles)
+
     def test_source_go_template_variable_parse_flagged(self):
         # Only the chained template.New(...).Parse
         # spelling was known; a template held in a
