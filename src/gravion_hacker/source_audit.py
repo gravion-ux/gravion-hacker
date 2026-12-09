@@ -177,6 +177,27 @@ _GO_FIBER_IMPORT = re.compile(
 _GO_CONTEXT_STORE_IMPORT = re.compile(
     r'"github\.com/(?:gin-gonic/gin|labstack/echo)(?:/v\d+)?"'
 )
+# The SQL pattern allows one leading argument
+# before the query string (mysqli_query's
+# connection), but that argument must stay inside
+# its own call: a segment that may cross a closing
+# parenthesis or a semicolon borrows the comma and
+# concatenated string of the next call, so a
+# request read followed by a two-argument client
+# call drew a spurious SQL title beside the real
+# finding. One nested call inside the leading
+# argument (a connection getter) still counts.
+_SQL_LEADING_ARG = r"(?:[^,();]+(?:\([^()]*\))?[^,();]*,\s*)?"
+# A handler context's Query / GetQuery /
+# DefaultQuery reads a request key, not SQL, so a
+# built key there is not string-built SQL either;
+# the query alternative stands down for the usual
+# context receiver names, while execute and a
+# database receiver's query keep flagging.
+_SQL_GIN_QUERY_GUARD = "".join(
+    rf"(?<!\b{name}\.)(?<!\b{name}\.Get)(?<!\b{name}\.Default)"
+    for name in ("c", "ctx", "gc", "gctx", "ginCtx", "context")
+)
 
 _PATTERNS = [
     (
@@ -368,9 +389,20 @@ _PATTERNS = [
         # parameterized spellings (Go $1, C# @param,
         # Java ?) carry no built string and stay clean.
         re.compile(
-            r"(?i)(?:executemany|execute|query)\s*\(\s*"
-            r"(?:[^,]+,\s*)?(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\(|\.\s*\$))"
-            r"|(?:executemany|execute|query)\s*\(\s*(?:[^,]+,\s*)?(?:sprintf|vsprintf)\s*\(\s*"
+            r"(?i)(?:executemany|execute)\s*\(\s*"
+            + _SQL_LEADING_ARG
+            + r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\(|\.\s*\$))"
+            r"|" + _SQL_GIN_QUERY_GUARD + r"query\s*\(\s*"
+            + _SQL_LEADING_ARG
+            + r"(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.\s*format\s*\(|\.\s*\$))"
+            r"|(?:executemany|execute)\s*\(\s*"
+            + _SQL_LEADING_ARG
+            + r"(?:sprintf|vsprintf)\s*\(\s*"
+            r"(?:['\"](?:\\.|[^'\"\\])*(?<!%)%(?!%)(?:\\.|[^'\"\\])*['\"]\s*,\s*[^)]*\$"
+            r"|\"[^\"]*\$(?:\{)?[A-Za-z_]\w*[^\"]*\")"
+            r"|" + _SQL_GIN_QUERY_GUARD + r"query\s*\(\s*"
+            + _SQL_LEADING_ARG
+            + r"(?:sprintf|vsprintf)\s*\(\s*"
             r"(?:['\"](?:\\.|[^'\"\\])*(?<!%)%(?!%)(?:\\.|[^'\"\\])*['\"]\s*,\s*[^)]*\$"
             r"|\"[^\"]*\$(?:\{)?[A-Za-z_]\w*[^\"]*\")"
             r"|\bfmt\.Sprintf\s*\(\s*\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*(?<!%)%(?!%)[^\"]*\"\s*,\s*[A-Za-z_$]"

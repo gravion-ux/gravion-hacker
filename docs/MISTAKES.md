@@ -2557,3 +2557,50 @@ fragment by fragment.
 Rule: a line break after a target field's colon
 does not change who chooses the server — the
 field is one field, however it is wrapped.
+
+## 2026-12-09 — Fast-client URL drew a spurious SQL title
+
+The SQL pattern's optional leading argument could
+cross a closing parenthesis, borrowing the comma
+and concatenated string of the next call, so a
+fast-client URL built from a request value drew a
+spurious SQL title beside the correct SSRF finding.
+
+- Rejected: `fasthttp.Get(nil, "https://" + v)`
+  after a request read reported both
+  `SQL string formatting` and
+  `SSRF-prone dynamic URL`; the post, request-
+  constructor, header-setter and command spellings
+  borrowed the title the same way.
+- Corrected: the leading argument must stay inside
+  its own call (one nested connection getter still
+  counts), so each spelling reports only its own
+  finding. Real string-built SQL with a leading
+  connection argument still flags, and a fixed
+  target stays clean. Pinned by
+  `test_source_sql_title_not_borrowed_by_next_call`.
+
+Rule: an optional argument segment must not cross
+its call's closing parenthesis — the next call's
+comma is not this call's argument list.
+
+## 2026-12-09 — Built request key drew the SQL title
+
+A handler context's `Query` reads a request key,
+not SQL, but a built key matched the SQL pattern
+by method-name collision.
+
+- Rejected: `c.Query("pre" + k)` and the
+  `GetQuery`, `DefaultQuery` and other context
+  receiver spellings reported
+  `SQL string formatting`.
+- Corrected: the query alternative stands down
+  for the usual context receiver names, so each
+  spelling stays clean. A database receiver's
+  query and a cursor's execute keep flagging.
+  Pinned by
+  `test_source_gin_query_key_not_sql_formatting`.
+
+Rule: a method name shared with a request reader
+is not a database sink — the receiver decides
+which one it is.

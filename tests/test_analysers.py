@@ -8771,6 +8771,93 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             titles = [f.title for f in audit_source(code)]
             self.assertEqual(titles, [], code)
 
+    def test_source_sql_title_not_borrowed_by_next_call(self):
+        # The SQL pattern's optional leading argument
+        # could cross a closing parenthesis, borrowing
+        # the comma and concatenated string of the
+        # next call: a fast-client URL built from a
+        # request value drew a spurious SQL title
+        # beside the correct SSRF finding. Each
+        # two-argument spelling now reports only its
+        # own finding, while real string-built SQL —
+        # including a leading connection argument and
+        # a nested connection getter — still flags.
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    fasthttp.Get(nil, "https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    fasthttp.Post(nil, "https://" + v, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    http.NewRequest("GET", "https://" + v, nil)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.PostForm("v")\n'
+            '    db.Query("SELECT * FROM t")\n'
+            '    fasthttp.Get(nil, "https://" + v)\n'
+            '}',
+            'func h(c *gin.Context) { v := c.Query("v"); '
+            'fasthttp.Get(nil, "https://" + v) }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(
+                titles, ["SSRF-prone dynamic URL"], code
+            )
+        for code in (
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    req.Header.Set("X-T", "p" + v)\n'
+            '}',
+            'func h(c *gin.Context) {\n'
+            '    v := c.Query("v")\n'
+            '    fasthttp.Get(nil, "https://" + "example.com")\n'
+            '}',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+        for code in (
+            'db.Query("WHERE x=" + v)',
+            'db.Query(ctx, "WHERE x=" + v)',
+            'mysqli_query($conn, "WHERE id=" . $id)',
+            'mysqli_query(getConn(), '
+            'sprintf("SELECT * FROM t WHERE id=%s", $id))',
+            'cursor.execute(getConn(), "WHERE id=" + uid)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SQL string formatting", titles, code)
+
+    def test_source_gin_query_key_not_sql_formatting(self):
+        # A handler context's Query / GetQuery /
+        # DefaultQuery reads a request key, so a
+        # built key drew the SQL title by method-name
+        # collision. Each context spelling now stays
+        # clean, while a database receiver's query
+        # and a cursor's execute keep flagging.
+        for code in (
+            'func h(c *gin.Context) { '
+            'v := c.Query("pre" + k); _ = v }',
+            'func h(ctx *gin.Context) { '
+            'v, _ := ctx.GetQuery("pre" + k); _ = v }',
+            'func h(c *gin.Context) { '
+            'v := c.DefaultQuery("pre" + k, "x"); _ = v }',
+            'func h(ginCtx *gin.Context) { '
+            'v := ginCtx.Query("pre" % k); _ = v }',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertEqual(titles, [], code)
+        for code in (
+            'db.Query("WHERE x=" + v)',
+            'db.query("WHERE x=" + v)',
+            'c.execute("SELECT * FROM t WHERE id=" + uid)',
+            'ctx.execute("WHERE id=" + uid)',
+        ):
+            titles = [f.title for f in audit_source(code)]
+            self.assertIn("SQL string formatting", titles, code)
+
     def test_source_go_cache_field_colon_split_flagged(self):
         # A cache target field on one line flagged,
         # but splitting after its colon (Addr: / v)
