@@ -13724,6 +13724,250 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_alias_method_value_flagged(self):
+        # An alias or defined type of the exact
+        # signature of a client, dialer or
+        # resolver method seeded nothing, even
+        # though a var or parameter of that type
+        # holds the fetch or dial exactly as the
+        # spelled-out func type does. It now
+        # seeds the same way, while an inexact
+        # alias, another package's type, a
+        # pointer or collection of a collection,
+        # a fixed target, a request value as the
+        # network name, a conflicting shadow
+        # declaration and a use after the block
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        alias = f'type Getter = {fetch}\n'
+        for code, count in (
+            (handler('var get Getter\n    get(v)', alias), 1),
+            (handler(
+                'var get Getter\n    get(v)',
+                f'type Getter {fetch}\n',
+            ), 1),
+            (handler(
+                'var get G2\n    get(v)',
+                alias + 'type G2 = Getter\n',
+            ), 1),
+            (handler(
+                'var get Getter\n    get(v)',
+                f'type (\n Getter = {fetch}\n)\n',
+            ), 1),
+            (handler(
+                'var gets []Getter\n    gets[0](v)', alias
+            ), 1),
+            (handler(
+                'var gets map[string]Getter\n'
+                '    gets["a"](v)',
+                alias,
+            ), 1),
+            (handler(
+                'var gets Getters\n    gets[0](v)',
+                f'type Getters = []{fetch}\n',
+            ), 1),
+            (handler(
+                'var gets Getters\n    gets[0](v)',
+                alias + 'type Getters = []Getter\n',
+            ), 1),
+            (handler(
+                '{ var get Getter; get(v) }', alias
+            ), 1),
+            (handler(
+                'var dial Dialer\n    dial("tcp", v)',
+                'type Dialer = func(string, string) '
+                '(net.Conn, error)\n',
+            ), 1),
+            (
+                alias
+                + 'func helper(get Getter, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get(v) }',
+                1,
+            ),
+            (
+                alias
+                + 'func helper(r *http.Request) '
+                '(get Getter) { '
+                'v := r.FormValue("u"); get(v); '
+                'return nil }',
+                1,
+            ),
+            (
+                alias
+                + 'func helper(r *http.Request, '
+                'gets ...Getter) { '
+                'v := r.FormValue("u"); gets[0](v) }',
+                1,
+            ),
+            (handler(
+                'f := func(get Getter) { get(v) }\n'
+                '    _ = f',
+                alias,
+            ), 1),
+            (handler(
+                'var get Getter\n'
+                '    get("https://example.com")',
+                alias,
+            ), 0),
+            (handler(
+                'var get Getter\n    get(v)',
+                'type Getter = func(string) '
+                '(string, error)\n',
+            ), 0),
+            (handler(
+                'var get other.Getter\n    get(v)', alias
+            ), 0),
+            (handler(
+                'var get *Getter\n    _ = get', alias
+            ), 0),
+            (handler(
+                'var gets []Getters\n    _ = gets',
+                f'type Getters = []{fetch}\n',
+            ), 0),
+            (
+                'type Dialer = func(string, string) '
+                '(net.Conn, error)\n'
+                'func helper(dial Dialer, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'dial(v, "example.com:80") }',
+                0,
+            ),
+            (handler(
+                'var get Getter\n    get(v)',
+                alias
+                + 'func other() { '
+                'type Getter func(int) error; '
+                '_ = Getter(nil) }\n',
+            ), 0),
+            (handler(
+                '{ var get Getter; _ = get }\n'
+                '    get(v)',
+                alias,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_method_value_flagged(self):
+        # A package-level var typed as the exact
+        # signature of a client, dialer or
+        # resolver method seeded nothing: the
+        # func reset cleared it before any body
+        # read it, so calling it reached a
+        # request-named target clean. It now
+        # reseeds in every body, while an inexact
+        # or conflicting declaration, a fixed
+        # target, a shadowing parameter or local
+        # name, a clean reassignment and a
+        # commented or struct-field spelling
+        # stay clean, and a block shadow gives
+        # the package name back after the block.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+            (handler('get(v)', f'var get {fetch}\n'), 1),
+            (handler(
+                'get(v)', f'var (\n get {fetch}\n)\n'
+            ), 1),
+            (handler(
+                'get(v)', f'var ( get {fetch} )\n'
+            ), 1),
+            (handler(
+                'get2(v)', f'var get, get2 {fetch}\n'
+            ), 1),
+            (handler(
+                'gets[0](v)', f'var gets []{fetch}\n'
+            ), 1),
+            (handler(
+                'get(v)',
+                f'type Getter = {fetch}\n'
+                'var get Getter\n',
+            ), 1),
+            (handler(
+                'dial("tcp", v)',
+                'var dial func(string, string) '
+                '(net.Conn, error)\n',
+            ), 1),
+            (
+                f'var get {fetch}\n'
+                + handler('_ = v')
+                + '\nfunc h2(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); get(v) }',
+                1,
+            ),
+            (handler('get(v)') + f'\nvar get {fetch}\n', 1),
+            (handler(
+                '{ var get func(int) error; '
+                '_ = get }\n    get(v)',
+                f'var get {fetch}\n',
+            ), 1),
+            (handler(
+                'get("https://example.com")',
+                f'var get {fetch}\n',
+            ), 0),
+            (handler(
+                'get(v)',
+                'var get func(string) (string, error)\n',
+            ), 0),
+            (handler(
+                'get(v)',
+                f'var get {fetch}\n'
+                'var get func(int) error\n',
+            ), 0),
+            (
+                f'var get {fetch}\n'
+                'func helper(get func(int) error, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); _ = v; '
+                '_ = get }',
+                0,
+            ),
+            (handler(
+                'var get func(int) error\n    _ = get',
+                f'var get {fetch}\n',
+            ), 0),
+            (handler(
+                'get := func(s string) string '
+                '{ return s }\n    _ = get(v)',
+                f'var get {fetch}\n',
+            ), 0),
+            (handler(
+                'get = nil\n    get(v)',
+                f'var get {fetch}\n',
+            ), 0),
+            (handler(
+                'get(v)', f'// var get {fetch}\n'
+            ), 0),
+            (handler(
+                'get(v)',
+                f'type S struct {{\n get {fetch}\n}}\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and

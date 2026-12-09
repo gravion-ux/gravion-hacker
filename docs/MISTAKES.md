@@ -3,6 +3,68 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Package-level method-value var seeded nothing
+
+A package-level var typed as the exact
+signature of a client, dialer or resolver
+method holds that fetch or dial in every
+body, but the func reset cleared it before
+any body read it, so calling it reached a
+request-named target clean.
+
+- Rejected: `var get func(string)
+  (*http.Response, error)` at package level
+  followed by `get(v)` in a handler audited
+  clean; the grouped, multi-name, collection,
+  alias-typed, dial, second-func and
+  declared-after-the-func spellings seeded
+  nothing the same way.
+- Corrected: package-level typed vars reseed
+  after the func reset, so each spelling
+  flags while an inexact or conflicting
+  declaration, a fixed target, a shadowing
+  parameter or local name, a clean
+  reassignment and a commented or
+  struct-field spelling stay clean, and a
+  block shadow gives the package name back
+  after the block. Pinned by
+  `test_source_go_package_method_value_flagged`.
+
+Rule: a package-level name is bound in every
+body — the func reset clears locals, not it.
+
+## 2026-12-10 — Method-value type alias seeded nothing
+
+An alias or defined type of the exact
+signature of a client, dialer or resolver
+method names that fetch or dial, but only
+the spelled-out func type seeded, so a var
+or parameter of the named type reached a
+request-named target clean.
+
+- Rejected: `type Getter = func(string)
+  (*http.Response, error)` with `var get
+  Getter` and `get(v)` audited clean; the
+  defined-type, alias-of-alias, grouped,
+  collection, map, collection-type, brace,
+  dial, helper-parameter, named-result,
+  variadic and closure spellings seeded
+  nothing the same way.
+- Corrected: the named type resolves to the
+  same entry as its underlying signature, so
+  each spelling flags while an inexact alias,
+  another package's type, a pointer or
+  collection of a collection, a fixed
+  target, a request value as the network
+  name, a conflicting shadow declaration
+  and a use after the block stay clean.
+  Pinned by
+  `test_source_go_alias_method_value_flagged`.
+
+Rule: a name typed as the sink's own
+signature is the sink, however the type was
+named.
+
 ## 2026-12-10 — Nested switch clause declarations leaked
 
 A nested switch or select opened on the outer

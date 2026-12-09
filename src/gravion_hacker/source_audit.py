@@ -8846,6 +8846,7 @@ def _go_closure_interface_methods(
 
 def _go_method_value_type_entry(
     type_text: str,
+    known: dict[str, tuple[str, str, bool]] | None = None,
 ) -> tuple[str, str, bool] | None:
     """The sink a func type names, if any, as
     (kind, method, is-collection): a type whose
@@ -8854,7 +8855,8 @@ def _go_method_value_type_entry(
     (*http.Response, error) is the fetch itself,
     func(string, string) (net.Conn, error) the dial
     — held directly or by element of a collection
-    or variadic. A signature that does not match
+    or variadic, or named by an alias or defined
+    type of one. A signature that does not match
     exactly names no sink here. Methods sharing a
     signature share the target argument too, so
     the first match decides."""
@@ -8870,6 +8872,14 @@ def _go_method_value_type_entry(
     if coll_match is not None:
         collection = True
         value = coll_match.group(1).strip()
+    if known and re.fullmatch(r"[A-Za-z_]\w*", value):
+        entry = known.get(value)
+        if entry is None or (collection and entry[2]):
+            # A collection of a collection type
+            # holds collections, not method
+            # values, exactly as [][]func does.
+            return None
+        return entry[0], entry[1], collection or entry[2]
     func_match = re.match(r"func\s*\(", value)
     if func_match is None:
         return None
@@ -8892,9 +8902,126 @@ def _go_method_value_type_entry(
     return None
 
 
+def _go_method_value_type_map(
+    text: str,
+) -> dict[str, tuple[str, str, bool]]:
+    """Map type names to their method-value entry:
+    aliases and defined types of an exact sink
+    signature, of a collection of one, and of
+    each other. A name declared anywhere with a
+    type that does not resolve to the same entry
+    is dropped rather than guessed, so a local
+    shadow of the name seeds nothing."""
+    declarations = _go_full_type_declarations(text)
+    kinds: dict[str, tuple[str, str, bool]] = {}
+    for _ in range(len(declarations) + 2):
+        changed = False
+        for name, rhs in declarations:
+            entry = _go_method_value_type_entry(rhs, kinds)
+            if entry is not None and kinds.get(name) != entry:
+                kinds[name] = entry
+                changed = True
+        if not changed:
+            break
+    return {
+        name: entry
+        for name, entry in kinds.items()
+        if all(
+            _go_method_value_type_entry(rhs, kinds) == entry
+            for decl_name, rhs in declarations
+            if decl_name == name
+        )
+    }
+
+
+def _go_package_method_values(
+    text: str,
+    known: dict[str, tuple[str, str, bool]],
+) -> dict[str, tuple[str, str, bool]]:
+    """Method values package-level vars bind: a
+    var typed as the exact signature of a client,
+    dialer or resolver method (or an alias or
+    collection of one), grouped spellings
+    included, holds that fetch or dial in every
+    func body, so it seeds where the func reset
+    clears the locals. A name also declared at
+    package level with any other type is dropped
+    rather than guessed."""
+    found: dict[str, tuple[str, str, bool]] = {}
+    dropped: set[str] = set()
+
+    def add(declaration: str) -> None:
+        match = re.match(
+            r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+            r"\s+(.+)$",
+            declaration.strip(),
+            re.DOTALL,
+        )
+        if match is None:
+            return
+        type_text = match.group(2).partition("=")[0].strip()
+        entry = (
+            _go_method_value_type_entry(type_text, known)
+            if type_text else None
+        )
+        for name in match.group(1).split(","):
+            name = name.strip()
+            if not name or name == "_":
+                continue
+            if entry is None or (
+                name in found and found[name] != entry
+            ):
+                dropped.add(name)
+                found.pop(name, None)
+            elif name not in dropped:
+                found[name] = entry
+
+    depth = 0
+    in_var_block = False
+    for raw_line in text.splitlines():
+        line = _GO_STRING_LITERAL.sub('""', raw_line)
+        line = line.split("//", 1)[0]
+        stripped = line.strip()
+        if depth == 0:
+            for statement in stripped.split(";"):
+                statement = statement.strip()
+                if in_var_block:
+                    if statement == ")":
+                        in_var_block = False
+                    elif statement.startswith(")"):
+                        in_var_block = False
+                    else:
+                        if statement.endswith(")") and (
+                            statement.count(")")
+                            > statement.count("(")
+                        ):
+                            statement = statement[:-1].strip()
+                            in_var_block = False
+                        add(statement)
+                elif re.fullmatch(r"var\s*\(", statement):
+                    in_var_block = True
+                elif statement.startswith("var ("):
+                    rest = statement[5:].strip()
+                    if rest.endswith(")") and (
+                        rest.count(")") > rest.count("(")
+                    ):
+                        add(rest[:-1])
+                    else:
+                        in_var_block = True
+                        if rest:
+                            add(rest)
+                elif statement.startswith("var "):
+                    add(statement[4:])
+        depth = max(
+            0, depth + line.count("{") - line.count("}")
+        )
+    return found
+
+
 def _go_signature_method_values(
     params: str,
     rest: str,
+    known: dict[str, tuple[str, str, bool]] | None = None,
 ) -> list[tuple[str, str, str, bool]]:
     """Method values a signature binds in its body:
     func-typed parameters and named results whose
@@ -8905,7 +9032,9 @@ def _go_signature_method_values(
         for names, type_text in _go_typed_list_raw_slots(
             inner
         ):
-            entry = _go_method_value_type_entry(type_text)
+            entry = _go_method_value_type_entry(
+                type_text, known
+            )
             if entry is not None:
                 found.extend(
                     (name, entry[0], entry[1], entry[2])
@@ -8923,6 +9052,7 @@ def _go_signature_method_values(
 
 def _go_closure_method_values(
     line: str,
+    known: dict[str, tuple[str, str, bool]] | None = None,
 ) -> list[tuple[str, str, str, bool]]:
     """Method values a closure literal binds,
     mirroring the interface closure seeding: a
@@ -8945,7 +9075,7 @@ def _go_closure_method_values(
         if balanced is None:
             continue
         seeds = _go_signature_method_values(
-            balanced[0], line[balanced[1]:],
+            balanced[0], line[balanced[1]:], known,
         )
         rest = line[balanced[1]:].lstrip()
         if rest.startswith("("):
@@ -8967,6 +9097,7 @@ def _go_closure_method_values(
 
 def _go_param_method_values(
     line: str,
+    known: dict[str, tuple[str, str, bool]] | None = None,
 ) -> list[tuple[str, str, str, bool]]:
     """Method values a func declaration binds:
     a parameter or named result typed as the
@@ -8986,8 +9117,40 @@ def _go_param_method_values(
     if balanced is None:
         return []
     return _go_signature_method_values(
-        balanced[0], line[balanced[1]:],
+        balanced[0], line[balanced[1]:], known,
     )
+
+
+def _go_func_bound_names(line: str) -> set[str]:
+    """Names a func declaration binds in its body:
+    its parameters and named results, which shadow
+    a package-level name of the same spelling for
+    the whole body whatever their type."""
+    match = re.match(
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return set()
+    balanced = _go_balanced_parens(line, match.end())
+    if balanced is None:
+        return set()
+    names: set[str] = set()
+    inners = [balanced[0]]
+    rest = line[balanced[1]:].lstrip()
+    if rest.startswith("("):
+        results = _go_balanced_parens(rest, 1)
+        if results is not None:
+            inners.append(results[0])
+    for inner in inners:
+        for slot_names, _type in (
+            _go_typed_list_raw_slots(inner)
+        ):
+            names.update(
+                name for name in slot_names if name != "_"
+            )
+    return names
 
 
 # A channel of an interface value hands that
@@ -10480,6 +10643,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     )
     method_value_collection_type_names = (
         _go_method_value_collection_type_names(text)
+    )
+    method_value_type_map = _go_method_value_type_map(text)
+    package_method_values = _go_package_method_values(
+        text, method_value_type_map
     )
     # A helper returning a collection of method
     # values hands the sink back by element, so
@@ -12574,9 +12741,34 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if param_coll else interface_vars
                 )
                 seeded_methods[param_name] = methods
+            # A package-level var typed as the
+            # exact signature holds that fetch or
+            # dial in every body, so it reseeds
+            # after the reset; a parameter or
+            # named result of the same name
+            # shadows it, and the parameter
+            # seeding below re-adds the name only
+            # when its own type is the sink.
+            bound_names = _go_func_bound_names(line)
+            for pkg_name, pkg_entry in (
+                package_method_values.items()
+            ):
+                if pkg_name in bound_names:
+                    continue
+                seeded_values = (
+                    method_value_collection_vars
+                    if pkg_entry[2] else method_value_vars
+                )
+                seeded_values[pkg_name] = (
+                    pkg_entry[0], pkg_entry[1], False,
+                )
             for param_name, kind, method, param_coll in (
-                _go_param_method_values(line)
-                + _go_closure_method_values(line)
+                _go_param_method_values(
+                    line, method_value_type_map
+                )
+                + _go_closure_method_values(
+                    line, method_value_type_map
+                )
             ):
                 seeded_values = (
                     method_value_collection_vars
@@ -12797,7 +12989,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             seeded_methods[param_name] = methods
         for param_name, kind, method, param_coll in (
-            _go_closure_method_values(line)
+            _go_closure_method_values(
+                line, method_value_type_map
+            )
         ):
             seeded_values = (
                 method_value_collection_vars
@@ -13018,7 +13212,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     type_text, interface_type_map, reconcile
                 )
                 mv_type_decl = _go_method_value_type_entry(
-                    type_text
+                    type_text, method_value_type_map
                 )
                 for name in declared_names:
                     if not name or name == "_":
@@ -17279,7 +17473,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     # spelling does.
                     mv_type_decl = (
                         _go_method_value_type_entry(
-                            type_text
+                            type_text, method_value_type_map
                         )
                     )
                     interface_decl = _go_interface_type_entry(
