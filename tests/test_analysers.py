@@ -13314,6 +13314,185 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_grouped_var_first_entry_flagged(self):
+        # An untyped initializer as the first (or
+        # one-line) grouped var entry seeded
+        # nothing — the entry joins the var (
+        # opener and reached the typed-declaration
+        # branch with no type — while a later entry
+        # seeded as a plain assignment. The
+        # right-hand side now seeds the same way,
+        # clearing a shadowed outer name; another
+        # package's value and a fixed target stay
+        # clean, and block and clause scope hold.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        for code, count in (
+            (handler(
+                'var (\n cl = &http.Client{}\n)\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var ( cl = &http.Client{} )\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var (\n d = &net.Dialer{}\n)\n'
+                '    d.Dial("tcp", v)'
+            ), 1),
+            (handler(
+                'var (\n res = &net.Resolver{}\n)\n'
+                '    res.LookupHost(ctx, v)'
+            ), 1),
+            (handler(
+                'var (\n x = v\n)\n    cl0.Get(x)'
+            ), 1),
+            (handler(
+                'var (\n cl, cl2 = &http.Client{}, '
+                '&http.Client{}\n)\n    cl2.Get(v)'
+            ), 1),
+            (handler(
+                'var (\n cls = []*http.Client{{}}\n)\n'
+                '    cls[0].Get(v)'
+            ), 1),
+            (handler(
+                'var (\n ch = make(chan *http.Client)\n)\n'
+                '    cl := <-ch\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var (\n cl = cl0\n)\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                '{\n var (\n  cl = &http.Client{}\n )\n'
+                ' cl.Get(v)\n}\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'switch 1 {\n case 1:\n'
+                '  var (\n   cl = &http.Client{}\n  )\n'
+                '  cl.Get(v)\n case 2:\n'
+                '  cl.Get(v)\n }'
+            ), 1),
+            (handler(
+                'var (\n cl = &other.Client{}\n)\n'
+                '    cl.Get(v)'
+            ), 0),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    var (\n cl = &other.Client{}\n)\n'
+                '    cl.Get(v)'
+            ), 0),
+            (handler(
+                'x := v\n'
+                '    var (\n x = "https://example.com"\n)\n'
+                '    cl0.Get(x)'
+            ), 0),
+            (handler(
+                'var (\n cl = &http.Client{}\n)\n'
+                '    cl.Get("https://example.com")'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_closure_method_value_param_flagged(self):
+        # A closure parameter typed as the exact
+        # signature of a client, dialer or resolver
+        # method seeded nothing inside the body,
+        # even though calling it is that fetch or
+        # dial. It now seeds as a method value for
+        # the body only; a signature that does not
+        # match exactly, a fixed target, a request
+        # value as the network name and a use after
+        # the body stay clean.
+        def handler(body):
+            return (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl0 := &http.Client{}\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+            (handler(
+                f'f := func(get {fetch}) {{ get(v) }}\n'
+                '    _ = f'
+            ), 1),
+            (handler(
+                'f := func(dial func(string, string) '
+                '(net.Conn, error)) '
+                '{ dial("tcp", v) }\n    _ = f'
+            ), 1),
+            (handler(
+                'f := func(lookup func(context.Context, '
+                'string) ([]string, error)) '
+                '{ lookup(ctx, v) }\n    _ = f'
+            ), 1),
+            (handler(
+                'f := func(post func(string, string, '
+                'io.Reader) (*http.Response, error)) '
+                '{ post(v, "text/plain", nil) }\n'
+                '    _ = f'
+            ), 1),
+            (handler(
+                f'f := func(get, get2 {fetch}) '
+                '{ get2(v) }\n    _ = f'
+            ), 1),
+            (handler(
+                f'f := func() (get {fetch}) '
+                '{ get(v); return nil }\n    _ = f'
+            ), 1),
+            (handler(
+                f'f := func(gets []{fetch}) '
+                '{ gets[0](v) }\n    _ = f'
+            ), 1),
+            (handler(
+                f'func(get {fetch}) {{ get(v) }}'
+                '(cl0.Get)'
+            ), 1),
+            (handler(
+                f'defer func(get {fetch}) {{ get(v) }}'
+                '(cl0.Get)'
+            ), 1),
+            (handler(
+                f'f := func(get {fetch}) '
+                '{ get("https://example.com") }\n'
+                '    _ = f'
+            ), 0),
+            (handler(
+                'f := func(get func(string) '
+                '(string, error)) { get(v) }\n'
+                '    _ = f'
+            ), 0),
+            (handler(
+                'f := func(dial func(string, string) '
+                '(net.Conn, error)) '
+                '{ dial(v, "example.com:80") }\n'
+                '    _ = f'
+            ), 0),
+            (handler(
+                f'f := func(get {fetch}) {{ _ = get }}\n'
+                '    _ = f\n    get(v)'
+            ), 0),
+            (handler(
+                'get := cl0.Get\n'
+                '    f := func(get func(int) error) '
+                '{ get(v) }\n    _ = f\n    get(v)'
+            ), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_init_binding_flagged(self):
         # An if/for/switch init binding that is no
         # receive — a literal, a helper result and

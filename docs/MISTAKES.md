@@ -3,6 +3,57 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Grouped var first entry seeded nothing
+
+An untyped initializer as the first grouped var
+entry joins the `var (` opener and reached the
+typed-declaration branch with no type to seed
+from, so it seeded nothing while a later entry
+seeded as a plain assignment; a shadowed outer
+name also kept its value.
+
+- Rejected: `var ( cl = &http.Client{} )` and the
+  multi-line first-entry spelling followed by
+  `cl.Get(v)` audited clean; the dialer, resolver,
+  request-data, pair, collection, channel and
+  alias spellings seeded nothing the same way.
+- Corrected: the right-hand side seeds exactly as
+  the plain assignment does, clearing a shadowed
+  outer name, so each spelling flags while
+  another package's value, a fixed target and
+  block and clause scope stay clean. Pinned by
+  `test_source_go_grouped_var_first_entry_flagged`.
+
+Rule: the first grouped entry chooses the target
+exactly as a later entry does — position in the
+group is not part of who chooses it.
+
+## 2026-12-10 — Method-value closure parameter seeded nothing
+
+A closure parameter typed as the exact signature
+of a client, dialer or resolver method holds
+that fetch or dial in its body, but only the
+network, channel and interface parameter
+spellings seeded, so calling it reached a
+request-named target clean.
+
+- Rejected: `func(get func(string)
+  (*http.Response, error)) { get(v) }` audited
+  clean; the dial, lookup, post, grouped,
+  named-result, collection, immediate and defer
+  spellings seeded nothing the same way.
+- Corrected: an exact-signature func type seeds
+  as a method value for the body only, so each
+  spelling flags while a signature that does not
+  match exactly, a fixed target, a request value
+  as the network name and a use after the body
+  stay clean. Pinned by
+  `test_source_go_closure_method_value_param_flagged`.
+
+Rule: a parameter typed as the sink's own
+signature is the sink inside the body that
+bound it.
+
 ## 2026-12-10 — Case clause declarations leaked into the next clause
 
 A name declared in one switch or select clause binds for

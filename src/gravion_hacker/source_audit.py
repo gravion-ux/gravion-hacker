@@ -8844,6 +8844,127 @@ def _go_closure_interface_methods(
     return found
 
 
+def _go_method_value_type_entry(
+    type_text: str,
+) -> tuple[str, str, bool] | None:
+    """The sink a func type names, if any, as
+    (kind, method, is-collection): a type whose
+    parameter and result types match a client,
+    dialer or resolver method exactly — func(string)
+    (*http.Response, error) is the fetch itself,
+    func(string, string) (net.Conn, error) the dial
+    — held directly or by element of a collection
+    or variadic. A signature that does not match
+    exactly names no sink here. Methods sharing a
+    signature share the target argument too, so
+    the first match decides."""
+    value = type_text.strip()
+    collection = False
+    if value.startswith("..."):
+        collection = True
+        value = value[3:].strip()
+    coll_match = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)$",
+        value, re.DOTALL,
+    )
+    if coll_match is not None:
+        collection = True
+        value = coll_match.group(1).strip()
+    func_match = re.match(r"func\s*\(", value)
+    if func_match is None:
+        return None
+    balanced = _go_balanced_parens(value, func_match.end())
+    if balanced is None:
+        return None
+    params = _go_type_list_types(balanced[0])
+    rest = value[balanced[1]:].strip()
+    if rest.startswith("(") and rest.endswith(")"):
+        results = _go_type_list_types(rest[1:-1])
+    elif rest:
+        results = (re.sub(r"\s+", "", rest),)
+    else:
+        results = ()
+    for method, signature in (
+        _GO_INTERFACE_METHOD_SIGNATURES.items()
+    ):
+        if params == signature[1] and results == signature[2]:
+            return signature[0], method, collection
+    return None
+
+
+def _go_signature_method_values(
+    params: str,
+    rest: str,
+) -> list[tuple[str, str, str, bool]]:
+    """Method values a signature binds in its body:
+    func-typed parameters and named results whose
+    type matches a sink method exactly."""
+    found: list[tuple[str, str, str, bool]] = []
+
+    def collect(inner: str) -> None:
+        for names, type_text in _go_typed_list_raw_slots(
+            inner
+        ):
+            entry = _go_method_value_type_entry(type_text)
+            if entry is not None:
+                found.extend(
+                    (name, entry[0], entry[1], entry[2])
+                    for name in names if name != "_"
+                )
+
+    collect(params)
+    rest = rest.lstrip()
+    if rest.startswith("("):
+        balanced = _go_balanced_parens(rest, 1)
+        if balanced is not None:
+            collect(balanced[0])
+    return found
+
+
+def _go_closure_method_values(
+    line: str,
+) -> list[tuple[str, str, str, bool]]:
+    """Method values a closure literal binds,
+    mirroring the interface closure seeding: a
+    parameter typed as the exact sink signature
+    holds that fetch or dial in its body while
+    capturing the enclosing request data. A func
+    type with no body binds nothing."""
+    found: list[tuple[str, str, str, bool]] = []
+    for match in re.finditer(r"(?<![\w.])func\s*\(", line):
+        prefix = line[:match.start()].rstrip()
+        if prefix and not (
+            prefix.endswith((
+                ":=", "=", "(", ",", "{", ";", ":", "[",
+                "<-",
+            ))
+            or re.search(r"\b(?:return|go|defer)$", prefix)
+        ):
+            continue
+        balanced = _go_balanced_parens(line, match.end())
+        if balanced is None:
+            continue
+        seeds = _go_signature_method_values(
+            balanced[0], line[balanced[1]:],
+        )
+        rest = line[balanced[1]:].lstrip()
+        if rest.startswith("("):
+            results = _go_balanced_parens(rest, 1)
+            if results is not None:
+                rest = rest[results[1]:].lstrip()
+        elif rest and not rest.startswith("{"):
+            result = re.match(
+                r"(?:\*|\[\]|map\[[^\]]+\])\s*"
+                r"[A-Za-z_][\w.]*\s*(?=\{)",
+                rest,
+            )
+            if result is not None:
+                rest = rest[result.end():].lstrip()
+        if rest.startswith("{"):
+            found.extend(seeds)
+    return found
+
+
 # A channel of an interface value hands that
 # interface back on receive: receiving from a
 # chan Getter (or the dialer, resolver, embedded
@@ -12428,6 +12549,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if param_coll else interface_vars
                 )
                 seeded_methods[param_name] = methods
+            for param_name, kind, method, param_coll in (
+                _go_closure_method_values(line)
+            ):
+                seeded_values = (
+                    method_value_collection_vars
+                    if param_coll else method_value_vars
+                )
+                seeded_values[param_name] = (
+                    kind, method, False,
+                )
             # A whole function body can ride on the
             # func line — func h(w, r) { x :=
             # r.FormValue("x"); w.Write([]byte(x)) } —
@@ -12639,6 +12770,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if param_coll else interface_vars
             )
             seeded_methods[param_name] = methods
+        for param_name, kind, method, param_coll in (
+            _go_closure_method_values(line)
+        ):
+            seeded_values = (
+                method_value_collection_vars
+                if param_coll else method_value_vars
+            )
+            seeded_values[param_name] = (kind, method, False)
         # A name declared inside a block binds for
         # that block only: a plain block, an if, for
         # or else body, a case clause or a closure
@@ -17040,6 +17179,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 seeded[embedded_kind].add(
                                     decl_name
                                 )
+                    if not type_text and decl_rhs.strip():
+                        # An untyped initializer riding
+                        # the grouped opener — var (
+                        # cl = &http.Client{} ) or the
+                        # first entry joined onto the
+                        # var ( line — reaches this
+                        # branch with no type to seed
+                        # from, so its right-hand side
+                        # seeds exactly as the plain
+                        # assignment (and the later
+                        # grouped entries) do, clearing
+                        # a shadowed outer name. The
+                        # group's closing paren may
+                        # ride the same line.
+                        rhs = decl_rhs.strip()
+                        while rhs.endswith(")") and (
+                            _GO_STRING_LITERAL.sub(
+                                '""', rhs
+                            ).count(")")
+                            > _GO_STRING_LITERAL.sub(
+                                '""', rhs
+                            ).count("(")
+                        ):
+                            rhs = rhs[:-1].strip()
+                        decl_names = [
+                            name.strip()
+                            for name in var_decl.group(1).split(",")
+                        ]
+                        seed_network_names(decl_names, rhs)
+                        seed_taint_names(decl_names, rhs)
     return findings
 
 
