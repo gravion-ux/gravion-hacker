@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — One-line range-over-channels body audited clean
+
+Ranging a collection of channels seeded the
+range channel, but a body riding on the range
+line never walked its first declaration, so
+receiving from the range channel inside a
+one-line body reached a request-named target
+clean while the same body on the next line
+flagged.
+
+- Rejected: `for _, ch := range chs {
+  get := <-ch; get(v) }` audited clean; the
+  literal, map, client, interface, helper,
+  make, asserted, field, pair, nested-range,
+  select and if-init spellings seeded nothing
+  the same way.
+- Corrected: the range statement splits at
+  its body brace, so the body walks as its
+  own statement after the range seeding and
+  each spelling flags while a send-only
+  element channel, a clean shadowing
+  declaration, a fixed target, the index
+  name and a use after the loop stay clean,
+  and a shadowed outer name comes back.
+  Pinned by
+  `test_source_go_one_line_range_channel_body_flagged`.
+
+Rule: a body on the header line is still a
+body — the header seeding must be read by
+the statements after its brace.
+
+## 2026-12-10 — Channel-of-channel receive audited clean
+
+A channel of a channel seeded nothing on
+receive, even though the received value is
+exactly the inner channel, so receiving
+again reached a request-named target clean;
+only a channel of the value itself seeded.
+
+- Rejected: `var outer chan chan
+  func(string) (*http.Response, error)` with
+  `inner := <-outer` and `get := <-inner`
+  audited clean; the client, interface,
+  make, grouped, package, parameter, closure,
+  field, helper, collection, alias, asserted,
+  range, select, if-init and direct nested
+  spellings seeded nothing the same way.
+- Corrected: the outer name carries the pair
+  its inner channel receives, so each
+  spelling flags while a send-only outer or
+  inner channel, an inexact inner signature,
+  a fixed target, a conflicting type name
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_channel_of_channel_receive_flagged`.
+
+Rule: a channel hands back exactly its
+element type — when that element is a
+channel, the received name is that channel.
+
 ## 2026-12-10 — Package-level method-value var seeded nothing
 
 A package-level var typed as the exact

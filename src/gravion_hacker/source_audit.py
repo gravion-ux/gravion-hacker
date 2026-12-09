@@ -5998,6 +5998,93 @@ def _go_statements(line: str) -> list[str]:
     return statements
 
 
+def _go_range_body_split(statement: str) -> list[str]:
+    """Split a range statement at its body
+    brace, so a body riding on the range
+    line — for _, ch := range chs {
+    get := <-ch; get(v) } — is walked as
+    its own statement after the range
+    seeding, exactly as the same body on
+    the next line is; riding the header
+    statement, its first declaration never
+    reached the assignment walk and the
+    sink after it audited clean. The body
+    brace is the first unmatched opening
+    brace: a composite literal or closure
+    in the ranged expression closes before
+    it. A nested range
+    body splits the same way."""
+    if not re.match(
+        r"\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+"
+        r"(?:[^;{]*?\s*:?=\s*)?range\b",
+        statement,
+    ):
+        return [statement]
+    # Candidate body braces open at the top
+    # level; a literal or closure brace in
+    # the ranged expression is followed by
+    # the body brace after its own close,
+    # so the body brace is the first
+    # candidate whose close is not followed
+    # by another opening brace, or the
+    # first candidate the statement leaves
+    # unclosed.
+    candidates: list[list[int | None]] = []
+    stack: list[int] = []
+    paren_depth = 0
+    bracket_depth = 0
+    quote: str | None = None
+    escaped = False
+    for index, char in enumerate(statement):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'`":
+            quote = char
+        elif char == "(":
+            paren_depth += 1
+        elif char == ")":
+            paren_depth = max(0, paren_depth - 1)
+        elif char == "[":
+            bracket_depth += 1
+        elif char == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif char == "{":
+            if (
+                not stack
+                and paren_depth == 0
+                and bracket_depth == 0
+            ):
+                candidates.append([index, None])
+            stack.append(index)
+        elif char == "}" and stack:
+            opening = stack.pop()
+            if not stack and candidates and (
+                candidates[-1][0] == opening
+            ):
+                candidates[-1][1] = index
+    split = None
+    for opening, closing in candidates:
+        if closing is None:
+            split = opening + 1
+            break
+        rest = statement[closing + 1:].lstrip()
+        if not rest.startswith("{"):
+            split = opening + 1
+            break
+    if split is None:
+        return [statement]
+    body = statement[split:]
+    if body.strip() in ("", "}"):
+        return [statement]
+    return [statement[:split]] + _go_range_body_split(body)
+
+
 def _go_body_brace_index(text: str) -> int:
     """Index of a func body's opening brace in the
     text after its parameter list, or -1. An
@@ -9352,12 +9439,143 @@ def _go_channel_collection_method_value_type_map(
     }
 
 
+# A channel of a channel hands the inner
+# channel back on receive: receiving from a
+# chan chan func(string) (*http.Response,
+# error) holds a channel of that fetch, so
+# receiving again holds the fetch itself.
+# A send-only outer channel receives
+# nothing, a send-only inner channel
+# receives nothing either, and a channel
+# whose element is no channel at all is no
+# channel-of-channel here. The pair
+# returned matches the inner channel pair.
+def _go_outer_channel_type_map(text, empty, parse):
+    """Map channel-of-channel type names to
+    the pair their inner channel receives:
+    type Outer chan chan Getter, an alias
+    of one, or a name for another such
+    type. A name declared with conflicting
+    types is dropped rather than guessed."""
+    declarations = _go_full_type_declarations(text)
+    kinds: dict[str, tuple | None] = {}
+    for _ in range(len(declarations) + 1):
+        changed = False
+        settled = {
+            name: kind
+            for name, kind in kinds.items()
+            if kind is not None
+        }
+        for name, rhs in declarations:
+            found = parse(rhs, settled)
+            if found is None and re.match(
+                r"(?:<-\s*)?chan\b"
+                r"|(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+                r"\s*(?:<-\s*)?chan\b"
+                r"|\.\.\.(?:<-\s*)?chan\b",
+                rhs.strip(),
+            ):
+                # A channel type that is no
+                # channel of a channel still
+                # conflicts with a settled outer
+                # entry of the same name, so it
+                # settles as the empty pair
+                # instead of being skipped.
+                found = empty
+            if found is None:
+                continue
+            if name in kinds and kinds[name] != found:
+                if kinds[name] is not None:
+                    kinds[name] = None
+                    changed = True
+            elif name not in kinds:
+                kinds[name] = found
+                changed = True
+        if not changed:
+            break
+    return {
+        name: kind for name, kind in kinds.items()
+        if kind is not None
+    }
+
+
+def _go_channel_channel_inner(typ, outer_type_map):
+    """Inner channel type a channel-of-channel
+    type spells, its empty pair for a
+    send-only outer channel, a settled
+    named entry, or None when the type is
+    no channel of a channel."""
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if inner.startswith(("func", "interface", "struct")):
+            break
+        value = inner
+    named = (outer_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if re.match(r"chan<-", value):
+        return "send-only"
+    match = re.fullmatch(
+        r"(?:<-\s*)?chan\s+(.+)", value, re.DOTALL
+    )
+    if match is None:
+        return None
+    return match.group(1).strip()
+
+
+def _go_channel_channel_method_value(
+    typ, known, channel_type_map=None,
+    outer_type_map=None,
+):
+    inner = _go_channel_channel_inner(typ, outer_type_map)
+    if inner is None or isinstance(inner, tuple):
+        return inner
+    if inner == "send-only":
+        return None, None
+    return _go_channel_method_value(
+        inner, known, channel_type_map
+    )
+
+
+def _go_channel_channel_collection_method_value(
+    typ, known, channel_type_map=None,
+    outer_type_map=None, collection_type_map=None,
+):
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if inner.startswith("func"):
+            break
+        value = inner
+    named = (collection_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if value.startswith("..."):
+        return _go_channel_channel_method_value(
+            value[3:].strip(), known,
+            channel_type_map, outer_type_map,
+        )
+    match = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)",
+        value, re.DOTALL,
+    )
+    if match is None:
+        return None
+    return _go_channel_channel_method_value(
+        match.group(1).strip(), known,
+        channel_type_map, outer_type_map,
+    )
+
+
 def _go_package_method_value_channels(
     text: str,
     known: dict[str, tuple[str, str, bool]],
     channel_type_map: dict,
     collection_type_map: dict,
-) -> dict[str, tuple[bool, tuple]]:
+    outer_type_map: dict | None = None,
+    outer_collection_type_map: dict | None = None,
+) -> dict[str, tuple[int, tuple]]:
     """Channels package-level vars bind: a var
     typed as a channel (or collection of channels)
     of a method value receives that fetch or dial
@@ -9380,22 +9598,40 @@ def _go_package_method_value_channels(
         type_text = match.group(2).partition("=")[0].strip()
         entry = None
         if type_text:
-            channel = _go_channel_method_value(
-                type_text, known, channel_type_map
-            )
-            if channel is not None:
-                entry = (False, channel)
-            else:
-                collection = (
-                    _go_channel_collection_method_value(
-                        type_text,
-                        known,
-                        channel_type_map,
-                        collection_type_map,
-                    )
-                )
-                if collection is not None:
-                    entry = (True, collection)
+            # Level 0 is a channel of the method
+            # value, 1 a collection of such
+            # channels, 2 a channel of such a
+            # channel and 3 a collection of
+            # those; an empty pair names no
+            # sink, so the next level is read
+            # instead of settling for it.
+            for level, candidate in (
+                (0, _go_channel_method_value(
+                    type_text, known, channel_type_map
+                )),
+                (1, _go_channel_collection_method_value(
+                    type_text, known, channel_type_map,
+                    collection_type_map,
+                )),
+                (2, _go_channel_channel_method_value(
+                    type_text, known, channel_type_map,
+                    outer_type_map,
+                )),
+                (
+                    3,
+                    _go_channel_channel_collection_method_value(
+                        type_text, known, channel_type_map,
+                        outer_type_map,
+                        outer_collection_type_map,
+                    ),
+                ),
+            ):
+                if candidate is not None and (
+                    candidate[0] is not None
+                    or candidate[1] is not None
+                ):
+                    entry = (level, candidate)
+                    break
         for name in match.group(1).split(","):
             name = name.strip()
             if not name or name == "_":
@@ -9661,6 +9897,97 @@ def _go_channel_collection_interface_type_map(
         name: kind for name, kind in kinds.items()
         if kind is not None
     }
+
+
+def _go_channel_channel_element_kinds(
+    typ, alias_kinds, embedded_type_map,
+    channel_type_map=None, reconcile=None,
+    outer_type_map=None,
+):
+    inner = _go_channel_channel_inner(typ, outer_type_map)
+    if inner is None or isinstance(inner, tuple):
+        return inner
+    if inner == "send-only":
+        return frozenset(), frozenset()
+    return _go_channel_element_kinds(
+        inner, alias_kinds, embedded_type_map,
+        channel_type_map, reconcile,
+    )
+
+
+def _go_channel_channel_collection_element_kinds(
+    typ, alias_kinds, embedded_type_map,
+    channel_type_map=None, reconcile=None,
+    outer_type_map=None, collection_type_map=None,
+):
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    named = (collection_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if value.startswith("..."):
+        return _go_channel_channel_element_kinds(
+            value[3:].strip(), alias_kinds,
+            embedded_type_map, channel_type_map,
+            reconcile, outer_type_map,
+        )
+    match = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)",
+        value, re.DOTALL,
+    )
+    if match is None:
+        return None
+    return _go_channel_channel_element_kinds(
+        match.group(1).strip(), alias_kinds,
+        embedded_type_map, channel_type_map,
+        reconcile, outer_type_map,
+    )
+
+
+def _go_channel_channel_interface_methods(
+    typ, type_map, channel_type_map=None,
+    reconcile=None, outer_type_map=None,
+):
+    inner = _go_channel_channel_inner(typ, outer_type_map)
+    if inner is None or isinstance(inner, tuple):
+        return inner
+    if inner == "send-only":
+        return frozenset(), frozenset()
+    return _go_channel_interface_methods(
+        inner, type_map, channel_type_map, reconcile
+    )
+
+
+def _go_channel_channel_collection_interface_methods(
+    typ, type_map, channel_type_map=None,
+    reconcile=None, outer_type_map=None,
+    collection_type_map=None,
+):
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if inner.startswith(("interface", "struct")):
+            break
+        value = inner
+    named = (collection_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if value.startswith("..."):
+        return _go_channel_channel_interface_methods(
+            value[3:].strip(), type_map,
+            channel_type_map, reconcile, outer_type_map,
+        )
+    match = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)",
+        value, re.DOTALL,
+    )
+    if match is None:
+        return None
+    return _go_channel_channel_interface_methods(
+        match.group(1).strip(), type_map,
+        channel_type_map, reconcile, outer_type_map,
+    )
 
 
 # A helper returning a collection of method
@@ -11050,12 +11377,235 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_method_value_channel_collection,
         )
     )
+    # A channel of a channel is remembered
+    # one level further out: receiving from
+    # it holds the inner channel, so the
+    # outer name carries exactly the pair
+    # the inner channel receives, for the
+    # network value, interface and method
+    # value spellings alike, and a
+    # collection of such outer channels
+    # hands one back per element.
+    channel_channel_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_channel_channel_element_kinds(
+                rhs, alias_kinds, embedded_type_map,
+                channel_type_map, reconcile, settled,
+            )
+        ),
+    )
+    channel_channel_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (frozenset(), frozenset()),
+            lambda rhs, settled: (
+                _go_channel_channel_collection_element_kinds(
+                    rhs, alias_kinds, embedded_type_map,
+                    channel_type_map, reconcile,
+                    channel_channel_type_map, settled,
+                )
+            ),
+        )
+    )
+
+    def parse_channel_channel(typ, _a, _e, _c):
+        return _go_channel_channel_element_kinds(
+            typ, alias_kinds, embedded_type_map,
+            channel_type_map, reconcile,
+            channel_channel_type_map,
+        )
+
+    def parse_channel_channel_collection(typ, _a, _e, _c):
+        return _go_channel_channel_collection_element_kinds(
+            typ, alias_kinds, embedded_type_map,
+            channel_type_map, reconcile,
+            channel_channel_type_map,
+            channel_channel_collection_type_map,
+        )
+
+    channel_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_channel_channel,
+            channel_channel_type_map,
+        )
+    )
+    helper_channel_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_channel_channel,
+        )
+    )
+    channel_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_channel_channel_collection,
+            channel_channel_collection_type_map,
+        )
+    )
+    helper_channel_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_channel_channel_collection,
+        )
+    )
+    interface_channel_channel_type_map = (
+        _go_outer_channel_type_map(
+            text, (frozenset(), frozenset()),
+            lambda rhs, settled: (
+                _go_channel_channel_interface_methods(
+                    rhs, interface_type_map,
+                    interface_channel_type_map, reconcile,
+                    settled,
+                )
+            ),
+        )
+    )
+    interface_channel_channel_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (frozenset(), frozenset()),
+            lambda rhs, settled: (
+                _go_channel_channel_collection_interface_methods(
+                    rhs, interface_type_map,
+                    interface_channel_type_map, reconcile,
+                    interface_channel_channel_type_map,
+                    settled,
+                )
+            ),
+        )
+    )
+
+    def parse_interface_channel_channel(typ, _a, _e, _c):
+        return _go_channel_channel_interface_methods(
+            typ, interface_type_map,
+            interface_channel_type_map, reconcile,
+            interface_channel_channel_type_map,
+        )
+
+    def parse_interface_channel_channel_collection(
+        typ, _a, _e, _c
+    ):
+        return (
+            _go_channel_channel_collection_interface_methods(
+                typ, interface_type_map,
+                interface_channel_type_map, reconcile,
+                interface_channel_channel_type_map,
+                interface_channel_channel_collection_type_map,
+            )
+        )
+
+    interface_channel_channel_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_interface_channel_channel,
+            interface_channel_channel_type_map,
+        )
+    )
+    helper_interface_channel_channel_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_interface_channel_channel,
+        )
+    )
+    interface_channel_channel_collection_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_interface_channel_channel_collection,
+            interface_channel_channel_collection_type_map,
+        )
+    )
+    helper_interface_channel_channel_collection_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_interface_channel_channel_collection,
+        )
+    )
+    method_value_channel_channel_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: (
+                _go_channel_channel_method_value(
+                    rhs, method_value_type_map,
+                    method_value_channel_type_map, settled,
+                )
+            ),
+        )
+    )
+    method_value_channel_channel_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: (
+                _go_channel_channel_collection_method_value(
+                    rhs, method_value_type_map,
+                    method_value_channel_type_map,
+                    method_value_channel_channel_type_map,
+                    settled,
+                )
+            ),
+        )
+    )
+
+    def parse_method_value_channel_channel(typ, _a, _e, _c):
+        return _go_channel_channel_method_value(
+            typ, method_value_type_map,
+            method_value_channel_type_map,
+            method_value_channel_channel_type_map,
+        )
+
+    def parse_method_value_channel_channel_collection(
+        typ, _a, _e, _c
+    ):
+        return _go_channel_channel_collection_method_value(
+            typ, method_value_type_map,
+            method_value_channel_type_map,
+            method_value_channel_channel_type_map,
+            method_value_channel_channel_collection_type_map,
+        )
+
+    method_value_channel_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_method_value_channel_channel,
+            method_value_channel_channel_type_map,
+        )
+    )
+    helper_method_value_channel_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_method_value_channel_channel,
+        )
+    )
+    method_value_channel_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_method_value_channel_channel_collection,
+            method_value_channel_channel_collection_type_map,
+        )
+    )
+    helper_method_value_channel_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map,
+            parse_method_value_channel_channel_collection,
+        )
+    )
     package_method_value_channels = (
         _go_package_method_value_channels(
             text,
             method_value_type_map,
             method_value_channel_type_map,
             method_value_channel_collection_type_map,
+            method_value_channel_channel_type_map,
+            method_value_channel_channel_collection_type_map,
         )
     )
     # A helper returning a collection of method
@@ -11110,6 +11660,38 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         str, tuple
     ] = {}
     method_value_channel_collection_field_kinds: dict[
+        str, tuple
+    ] = {}
+    channel_channel_var_kinds: dict[str, tuple] = {}
+    channel_channel_field_kinds: dict[str, tuple] = {}
+    channel_channel_collection_var_kinds: dict[
+        str, tuple
+    ] = {}
+    channel_channel_collection_field_kinds: dict[
+        str, tuple
+    ] = {}
+    interface_channel_channel_var_methods: dict[
+        str, tuple
+    ] = {}
+    interface_channel_channel_field_methods: dict[
+        str, tuple
+    ] = {}
+    interface_channel_channel_collection_var_methods: dict[
+        str, tuple
+    ] = {}
+    interface_channel_channel_collection_field_methods: dict[
+        str, tuple
+    ] = {}
+    method_value_channel_channel_var_kinds: dict[
+        str, tuple
+    ] = {}
+    method_value_channel_channel_field_kinds: dict[
+        str, tuple
+    ] = {}
+    method_value_channel_channel_collection_var_kinds: dict[
+        str, tuple
+    ] = {}
+    method_value_channel_channel_collection_field_kinds: dict[
         str, tuple
     ] = {}
     # Switches and selects being walked: each
@@ -11193,6 +11775,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_collection_var_kinds.get(
                 name
             ),
+            channel_channel_var_kinds.get(name),
+            channel_channel_collection_var_kinds.get(name),
+            interface_channel_channel_var_methods.get(name),
+            interface_channel_channel_collection_var_methods.get(
+                name
+            ),
+            method_value_channel_channel_var_kinds.get(name),
+            method_value_channel_channel_collection_var_kinds.get(
+                name
+            ),
         )
 
     def clear_name(name):
@@ -11212,6 +11804,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
         method_value_channel_var_kinds.pop(name, None)
         method_value_channel_collection_var_kinds.pop(
+            name, None
+        )
+        channel_channel_var_kinds.pop(name, None)
+        channel_channel_collection_var_kinds.pop(name, None)
+        interface_channel_channel_var_methods.pop(name, None)
+        interface_channel_channel_collection_var_methods.pop(
+            name, None
+        )
+        method_value_channel_channel_var_kinds.pop(name, None)
+        method_value_channel_channel_collection_var_kinds.pop(
             name, None
         )
 
@@ -11244,6 +11846,24 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             (
                 method_value_channel_collection_var_kinds,
                 snap[13],
+            ),
+            (channel_channel_var_kinds, snap[14]),
+            (channel_channel_collection_var_kinds, snap[15]),
+            (
+                interface_channel_channel_var_methods,
+                snap[16],
+            ),
+            (
+                interface_channel_channel_collection_var_methods,
+                snap[17],
+            ),
+            (
+                method_value_channel_channel_var_kinds,
+                snap[18],
+            ),
+            (
+                method_value_channel_channel_collection_var_kinds,
+                snap[19],
             ),
         ):
             if value is not None:
@@ -11418,6 +12038,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return channel_channel_expr_kinds(received)
         if value in channel_var_kinds:
             return channel_var_kinds[value]
         if value in channel_field_kinds:
@@ -11622,6 +12245,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return interface_channel_channel_expr_methods(received)
         if value in interface_channel_var_methods:
             return interface_channel_var_methods[value]
         if value in interface_channel_field_methods:
@@ -11807,6 +12433,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return method_value_channel_channel_expr(received)
         if value in method_value_channel_var_kinds:
             return method_value_channel_var_kinds[value]
         if value in method_value_channel_field_kinds:
@@ -11857,6 +12486,252 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if found is not None and found[2] == 0:
                 return found[0], found[1]
         return None
+
+    def _receive_channel_expr(value: str) -> str | None:
+        """Channel expression a receive spells,
+        or None when the value is no receive:
+        <-outer and (<-outer) both receive
+        from outer, so the value they hand
+        over is classified by what outer's
+        inner channel receives."""
+        text = value.strip()
+        while text.startswith("(") and text.endswith(")"):
+            inner = text[1:-1].strip()
+            if inner.startswith("<-"):
+                text = inner
+            else:
+                break
+        if text.startswith("<-"):
+            return text[2:].strip()
+        return None
+
+    def _outer_channel_expr(
+        expr, var_store, field_store, field_name_map,
+        collection_fn, parse_type, type_map, helper_map,
+    ):
+        """Pair the inner channel of a
+        channel-of-channel expression
+        receives, if it is one: a remembered
+        variable or field, a typed field, an
+        element of a collection of outer
+        channels, a make or assertion of the
+        outer type, a helper returning one,
+        or a conversion to an outer type
+        name."""
+        value = expr.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" not in inner and "<-" not in inner:
+                value = inner
+            else:
+                break
+        if value in var_store:
+            return var_store[value]
+        if value in field_store:
+            return field_store[value]
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ):
+            return field_name_map.get(
+                value.rsplit(".", 1)[1]
+            )
+        element = re.fullmatch(
+            r"(.+)\[([^\]]*)\]", value, re.DOTALL
+        )
+        if element is not None and ":" not in element.group(2):
+            found = collection_fn(element.group(1))
+            if found is not None:
+                return found
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                return parse_type(parts[0])
+            return None
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            return parse_type(asserted)
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"\s*\(.*\)",
+            value, re.DOTALL,
+        )
+        if helper is not None:
+            name = helper.group(1)
+            if name in type_map:
+                return type_map[name]
+            found = helper_map.get(name)
+            if found is not None and found[2] == 0:
+                return found[0], found[1]
+        return None
+
+    def _outer_channel_collection_expr(
+        expr, var_store, field_store, field_name_map,
+        outer_fn, parse_type, type_map, helper_map,
+    ):
+        """Pair an element outer channel of a
+        collection-of-outer-channels
+        expression receives, if it is one."""
+        value = expr.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" not in inner and "<-" not in inner:
+                value = inner
+            else:
+                break
+        if value in var_store:
+            return var_store[value]
+        if value in field_store:
+            return field_store[value]
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ):
+            return field_name_map.get(
+                value.rsplit(".", 1)[1]
+            )
+        made = re.match(r"make\s*\(", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                return parse_type(parts[0])
+            return None
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            return parse_type(asserted)
+        append = re.match(r"append\s*\(", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                found = _outer_channel_collection_expr(
+                    parts[0].rstrip(".").strip(),
+                    var_store, field_store,
+                    field_name_map, outer_fn,
+                    parse_type, type_map, helper_map,
+                )
+                if found is not None:
+                    return found
+                for part in parts[1:]:
+                    channel = outer_fn(
+                        part.rstrip(".").strip()
+                    )
+                    if channel is not None:
+                        return channel
+            return None
+        sliced = re.fullmatch(
+            r"(.+)\[[^\]]*:[^\]]*\]", value, re.DOTALL
+        )
+        if sliced is not None:
+            return _outer_channel_collection_expr(
+                sliced.group(1), var_store, field_store,
+                field_name_map, outer_fn, parse_type,
+                type_map, helper_map,
+            )
+        literal = re.match(
+            r"&?\s*(.+?)\s*\{", value, re.DOTALL
+        )
+        if literal is not None:
+            found = parse_type(literal.group(1))
+            if found is not None:
+                return found
+        helper = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"\s*\(.*\)",
+            value, re.DOTALL,
+        )
+        if helper is not None:
+            name = helper.group(1)
+            if name in type_map:
+                return type_map[name]
+            found = helper_map.get(name)
+            if found is not None and found[2] == 0:
+                return found[0], found[1]
+        return None
+
+    def channel_channel_expr_kinds(expr):
+        return _outer_channel_expr(
+            expr, channel_channel_var_kinds,
+            channel_channel_field_kinds,
+            channel_channel_field_name_kinds,
+            channel_channel_collection_expr_kinds,
+            lambda typ: parse_channel_channel(
+                typ, None, None, None
+            ),
+            channel_channel_type_map,
+            helper_channel_channel_kinds,
+        )
+
+    def channel_channel_collection_expr_kinds(expr):
+        return _outer_channel_collection_expr(
+            expr, channel_channel_collection_var_kinds,
+            channel_channel_collection_field_kinds,
+            channel_channel_collection_field_name_kinds,
+            channel_channel_expr_kinds,
+            lambda typ: parse_channel_channel_collection(
+                typ, None, None, None
+            ),
+            channel_channel_collection_type_map,
+            helper_channel_channel_collection_kinds,
+        )
+
+    def interface_channel_channel_expr_methods(expr):
+        return _outer_channel_expr(
+            expr, interface_channel_channel_var_methods,
+            interface_channel_channel_field_methods,
+            interface_channel_channel_field_name_methods,
+            interface_channel_channel_collection_expr_methods,
+            lambda typ: parse_interface_channel_channel(
+                typ, None, None, None
+            ),
+            interface_channel_channel_type_map,
+            helper_interface_channel_channel_methods,
+        )
+
+    def interface_channel_channel_collection_expr_methods(
+        expr
+    ):
+        return _outer_channel_collection_expr(
+            expr,
+            interface_channel_channel_collection_var_methods,
+            interface_channel_channel_collection_field_methods,
+            interface_channel_channel_collection_field_name_methods,
+            interface_channel_channel_expr_methods,
+            lambda typ: (
+                parse_interface_channel_channel_collection(
+                    typ, None, None, None
+                )
+            ),
+            interface_channel_channel_collection_type_map,
+            helper_interface_channel_channel_collection_methods,
+        )
+
+    def method_value_channel_channel_expr(expr):
+        return _outer_channel_expr(
+            expr, method_value_channel_channel_var_kinds,
+            method_value_channel_channel_field_kinds,
+            method_value_channel_channel_field_name_kinds,
+            method_value_channel_channel_collection_expr,
+            lambda typ: parse_method_value_channel_channel(
+                typ, None, None, None
+            ),
+            method_value_channel_channel_type_map,
+            helper_method_value_channel_channel_kinds,
+        )
+
+    def method_value_channel_channel_collection_expr(expr):
+        return _outer_channel_collection_expr(
+            expr,
+            method_value_channel_channel_collection_var_kinds,
+            method_value_channel_channel_collection_field_kinds,
+            method_value_channel_channel_collection_field_name_kinds,
+            method_value_channel_channel_expr,
+            lambda typ: (
+                parse_method_value_channel_channel_collection(
+                    typ, None, None, None
+                )
+            ),
+            method_value_channel_channel_collection_type_map,
+            helper_method_value_channel_channel_collection_kinds,
+        )
 
     def receive_method_value(
         rhs: str,
@@ -12827,6 +13702,43 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_channel_collection_field_name_kinds[
                         field
                     ] = mv_channel_collection
+            for outer_found, outer_map in (
+                (
+                    channel_channel_expr_kinds(rhs),
+                    channel_channel_field_name_kinds,
+                ),
+                (
+                    channel_channel_collection_expr_kinds(rhs),
+                    channel_channel_collection_field_name_kinds,
+                ),
+                (
+                    interface_channel_channel_expr_methods(rhs),
+                    interface_channel_channel_field_name_methods,
+                ),
+                (
+                    interface_channel_channel_collection_expr_methods(
+                        rhs
+                    ),
+                    interface_channel_channel_collection_field_name_methods,
+                ),
+                (
+                    method_value_channel_channel_expr(rhs),
+                    method_value_channel_channel_field_name_kinds,
+                ),
+                (
+                    method_value_channel_channel_collection_expr(
+                        rhs
+                    ),
+                    method_value_channel_channel_collection_field_name_kinds,
+                ),
+            ):
+                if outer_found is not None:
+                    if outer_map.get(
+                        field, outer_found
+                    ) != outer_found:
+                        outer_map.pop(field, None)
+                    else:
+                        outer_map[field] = outer_found
             remember_interface_field(None, field, rhs)
             remember_method_value_field(None, field, rhs)
             return
@@ -12888,6 +13800,38 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_collection_field_kinds.pop(
                 path, None
             )
+        for outer_found, outer_store in (
+            (
+                channel_channel_expr_kinds(rhs),
+                channel_channel_field_kinds,
+            ),
+            (
+                channel_channel_collection_expr_kinds(rhs),
+                channel_channel_collection_field_kinds,
+            ),
+            (
+                interface_channel_channel_expr_methods(rhs),
+                interface_channel_channel_field_methods,
+            ),
+            (
+                interface_channel_channel_collection_expr_methods(
+                    rhs
+                ),
+                interface_channel_channel_collection_field_methods,
+            ),
+            (
+                method_value_channel_channel_expr(rhs),
+                method_value_channel_channel_field_kinds,
+            ),
+            (
+                method_value_channel_channel_collection_expr(rhs),
+                method_value_channel_channel_collection_field_kinds,
+            ),
+        ):
+            if outer_found is not None:
+                outer_store[path] = outer_found
+            else:
+                outer_store.pop(path, None)
         remember_interface_field(prefix, field, rhs)
         remember_method_value_field(prefix, field, rhs)
         if kind is None and coll_kind is None and (
@@ -12998,6 +13942,34 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_collection_var_kinds,
                 method_value_channel_collection_expr(rhs),
             ),
+            (
+                channel_channel_var_kinds,
+                channel_channel_expr_kinds(rhs),
+            ),
+            (
+                channel_channel_collection_var_kinds,
+                channel_channel_collection_expr_kinds(rhs),
+            ),
+            (
+                interface_channel_channel_var_methods,
+                interface_channel_channel_expr_methods(rhs),
+            ),
+            (
+                interface_channel_channel_collection_var_methods,
+                interface_channel_channel_collection_expr_methods(
+                    rhs
+                ),
+            ),
+            (
+                method_value_channel_channel_var_kinds,
+                method_value_channel_channel_expr(rhs),
+            ),
+            (
+                method_value_channel_channel_collection_var_kinds,
+                method_value_channel_channel_collection_expr(
+                    rhs
+                ),
+            ),
         )
         interface = interface_rhs_methods(rhs)
         for name in names:
@@ -13095,6 +14067,40 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     helper_name
                 ),
                 method_value_channel_collection_var_kinds,
+            ),
+            (
+                helper_channel_channel_kinds.get(helper_name),
+                channel_channel_var_kinds,
+            ),
+            (
+                helper_channel_channel_collection_kinds.get(
+                    helper_name
+                ),
+                channel_channel_collection_var_kinds,
+            ),
+            (
+                helper_interface_channel_channel_methods.get(
+                    helper_name
+                ),
+                interface_channel_channel_var_methods,
+            ),
+            (
+                helper_interface_channel_channel_collection_methods.get(
+                    helper_name
+                ),
+                interface_channel_channel_collection_var_methods,
+            ),
+            (
+                helper_method_value_channel_channel_kinds.get(
+                    helper_name
+                ),
+                method_value_channel_channel_var_kinds,
+            ),
+            (
+                helper_method_value_channel_channel_collection_kinds.get(
+                    helper_name
+                ),
+                method_value_channel_channel_collection_var_kinds,
             ),
         ):
             if (
@@ -13297,14 +14303,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if case_split is not None and (
                 case_split.group(2).strip() not in ("}", "")
             ):
-                expanded.append(
-                    (line_no, case_split.group(1))
-                )
-                expanded.append(
-                    (line_no, case_split.group(2))
-                )
+                parts = [
+                    case_split.group(1),
+                    case_split.group(2),
+                ]
             else:
-                expanded.append((line_no, statement))
+                parts = [statement]
+            for part in parts:
+                for split_part in _go_range_body_split(part):
+                    expanded.append((line_no, split_part))
     for line_no, line in expanded:
         brace_depth += prev_brace_delta
         brace_text_top = _GO_STRING_LITERAL.sub('""', line)
@@ -13351,6 +14358,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             interface_channel_collection_var_methods = {}
             method_value_channel_var_kinds = {}
             method_value_channel_collection_var_kinds = {}
+            channel_channel_var_kinds = {}
+            channel_channel_collection_var_kinds = {}
+            interface_channel_channel_var_methods = {}
+            interface_channel_channel_collection_var_methods = {}
+            method_value_channel_channel_var_kinds = {}
+            method_value_channel_channel_collection_var_kinds = {}
             method_value_vars = {}
             method_value_collection_vars = {}
             interface_vars = {}
@@ -13466,6 +14479,47 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_collection_var_kinds[
                     param_name
                 ] = (scalar, collection)
+            for outer_parse, outer_store in (
+                (
+                    parse_channel_channel,
+                    channel_channel_var_kinds,
+                ),
+                (
+                    parse_channel_channel_collection,
+                    channel_channel_collection_var_kinds,
+                ),
+                (
+                    parse_interface_channel_channel,
+                    interface_channel_channel_var_methods,
+                ),
+                (
+                    parse_interface_channel_channel_collection,
+                    interface_channel_channel_collection_var_methods,
+                ),
+                (
+                    parse_method_value_channel_channel,
+                    method_value_channel_channel_var_kinds,
+                ),
+                (
+                    parse_method_value_channel_channel_collection,
+                    method_value_channel_channel_collection_var_kinds,
+                ),
+            ):
+                for param_name, scalar, collection in (
+                    _go_param_channel_kinds(
+                        line, alias_kinds,
+                        embedded_type_map,
+                        channel_type_map, outer_parse,
+                    )
+                    + _go_closure_channel_kinds(
+                        line, alias_kinds,
+                        embedded_type_map,
+                        channel_type_map, outer_parse,
+                    )
+                ):
+                    outer_store[param_name] = (
+                        scalar, collection
+                    )
             for param_name, methods, param_coll in (
                 _go_param_interface_methods(
                     line, interface_type_map, reconcile
@@ -13494,10 +14548,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if pkg_name in bound_names:
                     continue
                 seeded_channels = (
-                    method_value_channel_collection_var_kinds
-                    if pkg_channel[0]
-                    else method_value_channel_var_kinds
-                )
+                    method_value_channel_var_kinds,
+                    method_value_channel_collection_var_kinds,
+                    method_value_channel_channel_var_kinds,
+                    method_value_channel_channel_collection_var_kinds,
+                )[pkg_channel[0]]
                 seeded_channels[pkg_name] = pkg_channel[1]
             for pkg_name, pkg_entry in (
                 package_method_values.items()
@@ -13747,6 +14802,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_collection_var_kinds[
                 param_name
             ] = (scalar, collection)
+        for outer_parse, outer_store in (
+            (parse_channel_channel, channel_channel_var_kinds),
+            (
+                parse_channel_channel_collection,
+                channel_channel_collection_var_kinds,
+            ),
+            (
+                parse_interface_channel_channel,
+                interface_channel_channel_var_methods,
+            ),
+            (
+                parse_interface_channel_channel_collection,
+                interface_channel_channel_collection_var_methods,
+            ),
+            (
+                parse_method_value_channel_channel,
+                method_value_channel_channel_var_kinds,
+            ),
+            (
+                parse_method_value_channel_channel_collection,
+                method_value_channel_channel_collection_var_kinds,
+            ),
+        ):
+            for param_name, scalar, collection in (
+                _go_closure_channel_kinds(
+                    line, alias_kinds, embedded_type_map,
+                    channel_type_map, outer_parse,
+                )
+            ):
+                outer_store[param_name] = (scalar, collection)
         for param_name, methods, param_coll in (
             _go_closure_interface_methods(
                 line, interface_type_map, reconcile
@@ -14036,6 +15121,37 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_collection_var_kinds[
                             name
                         ] = mv_channel_collection_decl
+                    for outer_parse, outer_store in (
+                        (
+                            parse_channel_channel,
+                            channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_channel_channel_collection,
+                            channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_interface_channel_channel,
+                            interface_channel_channel_var_methods,
+                        ),
+                        (
+                            parse_interface_channel_channel_collection,
+                            interface_channel_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_method_value_channel_channel,
+                            method_value_channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_method_value_channel_channel_collection,
+                            method_value_channel_channel_collection_var_kinds,
+                        ),
+                    ):
+                        outer_entry = outer_parse(
+                            type_text, None, None, None
+                        )
+                        if outer_entry is not None:
+                            outer_store[name] = outer_entry
                     if interface_decl is not None:
                         seeded_methods = (
                             interface_collection_vars
@@ -14396,6 +15512,44 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_collection_var_kinds.pop(
                             bound_name, None
                         )
+                    for outer_parse, outer_store in (
+                        (
+                            parse_channel_channel,
+                            channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_channel_channel_collection,
+                            channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_interface_channel_channel,
+                            interface_channel_channel_var_methods,
+                        ),
+                        (
+                            parse_interface_channel_channel_collection,
+                            interface_channel_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_method_value_channel_channel,
+                            method_value_channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_method_value_channel_channel_collection,
+                            method_value_channel_channel_collection_var_kinds,
+                        ),
+                    ):
+                        outer_entry = (
+                            outer_parse(
+                                type_text, None, None, None
+                            )
+                            if len(types) == 1 else None
+                        )
+                        if outer_entry is not None:
+                            outer_store[bound_name] = (
+                                outer_entry
+                            )
+                        else:
+                            outer_store.pop(bound_name, None)
                     method_value_vars.pop(bound_name, None)
                     method_value_collection_vars.pop(
                         bound_name, None
@@ -14535,6 +15689,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
                 if iface_methods is not None:
                     interface_vars[element_var] = iface_methods
+                for outer_var, outer_field, outer_name_map, outer_store in (
+                    (
+                        channel_channel_collection_var_kinds,
+                        channel_channel_collection_field_kinds,
+                        channel_channel_collection_field_name_kinds,
+                        channel_channel_var_kinds,
+                    ),
+                    (
+                        interface_channel_channel_collection_var_methods,
+                        interface_channel_channel_collection_field_methods,
+                        interface_channel_channel_collection_field_name_methods,
+                        interface_channel_channel_var_methods,
+                    ),
+                    (
+                        method_value_channel_channel_collection_var_kinds,
+                        method_value_channel_channel_collection_field_kinds,
+                        method_value_channel_channel_collection_field_name_kinds,
+                        method_value_channel_channel_var_kinds,
+                    ),
+                ):
+                    outer_entry = (
+                        outer_var.get(base)
+                        or outer_field.get(base)
+                    )
+                    if outer_entry is None and "." in base:
+                        outer_entry = outer_name_map.get(
+                            base.rsplit(".", 1)[1]
+                        )
+                    if outer_entry is not None:
+                        outer_store[element_var] = outer_entry
         # Ranging an expression that is no bare
         # remembered name — a literal, make, append,
         # asserted, sliced or helper-returned
@@ -14724,6 +15908,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         collection_var_sets[
                             embedded_kind
                         ].add(element_name)
+                for outer_classifier, outer_store in (
+                    (
+                        channel_channel_collection_expr_kinds,
+                        channel_channel_var_kinds,
+                    ),
+                    (
+                        interface_channel_channel_collection_expr_methods,
+                        interface_channel_channel_var_methods,
+                    ),
+                    (
+                        method_value_channel_channel_collection_expr,
+                        method_value_channel_channel_var_kinds,
+                    ),
+                ):
+                    outer_entry = outer_classifier(range_expr)
+                    if outer_entry is not None:
+                        outer_store[element_name] = outer_entry
             elif (
                 single_name
                 and is_map_expr
@@ -14819,6 +16020,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_collection_vars.pop(
                     range_name, None
                 )
+            if range_name != "_":
+                for outer_classifier, outer_store in (
+                    (
+                        channel_channel_collection_expr_kinds,
+                        channel_channel_var_kinds,
+                    ),
+                    (
+                        interface_channel_channel_collection_expr_methods,
+                        interface_channel_channel_var_methods,
+                    ),
+                    (
+                        method_value_channel_channel_collection_expr,
+                        method_value_channel_channel_var_kinds,
+                    ),
+                ):
+                    outer_entry = outer_classifier(
+                        channel_collection_range.group(2).strip()
+                    )
+                    if outer_entry is not None:
+                        outer_store[range_name] = outer_entry
         # Ranging a channel binds each received
         # value, so the range variable is the
         # network value inside the loop; ranging a
@@ -14919,6 +16140,29 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_collection_vars.pop(
                         range_name, None
                     )
+            if range_name != "_":
+                # Ranging a channel of a channel
+                # binds the inner channel itself,
+                # so receiving from the range name
+                # holds what the inner channel
+                # receives.
+                for outer_classifier, channel_store in (
+                    (
+                        channel_channel_expr_kinds,
+                        channel_var_kinds,
+                    ),
+                    (
+                        interface_channel_channel_expr_methods,
+                        interface_channel_var_methods,
+                    ),
+                    (
+                        method_value_channel_channel_expr,
+                        method_value_channel_var_kinds,
+                    ),
+                ):
+                    outer_entry = outer_classifier(range_expr)
+                    if outer_entry is not None:
+                        channel_store[range_name] = outer_entry
         # A one-line select opens and receives in
         # the same statement — select { case cl :=
         # <-ch: cl.Get(v); default: } — under a
@@ -15117,6 +16361,59 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_collection_var_kinds.pop(
                     name, None
                 )
+                channel_channel_var_kinds.pop(name, None)
+                channel_channel_collection_var_kinds.pop(
+                    name, None
+                )
+                interface_channel_channel_var_methods.pop(
+                    name, None
+                )
+                interface_channel_channel_collection_var_methods.pop(
+                    name, None
+                )
+                method_value_channel_channel_var_kinds.pop(
+                    name, None
+                )
+                method_value_channel_channel_collection_var_kinds.pop(
+                    name, None
+                )
+                if index == 0:
+                    # Receiving from a channel of a
+                    # channel binds the inner
+                    # channel, exactly as the plain
+                    # assignment of the same receive
+                    # does.
+                    for classifier, store in (
+                        (
+                            channel_expr_kinds,
+                            channel_var_kinds,
+                        ),
+                        (
+                            interface_channel_expr_methods,
+                            interface_channel_var_methods,
+                        ),
+                        (
+                            method_value_channel_expr,
+                            method_value_channel_var_kinds,
+                        ),
+                        (
+                            channel_channel_expr_kinds,
+                            channel_channel_var_kinds,
+                        ),
+                        (
+                            interface_channel_channel_expr_methods,
+                            interface_channel_channel_var_methods,
+                        ),
+                        (
+                            method_value_channel_channel_expr,
+                            method_value_channel_channel_var_kinds,
+                        ),
+                    ):
+                        found_entry = classifier(
+                            receive_match.group(3)
+                        )
+                        if found_entry is not None:
+                            store[name] = found_entry
                 for kind_name, names in var_sets.items():
                     if index == 0 and kind_name in received[0]:
                         names.add(name)
@@ -17493,6 +18790,37 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_collection_field_kinds.pop(
                     path, None
                 )
+            for outer_classifier, outer_store in (
+                (
+                    channel_channel_expr_kinds,
+                    channel_channel_field_kinds,
+                ),
+                (
+                    channel_channel_collection_expr_kinds,
+                    channel_channel_collection_field_kinds,
+                ),
+                (
+                    interface_channel_channel_expr_methods,
+                    interface_channel_channel_field_methods,
+                ),
+                (
+                    interface_channel_channel_collection_expr_methods,
+                    interface_channel_channel_collection_field_methods,
+                ),
+                (
+                    method_value_channel_channel_expr,
+                    method_value_channel_channel_field_kinds,
+                ),
+                (
+                    method_value_channel_channel_collection_expr,
+                    method_value_channel_channel_collection_field_kinds,
+                ),
+            ):
+                outer_found = outer_classifier(rhs)
+                if outer_found is not None:
+                    outer_store[path] = outer_found
+                else:
+                    outer_store.pop(path, None)
             remember_interface_field(
                 path.rpartition(".")[0],
                 path.rpartition(".")[2],
@@ -17568,6 +18896,31 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_channel_collection_var_kinds[
                         base
                     ] = stored_mv_channel
+            for outer_classifier, outer_var, outer_field in (
+                (
+                    channel_channel_expr_kinds,
+                    channel_channel_collection_var_kinds,
+                    channel_channel_collection_field_kinds,
+                ),
+                (
+                    interface_channel_channel_expr_methods,
+                    interface_channel_channel_collection_var_methods,
+                    interface_channel_channel_collection_field_methods,
+                ),
+                (
+                    method_value_channel_channel_expr,
+                    method_value_channel_channel_collection_var_kinds,
+                    method_value_channel_channel_collection_field_kinds,
+                ),
+            ):
+                stored_outer = outer_classifier(
+                    element_assign.group(2)
+                )
+                if stored_outer is not None:
+                    if "." in base:
+                        outer_field[base] = stored_outer
+                    else:
+                        outer_var[base] = stored_outer
             stored_method = method_value_kind(
                 element_assign.group(2)
             )
@@ -17648,6 +19001,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
                 method_value_channel_var_kinds.pop(name, None)
                 method_value_channel_collection_var_kinds.pop(
+                    name, None
+                )
+                channel_channel_var_kinds.pop(name, None)
+                channel_channel_collection_var_kinds.pop(
+                    name, None
+                )
+                interface_channel_channel_var_methods.pop(
+                    name, None
+                )
+                interface_channel_channel_collection_var_methods.pop(
+                    name, None
+                )
+                method_value_channel_channel_var_kinds.pop(
+                    name, None
+                )
+                method_value_channel_channel_collection_var_kinds.pop(
                     name, None
                 )
                 method_value_vars.pop(name, None)
@@ -17794,6 +19163,48 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         if helper is not None else None,
                         method_value_channel_collection_var_kinds,
                     ),
+                    (
+                        helper_channel_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        channel_channel_var_kinds,
+                    ),
+                    (
+                        helper_channel_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        channel_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_interface_channel_channel_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_channel_channel_var_methods,
+                    ),
+                    (
+                        helper_interface_channel_channel_collection_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_channel_channel_collection_var_methods,
+                    ),
+                    (
+                        helper_method_value_channel_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_channel_channel_var_kinds,
+                    ),
+                    (
+                        helper_method_value_channel_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_channel_channel_collection_var_kinds,
+                    ),
                 ):
                     if (
                         found_mv_channel is not None
@@ -17920,6 +19331,35 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_collection_var_kinds[
                             names[0]
                         ] = mv_channel_collection
+                    for outer_classifier, outer_store in (
+                        (
+                            channel_channel_expr_kinds,
+                            channel_channel_var_kinds,
+                        ),
+                        (
+                            channel_channel_collection_expr_kinds,
+                            channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            interface_channel_channel_expr_methods,
+                            interface_channel_channel_var_methods,
+                        ),
+                        (
+                            interface_channel_channel_collection_expr_methods,
+                            interface_channel_channel_collection_var_methods,
+                        ),
+                        (
+                            method_value_channel_channel_expr,
+                            method_value_channel_channel_var_kinds,
+                        ),
+                        (
+                            method_value_channel_channel_collection_expr,
+                            method_value_channel_channel_collection_var_kinds,
+                        ),
+                    ):
+                        outer_found = outer_classifier(parts[0])
+                        if outer_found is not None:
+                            outer_store[names[0]] = outer_found
             elif len(parts) == len(names):
                 for name, part in zip(names, parts, strict=True):
                     kind = value_kind(part)
@@ -17979,6 +19419,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_collection_var_kinds[
                             name
                         ] = mv_channel_collection
+                    if name != "_":
+                        for outer_classifier, outer_store in (
+                            (
+                                channel_channel_expr_kinds,
+                                channel_channel_var_kinds,
+                            ),
+                            (
+                                channel_channel_collection_expr_kinds,
+                                channel_channel_collection_var_kinds,
+                            ),
+                            (
+                                interface_channel_channel_expr_methods,
+                                interface_channel_channel_var_methods,
+                            ),
+                            (
+                                interface_channel_channel_collection_expr_methods,
+                                interface_channel_channel_collection_var_methods,
+                            ),
+                            (
+                                method_value_channel_channel_expr,
+                                method_value_channel_channel_var_kinds,
+                            ),
+                            (
+                                method_value_channel_channel_collection_expr,
+                                method_value_channel_channel_collection_var_kinds,
+                            ),
+                        ):
+                            outer_found = outer_classifier(part)
+                            if outer_found is not None:
+                                outer_store[name] = outer_found
                     method_value = method_value_kind(part)
                     if method_value is not None and name != "_":
                         method_value_vars[name] = method_value
@@ -18257,6 +19727,37 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_collection_var_kinds.pop(
                     name, None
                 )
+            for outer_classifier, outer_store in (
+                (
+                    channel_channel_expr_kinds,
+                    channel_channel_var_kinds,
+                ),
+                (
+                    channel_channel_collection_expr_kinds,
+                    channel_channel_collection_var_kinds,
+                ),
+                (
+                    interface_channel_channel_expr_methods,
+                    interface_channel_channel_var_methods,
+                ),
+                (
+                    interface_channel_channel_collection_expr_methods,
+                    interface_channel_channel_collection_var_methods,
+                ),
+                (
+                    method_value_channel_channel_expr,
+                    method_value_channel_channel_var_kinds,
+                ),
+                (
+                    method_value_channel_channel_collection_expr,
+                    method_value_channel_channel_collection_var_kinds,
+                ),
+            ):
+                outer_found = outer_classifier(rhs)
+                if outer_found is not None:
+                    outer_store[name] = outer_found
+                else:
+                    outer_store.pop(name, None)
             method_value = method_value_kind(rhs)
             if method_value is not None:
                 method_value_vars[name] = method_value
@@ -18521,6 +20022,64 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 decl_rhs
                             )
                         )
+                    outer_decls = [
+                        (
+                            parse_outer(
+                                type_text, None, None, None
+                            ),
+                            outer_store_name,
+                        )
+                        for parse_outer, outer_store_name in (
+                            (
+                                parse_channel_channel,
+                                0,
+                            ),
+                            (
+                                parse_channel_channel_collection,
+                                1,
+                            ),
+                            (
+                                parse_interface_channel_channel,
+                                2,
+                            ),
+                            (
+                                parse_interface_channel_channel_collection,
+                                3,
+                            ),
+                            (
+                                parse_method_value_channel_channel,
+                                4,
+                            ),
+                            (
+                                parse_method_value_channel_channel_collection,
+                                5,
+                            ),
+                        )
+                    ]
+                    if decl_rhs.strip():
+                        outer_rhs = [
+                            classifier(decl_rhs)
+                            for classifier in (
+                                channel_channel_expr_kinds,
+                                channel_channel_collection_expr_kinds,
+                                interface_channel_channel_expr_methods,
+                                interface_channel_channel_collection_expr_methods,
+                                method_value_channel_channel_expr,
+                                method_value_channel_channel_collection_expr,
+                            )
+                        ]
+                        outer_decls = [
+                            (
+                                found if found is not None
+                                else rhs_found,
+                                store_name,
+                            )
+                            for (found, store_name), rhs_found
+                            in zip(
+                                outer_decls, outer_rhs,
+                                strict=True,
+                            )
+                        ]
                     method_decl = (
                         method_value_kind(decl_rhs)
                         if decl_rhs.strip()
@@ -18604,6 +20163,28 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_channel_collection_var_kinds[
                                 decl_name
                             ] = mv_channel_collection_decl
+                        for outer_found, outer_store_name in (
+                            outer_decls
+                        ):
+                            outer_stores = (
+                                channel_channel_var_kinds,
+                                channel_channel_collection_var_kinds,
+                                interface_channel_channel_var_methods,
+                                interface_channel_channel_collection_var_methods,
+                                method_value_channel_channel_var_kinds,
+                                method_value_channel_channel_collection_var_kinds,
+                            )
+                            outer_store = outer_stores[
+                                outer_store_name
+                            ]
+                            if outer_found is not None:
+                                outer_store[decl_name] = (
+                                    outer_found
+                                )
+                            else:
+                                outer_store.pop(
+                                    decl_name, None
+                                )
                         if method_decl is not None:
                             method_value_vars[decl_name] = (
                                 method_decl
