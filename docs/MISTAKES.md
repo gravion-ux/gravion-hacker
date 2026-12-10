@@ -3981,3 +3981,65 @@ unnamed nested literal flagged.
 Rule: who chooses the target decides the
 finding, not whether the nested collection
 was named first.
+
+## 2026-12-10 — Named embedded-element collection range audited clean
+
+A defined collection of an embedding struct
+mapped in no position, so ranging its literal
+seeded no element and the promoted method
+reached a request-named target clean, while
+the alias and unnamed spellings flagged.
+
+- Rejected: `type S struct { *http.Client }`
+  with `type Clients []S` and
+  `for _, s := range Clients{{}}` calling
+  `s.Get(v)` after a request read reported
+  nothing; the pointer, map, dialer, resolver,
+  anonymous-element, chain, variable, make,
+  conversion, asserted, helper, field,
+  grouped and parameter spellings audited
+  clean the same way.
+- Corrected: the named type holds exactly
+  those elements, so each spelling flags its
+  SSRF title. A defined scalar, another
+  package's element, a conflicting name, an
+  own method shadowing the promoted one, the
+  index name, a fixed target, a wrong-family
+  method, a clean reassignment and a use
+  after the loop stay clean, and a shadowed
+  outer name comes back. Pinned by
+  `test_source_go_named_embedded_collection_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection of
+embedded values was named first.
+
+## 2026-12-10 — Named map-key collection single-name range audited clean
+
+A named map type holding the sink in its key
+mapped in no position, so ranging it under a
+single name bound no key and reached a
+request-named target clean, while the unnamed
+map literal flagged.
+
+- Rejected: `type Keys map[*http.Client]string`
+  with `for cl := range Keys{}` and `cl.Get(v)`
+  after a request read reported nothing; the
+  alias, chain, dialer, resolver, interface,
+  variable, make, conversion, asserted,
+  helper, field, package, grouped and
+  parameter spellings audited clean the same
+  way.
+- Corrected: a single name over a map binds
+  its key, so each spelling flags its SSRF
+  title. A sink held only in the value,
+  another package's or a defined key, a
+  conflicting name, a fixed target, a
+  wrong-family method, a clean reassignment
+  and a use after the loop stay clean, and a
+  shadowed outer name comes back. Pinned by
+  `test_source_go_named_map_key_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the map holding it as a
+key was named first.

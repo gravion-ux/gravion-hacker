@@ -15641,6 +15641,331 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_named_embedded_collection_range_flagged(self):
+        # A defined collection of an embedding
+        # struct — type Clients []S where S embeds
+        # the client — mapped in no position, so
+        # ranging its literal (or a variable,
+        # parameter, field or helper result of the
+        # type) seeded no element and reached a
+        # request-named target clean, while the
+        # alias and unnamed spellings flagged. The
+        # element promotes the same sink either
+        # way, so each spelling now flags; a
+        # defined scalar, another package's
+        # element, a conflicting name, an own
+        # method shadowing the promoted one, the
+        # index name, a fixed target, a
+        # wrong-family method, a clean
+        # reassignment and a use after the loop
+        # stay clean, and a shadowed outer name
+        # comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        clients = embedded + 'type Clients []S\n'
+        ranged = (
+            'for _, s := range %s {\n'
+            '        s.Get(v)\n    }'
+        )
+        for code, count in (
+            (handler(ranged % 'Clients{{}}', clients), 1),
+            (handler(
+                ranged % 'Clients{{}}',
+                embedded + 'type Clients []*S\n',
+            ), 1),
+            (handler(
+                ranged % 'Clients{}',
+                embedded + 'type Clients map[string]S\n',
+            ), 1),
+            (handler(
+                ranged % 'More{{}}',
+                clients + 'type More Clients\n',
+            ), 1),
+            (handler(
+                ranged % 'More{{}}',
+                clients + 'type More = Clients\n',
+            ), 1),
+            (handler(
+                'var cs Clients\n    ' + ranged % 'cs',
+                clients,
+            ), 1),
+            (handler(
+                'cs := Clients{{}}\n    ' + ranged % 'cs',
+                clients,
+            ), 1),
+            (handler(
+                'cs := Clients{{}}\n    cs[0].Get(v)',
+                clients,
+            ), 1),
+            (handler(ranged % 'make(Clients, 1)', clients), 1),
+            (handler(ranged % 'Clients(x)', clients), 1),
+            (handler(ranged % 'x.(Clients)', clients), 1),
+            (handler(
+                ranged % 'mk()',
+                clients
+                + 'func mk() Clients { return nil }\n',
+            ), 1),
+            (handler(
+                'x := X{}\n    ' + ranged % 'x.Clients',
+                clients
+                + 'type X struct { Clients Clients }\n',
+            ), 1),
+            (
+                clients
+                + 'func h(r *http.Request, cs Clients) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, s := range cs {\n'
+                '        s.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                'for _, s := range Ds{{}} {\n'
+                '        s.Dial("tcp", v)\n    }',
+                'type S struct { *net.Dialer }\n'
+                'type Ds []S\n',
+            ), 1),
+            (handler(
+                'for _, s := range Rs{{}} {\n'
+                '        s.LookupHost(nil, v)\n    }',
+                'type S struct { *net.Resolver }\n'
+                'type Rs []S\n',
+            ), 1),
+            (handler(
+                ranged % 'Clients{{}}',
+                'type Clients []struct '
+                '{ *http.Client }\n',
+            ), 1),
+            (handler(
+                ranged % 'Clients{{}}',
+                embedded + 'type (\n    Clients []S\n)\n',
+            ), 1),
+            (handler(
+                's := &http.Client{}\n'
+                '    for _, s := range Others{{}} {\n'
+                '        s.Get(v)\n    }\n'
+                '    s.Get(v)',
+                'type S struct { *other.Client }\n'
+                'type Others []S\n',
+            ), 1),
+            (handler(
+                'var t T\n    t.Get(v)',
+                embedded + 'type T S\n',
+            ), 0),
+            (handler(
+                ranged % 'Clients{{}}',
+                clients + 'type Clients []string\n',
+            ), 0),
+            (handler(
+                ranged % 'Clients{{}}',
+                embedded
+                + 'func (S) Get(string) '
+                '(*http.Response, error) '
+                '{ return nil, nil }\n'
+                'type Clients []S\n',
+            ), 0),
+            (handler(
+                'for s := range Clients{{}} {\n'
+                '        s.Get(v)\n    }',
+                clients,
+            ), 0),
+            (handler(
+                'for _, s := range Clients{{}} {\n'
+                '        s.Get('
+                '"https://example.com")\n    }',
+                clients,
+            ), 0),
+            (handler(
+                'for _, s := range Ds{{}} {\n'
+                '        s.Get(v)\n    }',
+                'type S struct { *net.Dialer }\n'
+                'type Ds []S\n',
+            ), 0),
+            (handler(
+                'cs := Clients{{}}\n    cs = nil\n    '
+                + ranged % 'cs',
+                clients,
+            ), 0),
+            (handler(
+                'for _, s := range Clients{{}} {\n'
+                '        _ = s\n    }\n    s.Get(v)',
+                clients,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_named_map_key_range_flagged(self):
+        # A named map type holding the sink in
+        # its key — type Keys
+        # map[*http.Client]string — mapped in no
+        # position, so ranging it under a single
+        # name bound no key and reached a
+        # request-named target clean, while the
+        # unnamed map literal flagged. The key
+        # type is exact either way, so each
+        # spelling now flags; a sink held only in
+        # the value, another package's or a
+        # defined key, a conflicting name, a
+        # fixed target, a wrong-family method, a
+        # clean reassignment and a use after the
+        # loop stay clean, and a shadowed outer
+        # name comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        keys = 'type Keys map[*http.Client]string\n'
+        ranged = (
+            'for cl := range %s {\n'
+            '        cl.Get(v)\n    }'
+        )
+        for code, count in (
+            (handler(ranged % 'Keys{}', keys), 1),
+            (handler(
+                ranged % 'Keys{}',
+                'type Keys = map[*http.Client]string\n',
+            ), 1),
+            (handler(
+                ranged % 'More{}',
+                keys + 'type More Keys\n',
+            ), 1),
+            (handler(
+                'var ks Keys\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(
+                'ks := Keys{}\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(ranged % 'make(Keys)', keys), 1),
+            (handler(ranged % 'Keys(x)', keys), 1),
+            (handler(ranged % 'x.(Keys)', keys), 1),
+            (handler(
+                ranged % 'mk()',
+                keys + 'func mk() Keys { return nil }\n',
+            ), 1),
+            (handler(
+                'ks, err := mk()\n    _ = err\n    '
+                + ranged % 'ks',
+                keys
+                + 'func mk() (Keys, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'x := X{}\n    ' + ranged % 'x.Keys',
+                keys + 'type X struct { Keys Keys }\n',
+            ), 1),
+            (
+                keys
+                + 'func h(r *http.Request, ks Keys) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for cl := range ks {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (
+                keys + 'var ks Keys\n'
+                'func h(r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for cl := range ks {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                'for d := range Keys{} {\n'
+                '        d.Dial("tcp", v)\n    }',
+                'type Keys map[*net.Dialer]string\n',
+            ), 1),
+            (handler(
+                'for rs := range Keys{} {\n'
+                '        rs.LookupHost(nil, v)\n    }',
+                'type Keys map[*net.Resolver]string\n',
+            ), 1),
+            (handler(
+                'for g := range Keys{} {\n'
+                '        g.Get(v)\n    }',
+                'type Getter interface { '
+                'Get(string) (*http.Response, error) }\n'
+                'type Keys map[Getter]string\n',
+            ), 1),
+            (handler(
+                ranged % 'Keys{}',
+                'type Alias = http.Client\n'
+                'type Keys map[*Alias]string\n',
+            ), 1),
+            (handler(
+                ranged % 'Keys{}',
+                'type (\n'
+                '    Keys map[*http.Client]string\n)\n',
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    for cl := range Others{} {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)',
+                'type Others map[string]string\n',
+            ), 1),
+            (handler(
+                'for k := range Clients{} {\n'
+                '        k.Get(v)\n    }',
+                'type Clients map[string]*http.Client\n',
+            ), 0),
+            (handler(
+                ranged % 'Keys{}',
+                keys + 'type Keys map[string]string\n',
+            ), 0),
+            (handler(
+                ranged % 'Keys{}',
+                'type Keys map[*other.Client]string\n',
+            ), 0),
+            (handler(
+                ranged % 'Keys{}',
+                'type MyClient http.Client\n'
+                'type Keys map[*MyClient]string\n',
+            ), 0),
+            (handler(
+                'for cl := range Keys{} {\n'
+                '        cl.Get('
+                '"https://example.com")\n    }',
+                keys,
+            ), 0),
+            (handler(
+                'for d := range Keys{} {\n'
+                '        d.Get(v)\n    }',
+                'type Keys map[*net.Dialer]string\n',
+            ), 0),
+            (handler(
+                'ks := Keys{}\n    ks = nil\n    '
+                + ranged % 'ks',
+                keys,
+            ), 0),
+            (handler(
+                'for cl := range Keys{} {\n'
+                '        _ = cl\n    }\n    cl.Get(v)',
+                keys,
+            ), 0),
+            (handler(
+                'for cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type Clients []*http.Client\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_brace_case_range_flagged(self):
         # A range header riding after a block
         # brace or a case colon on the same line
