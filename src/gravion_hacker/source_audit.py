@@ -14932,6 +14932,106 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_nested_channel_channel,
         )
 
+    # A triple outer channel holding a nested
+    # collection, and a channel holding a
+    # collection of nested channels, hand the
+    # nested collection back on a triple
+    # receive, or on receiving an element of
+    # the received collection, exactly as the
+    # double outer and the held collection do.
+    nested_channel_channel_channel_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: _go_deep_channel_type(
+                rhs, settled, (None, None),
+                lambda inner: (
+                    parse_nested_channel_channel(inner)
+                    or (None, None)
+                ),
+            ),
+        )
+    )
+
+    def parse_nested_channel_channel_channel(
+        typ, _a=None, _e=None, _c=None
+    ):
+        return _go_deep_channel_type(
+            typ,
+            nested_channel_channel_channel_type_map,
+            (None, None),
+            lambda inner: (
+                parse_nested_channel_channel(inner)
+                or (None, None)
+            ),
+        )
+
+    nested_channel_channel_channel_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: (
+                _go_deep_channel_collection_type(
+                    rhs, settled,
+                    parse_nested_channel_channel_channel,
+                )
+            ),
+        )
+    )
+
+    def parse_nested_channel_channel_channel_collection(
+        typ, _a=None, _e=None, _c=None
+    ):
+        return _go_deep_channel_collection_type(
+            typ,
+            nested_channel_channel_channel_collection_type_map,
+            parse_nested_channel_channel_channel,
+        )
+
+    nested_chan_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: _go_deep_channel_type(
+                rhs, settled, (None, None),
+                lambda inner: (
+                    parse_nested_channel_collection(inner)
+                    or (None, None)
+                ),
+            ),
+        )
+    )
+
+    def parse_nested_chan_collection(
+        typ, _a=None, _e=None, _c=None
+    ):
+        return _go_deep_channel_type(
+            typ, nested_chan_collection_type_map,
+            (None, None),
+            lambda inner: (
+                parse_nested_channel_collection(inner)
+                or (None, None)
+            ),
+        )
+
+    nested_chan_collection_collection_type_map = (
+        _go_outer_channel_type_map(
+            text, (None, None),
+            lambda rhs, settled: (
+                _go_deep_channel_collection_type(
+                    rhs, settled,
+                    parse_nested_chan_collection,
+                )
+            ),
+        )
+    )
+
+    def parse_nested_chan_collection_collection(
+        typ, _a=None, _e=None, _c=None
+    ):
+        return _go_deep_channel_collection_type(
+            typ,
+            nested_chan_collection_collection_type_map,
+            parse_nested_chan_collection,
+        )
+
     def deep_family(parse, type_map, coll_parse, coll_map):
         helper = _go_helper_channel_kinds(
             text, alias_kinds, embedded_type_map,
@@ -15104,22 +15204,126 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         parse_nested_channel_channel_collection,
         nested_channel_channel_collection_type_map,
     )
+    (
+        helper_nested_channel_channel_channel_kinds,
+        helper_nested_channel_channel_channel_collection_kinds,
+        nested_channel_channel_channel_field_name_kinds,
+        nested_channel_channel_channel_collection_field_name_kinds,
+        package_nested_channel_channel_channel_vars,
+        package_nested_channel_channel_channel_collection_vars,
+    ) = deep_family(
+        parse_nested_channel_channel_channel,
+        nested_channel_channel_channel_type_map,
+        parse_nested_channel_channel_channel_collection,
+        nested_channel_channel_channel_collection_type_map,
+    )
+    (
+        helper_nested_chan_collection_kinds,
+        helper_nested_chan_collection_collection_kinds,
+        nested_chan_collection_field_name_kinds,
+        nested_chan_collection_collection_field_name_kinds,
+        package_nested_chan_collection_vars,
+        package_nested_chan_collection_collection_vars,
+    ) = deep_family(
+        parse_nested_chan_collection,
+        nested_chan_collection_type_map,
+        parse_nested_chan_collection_collection,
+        nested_chan_collection_collection_type_map,
+    )
     # A package channel var may itself be
     # received from a package outer channel
+    # holding one, double-received through a
+    # package triple outer, or received as a
+    # collection from a package channel
     # holding one.
+    package_nested_channel_channel_vars = (
+        _go_package_channel_vars(
+            text,
+            lambda typ: parse_nested_channel_channel(typ),
+            helper_nested_channel_channel_kinds,
+            cross_receive=(
+                package_nested_channel_channel_channel_vars
+            ),
+            cross_receive2_element=(
+                package_nested_channel_channel_channel_collection_vars
+            ),
+        )
+    )
     package_nested_channel_vars = _go_package_channel_vars(
         text, lambda typ: parse_nested_channel(typ),
         helper_nested_channel_kinds,
         cross_receive=package_nested_channel_channel_vars,
-        cross_receive2_element=(
-            package_nested_channel_channel_collection_vars
+        cross_receive2=(
+            package_nested_channel_channel_channel_vars
         ),
+        cross_receive2_element={
+            name: entry
+            for name, entry in (
+                package_nested_channel_channel_collection_vars.items()
+            )
+            if package_nested_channel_channel_channel_collection_vars.get(
+                name, entry
+            ) == entry
+        } | {
+            name: entry
+            for name, entry in (
+                package_nested_channel_channel_channel_collection_vars.items()
+            )
+            if name
+            not in package_nested_channel_channel_collection_vars
+        },
+    )
+    package_nested_channel_collection_vars = (
+        _go_package_channel_vars(
+            text,
+            lambda typ: parse_nested_channel_collection(typ),
+            helper_nested_channel_collection_kinds,
+            collection=True,
+            element=(
+                lambda typ: parse_nested_channel(typ),
+                helper_nested_channel_kinds,
+                package_nested_channel_vars,
+            ),
+            cross_receive=package_nested_chan_collection_vars,
+            cross_receive2_element=(
+                package_nested_chan_collection_collection_vars
+            ),
+        )
+    )
+    nested_channel_channel_channel_scan = scan_channel_vars(
+        parse_nested_channel_channel_channel,
+        nested_channel_channel_channel_type_map,
+        helper_nested_channel_channel_channel_kinds,
+        package_nested_channel_channel_channel_vars,
+    )
+    nested_channel_channel_channel_collection_scan = (
+        scan_channel_vars(
+            parse_nested_channel_channel_channel_collection,
+            nested_channel_channel_channel_collection_type_map,
+            helper_nested_channel_channel_channel_collection_kinds,
+            package_nested_channel_channel_channel_collection_vars,
+        )
+    )
+    nested_chan_collection_scan = scan_channel_vars(
+        parse_nested_chan_collection,
+        nested_chan_collection_type_map,
+        helper_nested_chan_collection_kinds,
+        package_nested_chan_collection_vars,
+    )
+    nested_chan_collection_collection_scan = (
+        scan_channel_vars(
+            parse_nested_chan_collection_collection,
+            nested_chan_collection_collection_type_map,
+            helper_nested_chan_collection_collection_kinds,
+            package_nested_chan_collection_collection_vars,
+        )
     )
     nested_channel_channel_scan = scan_channel_vars(
         parse_nested_channel_channel,
         nested_channel_channel_type_map,
         helper_nested_channel_channel_kinds,
         package_nested_channel_channel_vars,
+        nested_channel_channel_channel_scan,
     )
     nested_channel_scan = scan_channel_vars(
         parse_nested_channel, nested_channel_type_map,
@@ -15132,6 +15336,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         nested_channel_collection_type_map,
         helper_nested_channel_collection_kinds,
         package_nested_channel_collection_vars,
+        nested_chan_collection_scan,
     )
     nested_channel_channel_collection_scan = (
         scan_channel_vars(
@@ -15290,7 +15495,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         expr, scan, gates, coll_scan, coll_gates,
         field_map, coll_field_map, parse, type_map,
         helper, coll_parse, coll_type_map, coll_helper,
-        receive_fn=None,
+        receive_fn=None, coll_expr_fn=None,
     ):
         value = expr.strip().rstrip(",").strip()
         value = value.rstrip("{:").strip()
@@ -15347,6 +15552,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 ):
                     return entry
                 return None
+            if coll_expr_fn is not None:
+                return coll_expr_fn(base)
             return deep_channel_expr(
                 base, coll_scan, coll_gates, {}, (),
                 coll_field_map, {}, coll_parse,
@@ -15362,7 +15569,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     coll_scan, coll_gates, field_map,
                     coll_field_map, parse, type_map, helper,
                     coll_parse, coll_type_map, coll_helper,
-                    receive_fn,
+                    receive_fn, coll_expr_fn,
                 )
             return None
         sliced = re.fullmatch(
@@ -15373,7 +15580,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 sliced.group(1), scan, gates, coll_scan,
                 coll_gates, field_map, coll_field_map, parse,
                 type_map, helper, coll_parse, coll_type_map,
-                coll_helper, receive_fn,
+                coll_helper, receive_fn, coll_expr_fn,
             )
         literal = re.match(r"&?\s*(.+?)\s*\{", value, re.DOTALL)
         if literal is not None:
@@ -15416,6 +15623,40 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     return entry
         return None
 
+    def nested_channel_channel_channel_expr(expr):
+        return deep_channel_expr(
+            expr, nested_channel_channel_channel_scan,
+            (nested_channel_channel_channel_var_kinds,),
+            nested_channel_channel_channel_collection_scan,
+            (
+                nested_channel_channel_channel_collection_var_kinds,
+            ),
+            nested_channel_channel_channel_field_name_kinds,
+            nested_channel_channel_channel_collection_field_name_kinds,
+            parse_nested_channel_channel_channel,
+            nested_channel_channel_channel_type_map,
+            helper_nested_channel_channel_channel_kinds,
+            parse_nested_channel_channel_channel_collection,
+            nested_channel_channel_channel_collection_type_map,
+            helper_nested_channel_channel_channel_collection_kinds,
+        )
+
+    def nested_chan_collection_expr(expr):
+        return deep_channel_expr(
+            expr, nested_chan_collection_scan,
+            (nested_chan_collection_var_kinds,),
+            nested_chan_collection_collection_scan,
+            (nested_chan_collection_collection_var_kinds,),
+            nested_chan_collection_field_name_kinds,
+            nested_chan_collection_collection_field_name_kinds,
+            parse_nested_chan_collection,
+            nested_chan_collection_type_map,
+            helper_nested_chan_collection_kinds,
+            parse_nested_chan_collection_collection,
+            nested_chan_collection_collection_type_map,
+            helper_nested_chan_collection_collection_kinds,
+        )
+
     def nested_channel_channel_expr(expr):
         return deep_channel_expr(
             expr, nested_channel_channel_scan,
@@ -15430,6 +15671,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_nested_channel_channel_collection,
             nested_channel_channel_collection_type_map,
             helper_nested_channel_channel_collection_kinds,
+            nested_channel_channel_channel_expr,
+            nested_channel_channel_collection_expr,
         )
 
     def nested_channel_expr(expr):
@@ -15447,6 +15690,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             nested_channel_collection_type_map,
             helper_nested_channel_collection_kinds,
             nested_channel_channel_expr,
+            nested_channel_collection_expr,
         )
 
     def chan_chan_collection_expr(expr):
@@ -15513,6 +15757,39 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_nested_channel_collection,
             nested_channel_collection_type_map,
             helper_nested_channel_collection_kinds,
+            nested_chan_collection_expr,
+        )
+
+    def nested_channel_channel_channel_collection_expr(expr):
+        return deep_channel_expr(
+            expr,
+            nested_channel_channel_channel_collection_scan,
+            (
+                nested_channel_channel_channel_collection_var_kinds,
+            ),
+            {}, (),
+            nested_channel_channel_channel_collection_field_name_kinds,
+            {},
+            parse_nested_channel_channel_channel_collection,
+            nested_channel_channel_channel_collection_type_map,
+            helper_nested_channel_channel_channel_collection_kinds,
+            parse_nested_channel_channel_channel_collection,
+            nested_channel_channel_channel_collection_type_map,
+            helper_nested_channel_channel_channel_collection_kinds,
+        )
+
+    def nested_chan_collection_collection_expr(expr):
+        return deep_channel_expr(
+            expr, nested_chan_collection_collection_scan,
+            (nested_chan_collection_collection_var_kinds,),
+            {}, (),
+            nested_chan_collection_collection_field_name_kinds,
+            {}, parse_nested_chan_collection_collection,
+            nested_chan_collection_collection_type_map,
+            helper_nested_chan_collection_collection_kinds,
+            parse_nested_chan_collection_collection,
+            nested_chan_collection_collection_type_map,
+            helper_nested_chan_collection_collection_kinds,
         )
 
     def nested_channel_channel_collection_expr(expr):
@@ -15880,6 +16157,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ("element", 2): (
                 package_nested_channel_channel_collection_vars
             ),
+            ("plain", 3): (
+                package_nested_channel_channel_channel_vars
+            ),
+            ("element", 3): (
+                package_nested_channel_channel_channel_collection_vars
+            ),
+            ("received_element", 2): (
+                package_nested_chan_collection_vars
+            ),
         },
     )
     nested_declarations = _go_package_var_declarations(text)
@@ -16162,6 +16448,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     nested_channel_collection_var_kinds: dict[str, tuple] = {}
     nested_channel_channel_var_kinds: dict[str, tuple] = {}
     nested_channel_channel_collection_var_kinds: dict[str, tuple] = {}
+    nested_channel_channel_channel_var_kinds: dict[str, tuple] = {}
+    nested_channel_channel_channel_collection_var_kinds: dict[str, tuple] = {}
+    nested_chan_collection_var_kinds: dict[str, tuple] = {}
+    nested_chan_collection_collection_var_kinds: dict[str, tuple] = {}
     chan_chan_collection_var_kinds: dict[str, tuple] = {}
     chan_chan_collection_collection_var_kinds: dict[str, tuple] = {}
     interface_chan_chan_collection_var_methods: dict[str, tuple] = {}
@@ -16306,6 +16596,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             interface_chan_chan_collection_collection_var_methods.get(name),
             method_value_chan_chan_collection_var_kinds.get(name),
             method_value_chan_chan_collection_collection_var_kinds.get(name),
+            nested_channel_channel_channel_var_kinds.get(name),
+            nested_channel_channel_channel_collection_var_kinds.get(name),
+            nested_chan_collection_var_kinds.get(name),
+            nested_chan_collection_collection_var_kinds.get(name),
         )
 
     def clear_name(name):
@@ -16365,6 +16659,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         nested_channel_collection_var_kinds.pop(name, None)
         nested_channel_channel_var_kinds.pop(name, None)
         nested_channel_channel_collection_var_kinds.pop(name, None)
+        nested_channel_channel_channel_var_kinds.pop(name, None)
+        nested_channel_channel_channel_collection_var_kinds.pop(name, None)
+        nested_chan_collection_var_kinds.pop(name, None)
+        nested_chan_collection_collection_var_kinds.pop(name, None)
         chan_chan_collection_var_kinds.pop(name, None)
         chan_chan_collection_collection_var_kinds.pop(name, None)
         interface_chan_chan_collection_var_methods.pop(name, None)
@@ -16448,6 +16746,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             (interface_chan_chan_collection_collection_var_methods, snap[49]),
             (method_value_chan_chan_collection_var_kinds, snap[50]),
             (method_value_chan_chan_collection_collection_var_kinds, snap[51]),
+            (nested_channel_channel_channel_var_kinds, snap[52]),
+            (nested_channel_channel_channel_collection_var_kinds, snap[53]),
+            (nested_chan_collection_var_kinds, snap[54]),
+            (nested_chan_collection_collection_var_kinds, snap[55]),
         ):
             if value is not None:
                 store[name] = value
@@ -19309,6 +19611,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             (nested_channel_collection_var_kinds, nested_channel_collection_expr(rhs)),
             (nested_channel_channel_var_kinds, nested_channel_channel_expr(rhs)),
             (nested_channel_channel_collection_var_kinds, nested_channel_channel_collection_expr(rhs)),
+            (nested_channel_channel_channel_var_kinds, nested_channel_channel_channel_expr(rhs)),
+            (nested_channel_channel_channel_collection_var_kinds, nested_channel_channel_channel_collection_expr(rhs)),
+            (nested_chan_collection_var_kinds, nested_chan_collection_expr(rhs)),
+            (nested_chan_collection_collection_var_kinds, nested_chan_collection_collection_expr(rhs)),
             (chan_chan_collection_var_kinds, chan_chan_collection_expr(rhs)),
             (chan_chan_collection_collection_var_kinds, chan_chan_collection_collection_expr(rhs)),
             (interface_chan_chan_collection_var_methods, interface_chan_chan_collection_expr(rhs)),
@@ -19916,6 +20222,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             nested_channel_collection_var_kinds = {}
             nested_channel_channel_var_kinds = {}
             nested_channel_channel_collection_var_kinds = {}
+            nested_channel_channel_channel_var_kinds = {}
+            nested_channel_channel_channel_collection_var_kinds = {}
+            nested_chan_collection_var_kinds = {}
+            nested_chan_collection_collection_var_kinds = {}
             chan_chan_collection_var_kinds = {}
             chan_chan_collection_collection_var_kinds = {}
             interface_chan_chan_collection_var_methods = {}
@@ -20192,6 +20502,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     nested_channel_channel_collection_var_kinds,
                 ),
                 (
+                    parse_nested_channel_channel_channel,
+                    nested_channel_channel_channel_var_kinds,
+                ),
+                (
+                    parse_nested_channel_channel_channel_collection,
+                    nested_channel_channel_channel_collection_var_kinds,
+                ),
+                (
+                    parse_nested_chan_collection,
+                    nested_chan_collection_var_kinds,
+                ),
+                (
+                    parse_nested_chan_collection_collection,
+                    nested_chan_collection_collection_var_kinds,
+                ),
+                (
                     parse_chan_chan_collection,
                     chan_chan_collection_var_kinds,
                 ),
@@ -20258,6 +20584,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 (package_nested_channel_collection_vars, nested_channel_collection_var_kinds),
                 (package_nested_channel_channel_vars, nested_channel_channel_var_kinds),
                 (package_nested_channel_channel_collection_vars, nested_channel_channel_collection_var_kinds),
+                (package_nested_channel_channel_channel_vars, nested_channel_channel_channel_var_kinds),
+                (
+                    package_nested_channel_channel_channel_collection_vars,
+                    nested_channel_channel_channel_collection_var_kinds,
+                ),
+                (package_nested_chan_collection_vars, nested_chan_collection_var_kinds),
+                (package_nested_chan_collection_collection_vars, nested_chan_collection_collection_var_kinds),
                 (package_chan_chan_collection_vars, chan_chan_collection_var_kinds),
                 (package_chan_chan_collection_collection_vars, chan_chan_collection_collection_var_kinds),
                 (package_interface_chan_chan_collection_vars, interface_chan_chan_collection_var_methods),
@@ -20804,6 +21137,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 nested_channel_channel_collection_var_kinds,
             ),
             (
+                parse_nested_channel_channel_channel,
+                nested_channel_channel_channel_var_kinds,
+            ),
+            (
+                parse_nested_channel_channel_channel_collection,
+                nested_channel_channel_channel_collection_var_kinds,
+            ),
+            (
+                parse_nested_chan_collection,
+                nested_chan_collection_var_kinds,
+            ),
+            (
+                parse_nested_chan_collection_collection,
+                nested_chan_collection_collection_var_kinds,
+            ),
+            (
                 parse_chan_chan_collection,
                 chan_chan_collection_var_kinds,
             ),
@@ -21279,6 +21628,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         (
                             parse_nested_channel_channel_collection,
                             nested_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_nested_channel_channel_channel,
+                            nested_channel_channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_nested_channel_channel_channel_collection,
+                            nested_channel_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_nested_chan_collection,
+                            nested_chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_nested_chan_collection_collection,
+                            nested_chan_collection_collection_var_kinds,
                         ),
                         (
                             parse_chan_chan_collection,
@@ -21784,6 +22149,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             nested_channel_channel_collection_var_kinds,
                         ),
                         (
+                            parse_nested_channel_channel_channel,
+                            nested_channel_channel_channel_var_kinds,
+                        ),
+                        (
+                            parse_nested_channel_channel_channel_collection,
+                            nested_channel_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_nested_chan_collection,
+                            nested_chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_nested_chan_collection_collection,
+                            nested_chan_collection_collection_var_kinds,
+                        ),
+                        (
                             parse_chan_chan_collection,
                             chan_chan_collection_var_kinds,
                         ),
@@ -22070,6 +22451,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         {},
                         nested_channel_channel_collection_field_name_kinds,
                         nested_channel_channel_var_kinds,
+                    ),
+                    (
+                        nested_channel_channel_channel_collection_var_kinds,
+                        {},
+                        nested_channel_channel_channel_collection_field_name_kinds,
+                        nested_channel_channel_channel_var_kinds,
+                    ),
+                    (
+                        nested_chan_collection_collection_var_kinds,
+                        {},
+                        nested_chan_collection_collection_field_name_kinds,
+                        nested_chan_collection_var_kinds,
                     ),
                     (
                         chan_chan_collection_collection_var_kinds,
@@ -22949,6 +23342,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 nested_channel_collection_var_kinds.pop(name, None)
                 nested_channel_channel_var_kinds.pop(name, None)
                 nested_channel_channel_collection_var_kinds.pop(name, None)
+                nested_channel_channel_channel_var_kinds.pop(name, None)
+                nested_channel_channel_channel_collection_var_kinds.pop(name, None)
+                nested_chan_collection_var_kinds.pop(name, None)
+                nested_chan_collection_collection_var_kinds.pop(name, None)
                 chan_chan_collection_var_kinds.pop(name, None)
                 chan_chan_collection_collection_var_kinds.pop(name, None)
                 interface_chan_chan_collection_var_methods.pop(name, None)
@@ -23052,6 +23449,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         (
                             nested_channel_channel_collection_expr,
                             nested_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            nested_channel_channel_channel_expr,
+                            nested_channel_channel_channel_var_kinds,
+                        ),
+                        (
+                            nested_channel_channel_channel_collection_expr,
+                            nested_channel_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            nested_chan_collection_expr,
+                            nested_chan_collection_var_kinds,
+                        ),
+                        (
+                            nested_chan_collection_collection_expr,
+                            nested_chan_collection_collection_var_kinds,
                         ),
                         (
                             chan_chan_collection_expr,
@@ -26222,6 +26635,34 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         nested_channel_channel_collection_var_kinds,
                     ),
                     (
+                        helper_nested_channel_channel_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        nested_channel_channel_channel_var_kinds,
+                    ),
+                    (
+                        helper_nested_channel_channel_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        nested_channel_channel_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_nested_chan_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        nested_chan_collection_var_kinds,
+                    ),
+                    (
+                        helper_nested_chan_collection_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        nested_chan_collection_collection_var_kinds,
+                    ),
+                    (
                         helper_chan_chan_collection_kinds.get(
                             helper.group(1)
                         )
@@ -26527,6 +26968,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             nested_channel_channel_collection_var_kinds,
                         ),
                         (
+                            nested_channel_channel_channel_expr,
+                            nested_channel_channel_channel_var_kinds,
+                        ),
+                        (
+                            nested_channel_channel_channel_collection_expr,
+                            nested_channel_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            nested_chan_collection_expr,
+                            nested_chan_collection_var_kinds,
+                        ),
+                        (
+                            nested_chan_collection_collection_expr,
+                            nested_chan_collection_collection_var_kinds,
+                        ),
+                        (
                             chan_chan_collection_expr,
                             chan_chan_collection_var_kinds,
                         ),
@@ -26726,6 +27183,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             (
                                 nested_channel_channel_collection_expr,
                                 nested_channel_channel_collection_var_kinds,
+                            ),
+                            (
+                                nested_channel_channel_channel_expr,
+                                nested_channel_channel_channel_var_kinds,
+                            ),
+                            (
+                                nested_channel_channel_channel_collection_expr,
+                                nested_channel_channel_channel_collection_var_kinds,
+                            ),
+                            (
+                                nested_chan_collection_expr,
+                                nested_chan_collection_var_kinds,
+                            ),
+                            (
+                                nested_chan_collection_collection_expr,
+                                nested_chan_collection_collection_var_kinds,
                             ),
                             (
                                 chan_chan_collection_expr,
@@ -27185,6 +27658,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     nested_channel_channel_collection_var_kinds,
                 ),
                 (
+                    nested_channel_channel_channel_expr,
+                    nested_channel_channel_channel_var_kinds,
+                ),
+                (
+                    nested_channel_channel_channel_collection_expr,
+                    nested_channel_channel_channel_collection_var_kinds,
+                ),
+                (
+                    nested_chan_collection_expr,
+                    nested_chan_collection_var_kinds,
+                ),
+                (
+                    nested_chan_collection_collection_expr,
+                    nested_chan_collection_collection_var_kinds,
+                ),
+                (
                     chan_chan_collection_expr,
                     chan_chan_collection_var_kinds,
                 ),
@@ -27637,6 +28126,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 parse_method_value_chan_chan_collection_collection,
                                 33,
                             ),
+                            (
+                                parse_nested_channel_channel_channel,
+                                34,
+                            ),
+                            (
+                                parse_nested_channel_channel_channel_collection,
+                                35,
+                            ),
+                            (
+                                parse_nested_chan_collection,
+                                36,
+                            ),
+                            (
+                                parse_nested_chan_collection_collection,
+                                37,
+                            ),
                         )
                     ]
                     if decl_rhs.strip():
@@ -27677,6 +28182,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_chan_chan_collection_collection_expr,
                                 method_value_chan_chan_collection_expr,
                                 method_value_chan_chan_collection_collection_expr,
+                                nested_channel_channel_channel_expr,
+                                nested_channel_channel_channel_collection_expr,
+                                nested_chan_collection_expr,
+                                nested_chan_collection_collection_expr,
                             )
                         ]
                         outer_decls = [
@@ -27812,6 +28321,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_chan_chan_collection_collection_var_methods,
                                 method_value_chan_chan_collection_var_kinds,
                                 method_value_chan_chan_collection_collection_var_kinds,
+                                nested_channel_channel_channel_var_kinds,
+                                nested_channel_channel_channel_collection_var_kinds,
+                                nested_chan_collection_var_kinds,
+                                nested_chan_collection_collection_var_kinds,
                             )
                             outer_store = outer_stores[
                                 outer_store_name
