@@ -4472,3 +4472,75 @@ across stores was seeded.
 Rule: who chooses the target decides the
 finding, not whether the value arrived
 through a package channel first.
+
+## 2026-12-10 — Package repeated receive var audited clean
+
+A package-level var initialized by
+receiving repeatedly through a package
+outer channel seeded nothing in any body,
+so it reached a request-named target
+clean, while the same repeated receive
+held locally, or through an intermediate
+package channel var, flagged; only a
+single receive was seeded.
+
+- Rejected: `var outer chan chan
+  *http.Client` with `var cl = <-<-outer`
+  and `cl.Get(v)` after a request read
+  reported nothing; the parenthesised,
+  spaced, reverse-order, grouped, helper,
+  named, alias-element, outer-collection
+  element, received-collection element,
+  triple, quad, chained copy, comma-ok,
+  multi-name, dialer, interface, embedded,
+  plain-collection and method-value
+  spellings audited clean the same way.
+- Corrected: each receive hands over the
+  next channel either way, so each
+  spelling flags its SSRF title. A
+  send-only channel at either depth,
+  another package's element, an unknown
+  channel, a conflicting var, the comma-ok
+  name, a fixed target, a wrong-family
+  method and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_package_repeated_receive_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many package channels
+the value arrived through first.
+
+## 2026-12-10 — Package method value copy and element audited clean
+
+A package-level method-value var
+initialized from another such package
+var, or from an element of a package
+collection of them, seeded nothing in
+any body, so it reached a request-named
+target clean, while the same copy or
+element read held locally flagged.
+
+- Rejected: `var gets []func(string)
+  (*http.Response, error)` with
+  `var get = gets[0]` and `get(v)` after
+  a request read reported nothing; the
+  map element, reverse-order, grouped,
+  copy, copy chain, collection copy,
+  received collection, received copy,
+  named collection, named element,
+  copied collection, comma-ok, multi-name
+  and dial spellings audited clean the
+  same way.
+- Corrected: the copy or element hands
+  over the fetch either way, so each
+  spelling flags its SSRF title. An
+  unknown source, another signature, a
+  conflicting var or collection, an
+  element of a scalar, the comma-ok name,
+  a fixed target and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_package_method_value_copy_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the fetch arrived
+through another package var first.

@@ -7242,24 +7242,48 @@ def _go_package_var_expr_type(value):
 
 def _go_package_receive_name(rhs):
     """Channel a package initializer receives
-    from, as (name, is-element): a plain
-    receive, or a receive from an element of
-    a channel collection. Anything else
-    receives from no remembered channel."""
+    from, as (name, source key): a plain
+    receive, a receive from an element of a
+    channel collection, or repeated receives
+    through outer channels, an element of an
+    outer-channel collection, or an element
+    of a received channel collection. The key
+    names which remembered channel store the
+    name is read from. Anything else receives
+    from no remembered channel."""
     value = rhs.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
-    received = re.fullmatch(
-        r"<-\s*([A-Za-z_]\w*)", value
-    )
-    if received is not None:
-        return received.group(1), False
-    element = re.fullmatch(
-        r"<-\s*([A-Za-z_]\w*)\s*\[[^\]:]*\]",
+    received_element = re.fullmatch(
+        r"((?:<-\s*)+)\(\s*((?:<-\s*)+)"
+        r"([A-Za-z_]\w*)\s*\)\s*\[[^\]:]*\]",
         value,
     )
-    if element is not None:
-        return element.group(1), True
+    if received_element is not None:
+        count = (
+            received_element.group(1).count("<-")
+            + received_element.group(2).count("<-")
+        )
+        return received_element.group(3), (
+            "received_element", count,
+        )
+    received = re.fullmatch(
+        r"((?:<-\s*)+)(?:\(\s*((?:<-\s*)*))?"
+        r"([A-Za-z_]\w*)"
+        r"(\s*\[[^\]:]*\])?(?:\s*\))?"
+        r"(\s*\[[^\]:]*\])?",
+        value,
+    )
+    if received is not None:
+        count = received.group(1).count("<-") + (
+            received.group(2) or ""
+        ).count("<-")
+        kind = (
+            "element"
+            if received.group(4) or received.group(5)
+            else "plain"
+        )
+        return received.group(3), (kind, count)
     return None
 
 
@@ -7439,7 +7463,6 @@ def _go_package_plain_collection_vars(
     helper_collection=None,
     helper_interface=None,
     receive=None,
-    element_receive=None,
 ):
     """Package-level vars holding a plain
     collection of the sink, as (network kinds,
@@ -7448,9 +7471,10 @@ def _go_package_plain_collection_vars(
     initialized from its literal, make,
     conversion, assertion, append, a helper
     returning one, another such package var,
-    or a receive from a package channel (or
-    an element of a package channel
-    collection) holding one. Ranging or
+    or a receive (repeated through outer
+    channels included) from a package channel
+    or an element of a package channel
+    collection holding one. Ranging or
     indexing the var in a body
     hands back the element exactly as the
     local spelling does."""
@@ -7464,11 +7488,10 @@ def _go_package_plain_collection_vars(
         if index == 0:
             received = _go_package_receive_name(rhs)
             if received is not None:
-                source = (
-                    element_receive if received[1]
-                    else receive
+                source = (receive or {}).get(
+                    received[1], {}
                 )
-                return (source or {}).get(received[0])
+                return source.get(received[0])
         entry = _go_plain_collection_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, reconcile,
@@ -7518,7 +7541,6 @@ def _go_package_scalar_vars(
     helper_embedded=None,
     helper_interface=None,
     receive=None,
-    element_receive=None,
 ):
     """Package-level vars holding the sink
     itself, as (network kinds, interface
@@ -7529,8 +7551,9 @@ def _go_package_scalar_vars(
     a default value, an assertion, a helper
     returning it, another such package var,
     an element of a package collection, or a
-    receive from a package channel (or an
-    element of a package channel collection)
+    receive (repeated through outer channels
+    included) from a package channel or an
+    element of a package channel collection
     holding it, at the first name of a
     comma-ok pair only.
     Using the var in a body reaches the sink
@@ -7546,11 +7569,10 @@ def _go_package_scalar_vars(
         if index == 0:
             received = _go_package_receive_name(rhs)
             if received is not None:
-                source = (
-                    element_receive if received[1]
-                    else receive
+                source = (receive or {}).get(
+                    received[1], {}
                 )
-                return (source or {}).get(received[0])
+                return source.get(received[0])
         entry = _go_scalar_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, embedded_type_map,
@@ -10764,16 +10786,19 @@ def _go_package_method_values(
     text: str,
     known: dict[str, tuple[str, str, bool]],
     receive=None,
-    element_receive=None,
+    copy_source=None,
 ) -> dict[str, tuple[str, str, bool]]:
     """Method values package-level vars bind: a
     var typed as the exact signature of a client,
     dialer or resolver method (or an alias or
     collection of one), grouped spellings
-    included, or initialized by receiving one
-    from a package channel (or an element of
-    a package channel collection), holds that
-    fetch or dial in every
+    included, initialized by receiving one
+    from a package channel (repeated through
+    outer channels, or from an element of a
+    package channel collection, included), or
+    initialized from another such package var
+    or an element of a package collection of
+    them, holds that fetch or dial in every
     func body, so it seeds where the func reset
     clears the locals. A name also declared at
     package level with any other type is dropped
@@ -10813,17 +10838,43 @@ def _go_package_method_values(
             if entry is None and not type_text and (
                 per_name or position == 0
             ):
-                received = _go_package_receive_name(
+                part = (
                     parts[position] if per_name else rhs
                 )
+                received = _go_package_receive_name(
+                    part
+                )
                 if received is not None:
-                    source = (
-                        element_receive if received[1]
-                        else receive
+                    source = (receive or {}).get(
+                        received[1], {}
                     )
-                    entry = (source or {}).get(
-                        received[0]
-                    )
+                    entry = source.get(received[0])
+                if entry is None and copy_source:
+                    value = part.strip().rstrip(",")
+                    value = value.strip()
+                    while (
+                        value.startswith("(")
+                        and value.endswith(")")
+                    ):
+                        value = value[1:-1].strip()
+                    if re.fullmatch(
+                        r"[A-Za-z_]\w*", value
+                    ):
+                        entry = copy_source.get(value)
+                    else:
+                        element = re.fullmatch(
+                            r"([A-Za-z_]\w*)\s*"
+                            r"\[[^\]:]*\]",
+                            value,
+                        )
+                        if element is not None:
+                            held = copy_source.get(
+                                element.group(1)
+                            )
+                            if held is not None and held[2]:
+                                entry = (
+                                    held[0], held[1], False,
+                                )
             if not name or name == "_":
                 continue
             if entry is None or (
@@ -14410,14 +14461,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # receiving the sink itself (or a plain
     # collection or method value of it) from a
     # package channel, or from an element of a
-    # package channel collection: the channel
-    # pair's scalar slot binds the scalar var
-    # and its collection slot the collection
-    # var, exactly as receiving locally does.
-    # The plain stores settle again now that
-    # the channel stores have, so a received
-    # collection feeding an element read, or a
-    # received value copied on, binds in turn.
+    # package channel collection, repeated
+    # through outer channels included: the
+    # channel pair's scalar slot binds the
+    # scalar var and its collection slot the
+    # collection var, exactly as receiving
+    # locally does. Each source key names the
+    # channel store at that receive depth, for
+    # the network, interface and method-value
+    # families alike. The plain stores settle
+    # again now that the channel stores have,
+    # so a received collection feeding an
+    # element read, or a received value copied
+    # on, binds in turn.
     def receive_entries(spec_index, slot):
         entries = {}
         for name, pair in (
@@ -14451,6 +14507,43 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
         return entries
 
+    # Source key to channel store, per family:
+    # plain and element receives at each depth,
+    # plus an element of a received channel
+    # collection. A depth with no store binds
+    # nothing rather than guessing.
+    receive_store_keys = (
+        ("plain", 1), ("element", 1),
+        ("plain", 2), ("element", 2),
+        ("plain", 3), ("element", 3),
+        ("plain", 4), ("element", 4),
+        ("received_element", 2),
+    )
+    network_receive_stores = (
+        0, 1, 6, 7, 12, 13, 24, 25, 14,
+    )
+    interface_receive_stores = (
+        2, 3, 8, 9, 16, 17, 26, 27, 18,
+    )
+    method_receive_stores = (
+        4, 5, 10, 11, 20, 21, 28, 29, 22,
+    )
+
+    def merged_receive_sources(slot):
+        return {
+            key: merged_receive(
+                receive_entries(network_store, slot),
+                receive_entries(interface_store, slot),
+            )
+            for key, network_store, interface_store
+            in zip(
+                receive_store_keys,
+                network_receive_stores,
+                interface_receive_stores,
+                strict=True,
+            )
+        }
+
     (
         package_plain_collection_vars,
         package_interface_plain_collection_vars,
@@ -14458,14 +14551,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text, alias_kinds, interface_type_map,
         reconcile, helper_collection_kinds,
         helper_interface_methods,
-        receive=merged_receive(
-            receive_entries(0, 1),
-            receive_entries(2, 1),
-        ),
-        element_receive=merged_receive(
-            receive_entries(1, 1),
-            receive_entries(3, 1),
-        ),
+        receive=merged_receive_sources(1),
     )
     (
         package_scalar_vars,
@@ -14478,20 +14564,38 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         package_embedded_collection_vars,
         helper_kinds, helper_embedded_kinds,
         helper_interface_methods,
-        receive=merged_receive(
-            receive_entries(0, 0),
-            receive_entries(2, 0),
-        ),
-        element_receive=merged_receive(
-            receive_entries(1, 0),
-            receive_entries(3, 0),
-        ),
+        receive=merged_receive_sources(0),
     )
+    method_receive_sources = {
+        key: method_receive(store)
+        for key, store in zip(
+            receive_store_keys,
+            method_receive_stores,
+            strict=True,
+        )
+    }
     package_method_values = _go_package_method_values(
         text, method_value_type_map,
-        receive=method_receive(4),
-        element_receive=method_receive(5),
+        receive=method_receive_sources,
     )
+    # A package method var may also be
+    # initialized from another such var or an
+    # element of a package collection of them,
+    # so settling repeats against the vars
+    # bound so far until a copy or element
+    # chain binds in turn, whichever order
+    # they are declared in.
+    while True:
+        settled_method_values = (
+            _go_package_method_values(
+                text, method_value_type_map,
+                receive=method_receive_sources,
+                copy_source=package_method_values,
+            )
+        )
+        if settled_method_values == package_method_values:
+            break
+        package_method_values = settled_method_values
     # A helper returning a collection of method
     # values hands the sink back by element, so
     # its result is remembered like a held

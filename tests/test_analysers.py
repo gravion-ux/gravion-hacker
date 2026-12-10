@@ -18327,6 +18327,148 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_package_repeated_receive_var_flagged(self):
+        # A package-level var initialized by
+        # receiving repeatedly through a package
+        # outer channel seeded nothing in any
+        # body, so it reached a request-named
+        # target clean, while the same repeated
+        # receive held locally, or through an
+        # intermediate package channel var,
+        # flagged; only a single receive was
+        # seeded. Each receive hands over the
+        # next channel either way, so each
+        # spelling flags, dialer, interface,
+        # embedded, plain-collection and
+        # method-value values, an element of an
+        # outer-channel collection and an
+        # element of a received channel
+        # collection included; a send-only
+        # channel at either depth, another
+        # package's element, an unknown channel,
+        # a conflicting var, the comma-ok name,
+        # a fixed target, a clean reassignment
+        # and a wrong-family method stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl = <-<-outer\n'),1),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl = <-(<-outer)\n'),1),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl = <- <-outer\n'),1),
+            (handler('cl.Get(v)','var cl = <-<-outer\nvar outer chan chan *http.Client\n'),1),
+            (handler('cl.Get(v)','var (\n    outer chan chan *http.Client\n    cl = <-<-outer\n)\n'),1),
+            (handler('cl.Get(v)','func mk() chan chan *http.Client { return nil }\n'
+                'var outer = mk()\nvar cl = <-<-outer\n'),1),
+            (handler('cl.Get(v)','type Outer chan chan *http.Client\nvar outer Outer\nvar cl = <-<-outer\n'),1),
+            (handler('cl.Get(v)','type Cli = *http.Client\nvar outer chan chan Cli\nvar cl = <-<-outer\n'),1),
+            (handler('cl.Get(v)','var outers []chan chan *http.Client\nvar cl = <-<-outers[0]\n'),1),
+            (handler('cl.Get(v)','var outers map[string]chan chan *http.Client\nvar cl = <-<-outers["k"]\n'),1),
+            (handler('cl.Get(v)','var outers []chan chan *http.Client\nvar cl = <-(<-outers[0])\n'),1),
+            (handler('cl.Get(v)','var outer chan []chan *http.Client\nvar cl = <-(<-outer)[0]\n'),1),
+            (handler('cl.Get(v)','var outer chan chan chan *http.Client\nvar cl = <-<-<-outer\n'),1),
+            (handler('cl.Get(v)','var outers []chan chan chan *http.Client\nvar cl = <-<-<-outers[0]\n'),1),
+            (handler('cl.Get(v)','var outer chan chan chan chan *http.Client\nvar cl = <-<-<-<-outer\n'),1),
+            (handler('cl2.Get(v)','var outer chan chan *http.Client\nvar cl = <-<-outer\nvar cl2 = cl\n'),1),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl, ok = <-<-outer\n'),1),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl, n = <-<-outer, 1\n'),1),
+            (handler('d.Dial("tcp", v)','var outer chan chan *net.Dialer\nvar d = <-<-outer\n'),1),
+            (handler('g.Get(v)',getter+'var outer chan chan Getter\nvar g = <-<-outer\n'),1),
+            (handler('g.Get(v)',getter+'var outer chan []chan Getter\nvar g = <-(<-outer)[0]\n'),1),
+            (handler('e.Get(v)','type E struct { *http.Client }\nvar outer chan chan E\nvar e = <-<-outer\n'),1),
+            (handler('cls[0].Get(v)','var outer chan chan []*http.Client\nvar cls = <-<-outer\n'),1),
+            (handler('cls[0].Get(v)','var outer chan []chan []*http.Client\nvar cls = <-(<-outer)[0]\n'),1),
+            (handler('get(v)',f'var outer chan chan {fetch}\nvar get = <-<-outer\n'),1),
+            (handler('get(v)',f'var outer chan []chan {fetch}\nvar get = <-(<-outer)[0]\n'),1),
+            (handler('cl.Get(v)','var outer <-chan chan *http.Client\nvar cl = <-<-outer\n'),1),
+            (handler('cl.Get(v)','var outer chan<- chan *http.Client\nvar cl = <-<-outer\n'),0),
+            (handler('cl.Get(v)','var outer chan chan<- *http.Client\nvar cl = <-<-outer\n'),0),
+            (handler('cl.Get(v)','var outer chan chan *other.Client\nvar cl = <-<-outer\n'),0),
+            (handler('cl.Get(v)','var cl = <-<-mystery\n'),0),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar cl = <-<-outer\nvar cl string\n'),0),
+            (handler('ok.Get(v)','var outer chan chan *http.Client\nvar cl, ok = <-<-outer\n'),0),
+            (handler('cl.Get("https://example.com")','var outer chan chan *http.Client\nvar cl = <-<-outer\n'),0),
+            (handler('cl = nil\n    cl.Get(v)','var outer chan chan *http.Client\nvar cl = <-<-outer\n'),0),
+            (handler('d.Get(v)','var outer chan chan *net.Dialer\nvar d = <-<-outer\n'),0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_method_value_copy_element_flagged(self):
+        # A package-level method-value var
+        # initialized from another such package
+        # var, or from an element of a package
+        # collection of them, seeded nothing in
+        # any body, so it reached a
+        # request-named target clean, while the
+        # same copy or element read held
+        # locally, and the scalar, interface
+        # and channel element spellings at
+        # package level, flagged. The copy or
+        # element hands over the fetch either
+        # way, so each spelling flags, a copy
+        # chain and a received collection
+        # included; an unknown source, another
+        # signature, a conflicting var or
+        # collection, an element of a scalar,
+        # the comma-ok name, a fixed target and
+        # a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        for code, count in (
+
+            (handler('get(v)',f'var gets []{fetch}\nvar get = gets[0]\n'),1),
+            (handler('get(v)',f'var gets map[string]{fetch}\nvar get = gets["k"]\n'),1),
+            (handler('get(v)',f'var get = gets[0]\nvar gets []{fetch}\n'),1),
+            (handler('get(v)',f'var (\n    gets []{fetch}\n    get = gets[0]\n)\n'),1),
+            (handler('get2(v)',f'var gets []{fetch}\nvar get = gets[0]\nvar get2 = get\n'),1),
+            (handler('get3(v)',f'var get3 = get2\nvar get2 = gets[0]\nvar gets []{fetch}\n'),1),
+            (handler('get2(v)',f'var get {fetch}\nvar get2 = get\n'),1),
+            (handler('gets2[0](v)',f'var gets []{fetch}\nvar gets2 = gets\n'),1),
+            (handler('get(v)',f'var ch chan []{fetch}\nvar gets = <-ch\nvar get = gets[0]\n'),1),
+            (handler('get2(v)',f'var ch chan {fetch}\nvar get = <-ch\nvar get2 = get\n'),1),
+            (handler('get(v)',f'type Gets []{fetch}\nvar gets Gets\nvar get = gets[0]\n'),1),
+            (handler('get(v)','type Fetch func(string) (*http.Response, error)\n'
+                'var gets []Fetch\nvar get = gets[0]\n'),1),
+            (handler('get(v)',f'var gets []{fetch}\nvar gets2 = gets\nvar get = gets2[0]\n'),1),
+            (handler('get(v)',f'var gets map[string]{fetch}\nvar get, ok = gets["k"]\n'),1),
+            (handler('get(v)',f'var gets []{fetch}\nvar get, n = gets[0], 1\n'),1),
+            (handler('dial("tcp", v)','var dials []func(string, string) (net.Conn, error)\nvar dial = dials[0]\n'),1),
+            (handler('get(v)','var gets []func(string) (string, error)\nvar get = gets[0]\n'),0),
+            (handler('get(v)','var get = mystery[0]\n'),0),
+            (handler('get(v)','var get = mystery\n'),0),
+            (handler('get(v)',f'var gets []{fetch}\nvar get = gets[0]\nvar get string\n'),0),
+            (handler('get(v)',f'var gets []{fetch}\nvar gets string\nvar get = gets[0]\n'),0),
+            (handler('get2(v)',f'var get {fetch}\nvar get2 = get[0]\n'),0),
+            (handler('ok(v)',f'var gets map[string]{fetch}\nvar get, ok = gets["k"]\n'),0),
+            (handler('get("https://example.com")',f'var gets []{fetch}\nvar get = gets[0]\n'),0),
+            (handler('get = nil\n    get(v)',f'var gets []{fetch}\nvar get = gets[0]\n'),0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_brace_case_range_flagged(self):
         # A range header riding after a block
         # brace or a case colon on the same line
