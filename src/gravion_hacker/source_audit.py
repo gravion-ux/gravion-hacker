@@ -6825,7 +6825,7 @@ def _go_package_var_declarations(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"(?:\s+(.+)|(=.*))$",
+            r"(?:\s+|\s*(?==))(.+)$",
             declaration.strip(),
             re.DOTALL,
         )
@@ -7672,29 +7672,42 @@ def _go_package_channel_vars(
         bare = value.lstrip("&").strip()
         if re.fullmatch(r"[A-Za-z_]\w*", bare):
             return known.get(bare)
+        # The operand of a receive, element read
+        # or slice may ride in parentheses —
+        # <-(outer), (chs)[0], (chs)[:] — which
+        # hands over the same channel or
+        # collection as the bare spelling.
+        operand = (
+            r"(?:\(\s*([A-Za-z_]\w*)\s*\)"
+            r"|([A-Za-z_]\w*))"
+        )
         if index == 0 and cross_receive:
             received = re.fullmatch(
-                r"<-\s*([A-Za-z_]\w*)", bare
+                r"<-\s*" + operand, bare
             )
             if received is not None:
                 return cross_receive.get(
                     received.group(1)
+                    or received.group(2)
                 )
         if index == 0 and cross_element:
             element_read = re.fullmatch(
-                r"([A-Za-z_]\w*)\s*\[[^\]:]*\]", bare
+                operand + r"\s*\[[^\]:]*\]", bare
             )
             if element_read is not None:
                 return cross_element.get(
                     element_read.group(1)
+                    or element_read.group(2)
                 )
         if is_collection:
             sliced = re.fullmatch(
-                r"([A-Za-z_]\w*)\s*\[[^\]]*:[^\]]*\]",
+                operand + r"\s*\[[^\]]*:[^\]]*\]",
                 bare,
             )
             if sliced is not None:
-                return known.get(sliced.group(1))
+                return known.get(
+                    sliced.group(1) or sliced.group(2)
+                )
         append = re.match(r"append\s*\(\s*", value)
         if append is not None and value.endswith(")"):
             if not is_collection:
@@ -8067,7 +8080,7 @@ def _go_package_nested_vars(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"(?:\s+(.+)|(=.*))$",
+            r"(?:\s+|\s*(?==))(.+)$",
             declaration.strip(),
             re.DOTALL,
         )
@@ -10809,7 +10822,7 @@ def _go_package_method_values(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"(?:\s+(.+)|(=.*))$",
+            r"(?:\s+|\s*(?==))(.+)$",
             declaration.strip(),
             re.DOTALL,
         )
@@ -11452,7 +11465,7 @@ def _go_package_method_value_channels(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"(?:\s+(.+)|(=.*))$",
+            r"(?:\s+|\s*(?==))(.+)$",
             declaration.strip(),
             re.DOTALL,
         )
@@ -25224,7 +25237,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 decl_line = ""
             var_decl = re.match(
                 r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-                r"(?:\s+(.+)|(=.*))$",
+                r"(?:\s+|\s*(?==))(.+)$",
                 decl_line,
                 re.DOTALL,
             ) if decl_line else None

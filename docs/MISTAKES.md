@@ -4544,3 +4544,66 @@ element read held locally flagged.
 Rule: who chooses the target decides the
 finding, not whether the fetch arrived
 through another package var first.
+
+## 2026-12-10 — No-space package var assignment audited clean
+
+A package-level var assigned with no space
+before the equals sign seeded nothing in
+any body, so it reached a request-named
+target clean, while the same assignment
+spaced flagged.
+
+- Rejected: `var ch=chs[0]` over a package
+  channel collection, `cl := <-ch` and
+  `cl.Get(v)` after a request read reported
+  nothing; the scalar, plain collection,
+  embedded collection, map, make-channel,
+  outer-receive, grouped, multi-name,
+  comma-ok, helper, nested collection,
+  method-value channel and dialer spellings
+  audited clean the same way.
+- Corrected: the initializer is the same
+  either way, so each spelling flags its
+  SSRF title. Another package's value, a
+  conflicting var, an unknown collection, a
+  send-only element, the comma-ok name, a
+  fixed target and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_package_no_space_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a space rode before
+the equals sign.
+
+## 2026-12-10 — Parenthesised operand package var audited clean
+
+A package-level var initialized from a
+parenthesised operand seeded nothing in
+any body, so receiving from it reached a
+request-named target clean, while the bare
+operand and the same spelling held locally
+flagged.
+
+- Rejected: `var chs []chan *http.Client`
+  with `var ch = (chs)[0]`, `cl := <-ch`
+  and `cl.Get(v)` after a request read
+  reported nothing; the map, outer-receive,
+  spaced, doubled, slice, grouped,
+  reverse-order, named, interface,
+  method-value, dialer, comma-ok,
+  multi-name and chained spellings audited
+  clean the same way.
+- Corrected: the parentheses hand over the
+  same channel or collection either way, so
+  each spelling flags its SSRF title.
+  Another package's or a send-only element,
+  a send-only outer channel, a conflicting
+  var, an unknown operand, a slice read as
+  a channel, the comma-ok name, a fixed
+  target and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_package_parenthesised_operand_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the operand rode in
+parentheses first.

@@ -23608,6 +23608,254 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             self.assertNotIn("Plaintext iSCSI connection", titles, clean)
 
 
+    def test_source_go_package_no_space_var_flagged(self):
+        # A package-level var assigned with no
+        # space before the equals sign seeded
+        # nothing in any body, so it reached a
+        # request-named target clean, while the
+        # same assignment spaced flagged. The
+        # initializer is the same either way, so
+        # each spelling flags, scalar, collection,
+        # embedded, map, channel, cross-store,
+        # grouped, multi-name, comma-ok, helper,
+        # nested, method-value channel and dialer
+        # values included; another package's
+        # value, a conflicting var, an unknown
+        # collection, a send-only element, the
+        # comma-ok name, a fixed target and a
+        # clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        recv = 'cl := <-ch\n    cl.Get(v)'
+        pool = 'var chs []chan *http.Client\n'
+        for code, count in (
+            (handler('cl.Get(v)', 'var cl=&http.Client{}\n'), 1),
+            (handler(
+                'cls[0].Get(v)', 'var cls=[]*http.Client{{}}\n'
+            ), 1),
+            (handler(
+                'ss[0].Get(v)',
+                'type S struct { *http.Client }\n'
+                'var ss=[]S{{}}\n',
+            ), 1),
+            (handler(
+                'm["k"].Get(v)',
+                'var m=map[string]*http.Client{}\n',
+            ), 1),
+            (handler(
+                recv, 'var ch=make(chan *http.Client)\n'
+            ), 1),
+            (handler(recv, pool + 'var ch=chs[0]\n'), 1),
+            (handler(
+                recv,
+                'var outer chan chan *http.Client\n'
+                'var ch=<-outer\n',
+            ), 1),
+            (handler(
+                recv,
+                'var (\n    chs []chan *http.Client\n'
+                '    ch=chs[0]\n)\n',
+            ), 1),
+            (handler(
+                'cl := <-ch2\n    cl.Get(v)',
+                pool + 'var ch,ch2=chs[0],chs[1]\n',
+            ), 1),
+            (handler(
+                recv,
+                'var chs map[string]chan *http.Client\n'
+                'var ch,ok=chs["k"]\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'func mk() *http.Client { return nil }\n'
+                'var cl=mk()\n',
+            ), 1),
+            (handler(
+                'cl := <-chs[0]\n    cl.Get(v)',
+                'var chs=[]chan *http.Client{}\n',
+            ), 1),
+            (handler(
+                'get := <-ch\n    get(v)',
+                f'var ch=make(chan {fetch})\n',
+            ), 1),
+            (handler(
+                'd.Dial("tcp", v)', 'var d=&net.Dialer{}\n'
+            ), 1),
+            (handler('cl.Get(v)', 'var cl=&other.Client{}\n'), 0),
+            (handler(
+                recv, pool + 'var ch=chs[0]\nvar ch string\n'
+            ), 0),
+            (handler(recv, 'var ch=mystery[0]\n'), 0),
+            (handler(
+                recv,
+                'var chs []chan<- *http.Client\n'
+                'var ch=chs[0]\n',
+            ), 0),
+            (handler(
+                'cl := <-ok\n    cl.Get(v)',
+                'var chs map[string]chan *http.Client\n'
+                'var ch,ok=chs["k"]\n',
+            ), 0),
+            (handler(
+                'cl := <-ch\n'
+                '    cl.Get("https://example.com")',
+                pool + 'var ch=chs[0]\n',
+            ), 0),
+            (handler(
+                'ch = nil\n    ' + recv,
+                pool + 'var ch=chs[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_parenthesised_operand_var_flagged(self):
+        # A package-level var initialized from a
+        # parenthesised operand — an element read
+        # off (chs), a receive from (outer) or a
+        # slice of (chs) — seeded nothing in any
+        # body, so it reached a request-named
+        # target clean, while the bare operand
+        # and the same spelling held locally
+        # flagged. The parentheses hand over the
+        # same channel or collection either way,
+        # so each spelling flags, map, grouped,
+        # reverse-order, named, interface,
+        # method-value, dialer, comma-ok,
+        # multi-name and chained values included;
+        # another package's or a send-only
+        # element, a send-only outer channel, a
+        # conflicting var, an unknown operand, a
+        # slice read as a channel, the comma-ok
+        # name, a fixed target and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        fetch = 'func(string) (*http.Response, error)'
+        recv = 'cl := <-ch\n    cl.Get(v)'
+        pool = 'var chs []chan *http.Client\n'
+        outer = 'var outer chan chan *http.Client\n'
+        for code, count in (
+            (handler(recv, pool + 'var ch = (chs)[0]\n'), 1),
+            (handler(
+                recv,
+                'var chs map[string]chan *http.Client\n'
+                'var ch = (chs)["k"]\n',
+            ), 1),
+            (handler(recv, outer + 'var ch = <-(outer)\n'), 1),
+            (handler(
+                recv, outer + 'var ch = <- ( outer )\n'
+            ), 1),
+            (handler(recv, pool + 'var ch = ((chs)[0])\n'), 1),
+            (handler(
+                'cl := <-chs2[0]\n    cl.Get(v)',
+                pool + 'var chs2 = (chs)[:]\n',
+            ), 1),
+            (handler(
+                recv,
+                'var (\n    chs []chan *http.Client\n'
+                '    ch = (chs)[0]\n)\n',
+            ), 1),
+            (handler(
+                recv, 'var ch = (chs)[0]\n' + pool
+            ), 1),
+            (handler(
+                recv,
+                'type Chs []chan *http.Client\n'
+                'var chs Chs\nvar ch = (chs)[0]\n',
+            ), 1),
+            (handler(
+                'g := <-ch\n    g.Get(v)',
+                getter + 'var chs []chan Getter\n'
+                'var ch = (chs)[0]\n',
+            ), 1),
+            (handler(
+                'get := <-ch\n    get(v)',
+                f'var chs []chan {fetch}\n'
+                'var ch = (chs)[0]\n',
+            ), 1),
+            (handler(
+                'd := <-ch\n    d.Dial("tcp", v)',
+                'var chs []chan *net.Dialer\n'
+                'var ch = (chs)[0]\n',
+            ), 1),
+            (handler(
+                recv,
+                'var chs map[string]chan *http.Client\n'
+                'var ch, ok = (chs)["k"]\n',
+            ), 1),
+            (handler(
+                'cl := <-ch2\n    cl.Get(v)',
+                pool + 'var ch, ch2 = (chs)[0], (chs)[1]\n',
+            ), 1),
+            (handler(
+                recv,
+                'var pool []chan chan *http.Client\n'
+                'var outer = (pool)[0]\n'
+                'var ch = <-(outer)\n',
+            ), 1),
+            (handler(
+                recv,
+                'var chs []chan *other.Client\n'
+                'var ch = (chs)[0]\n',
+            ), 0),
+            (handler(
+                recv,
+                'var chs []chan<- *http.Client\n'
+                'var ch = (chs)[0]\n',
+            ), 0),
+            (handler(
+                recv,
+                'var outer chan<- chan *http.Client\n'
+                'var ch = <-(outer)\n',
+            ), 0),
+            (handler(
+                recv,
+                pool + 'var ch = (chs)[0]\nvar ch string\n',
+            ), 0),
+            (handler(recv, 'var ch = (mystery)[0]\n'), 0),
+            (handler(recv, 'var ch = <-(mystery)\n'), 0),
+            (handler(recv, pool + 'var ch = (chs)[:]\n'), 0),
+            (handler(
+                'cl := <-ok\n    cl.Get(v)',
+                'var chs map[string]chan *http.Client\n'
+                'var ch, ok = (chs)["k"]\n',
+            ), 0),
+            (handler(
+                'cl := <-ch\n'
+                '    cl.Get("https://example.com")',
+                pool + 'var ch = (chs)[0]\n',
+            ), 0),
+            (handler(
+                'ch = nil\n    ' + recv,
+                pool + 'var ch = (chs)[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
