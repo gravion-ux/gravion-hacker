@@ -4345,3 +4345,65 @@ locally flagged.
 Rule: who chooses the target decides the
 finding, not whether the helper's channel
 was stored at package level first.
+
+## 2026-12-10 — Package channel collection element var audited clean
+
+A package-level var initialized from an
+element of a package channel collection
+seeded nothing in any body, so receiving
+from it reached a request-named target
+clean, while the same element held locally
+flagged.
+
+- Rejected: `var chs []chan *http.Client`
+  with `var ch = chs[0]`, `cl := <-ch` and
+  `cl.Get(v)` after a request read reported
+  nothing; the map, reverse-order, grouped,
+  named, helper-collection, copy, interface,
+  method-value, nested, channel-collection,
+  dialer, comma-ok, multi-name and chained
+  spellings audited clean the same way.
+- Corrected: the element is the channel
+  either way, so each spelling flags its
+  SSRF title. Another package's or a
+  send-only element, a conflicting var, an
+  unknown collection, a slice read, the
+  comma-ok name, a fixed target, a
+  wrong-family method and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_package_channel_collection_element_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel was read
+out of a package collection first.
+
+## 2026-12-10 — Package outer channel receive var audited clean
+
+A package-level var initialized by
+receiving from a package outer channel
+seeded nothing in any body, so receiving
+from it reached a request-named target
+clean, while the same receive held locally
+flagged.
+
+- Rejected: `var outer chan chan *http.Client`
+  with `var ch = <-outer`, `cl := <-ch` and
+  `cl.Get(v)` after a request read reported
+  nothing; the parenthesised, spaced,
+  reverse-order, grouped, named, helper,
+  copy, interface, method-value, collection,
+  chained, cross-store and dialer spellings
+  audited clean the same way.
+- Corrected: the receive hands over the
+  inner channel either way, so each spelling
+  flags its SSRF title. Another package's
+  element, a send-only outer or inner
+  channel, a conflicting var, an unknown
+  outer, the comma-ok name, a fixed target
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_package_outer_channel_receive_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel arrived
+through a package outer channel first.

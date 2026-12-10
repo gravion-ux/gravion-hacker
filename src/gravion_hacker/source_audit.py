@@ -7548,6 +7548,8 @@ def _go_package_channel_vars(
     *,
     collection: bool = False,
     element=None,
+    cross_element=None,
+    cross_receive=None,
 ) -> dict[str, tuple]:
     """Package-level vars holding a channel (or,
     with collection, a collection of channels)
@@ -7555,16 +7557,23 @@ def _go_package_channel_vars(
     from the channel binds: typed as the
     channel, or initialized from its make,
     literal, conversion, assertion, append, a
-    helper returning one, or another such
-    package var. Receiving from the var in a
-    body hands back the element exactly as
-    receiving from the local spelling does; a
-    send-only channel, another package's
-    element and a defined element seed
-    nothing, as their pair names no sink. The
-    element triple, when given, reads an
-    appended channel itself, whose pair is
-    the collection's pair."""
+    helper returning one, another such
+    package var, an element of a package
+    collection of such channels, or a receive
+    from a package outer channel holding one.
+    Receiving from the var in a body hands
+    back the element exactly as receiving
+    from the local spelling does; a send-only
+    channel, another package's element and a
+    defined element seed nothing, as their
+    pair names no sink. The element triple,
+    when given, reads an appended channel
+    itself, whose pair is the collection's
+    pair; the cross maps, when given, carry
+    that same pair across stores, so an
+    element read or an outer receive binds
+    exactly the channel it hands over, at
+    the first name of a comma-ok pair only."""
 
     def settled(entry):
         if entry is not None and (entry[0] or entry[1]):
@@ -7587,6 +7596,22 @@ def _go_package_channel_vars(
         bare = value.lstrip("&").strip()
         if re.fullmatch(r"[A-Za-z_]\w*", bare):
             return known.get(bare)
+        if index == 0 and cross_receive:
+            received = re.fullmatch(
+                r"<-\s*([A-Za-z_]\w*)", bare
+            )
+            if received is not None:
+                return cross_receive.get(
+                    received.group(1)
+                )
+        if index == 0 and cross_element:
+            element_read = re.fullmatch(
+                r"([A-Za-z_]\w*)\s*\[[^\]:]*\]", bare
+            )
+            if element_read is not None:
+                return cross_element.get(
+                    element_read.group(1)
+                )
         if is_collection:
             sliced = re.fullmatch(
                 r"([A-Za-z_]\w*)\s*\[[^\]]*:[^\]]*\]",
@@ -14226,6 +14251,65 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 element=element,
             )
         )
+    # A package var may also be initialized
+    # across stores: an element read off a
+    # package collection of such channels, or
+    # a receive from a package outer channel
+    # holding one. Each spec's collection sits
+    # one slot after it, and the outer channel
+    # holding a spec is named below; settling
+    # repeats so a cross-store var feeding
+    # another cross-store var binds in turn,
+    # whichever order they are declared in.
+    cross_receive_source = {
+        0: 6, 2: 8, 4: 10,
+        1: 14, 3: 18, 5: 22,
+        6: 12, 8: 16, 10: 20,
+        12: 24, 16: 26, 20: 28,
+    }
+    for _ in range(len(channel_var_specs) + 1):
+        changed = False
+        for spec_index, (
+            parse, helper, is_collection, elem
+        ) in enumerate(channel_var_specs):
+            cross_element = (
+                package_channel_vars[spec_index + 1]
+                if spec_index % 2 == 0
+                else None
+            )
+            receive_source = (
+                cross_receive_source.get(spec_index)
+            )
+            cross_receive = (
+                package_channel_vars[receive_source]
+                if receive_source is not None
+                else None
+            )
+            if not cross_element and not cross_receive:
+                continue
+            element = None
+            if elem is not None:
+                element = (
+                    channel_type_parser(
+                        channel_var_specs[elem][0]
+                    ),
+                    channel_var_specs[elem][1],
+                    package_channel_vars[elem],
+                )
+            settled_vars = _go_package_channel_vars(
+                text,
+                channel_type_parser(parse),
+                helper,
+                collection=is_collection,
+                element=element,
+                cross_element=cross_element,
+                cross_receive=cross_receive,
+            )
+            if settled_vars != package_channel_vars[spec_index]:
+                package_channel_vars[spec_index] = settled_vars
+                changed = True
+        if not changed:
+            break
     # A helper returning a collection of method
     # values hands the sink back by element, so
     # its result is remembered like a held
