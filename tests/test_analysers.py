@@ -25169,6 +25169,170 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_direct_double_index_sink_flagged(self):
+        # A nested collection element reached
+        # straight at the sink audited clean, so
+        # grid[0][0].Get(v) reached a
+        # request-named target while assigning
+        # the element first, and the single
+        # index, flagged. Indexing twice hands
+        # over the same element either way, so
+        # each spelling flags, map, field,
+        # helper, received, literal, interface,
+        # dialer and resolver spellings
+        # included; another package's element,
+        # an unknown grid, a fixed target, a
+        # wrong-family method, a shadow and a
+        # clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        grid = 'var grid [][]*http.Client\n'
+        for code, count in (
+            (handler('grid[0][0].Get(v)', grid), 1),
+            (handler(
+                'grid["a"]["b"].Get(v)',
+                'var grid map[string]map[string]'
+                '*http.Client\n',
+            ), 1),
+            (handler('(grid[0][0]).Get(v)', grid), 1),
+            (handler(
+                's.Grid[0][0].Get(v)',
+                'type S struct { '
+                'Grid [][]*http.Client }\nvar s S\n',
+            ), 1),
+            (handler(
+                'mk()[0][0].Get(v)',
+                'func mk() [][]*http.Client '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                '(<-outer)[0][0].Get(v)',
+                'var outer chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                '[][]*http.Client{{}}[0][0].Get(v)'
+            ), 1),
+            (handler(
+                'grid[0][0].Get(v)',
+                getter + 'var grid [][]Getter\n',
+            ), 1),
+            (handler(
+                'grid[0][0].Dial("tcp", v)',
+                'var grid [][]*net.Dialer\n',
+            ), 1),
+            (handler(
+                'grid[0][0].LookupHost(nil, v)',
+                'var grid [][]*net.Resolver\n',
+            ), 1),
+            (handler(
+                'grid[0][0].Get(v)',
+                'var grid [][]*other.Client\n',
+            ), 0),
+            (handler('grid[0][0].Get(v)'), 0),
+            (handler(
+                'grid[0][0].Get('
+                '"https://example.com")',
+                grid,
+            ), 0),
+            (handler(
+                'grid[0][0].Dial("tcp", v)', grid
+            ), 0),
+            (handler(
+                'grid := "x"\n    grid[0][0].Get(v)',
+                grid,
+            ), 0),
+            (handler(
+                'grid = nil\n    grid[0][0].Get(v)',
+                grid,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_one_line_double_receive_select_flagged(self):
+        # A select case double-receiving and
+        # acting on the same line seeded
+        # nothing, so the trailing statement
+        # reached a request-named target clean,
+        # while the same body on the next line,
+        # and a single receive on one line,
+        # flagged. The case colon ends the
+        # receive either way, so each spelling
+        # flags, channel collection, triple
+        # receive and received-element spellings
+        # included; an unknown outer, a
+        # send-only inner channel and a fixed
+        # target stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        for code, count in (
+            (handler(
+                'select { case coll := <-<-outer: '
+                'cl := <-coll[0]; cl.Get(v) }',
+                'var outer chan chan '
+                '[]chan *http.Client\n',
+            ), 1),
+            (handler(
+                'select { case grid := <-<-outer: '
+                'cl := grid[0][0]; cl.Get(v) }',
+                'var outer chan chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'select { case grid := <-<-<-outer: '
+                'cl := grid[0][0]; cl.Get(v) }',
+                'var outer chan chan chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'select { case grid := '
+                '<-(<-outer)[0]: '
+                'cl := grid[0][0]; cl.Get(v) }',
+                'var outer chan []chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'select { case grid := <-<-mystery: '
+                'cl := grid[0][0]; cl.Get(v) }'
+            ), 0),
+            (handler(
+                'select { case grid := <-<-outer: '
+                'cl := grid[0][0]; cl.Get(v) }',
+                'var outer chan chan<- '
+                '[][]*http.Client\n',
+            ), 0),
+            (handler(
+                'select { case grid := <-<-outer: '
+                'cl := grid[0][0]; '
+                'cl.Get("https://example.com") }',
+                'var outer chan chan '
+                '[][]*http.Client\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

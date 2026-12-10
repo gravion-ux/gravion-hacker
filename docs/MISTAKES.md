@@ -4881,3 +4881,57 @@ seeded the inner collection.
 Rule: who chooses the target decides the
 finding, not whether the channel collection
 was received before its element was read.
+
+## 2026-12-11 — Direct double-index sink audited clean
+
+A nested collection element reached straight
+at the sink seeded no finding, so indexing
+twice reached a request-named target clean,
+while assigning the element first, and the
+single index, flagged; only those spellings
+reached the sink.
+
+- Rejected: `var grid [][]*http.Client` with
+  `grid[0][0].Get(v)` after a request read
+  reported nothing; the map, field, helper,
+  received, literal, interface, dialer and
+  resolver spellings seeded nothing the same
+  way.
+- Corrected: indexing twice hands over the
+  same element either way, so each spelling
+  flags while another package's element, an
+  unknown grid, a fixed target, a
+  wrong-family method, a shadow and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_direct_double_index_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested element was
+assigned before it fetched.
+
+## 2026-12-11 — One-line double-receive select audited clean
+
+A select case double-receiving and acting on
+the same line seeded nothing, so the trailing
+statement reached a request-named target
+clean, while the same body on the next line,
+and a single receive on one line, flagged;
+only those spellings split at the case colon.
+
+- Rejected: `var outer chan chan
+  []chan *http.Client` with `select { case
+  coll := <-<-outer: cl := <-coll[0];
+  cl.Get(v) }` after a request read reported
+  nothing; the nested, triple-receive and
+  received-element spellings seeded nothing
+  the same way.
+- Corrected: the case colon ends the receive
+  either way, so each spelling flags while
+  an unknown outer, a send-only inner
+  channel and a fixed target stay clean.
+  Pinned by
+  `test_source_go_one_line_double_receive_select_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the select body shared
+the case line.

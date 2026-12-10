@@ -20116,9 +20116,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if not statement.strip():
                 continue
             # A select case receiving and acting in
-            # one statement — case cl := <-ch:
-            # get := cl.Get — splits at the case
-            # colon, so the received value seeds
+            # one statement — case cl := <-ch: or a
+            # repeated receive, case grid :=
+            # <-<-outer: cl := grid[0][0] — splits
+            # at the case colon, so the received
+            # value seeds
             # before the trailing statement is read
             # exactly as on its own line.
             case_split = re.match(
@@ -20128,9 +20130,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 r"[^{}]*\{)?\s*select\s*\{\s*)?"
                 r"case\s+[A-Za-z_]\w*"
                 r"(?:\s*,\s*[A-Za-z_]\w*)?\s*:?=\s*"
-                r"<-\s*\(?\s*[A-Za-z_][\w.]*"
+                r"(?:<-\s*)+\(?\s*(?:<-\s*)?[A-Za-z_][\w.]*"
                 r"(?:\([^()]*\)|\[[^\]]*\])*\s*\)?"
-                r"\s*:)(?=\s*[A-Za-z_}])\s*(.+)$",
+                r"(?:\[[^\]]*\])?\s*:)"
+                r"(?=\s*[A-Za-z_}])\s*(.+)$",
                 statement,
             )
             if case_split is not None and (
@@ -23791,6 +23794,45 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     direct_sink_args.append((
                         needed, method, args
                     ))
+        # A nested collection element reached
+        # straight at the sink — grid[0][0].Get(v),
+        # the field, helper, received and literal
+        # spellings included — fetches, dials and
+        # resolves exactly as assigning the element
+        # first does; only the double index was
+        # unseen, so it audited clean while the
+        # single index and the assignment flagged.
+        for match in re.finditer(
+            r"(?<![\w.])\(?\s*"
+            r"(\(<-.+?\)"
+            r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+            r"(?:\s*\([^()]*\))?"
+            r"|(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?"
+            r"\s*\{(?:[^{}]|\{[^{}]*\})*\})"
+            r"\s*(?:\[[^\]]*\]\s*){2}\)?\s*"
+            r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+            r"|LookupHost|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+            r"|LookupSRV|LookupPort)\s*\(",
+            line,
+        ):
+            base, method = match.groups()
+            needed = _GO_EMBEDDED_METHOD_KINDS[method]
+            nested = nested_collection_expr(base.strip())
+            if nested is None:
+                continue
+            kind, methods = nested
+            if kind == needed or (
+                methods is not None
+                and (needed, method) in methods
+            ):
+                direct_sink_args.append((
+                    needed,
+                    method,
+                    _go_split_args(line[match.end():]),
+                ))
         # An interface sink — g.Get(v) where g holds
         # an interface carrying the exact signature,
         # a field, element or helper result of one,
