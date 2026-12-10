@@ -9568,6 +9568,49 @@ def _go_channel_channel_collection_method_value(
     )
 
 
+# A channel of a channel of a channel, and a
+# channel of a collection of channels, hand
+# the inner channel (or collection) back on
+# receive, so the outer name carries exactly
+# the pair that inner value receives; a
+# send-only outer channel receives nothing
+# and a channel whose element is neither is
+# no deep channel here. A collection of such
+# outer channels hands one back per element.
+def _go_deep_channel_type(
+    typ, deep_type_map, empty, parse_inner
+):
+    inner = _go_channel_channel_inner(typ, deep_type_map)
+    if inner is None or isinstance(inner, tuple):
+        return inner
+    if inner == "send-only":
+        return empty
+    return parse_inner(inner)
+
+
+def _go_deep_channel_collection_type(
+    typ, collection_type_map, parse_element
+):
+    value = typ.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if inner.startswith(("func", "interface", "struct")):
+            break
+        value = inner
+    named = (collection_type_map or {}).get(value)
+    if named is not None:
+        return named
+    if value.startswith("..."):
+        return parse_element(value[3:].strip())
+    match = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])\s*(.+)",
+        value, re.DOTALL,
+    )
+    if match is None:
+        return None
+    return parse_element(match.group(1).strip())
+
+
 def _go_package_method_value_channels(
     text: str,
     known: dict[str, tuple[str, str, bool]],
@@ -9575,6 +9618,7 @@ def _go_package_method_value_channels(
     collection_type_map: dict,
     outer_type_map: dict | None = None,
     outer_collection_type_map: dict | None = None,
+    deep_type_maps: tuple = (),
 ) -> dict[str, tuple[int, tuple]]:
     """Channels package-level vars bind: a var
     typed as a channel (or collection of channels)
@@ -9601,7 +9645,11 @@ def _go_package_method_value_channels(
             # Level 0 is a channel of the method
             # value, 1 a collection of such
             # channels, 2 a channel of such a
-            # channel and 3 a collection of
+            # channel, 3 a collection of those,
+            # 4 a channel of a channel of a
+            # channel, 5 a collection of those,
+            # 6 a channel of a collection of
+            # channels and 7 a collection of
             # those; an empty pair names no
             # sink, so the next level is read
             # instead of settling for it.
@@ -9625,6 +9673,63 @@ def _go_package_method_value_channels(
                         outer_collection_type_map,
                     ),
                 ),
+                (4, _go_deep_channel_type(
+                    type_text,
+                    deep_type_maps[0] if deep_type_maps else None,
+                    (None, None),
+                    lambda inner: (
+                        _go_channel_channel_method_value(
+                            inner, known, channel_type_map,
+                            outer_type_map,
+                        )
+                    ),
+                )),
+                (5, _go_deep_channel_collection_type(
+                    type_text,
+                    deep_type_maps[1] if len(deep_type_maps) > 1
+                    else None,
+                    lambda elem: _go_deep_channel_type(
+                        elem,
+                        deep_type_maps[0] if deep_type_maps
+                        else None,
+                        (None, None),
+                        lambda inner: (
+                            _go_channel_channel_method_value(
+                                inner, known, channel_type_map,
+                                outer_type_map,
+                            )
+                        ),
+                    ),
+                )),
+                (6, _go_deep_channel_type(
+                    type_text,
+                    deep_type_maps[2] if len(deep_type_maps) > 2
+                    else None,
+                    (None, None),
+                    lambda inner: (
+                        _go_channel_collection_method_value(
+                            inner, known, channel_type_map,
+                            collection_type_map,
+                        )
+                    ),
+                )),
+                (7, _go_deep_channel_collection_type(
+                    type_text,
+                    deep_type_maps[3] if len(deep_type_maps) > 3
+                    else None,
+                    lambda elem: _go_deep_channel_type(
+                        elem,
+                        deep_type_maps[2]
+                        if len(deep_type_maps) > 2 else None,
+                        (None, None),
+                        lambda inner: (
+                            _go_channel_collection_method_value(
+                                inner, known, channel_type_map,
+                                collection_type_map,
+                            )
+                        ),
+                    ),
+                )),
             ):
                 if candidate is not None and (
                     candidate[0] is not None
@@ -11598,6 +11703,412 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_method_value_channel_channel_collection,
         )
     )
+    # One level further out again: a channel
+    # of a channel of a channel and a channel
+    # of a collection of channels are
+    # remembered the same way, for the network
+    # value, interface and method value
+    # spellings alike, with a collection of
+    # such outer channels handing one back
+    # per element.
+    triple_channel_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: _go_channel_channel_element_kinds(
+                inner, alias_kinds, embedded_type_map,
+                channel_type_map, reconcile,
+                channel_channel_type_map,
+            ),
+        ),
+    )
+    chan_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: _go_channel_collection_element_kinds(
+                inner, alias_kinds, embedded_type_map,
+                channel_type_map,
+                channel_collection_type_map, reconcile,
+            ),
+        ),
+    )
+    def parse_triple_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, triple_channel_type_map, (frozenset(), frozenset()),
+            lambda inner: _go_channel_channel_element_kinds(
+                inner, alias_kinds, embedded_type_map,
+                channel_type_map, reconcile,
+                channel_channel_type_map,
+            ),
+        )
+
+    def parse_chan_collection(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, chan_collection_type_map, (frozenset(), frozenset()),
+            lambda inner: _go_channel_collection_element_kinds(
+                inner, alias_kinds, embedded_type_map,
+                channel_type_map,
+                channel_collection_type_map, reconcile,
+            ),
+        )
+
+    def parse_triple_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, triple_channel_collection_type_map,
+            lambda elem: parse_triple_channel(
+                elem, None, None, None
+            ),
+        )
+
+    def parse_chan_collection_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, chan_collection_collection_type_map,
+            lambda elem: parse_chan_collection(
+                elem, None, None, None
+            ),
+        )
+
+    triple_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_triple_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    chan_collection_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_chan_collection(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    triple_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_triple_channel,
+            triple_channel_type_map,
+        )
+    )
+    helper_triple_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_triple_channel,
+        )
+    )
+    triple_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_triple_channel_collection,
+            triple_channel_collection_type_map,
+        )
+    )
+    helper_triple_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_triple_channel_collection,
+        )
+    )
+    chan_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_chan_collection,
+            chan_collection_type_map,
+        )
+    )
+    helper_chan_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_chan_collection,
+        )
+    )
+    chan_collection_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_chan_collection_collection,
+            chan_collection_collection_type_map,
+        )
+    )
+    helper_chan_collection_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_chan_collection_collection,
+        )
+    )
+    interface_triple_channel_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: _go_channel_channel_interface_methods(
+                inner, interface_type_map,
+                interface_channel_type_map, reconcile,
+                interface_channel_channel_type_map,
+            ),
+        ),
+    )
+    interface_chan_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: _go_channel_collection_interface_methods(
+                inner, interface_type_map,
+                interface_channel_type_map,
+                interface_channel_collection_type_map,
+                reconcile,
+            ),
+        ),
+    )
+    def parse_interface_triple_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, interface_triple_channel_type_map, (frozenset(), frozenset()),
+            lambda inner: _go_channel_channel_interface_methods(
+                inner, interface_type_map,
+                interface_channel_type_map, reconcile,
+                interface_channel_channel_type_map,
+            ),
+        )
+
+    def parse_interface_chan_collection(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, interface_chan_collection_type_map, (frozenset(), frozenset()),
+            lambda inner: _go_channel_collection_interface_methods(
+                inner, interface_type_map,
+                interface_channel_type_map,
+                interface_channel_collection_type_map,
+                reconcile,
+            ),
+        )
+
+    def parse_interface_triple_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, interface_triple_channel_collection_type_map,
+            lambda elem: parse_interface_triple_channel(
+                elem, None, None, None
+            ),
+        )
+
+    def parse_interface_chan_collection_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, interface_chan_collection_collection_type_map,
+            lambda elem: parse_interface_chan_collection(
+                elem, None, None, None
+            ),
+        )
+
+    interface_triple_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_interface_triple_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    interface_chan_collection_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_interface_chan_collection(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    interface_triple_channel_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_triple_channel,
+            interface_triple_channel_type_map,
+        )
+    )
+    helper_interface_triple_channel_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_triple_channel,
+        )
+    )
+    interface_triple_channel_collection_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_triple_channel_collection,
+            interface_triple_channel_collection_type_map,
+        )
+    )
+    helper_interface_triple_channel_collection_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_triple_channel_collection,
+        )
+    )
+    interface_chan_collection_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_chan_collection,
+            interface_chan_collection_type_map,
+        )
+    )
+    helper_interface_chan_collection_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_chan_collection,
+        )
+    )
+    interface_chan_collection_collection_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_chan_collection_collection,
+            interface_chan_collection_collection_type_map,
+        )
+    )
+    helper_interface_chan_collection_collection_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_chan_collection_collection,
+        )
+    )
+    method_value_triple_channel_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (None, None),
+            lambda inner: _go_channel_channel_method_value(
+                inner, method_value_type_map,
+                method_value_channel_type_map,
+                method_value_channel_channel_type_map,
+            ),
+        ),
+    )
+    method_value_chan_collection_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (None, None),
+            lambda inner: _go_channel_collection_method_value(
+                inner, method_value_type_map,
+                method_value_channel_type_map,
+                method_value_channel_collection_type_map,
+            ),
+        ),
+    )
+    def parse_method_value_triple_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, method_value_triple_channel_type_map, (None, None),
+            lambda inner: _go_channel_channel_method_value(
+                inner, method_value_type_map,
+                method_value_channel_type_map,
+                method_value_channel_channel_type_map,
+            ),
+        )
+
+    def parse_method_value_chan_collection(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, method_value_chan_collection_type_map, (None, None),
+            lambda inner: _go_channel_collection_method_value(
+                inner, method_value_type_map,
+                method_value_channel_type_map,
+                method_value_channel_collection_type_map,
+            ),
+        )
+
+    def parse_method_value_triple_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, method_value_triple_channel_collection_type_map,
+            lambda elem: parse_method_value_triple_channel(
+                elem, None, None, None
+            ),
+        )
+
+    def parse_method_value_chan_collection_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, method_value_chan_collection_collection_type_map,
+            lambda elem: parse_method_value_chan_collection(
+                elem, None, None, None
+            ),
+        )
+
+    method_value_triple_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_method_value_triple_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    method_value_chan_collection_collection_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_method_value_chan_collection(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    method_value_triple_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_triple_channel,
+            method_value_triple_channel_type_map,
+        )
+    )
+    helper_method_value_triple_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_triple_channel,
+        )
+    )
+    method_value_triple_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_triple_channel_collection,
+            method_value_triple_channel_collection_type_map,
+        )
+    )
+    helper_method_value_triple_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_triple_channel_collection,
+        )
+    )
+    method_value_chan_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_chan_collection,
+            method_value_chan_collection_type_map,
+        )
+    )
+    helper_method_value_chan_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_chan_collection,
+        )
+    )
+    method_value_chan_collection_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_chan_collection_collection,
+            method_value_chan_collection_collection_type_map,
+        )
+    )
+    helper_method_value_chan_collection_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_chan_collection_collection,
+        )
+    )
     package_method_value_channels = (
         _go_package_method_value_channels(
             text,
@@ -11606,6 +12117,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_collection_type_map,
             method_value_channel_channel_type_map,
             method_value_channel_channel_collection_type_map,
+            (
+                method_value_triple_channel_type_map,
+                method_value_triple_channel_collection_type_map,
+                method_value_chan_collection_type_map,
+                method_value_chan_collection_collection_type_map,
+            ),
         )
     )
     # A helper returning a collection of method
@@ -11694,6 +12211,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     method_value_channel_channel_collection_field_kinds: dict[
         str, tuple
     ] = {}
+    triple_channel_var_kinds: dict[str, tuple] = {}
+    triple_channel_field_kinds: dict[str, tuple] = {}
+    triple_channel_collection_var_kinds: dict[str, tuple] = {}
+    triple_channel_collection_field_kinds: dict[str, tuple] = {}
+    chan_collection_var_kinds: dict[str, tuple] = {}
+    chan_collection_field_kinds: dict[str, tuple] = {}
+    chan_collection_collection_var_kinds: dict[str, tuple] = {}
+    chan_collection_collection_field_kinds: dict[str, tuple] = {}
+    interface_triple_channel_var_methods: dict[str, tuple] = {}
+    interface_triple_channel_field_methods: dict[str, tuple] = {}
+    interface_triple_channel_collection_var_methods: dict[str, tuple] = {}
+    interface_triple_channel_collection_field_methods: dict[str, tuple] = {}
+    interface_chan_collection_var_methods: dict[str, tuple] = {}
+    interface_chan_collection_field_methods: dict[str, tuple] = {}
+    interface_chan_collection_collection_var_methods: dict[str, tuple] = {}
+    interface_chan_collection_collection_field_methods: dict[str, tuple] = {}
+    method_value_triple_channel_var_kinds: dict[str, tuple] = {}
+    method_value_triple_channel_field_kinds: dict[str, tuple] = {}
+    method_value_triple_channel_collection_var_kinds: dict[str, tuple] = {}
+    method_value_triple_channel_collection_field_kinds: dict[str, tuple] = {}
+    method_value_chan_collection_var_kinds: dict[str, tuple] = {}
+    method_value_chan_collection_field_kinds: dict[str, tuple] = {}
+    method_value_chan_collection_collection_var_kinds: dict[str, tuple] = {}
+    method_value_chan_collection_collection_field_kinds: dict[str, tuple] = {}
     # Switches and selects being walked: each
     # entry is [bound name or None, body brace
     # depth, entered, snapshot of the shadowed
@@ -11785,6 +12326,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_channel_collection_var_kinds.get(
                 name
             ),
+            triple_channel_var_kinds.get(name),
+            triple_channel_collection_var_kinds.get(name),
+            chan_collection_var_kinds.get(name),
+            chan_collection_collection_var_kinds.get(name),
+            interface_triple_channel_var_methods.get(name),
+            interface_triple_channel_collection_var_methods.get(name),
+            interface_chan_collection_var_methods.get(name),
+            interface_chan_collection_collection_var_methods.get(name),
+            method_value_triple_channel_var_kinds.get(name),
+            method_value_triple_channel_collection_var_kinds.get(name),
+            method_value_chan_collection_var_kinds.get(name),
+            method_value_chan_collection_collection_var_kinds.get(name),
         )
 
     def clear_name(name):
@@ -11816,6 +12369,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         method_value_channel_channel_collection_var_kinds.pop(
             name, None
         )
+        triple_channel_var_kinds.pop(name, None)
+        triple_channel_collection_var_kinds.pop(name, None)
+        chan_collection_var_kinds.pop(name, None)
+        chan_collection_collection_var_kinds.pop(name, None)
+        interface_triple_channel_var_methods.pop(name, None)
+        interface_triple_channel_collection_var_methods.pop(name, None)
+        interface_chan_collection_var_methods.pop(name, None)
+        interface_chan_collection_collection_var_methods.pop(name, None)
+        method_value_triple_channel_var_kinds.pop(name, None)
+        method_value_triple_channel_collection_var_kinds.pop(name, None)
+        method_value_chan_collection_var_kinds.pop(name, None)
+        method_value_chan_collection_collection_var_kinds.pop(name, None)
 
     def restore_name(name, snap):
         for kind_name, names in var_sets.items():
@@ -11865,6 +12430,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_channel_collection_var_kinds,
                 snap[19],
             ),
+            (triple_channel_var_kinds, snap[20]),
+            (triple_channel_collection_var_kinds, snap[21]),
+            (chan_collection_var_kinds, snap[22]),
+            (chan_collection_collection_var_kinds, snap[23]),
+            (interface_triple_channel_var_methods, snap[24]),
+            (interface_triple_channel_collection_var_methods, snap[25]),
+            (interface_chan_collection_var_methods, snap[26]),
+            (interface_chan_collection_collection_var_methods, snap[27]),
+            (method_value_triple_channel_var_kinds, snap[28]),
+            (method_value_triple_channel_collection_var_kinds, snap[29]),
+            (method_value_chan_collection_var_kinds, snap[30]),
+            (method_value_chan_collection_collection_var_kinds, snap[31]),
         ):
             if value is not None:
                 store[name] = value
@@ -11928,6 +12505,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return chan_collection_expr_kinds(received)
         if value in channel_collection_var_kinds:
             return channel_collection_var_kinds[value]
         if value in channel_collection_field_kinds:
@@ -12114,6 +12694,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return interface_chan_collection_expr_methods(received)
         if value in interface_channel_collection_var_methods:
             return interface_channel_collection_var_methods[
                 value
@@ -12321,6 +12904,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 value = inner
             else:
                 break
+        received = _receive_channel_expr(value)
+        if received is not None:
+            return method_value_chan_collection_expr(received)
         if value in method_value_channel_collection_var_kinds:
             return method_value_channel_collection_var_kinds[
                 value
@@ -12648,6 +13234,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         return None
 
     def channel_channel_expr_kinds(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return triple_channel_expr_kinds(received)
         return _outer_channel_expr(
             expr, channel_channel_var_kinds,
             channel_channel_field_kinds,
@@ -12674,6 +13263,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def interface_channel_channel_expr_methods(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return interface_triple_channel_expr_methods(received)
         return _outer_channel_expr(
             expr, interface_channel_channel_var_methods,
             interface_channel_channel_field_methods,
@@ -12705,6 +13297,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def method_value_channel_channel_expr(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return method_value_triple_channel_expr(received)
         return _outer_channel_expr(
             expr, method_value_channel_channel_var_kinds,
             method_value_channel_channel_field_kinds,
@@ -12731,6 +13326,162 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ),
             method_value_channel_channel_collection_type_map,
             helper_method_value_channel_channel_collection_kinds,
+        )
+
+    def triple_channel_expr_kinds(expr):
+        return _outer_channel_expr(
+            expr, triple_channel_var_kinds,
+            triple_channel_field_kinds,
+            triple_channel_field_name_kinds,
+            triple_channel_collection_expr_kinds,
+            lambda typ: parse_triple_channel(
+                typ, None, None, None
+            ),
+            triple_channel_type_map,
+            helper_triple_channel_kinds,
+        )
+
+    def triple_channel_collection_expr_kinds(expr):
+        return _outer_channel_collection_expr(
+            expr, triple_channel_collection_var_kinds,
+            triple_channel_collection_field_kinds,
+            triple_channel_collection_field_name_kinds,
+            triple_channel_expr_kinds,
+            lambda typ: parse_triple_channel_collection(
+                typ, None, None, None
+            ),
+            triple_channel_collection_type_map,
+            helper_triple_channel_collection_kinds,
+        )
+
+    def chan_collection_expr_kinds(expr):
+        return _outer_channel_expr(
+            expr, chan_collection_var_kinds,
+            chan_collection_field_kinds,
+            chan_collection_field_name_kinds,
+            chan_collection_collection_expr_kinds,
+            lambda typ: parse_chan_collection(
+                typ, None, None, None
+            ),
+            chan_collection_type_map,
+            helper_chan_collection_kinds,
+        )
+
+    def chan_collection_collection_expr_kinds(expr):
+        return _outer_channel_collection_expr(
+            expr, chan_collection_collection_var_kinds,
+            chan_collection_collection_field_kinds,
+            chan_collection_collection_field_name_kinds,
+            chan_collection_expr_kinds,
+            lambda typ: parse_chan_collection_collection(
+                typ, None, None, None
+            ),
+            chan_collection_collection_type_map,
+            helper_chan_collection_collection_kinds,
+        )
+
+    def interface_triple_channel_expr_methods(expr):
+        return _outer_channel_expr(
+            expr, interface_triple_channel_var_methods,
+            interface_triple_channel_field_methods,
+            interface_triple_channel_field_name_methods,
+            interface_triple_channel_collection_expr_methods,
+            lambda typ: parse_interface_triple_channel(
+                typ, None, None, None
+            ),
+            interface_triple_channel_type_map,
+            helper_interface_triple_channel_methods,
+        )
+
+    def interface_triple_channel_collection_expr_methods(expr):
+        return _outer_channel_collection_expr(
+            expr, interface_triple_channel_collection_var_methods,
+            interface_triple_channel_collection_field_methods,
+            interface_triple_channel_collection_field_name_methods,
+            interface_triple_channel_expr_methods,
+            lambda typ: parse_interface_triple_channel_collection(
+                typ, None, None, None
+            ),
+            interface_triple_channel_collection_type_map,
+            helper_interface_triple_channel_collection_methods,
+        )
+
+    def interface_chan_collection_expr_methods(expr):
+        return _outer_channel_expr(
+            expr, interface_chan_collection_var_methods,
+            interface_chan_collection_field_methods,
+            interface_chan_collection_field_name_methods,
+            interface_chan_collection_collection_expr_methods,
+            lambda typ: parse_interface_chan_collection(
+                typ, None, None, None
+            ),
+            interface_chan_collection_type_map,
+            helper_interface_chan_collection_methods,
+        )
+
+    def interface_chan_collection_collection_expr_methods(expr):
+        return _outer_channel_collection_expr(
+            expr, interface_chan_collection_collection_var_methods,
+            interface_chan_collection_collection_field_methods,
+            interface_chan_collection_collection_field_name_methods,
+            interface_chan_collection_expr_methods,
+            lambda typ: parse_interface_chan_collection_collection(
+                typ, None, None, None
+            ),
+            interface_chan_collection_collection_type_map,
+            helper_interface_chan_collection_collection_methods,
+        )
+
+    def method_value_triple_channel_expr(expr):
+        return _outer_channel_expr(
+            expr, method_value_triple_channel_var_kinds,
+            method_value_triple_channel_field_kinds,
+            method_value_triple_channel_field_name_kinds,
+            method_value_triple_channel_collection_expr,
+            lambda typ: parse_method_value_triple_channel(
+                typ, None, None, None
+            ),
+            method_value_triple_channel_type_map,
+            helper_method_value_triple_channel_kinds,
+        )
+
+    def method_value_triple_channel_collection_expr(expr):
+        return _outer_channel_collection_expr(
+            expr, method_value_triple_channel_collection_var_kinds,
+            method_value_triple_channel_collection_field_kinds,
+            method_value_triple_channel_collection_field_name_kinds,
+            method_value_triple_channel_expr,
+            lambda typ: parse_method_value_triple_channel_collection(
+                typ, None, None, None
+            ),
+            method_value_triple_channel_collection_type_map,
+            helper_method_value_triple_channel_collection_kinds,
+        )
+
+    def method_value_chan_collection_expr(expr):
+        return _outer_channel_expr(
+            expr, method_value_chan_collection_var_kinds,
+            method_value_chan_collection_field_kinds,
+            method_value_chan_collection_field_name_kinds,
+            method_value_chan_collection_collection_expr,
+            lambda typ: parse_method_value_chan_collection(
+                typ, None, None, None
+            ),
+            method_value_chan_collection_type_map,
+            helper_method_value_chan_collection_kinds,
+        )
+
+    def method_value_chan_collection_collection_expr(expr):
+        return _outer_channel_collection_expr(
+            expr, method_value_chan_collection_collection_var_kinds,
+            method_value_chan_collection_collection_field_kinds,
+            method_value_chan_collection_collection_field_name_kinds,
+            method_value_chan_collection_expr,
+            lambda typ: parse_method_value_chan_collection_collection(
+                typ, None, None, None
+            ),
+            method_value_chan_collection_collection_type_map,
+            helper_method_value_chan_collection_collection_kinds,
         )
 
     def receive_method_value(
@@ -13861,6 +14612,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_channel_collection_expr(rhs),
                 method_value_channel_channel_collection_field_kinds,
             ),
+            (
+                triple_channel_expr_kinds(rhs),
+                triple_channel_field_kinds,
+            ),
+            (
+                triple_channel_collection_expr_kinds(rhs),
+                triple_channel_collection_field_kinds,
+            ),
+            (
+                chan_collection_expr_kinds(rhs),
+                chan_collection_field_kinds,
+            ),
+            (
+                chan_collection_collection_expr_kinds(rhs),
+                chan_collection_collection_field_kinds,
+            ),
+            (
+                interface_triple_channel_expr_methods(rhs),
+                interface_triple_channel_field_methods,
+            ),
+            (
+                interface_triple_channel_collection_expr_methods(rhs),
+                interface_triple_channel_collection_field_methods,
+            ),
+            (
+                interface_chan_collection_expr_methods(rhs),
+                interface_chan_collection_field_methods,
+            ),
+            (
+                interface_chan_collection_collection_expr_methods(rhs),
+                interface_chan_collection_collection_field_methods,
+            ),
+            (
+                method_value_triple_channel_expr(rhs),
+                method_value_triple_channel_field_kinds,
+            ),
+            (
+                method_value_triple_channel_collection_expr(rhs),
+                method_value_triple_channel_collection_field_kinds,
+            ),
+            (
+                method_value_chan_collection_expr(rhs),
+                method_value_chan_collection_field_kinds,
+            ),
+            (
+                method_value_chan_collection_collection_expr(rhs),
+                method_value_chan_collection_collection_field_kinds,
+            ),
         ):
             if outer_found is not None:
                 outer_store[path] = outer_found
@@ -14004,6 +14803,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     rhs
                 ),
             ),
+            (
+                triple_channel_var_kinds,
+                triple_channel_expr_kinds(rhs),
+            ),
+            (
+                triple_channel_collection_var_kinds,
+                triple_channel_collection_expr_kinds(rhs),
+            ),
+            (
+                chan_collection_var_kinds,
+                chan_collection_expr_kinds(rhs),
+            ),
+            (
+                chan_collection_collection_var_kinds,
+                chan_collection_collection_expr_kinds(rhs),
+            ),
+            (
+                interface_triple_channel_var_methods,
+                interface_triple_channel_expr_methods(rhs),
+            ),
+            (
+                interface_triple_channel_collection_var_methods,
+                interface_triple_channel_collection_expr_methods(rhs),
+            ),
+            (
+                interface_chan_collection_var_methods,
+                interface_chan_collection_expr_methods(rhs),
+            ),
+            (
+                interface_chan_collection_collection_var_methods,
+                interface_chan_collection_collection_expr_methods(rhs),
+            ),
+            (
+                method_value_triple_channel_var_kinds,
+                method_value_triple_channel_expr(rhs),
+            ),
+            (
+                method_value_triple_channel_collection_var_kinds,
+                method_value_triple_channel_collection_expr(rhs),
+            ),
+            (
+                method_value_chan_collection_var_kinds,
+                method_value_chan_collection_expr(rhs),
+            ),
+            (
+                method_value_chan_collection_collection_var_kinds,
+                method_value_chan_collection_collection_expr(rhs),
+            ),
         )
         interface = interface_rhs_methods(rhs)
         for name in names:
@@ -14135,6 +14982,78 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     helper_name
                 ),
                 method_value_channel_channel_collection_var_kinds,
+            ),
+            (
+                helper_triple_channel_kinds.get(
+                    helper_name
+                ),
+                triple_channel_var_kinds,
+            ),
+            (
+                helper_triple_channel_collection_kinds.get(
+                    helper_name
+                ),
+                triple_channel_collection_var_kinds,
+            ),
+            (
+                helper_chan_collection_kinds.get(
+                    helper_name
+                ),
+                chan_collection_var_kinds,
+            ),
+            (
+                helper_chan_collection_collection_kinds.get(
+                    helper_name
+                ),
+                chan_collection_collection_var_kinds,
+            ),
+            (
+                helper_interface_triple_channel_methods.get(
+                    helper_name
+                ),
+                interface_triple_channel_var_methods,
+            ),
+            (
+                helper_interface_triple_channel_collection_methods.get(
+                    helper_name
+                ),
+                interface_triple_channel_collection_var_methods,
+            ),
+            (
+                helper_interface_chan_collection_methods.get(
+                    helper_name
+                ),
+                interface_chan_collection_var_methods,
+            ),
+            (
+                helper_interface_chan_collection_collection_methods.get(
+                    helper_name
+                ),
+                interface_chan_collection_collection_var_methods,
+            ),
+            (
+                helper_method_value_triple_channel_kinds.get(
+                    helper_name
+                ),
+                method_value_triple_channel_var_kinds,
+            ),
+            (
+                helper_method_value_triple_channel_collection_kinds.get(
+                    helper_name
+                ),
+                method_value_triple_channel_collection_var_kinds,
+            ),
+            (
+                helper_method_value_chan_collection_kinds.get(
+                    helper_name
+                ),
+                method_value_chan_collection_var_kinds,
+            ),
+            (
+                helper_method_value_chan_collection_collection_kinds.get(
+                    helper_name
+                ),
+                method_value_chan_collection_collection_var_kinds,
             ),
         ):
             if (
@@ -14398,6 +15317,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             interface_channel_channel_collection_var_methods = {}
             method_value_channel_channel_var_kinds = {}
             method_value_channel_channel_collection_var_kinds = {}
+            triple_channel_var_kinds = {}
+            triple_channel_collection_var_kinds = {}
+            chan_collection_var_kinds = {}
+            chan_collection_collection_var_kinds = {}
+            interface_triple_channel_var_methods = {}
+            interface_triple_channel_collection_var_methods = {}
+            interface_chan_collection_var_methods = {}
+            interface_chan_collection_collection_var_methods = {}
+            method_value_triple_channel_var_kinds = {}
+            method_value_triple_channel_collection_var_kinds = {}
+            method_value_chan_collection_var_kinds = {}
+            method_value_chan_collection_collection_var_kinds = {}
             method_value_vars = {}
             method_value_collection_vars = {}
             interface_vars = {}
@@ -14538,6 +15469,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     parse_method_value_channel_channel_collection,
                     method_value_channel_channel_collection_var_kinds,
                 ),
+                (
+                    parse_triple_channel,
+                    triple_channel_var_kinds,
+                ),
+                (
+                    parse_triple_channel_collection,
+                    triple_channel_collection_var_kinds,
+                ),
+                (
+                    parse_chan_collection,
+                    chan_collection_var_kinds,
+                ),
+                (
+                    parse_chan_collection_collection,
+                    chan_collection_collection_var_kinds,
+                ),
+                (
+                    parse_interface_triple_channel,
+                    interface_triple_channel_var_methods,
+                ),
+                (
+                    parse_interface_triple_channel_collection,
+                    interface_triple_channel_collection_var_methods,
+                ),
+                (
+                    parse_interface_chan_collection,
+                    interface_chan_collection_var_methods,
+                ),
+                (
+                    parse_interface_chan_collection_collection,
+                    interface_chan_collection_collection_var_methods,
+                ),
+                (
+                    parse_method_value_triple_channel,
+                    method_value_triple_channel_var_kinds,
+                ),
+                (
+                    parse_method_value_triple_channel_collection,
+                    method_value_triple_channel_collection_var_kinds,
+                ),
+                (
+                    parse_method_value_chan_collection,
+                    method_value_chan_collection_var_kinds,
+                ),
+                (
+                    parse_method_value_chan_collection_collection,
+                    method_value_chan_collection_collection_var_kinds,
+                ),
             ):
                 for param_name, scalar, collection in (
                     _go_param_channel_kinds(
@@ -14586,6 +15565,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_channel_collection_var_kinds,
                     method_value_channel_channel_var_kinds,
                     method_value_channel_channel_collection_var_kinds,
+                    method_value_triple_channel_var_kinds,
+                    method_value_triple_channel_collection_var_kinds,
+                    method_value_chan_collection_var_kinds,
+                    method_value_chan_collection_collection_var_kinds,
                 )[pkg_channel[0]]
                 seeded_channels[pkg_name] = pkg_channel[1]
             for pkg_name, pkg_entry in (
@@ -14857,6 +15840,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             (
                 parse_method_value_channel_channel_collection,
                 method_value_channel_channel_collection_var_kinds,
+            ),
+            (
+                parse_triple_channel,
+                triple_channel_var_kinds,
+            ),
+            (
+                parse_triple_channel_collection,
+                triple_channel_collection_var_kinds,
+            ),
+            (
+                parse_chan_collection,
+                chan_collection_var_kinds,
+            ),
+            (
+                parse_chan_collection_collection,
+                chan_collection_collection_var_kinds,
+            ),
+            (
+                parse_interface_triple_channel,
+                interface_triple_channel_var_methods,
+            ),
+            (
+                parse_interface_triple_channel_collection,
+                interface_triple_channel_collection_var_methods,
+            ),
+            (
+                parse_interface_chan_collection,
+                interface_chan_collection_var_methods,
+            ),
+            (
+                parse_interface_chan_collection_collection,
+                interface_chan_collection_collection_var_methods,
+            ),
+            (
+                parse_method_value_triple_channel,
+                method_value_triple_channel_var_kinds,
+            ),
+            (
+                parse_method_value_triple_channel_collection,
+                method_value_triple_channel_collection_var_kinds,
+            ),
+            (
+                parse_method_value_chan_collection,
+                method_value_chan_collection_var_kinds,
+            ),
+            (
+                parse_method_value_chan_collection_collection,
+                method_value_chan_collection_collection_var_kinds,
             ),
         ):
             for param_name, scalar, collection in (
@@ -15179,6 +16210,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         (
                             parse_method_value_channel_channel_collection,
                             method_value_channel_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_triple_channel,
+                            triple_channel_var_kinds,
+                        ),
+                        (
+                            parse_triple_channel_collection,
+                            triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_chan_collection,
+                            chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_chan_collection_collection,
+                            chan_collection_collection_var_kinds,
+                        ),
+                        (
+                            parse_interface_triple_channel,
+                            interface_triple_channel_var_methods,
+                        ),
+                        (
+                            parse_interface_triple_channel_collection,
+                            interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_chan_collection,
+                            interface_chan_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_chan_collection_collection,
+                            interface_chan_collection_collection_var_methods,
+                        ),
+                        (
+                            parse_method_value_triple_channel,
+                            method_value_triple_channel_var_kinds,
+                        ),
+                        (
+                            parse_method_value_triple_channel_collection,
+                            method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_chan_collection,
+                            method_value_chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_chan_collection_collection,
+                            method_value_chan_collection_collection_var_kinds,
                         ),
                     ):
                         outer_entry = outer_parse(
@@ -15571,6 +16650,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             parse_method_value_channel_channel_collection,
                             method_value_channel_channel_collection_var_kinds,
                         ),
+                        (
+                            parse_triple_channel,
+                            triple_channel_var_kinds,
+                        ),
+                        (
+                            parse_triple_channel_collection,
+                            triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_chan_collection,
+                            chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_chan_collection_collection,
+                            chan_collection_collection_var_kinds,
+                        ),
+                        (
+                            parse_interface_triple_channel,
+                            interface_triple_channel_var_methods,
+                        ),
+                        (
+                            parse_interface_triple_channel_collection,
+                            interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_chan_collection,
+                            interface_chan_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_chan_collection_collection,
+                            interface_chan_collection_collection_var_methods,
+                        ),
+                        (
+                            parse_method_value_triple_channel,
+                            method_value_triple_channel_var_kinds,
+                        ),
+                        (
+                            parse_method_value_triple_channel_collection,
+                            method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_chan_collection,
+                            method_value_chan_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_chan_collection_collection,
+                            method_value_chan_collection_collection_var_kinds,
+                        ),
                     ):
                         outer_entry = (
                             outer_parse(
@@ -15741,6 +16868,42 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_channel_collection_field_kinds,
                         method_value_channel_channel_collection_field_name_kinds,
                         method_value_channel_channel_var_kinds,
+                    ),
+                    (
+                        triple_channel_collection_var_kinds,
+                        triple_channel_collection_field_kinds,
+                        triple_channel_collection_field_name_kinds,
+                        triple_channel_var_kinds,
+                    ),
+                    (
+                        chan_collection_collection_var_kinds,
+                        chan_collection_collection_field_kinds,
+                        chan_collection_collection_field_name_kinds,
+                        chan_collection_var_kinds,
+                    ),
+                    (
+                        interface_triple_channel_collection_var_methods,
+                        interface_triple_channel_collection_field_methods,
+                        interface_triple_channel_collection_field_name_methods,
+                        interface_triple_channel_var_methods,
+                    ),
+                    (
+                        interface_chan_collection_collection_var_methods,
+                        interface_chan_collection_collection_field_methods,
+                        interface_chan_collection_collection_field_name_methods,
+                        interface_chan_collection_var_methods,
+                    ),
+                    (
+                        method_value_triple_channel_collection_var_kinds,
+                        method_value_triple_channel_collection_field_kinds,
+                        method_value_triple_channel_collection_field_name_kinds,
+                        method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_chan_collection_collection_var_kinds,
+                        method_value_chan_collection_collection_field_kinds,
+                        method_value_chan_collection_collection_field_name_kinds,
+                        method_value_chan_collection_var_kinds,
                     ),
                 ):
                     outer_entry = (
@@ -15966,6 +17129,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_channel_channel_collection_expr,
                         method_value_channel_channel_var_kinds,
                     ),
+                    (
+                        triple_channel_collection_expr_kinds,
+                        triple_channel_var_kinds,
+                    ),
+                    (
+                        chan_collection_collection_expr_kinds,
+                        chan_collection_var_kinds,
+                    ),
+                    (
+                        interface_triple_channel_collection_expr_methods,
+                        interface_triple_channel_var_methods,
+                    ),
+                    (
+                        interface_chan_collection_collection_expr_methods,
+                        interface_chan_collection_var_methods,
+                    ),
+                    (
+                        method_value_triple_channel_collection_expr,
+                        method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_chan_collection_collection_expr,
+                        method_value_chan_collection_var_kinds,
+                    ),
                 ):
                     outer_entry = outer_classifier(range_expr)
                     if outer_entry is not None:
@@ -16078,6 +17265,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     (
                         method_value_channel_channel_collection_expr,
                         method_value_channel_channel_var_kinds,
+                    ),
+                    (
+                        triple_channel_collection_expr_kinds,
+                        triple_channel_var_kinds,
+                    ),
+                    (
+                        chan_collection_collection_expr_kinds,
+                        chan_collection_var_kinds,
+                    ),
+                    (
+                        interface_triple_channel_collection_expr_methods,
+                        interface_triple_channel_var_methods,
+                    ),
+                    (
+                        interface_chan_collection_collection_expr_methods,
+                        interface_chan_collection_var_methods,
+                    ),
+                    (
+                        method_value_triple_channel_collection_expr,
+                        method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_chan_collection_collection_expr,
+                        method_value_chan_collection_var_kinds,
                     ),
                 ):
                     outer_entry = outer_classifier(
@@ -16203,6 +17414,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     (
                         method_value_channel_channel_expr,
                         method_value_channel_var_kinds,
+                    ),
+                    (
+                        triple_channel_expr_kinds,
+                        channel_channel_var_kinds,
+                    ),
+                    (
+                        chan_collection_expr_kinds,
+                        channel_collection_var_kinds,
+                    ),
+                    (
+                        interface_triple_channel_expr_methods,
+                        interface_channel_channel_var_methods,
+                    ),
+                    (
+                        interface_chan_collection_expr_methods,
+                        interface_channel_collection_var_methods,
+                    ),
+                    (
+                        method_value_triple_channel_expr,
+                        method_value_channel_channel_var_kinds,
+                    ),
+                    (
+                        method_value_chan_collection_expr,
+                        method_value_channel_collection_var_kinds,
                     ),
                 ):
                     outer_entry = outer_classifier(range_expr)
@@ -16422,6 +17657,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_channel_collection_var_kinds.pop(
                     name, None
                 )
+                triple_channel_var_kinds.pop(name, None)
+                triple_channel_collection_var_kinds.pop(name, None)
+                chan_collection_var_kinds.pop(name, None)
+                chan_collection_collection_var_kinds.pop(name, None)
+                interface_triple_channel_var_methods.pop(name, None)
+                interface_triple_channel_collection_var_methods.pop(name, None)
+                interface_chan_collection_var_methods.pop(name, None)
+                interface_chan_collection_collection_var_methods.pop(name, None)
+                method_value_triple_channel_var_kinds.pop(name, None)
+                method_value_triple_channel_collection_var_kinds.pop(name, None)
+                method_value_chan_collection_var_kinds.pop(name, None)
+                method_value_chan_collection_collection_var_kinds.pop(name, None)
                 if index == 0:
                     # Receiving from a channel of a
                     # channel binds the inner
@@ -16452,6 +17699,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         (
                             method_value_channel_channel_expr,
                             method_value_channel_channel_var_kinds,
+                        ),
+                        (
+                            channel_collection_expr_kinds,
+                            channel_collection_var_kinds,
+                        ),
+                        (
+                            interface_channel_collection_expr_methods,
+                            interface_channel_collection_var_methods,
+                        ),
+                        (
+                            method_value_channel_collection_expr,
+                            method_value_channel_collection_var_kinds,
                         ),
                     ):
                         found_entry = classifier(
@@ -18860,6 +20119,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_channel_channel_collection_expr,
                     method_value_channel_channel_collection_field_kinds,
                 ),
+                (
+                    triple_channel_expr_kinds,
+                    triple_channel_field_kinds,
+                ),
+                (
+                    triple_channel_collection_expr_kinds,
+                    triple_channel_collection_field_kinds,
+                ),
+                (
+                    chan_collection_expr_kinds,
+                    chan_collection_field_kinds,
+                ),
+                (
+                    chan_collection_collection_expr_kinds,
+                    chan_collection_collection_field_kinds,
+                ),
+                (
+                    interface_triple_channel_expr_methods,
+                    interface_triple_channel_field_methods,
+                ),
+                (
+                    interface_triple_channel_collection_expr_methods,
+                    interface_triple_channel_collection_field_methods,
+                ),
+                (
+                    interface_chan_collection_expr_methods,
+                    interface_chan_collection_field_methods,
+                ),
+                (
+                    interface_chan_collection_collection_expr_methods,
+                    interface_chan_collection_collection_field_methods,
+                ),
+                (
+                    method_value_triple_channel_expr,
+                    method_value_triple_channel_field_kinds,
+                ),
+                (
+                    method_value_triple_channel_collection_expr,
+                    method_value_triple_channel_collection_field_kinds,
+                ),
+                (
+                    method_value_chan_collection_expr,
+                    method_value_chan_collection_field_kinds,
+                ),
+                (
+                    method_value_chan_collection_collection_expr,
+                    method_value_chan_collection_collection_field_kinds,
+                ),
             ):
                 outer_found = outer_classifier(rhs)
                 if outer_found is not None:
@@ -19064,6 +20371,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_channel_collection_var_kinds.pop(
                     name, None
                 )
+                triple_channel_var_kinds.pop(name, None)
+                triple_channel_collection_var_kinds.pop(name, None)
+                chan_collection_var_kinds.pop(name, None)
+                chan_collection_collection_var_kinds.pop(name, None)
+                interface_triple_channel_var_methods.pop(name, None)
+                interface_triple_channel_collection_var_methods.pop(name, None)
+                interface_chan_collection_var_methods.pop(name, None)
+                interface_chan_collection_collection_var_methods.pop(name, None)
+                method_value_triple_channel_var_kinds.pop(name, None)
+                method_value_triple_channel_collection_var_kinds.pop(name, None)
+                method_value_chan_collection_var_kinds.pop(name, None)
+                method_value_chan_collection_collection_var_kinds.pop(name, None)
                 method_value_vars.pop(name, None)
                 method_value_collection_vars.pop(name, None)
                 interface_vars.pop(name, None)
@@ -19250,6 +20569,90 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         if helper is not None else None,
                         method_value_channel_channel_collection_var_kinds,
                     ),
+                    (
+                        helper_triple_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        triple_channel_var_kinds,
+                    ),
+                    (
+                        helper_triple_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        triple_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_chan_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        chan_collection_var_kinds,
+                    ),
+                    (
+                        helper_chan_collection_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        chan_collection_collection_var_kinds,
+                    ),
+                    (
+                        helper_interface_triple_channel_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_triple_channel_var_methods,
+                    ),
+                    (
+                        helper_interface_triple_channel_collection_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_triple_channel_collection_var_methods,
+                    ),
+                    (
+                        helper_interface_chan_collection_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_chan_collection_var_methods,
+                    ),
+                    (
+                        helper_interface_chan_collection_collection_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_chan_collection_collection_var_methods,
+                    ),
+                    (
+                        helper_method_value_triple_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        helper_method_value_triple_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_triple_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_method_value_chan_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_chan_collection_var_kinds,
+                    ),
+                    (
+                        helper_method_value_chan_collection_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_chan_collection_collection_var_kinds,
+                    ),
                 ):
                     if (
                         found_mv_channel is not None
@@ -19401,6 +20804,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_channel_channel_collection_expr,
                             method_value_channel_channel_collection_var_kinds,
                         ),
+                        (
+                            triple_channel_expr_kinds,
+                            triple_channel_var_kinds,
+                        ),
+                        (
+                            triple_channel_collection_expr_kinds,
+                            triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            chan_collection_expr_kinds,
+                            chan_collection_var_kinds,
+                        ),
+                        (
+                            chan_collection_collection_expr_kinds,
+                            chan_collection_collection_var_kinds,
+                        ),
+                        (
+                            interface_triple_channel_expr_methods,
+                            interface_triple_channel_var_methods,
+                        ),
+                        (
+                            interface_triple_channel_collection_expr_methods,
+                            interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            interface_chan_collection_expr_methods,
+                            interface_chan_collection_var_methods,
+                        ),
+                        (
+                            interface_chan_collection_collection_expr_methods,
+                            interface_chan_collection_collection_var_methods,
+                        ),
+                        (
+                            method_value_triple_channel_expr,
+                            method_value_triple_channel_var_kinds,
+                        ),
+                        (
+                            method_value_triple_channel_collection_expr,
+                            method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            method_value_chan_collection_expr,
+                            method_value_chan_collection_var_kinds,
+                        ),
+                        (
+                            method_value_chan_collection_collection_expr,
+                            method_value_chan_collection_collection_var_kinds,
+                        ),
                     ):
                         outer_found = outer_classifier(parts[0])
                         if outer_found is not None:
@@ -19489,6 +20940,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             (
                                 method_value_channel_channel_collection_expr,
                                 method_value_channel_channel_collection_var_kinds,
+                            ),
+                            (
+                                triple_channel_expr_kinds,
+                                triple_channel_var_kinds,
+                            ),
+                            (
+                                triple_channel_collection_expr_kinds,
+                                triple_channel_collection_var_kinds,
+                            ),
+                            (
+                                chan_collection_expr_kinds,
+                                chan_collection_var_kinds,
+                            ),
+                            (
+                                chan_collection_collection_expr_kinds,
+                                chan_collection_collection_var_kinds,
+                            ),
+                            (
+                                interface_triple_channel_expr_methods,
+                                interface_triple_channel_var_methods,
+                            ),
+                            (
+                                interface_triple_channel_collection_expr_methods,
+                                interface_triple_channel_collection_var_methods,
+                            ),
+                            (
+                                interface_chan_collection_expr_methods,
+                                interface_chan_collection_var_methods,
+                            ),
+                            (
+                                interface_chan_collection_collection_expr_methods,
+                                interface_chan_collection_collection_var_methods,
+                            ),
+                            (
+                                method_value_triple_channel_expr,
+                                method_value_triple_channel_var_kinds,
+                            ),
+                            (
+                                method_value_triple_channel_collection_expr,
+                                method_value_triple_channel_collection_var_kinds,
+                            ),
+                            (
+                                method_value_chan_collection_expr,
+                                method_value_chan_collection_var_kinds,
+                            ),
+                            (
+                                method_value_chan_collection_collection_expr,
+                                method_value_chan_collection_collection_var_kinds,
                             ),
                         ):
                             outer_found = outer_classifier(part)
@@ -19797,6 +21296,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_channel_channel_collection_expr,
                     method_value_channel_channel_collection_var_kinds,
                 ),
+                (
+                    triple_channel_expr_kinds,
+                    triple_channel_var_kinds,
+                ),
+                (
+                    triple_channel_collection_expr_kinds,
+                    triple_channel_collection_var_kinds,
+                ),
+                (
+                    chan_collection_expr_kinds,
+                    chan_collection_var_kinds,
+                ),
+                (
+                    chan_collection_collection_expr_kinds,
+                    chan_collection_collection_var_kinds,
+                ),
+                (
+                    interface_triple_channel_expr_methods,
+                    interface_triple_channel_var_methods,
+                ),
+                (
+                    interface_triple_channel_collection_expr_methods,
+                    interface_triple_channel_collection_var_methods,
+                ),
+                (
+                    interface_chan_collection_expr_methods,
+                    interface_chan_collection_var_methods,
+                ),
+                (
+                    interface_chan_collection_collection_expr_methods,
+                    interface_chan_collection_collection_var_methods,
+                ),
+                (
+                    method_value_triple_channel_expr,
+                    method_value_triple_channel_var_kinds,
+                ),
+                (
+                    method_value_triple_channel_collection_expr,
+                    method_value_triple_channel_collection_var_kinds,
+                ),
+                (
+                    method_value_chan_collection_expr,
+                    method_value_chan_collection_var_kinds,
+                ),
+                (
+                    method_value_chan_collection_collection_expr,
+                    method_value_chan_collection_collection_var_kinds,
+                ),
             ):
                 outer_found = outer_classifier(rhs)
                 if outer_found is not None:
@@ -20099,6 +21646,54 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 parse_method_value_channel_channel_collection,
                                 5,
                             ),
+                            (
+                                parse_triple_channel,
+                                6,
+                            ),
+                            (
+                                parse_triple_channel_collection,
+                                7,
+                            ),
+                            (
+                                parse_chan_collection,
+                                8,
+                            ),
+                            (
+                                parse_chan_collection_collection,
+                                9,
+                            ),
+                            (
+                                parse_interface_triple_channel,
+                                10,
+                            ),
+                            (
+                                parse_interface_triple_channel_collection,
+                                11,
+                            ),
+                            (
+                                parse_interface_chan_collection,
+                                12,
+                            ),
+                            (
+                                parse_interface_chan_collection_collection,
+                                13,
+                            ),
+                            (
+                                parse_method_value_triple_channel,
+                                14,
+                            ),
+                            (
+                                parse_method_value_triple_channel_collection,
+                                15,
+                            ),
+                            (
+                                parse_method_value_chan_collection,
+                                16,
+                            ),
+                            (
+                                parse_method_value_chan_collection_collection,
+                                17,
+                            ),
                         )
                     ]
                     if decl_rhs.strip():
@@ -20111,6 +21706,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_channel_channel_collection_expr_methods,
                                 method_value_channel_channel_expr,
                                 method_value_channel_channel_collection_expr,
+                                triple_channel_expr_kinds,
+                                triple_channel_collection_expr_kinds,
+                                chan_collection_expr_kinds,
+                                chan_collection_collection_expr_kinds,
+                                interface_triple_channel_expr_methods,
+                                interface_triple_channel_collection_expr_methods,
+                                interface_chan_collection_expr_methods,
+                                interface_chan_collection_collection_expr_methods,
+                                method_value_triple_channel_expr,
+                                method_value_triple_channel_collection_expr,
+                                method_value_chan_collection_expr,
+                                method_value_chan_collection_collection_expr,
                             )
                         ]
                         outer_decls = [
@@ -20218,6 +21825,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_channel_channel_collection_var_methods,
                                 method_value_channel_channel_var_kinds,
                                 method_value_channel_channel_collection_var_kinds,
+                                triple_channel_var_kinds,
+                                triple_channel_collection_var_kinds,
+                                chan_collection_var_kinds,
+                                chan_collection_collection_var_kinds,
+                                interface_triple_channel_var_methods,
+                                interface_triple_channel_collection_var_methods,
+                                interface_chan_collection_var_methods,
+                                interface_chan_collection_collection_var_methods,
+                                method_value_triple_channel_var_kinds,
+                                method_value_triple_channel_collection_var_kinds,
+                                method_value_chan_collection_var_kinds,
+                                method_value_chan_collection_collection_var_kinds,
                             )
                             outer_store = outer_stores[
                                 outer_store_name

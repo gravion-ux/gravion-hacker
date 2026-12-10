@@ -3,6 +3,69 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Triple-channel chain receive audited clean
+
+A channel of a channel of a channel seeded
+nothing on receive, even though each receive
+hands back exactly the next inner channel, so
+receiving three times reached a request-named
+target clean; only two channel levels seeded.
+
+- Rejected: `var outer chan chan chan
+  func(string) (*http.Response, error)` with
+  `mid := <-outer`, `inner := <-mid` and
+  `get := <-inner` audited clean; the client,
+  interface, make, grouped, package,
+  parameter, closure, field, helper, alias,
+  asserted, collection, range, select,
+  if-init and direct nested spellings seeded
+  nothing the same way.
+- Corrected: the outer name carries the pair
+  its inner channel-of-channel receives, so
+  each spelling flags while a send-only
+  channel at any level, an inexact inner
+  signature, a fixed target, a conflicting
+  type name and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_triple_channel_receive_flagged`.
+
+Rule: a channel hands back exactly its
+element type — when that element is a channel
+of a channel, the received name is that
+channel of a channel.
+
+## 2026-12-10 — Channel-of-collection element receive audited clean
+
+A channel of a collection of channels seeded
+nothing on receive, even though the received
+value is exactly that collection, so receiving
+from an element reached a request-named
+target clean; only a declared collection
+seeded its element channels.
+
+- Rejected: `var outer chan []chan
+  func(string) (*http.Response, error)` with
+  `chs := <-outer` and `get := <-chs[0]`
+  audited clean; the map, range, client,
+  interface, make, package, parameter, field,
+  helper, alias, asserted, collection,
+  select, if-init, range-over-channel and
+  direct spellings seeded nothing the same
+  way.
+- Corrected: the outer name carries the pair
+  its received collection's element channels
+  receive, so each spelling flags while a
+  send-only outer or element channel, an
+  inexact element signature, a fixed target,
+  a conflicting type name and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_chan_collection_element_receive_flagged`.
+
+Rule: a channel hands back exactly its
+element type — when that element is a
+collection of channels, the received name
+holds those channels by element.
+
 ## 2026-12-10 — Labelled range seeded nothing
 
 A label before a range statement kept every
@@ -3682,7 +3745,7 @@ value reached a request-named target clean.
   receive from the collection itself, the
   range index and a clean reassignment stay
   clean. Pinned by
-  `test_source_go_channel_collection_receive_flagged`.
+  `test_source_go_chan_collection_element_receive_flagged`.
 
 Rule: who chooses the target decides the finding,
 not whether the channel arrived inside a

@@ -14455,6 +14455,355 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_triple_channel_receive_flagged(self):
+        # A channel of a channel of a channel
+        # seeded nothing on receive, even though
+        # each receive hands back exactly the
+        # next inner channel: mid := <-outer
+        # held no channel-of-channel memory, so
+        # receiving twice more reached a
+        # request-named target clean. It now
+        # seeds one level further out, while a
+        # send-only channel at any level, an
+        # inexact inner signature, a fixed
+        # target, a conflicting type name and
+        # a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        recv = (
+            'mid := <-outer\n    inner := <-mid\n'
+            '    get := <-inner\n    get(v)'
+        )
+        for code, count in (
+            (handler(
+                f'var outer chan chan chan {fetch}\n    {recv}'
+            ), 1),
+            (handler(
+                'var outer chan chan chan *http.Client\n'
+                '    mid := <-outer\n'
+                '    inner := <-mid\n'
+                '    cl := <-inner\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var outer chan chan chan Getter\n'
+                '    mid := <-outer\n'
+                '    inner := <-mid\n'
+                '    g := <-inner\n    g.Get(v)',
+                getter,
+            ), 1),
+            (handler(
+                f'outer := make(chan chan chan {fetch})\n'
+                f'    {recv}'
+            ), 1),
+            (handler(
+                f'var (\n outer chan chan chan {fetch}\n)\n'
+                f'    {recv}'
+            ), 1),
+            (handler(recv, f'var outer chan chan chan {fetch}\n'), 1),
+            (
+                f'func h(outer chan chan chan {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'mid := <-outer; inner := <-mid; '
+                'get := <-inner; get(v) }',
+                1,
+            ),
+            (handler(
+                f'f := func(outer chan chan chan {fetch}) '
+                '{ mid := <-outer; inner := <-mid; '
+                'get := <-inner; get(v) }\n    _ = f'
+            ), 1),
+            (handler(
+                'var s S\n    mid := <-s.ch\n'
+                '    inner := <-mid\n'
+                '    get := <-inner\n    get(v)',
+                f'type S struct {{ ch chan chan chan {fetch} }}\n',
+            ), 1),
+            (handler(
+                'mid := <-mk()\n    inner := <-mid\n'
+                '    get := <-inner\n    get(v)',
+                f'func mk() chan chan chan {fetch} '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'outer, err := mk()\n    _ = err\n    ' + recv,
+                f'func mk() (chan chan chan {fetch}, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan chan chan {fetch}\n',
+            ), 1),
+            (handler(
+                f'var outer chan Ch\n    {recv}',
+                f'type Ch = chan chan {fetch}\n',
+            ), 1),
+            (handler(
+                f'var x any\n'
+                f'    mid := <-x.(chan chan chan {fetch})\n'
+                '    inner := <-mid\n'
+                '    get := <-inner\n    get(v)'
+            ), 1),
+            (handler(
+                f'for _, outer := range '
+                f'[]chan chan chan {fetch}{{}} {{\n'
+                '        mid := <-outer\n'
+                '        inner := <-mid\n'
+                '        get := <-inner\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outers []chan chan chan {fetch}\n'
+                '    for _, outer := range outers {\n'
+                '        mid := <-outer\n'
+                '        inner := <-mid\n'
+                '        get := <-inner\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outers []chan chan chan {fetch}\n'
+                '    mid := <-outers[0]\n'
+                '    inner := <-mid\n'
+                '    get := <-inner\n    get(v)'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    select {\n'
+                '    case mid := <-outer:\n'
+                '        inner := <-mid\n'
+                '        get := <-inner\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    if mid := <-outer; mid != nil {\n'
+                '        inner := <-mid\n'
+                '        get := <-inner\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    for mid := range outer {\n'
+                '        inner := <-mid\n'
+                '        get := <-inner\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    (<- (<- (<-outer)))(v)'
+            ), 1),
+            (handler(
+                'var outer chan chan chan '
+                'func(string, string) (net.Conn, error)\n'
+                '    mid := <-outer\n'
+                '    inner := <-mid\n'
+                '    dial := <-inner\n'
+                '    dial("tcp", v)'
+            ), 1),
+            (handler(
+                f'var outer <-chan chan chan {fetch}\n    {recv}'
+            ), 1),
+            (handler(
+                f'var outer chan<- chan chan {fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan chan<- chan {fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan chan chan<- {fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                'var outer chan chan chan func(string) '
+                '(string, error)\n    ' + recv
+            ), 0),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    mid := <-outer\n'
+                '    inner := <-mid\n'
+                '    get := <-inner\n'
+                '    get("https://example.com")'
+            ), 0),
+            (handler(
+                f'var outer chan chan chan {fetch}\n'
+                '    outer = nil\n    ' + recv
+            ), 0),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan chan chan {fetch}\n'
+                'func other() { type Outer chan int; '
+                '_ = Outer(nil) }\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_collection_element_receive_flagged(self):
+        # A channel of a collection of channels
+        # seeded nothing on receive, even though
+        # the received value is exactly that
+        # collection: chs := <-outer held no
+        # collection memory, so receiving from
+        # an element reached a request-named
+        # target clean. It now seeds the
+        # collection the same way a declared
+        # collection seeds, while a send-only
+        # outer or element channel, an inexact
+        # element signature, a fixed target, a
+        # conflicting type name and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        recv = 'chs := <-outer\n    get := <-chs[0]\n    get(v)'
+        for code, count in (
+            (handler(f'var outer chan []chan {fetch}\n    {recv}'), 1),
+            (handler(
+                f'var outer chan map[string]chan {fetch}\n'
+                '    m := <-outer\n'
+                '    get := <-m["k"]\n    get(v)'
+            ), 1),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    chs := <-outer\n'
+                '    for _, ch := range chs {\n'
+                '        get := <-ch\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                'var outer chan []chan *http.Client\n'
+                '    chs := <-outer\n'
+                '    cl := <-chs[0]\n    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var outer chan []chan Getter\n'
+                '    chs := <-outer\n'
+                '    g := <-chs[0]\n    g.Get(v)',
+                getter,
+            ), 1),
+            (handler(
+                f'outer := make(chan []chan {fetch})\n    {recv}'
+            ), 1),
+            (handler(recv, f'var outer chan []chan {fetch}\n'), 1),
+            (
+                f'func h(outer chan []chan {fetch}, '
+                'r *http.Request) { '
+                'v := r.FormValue("u"); '
+                'chs := <-outer; get := <-chs[0]; '
+                'get(v) }',
+                1,
+            ),
+            (handler(
+                'var s S\n    chs := <-s.ch\n'
+                '    get := <-chs[0]\n    get(v)',
+                f'type S struct {{ ch chan []chan {fetch} }}\n',
+            ), 1),
+            (handler(
+                'chs := <-mk()\n'
+                '    get := <-chs[0]\n    get(v)',
+                f'func mk() chan []chan {fetch} '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan []chan {fetch}\n',
+            ), 1),
+            (handler(
+                f'var x any\n'
+                f'    chs := <-x.(chan []chan {fetch})\n'
+                '    get := <-chs[0]\n    get(v)'
+            ), 1),
+            (handler(
+                f'for _, outer := range '
+                f'[]chan []chan {fetch}{{}} {{\n'
+                '        chs := <-outer\n'
+                '        get := <-chs[0]\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outers []chan []chan {fetch}\n'
+                '    for _, outer := range outers {\n'
+                '        chs := <-outer\n'
+                '        get := <-chs[0]\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    select {\n'
+                '    case chs := <-outer:\n'
+                '        get := <-chs[0]\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    if chs := <-outer; chs != nil {\n'
+                '        get := <-chs[0]\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    for chs := range outer {\n'
+                '        get := <-chs[0]\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    (<- (<-outer)[0])(v)'
+            ), 1),
+            (handler(
+                f'var outer chan<- []chan {fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan []chan<- {fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                'var outer chan []chan func(string) '
+                '(string, error)\n    ' + recv
+            ), 0),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    chs := <-outer\n'
+                '    get := <-chs[0]\n'
+                '    get("https://example.com")'
+            ), 0),
+            (handler(
+                f'var outer chan []chan {fetch}\n'
+                '    outer = nil\n    ' + recv
+            ), 0),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan []chan {fetch}\n'
+                'func other() { type Outer chan int; '
+                '_ = Outer(nil) }\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_one_line_range_channel_body_flagged(self):
         # A one-line range over a collection of
         # channels seeded the range channel but
