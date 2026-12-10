@@ -7626,6 +7626,8 @@ def _go_package_channel_vars(
     element=None,
     cross_element=None,
     cross_receive=None,
+    cross_receive2=None,
+    cross_receive2_element=None,
 ) -> dict[str, tuple]:
     """Package-level vars holding a channel (or,
     with collection, a collection of channels)
@@ -7635,8 +7637,11 @@ def _go_package_channel_vars(
     literal, conversion, assertion, append, a
     helper returning one, another such
     package var, an element of a package
-    collection of such channels, or a receive
-    from a package outer channel holding one.
+    collection of such channels, a receive
+    from a package outer channel holding one,
+    or a double receive through a package
+    triple (or quad) outer channel, or an
+    element of a collection of those.
     Receiving from the var in a body hands
     back the element exactly as receiving
     from the local spelling does; a send-only
@@ -7681,15 +7686,29 @@ def _go_package_channel_vars(
             r"(?:\(\s*([A-Za-z_]\w*)\s*\)"
             r"|([A-Za-z_]\w*))"
         )
-        if index == 0 and cross_receive:
-            received = re.fullmatch(
-                r"<-\s*" + operand, bare
-            )
+        if index == 0 and (
+            cross_receive or cross_receive2
+            or cross_receive2_element
+        ):
+            received = _go_package_receive_name(bare)
             if received is not None:
-                return cross_receive.get(
-                    received.group(1)
-                    or received.group(2)
+                recv_name, (recv_kind, recv_count) = (
+                    received
                 )
+                if recv_count == 1 and (
+                    recv_kind == "plain"
+                ) and cross_receive:
+                    return cross_receive.get(recv_name)
+                if recv_count == 2:
+                    source = (
+                        cross_receive2
+                        if recv_kind == "plain"
+                        else cross_receive2_element
+                        if recv_kind == "element"
+                        else None
+                    )
+                    if source:
+                        return source.get(recv_name)
         if index == 0 and cross_element:
             element_read = re.fullmatch(
                 operand + r"\s*\[[^\]:]*\]", bare
@@ -10795,11 +10814,73 @@ def _go_method_value_type_map(
     }
 
 
+def _go_helper_method_value_kinds(
+    text: str,
+    known: dict[str, tuple[str, str, bool]],
+) -> dict[str, tuple[tuple[str, str, bool], int]]:
+    """Map helper names to the method value they
+    return: a helper declared to return the exact
+    signature of a client, dialer or resolver
+    method (or an alias, defined type or
+    collection of one, the pair and named-result
+    spellings included) hands back that fetch or
+    dial whatever its body builds, so a caller
+    holding the result holds the sink. The
+    result index is kept for the pair spelling.
+    A name declared with conflicting results is
+    dropped rather than guessed."""
+    kinds: dict[str, tuple | None] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 800]
+        brace = _go_body_brace_index(rest)
+        signature = rest[:brace] if brace >= 0 else rest
+        signature = signature.strip()
+        found = None
+        if signature.startswith("(") and (
+            signature.endswith(")")
+        ):
+            position = 0
+            for names, type_text in (
+                _go_typed_list_raw_slots(signature[1:-1])
+            ):
+                entry = _go_method_value_type_entry(
+                    type_text, known
+                )
+                if entry is not None:
+                    found = (entry, position)
+                    break
+                position += max(len(names), 1)
+        else:
+            entry = _go_method_value_type_entry(
+                signature, known
+            )
+            if entry is not None:
+                found = (entry, 0)
+        name = match.group(1)
+        if name in kinds and kinds[name] != found:
+            kinds[name] = None
+        else:
+            kinds[name] = found
+    return {
+        name: entry
+        for name, entry in kinds.items()
+        if entry is not None
+    }
+
+
 def _go_package_method_values(
     text: str,
     known: dict[str, tuple[str, str, bool]],
     receive=None,
     copy_source=None,
+    sources=None,
 ) -> dict[str, tuple[str, str, bool]]:
     """Method values package-level vars bind: a
     var typed as the exact signature of a client,
@@ -10811,13 +10892,274 @@ def _go_package_method_values(
     package channel collection, included), or
     initialized from another such package var
     or an element of a package collection of
-    them, holds that fetch or dial in every
+    them, from a helper returning one (or a
+    collection of them), or from a literal
+    spelling — http.Get, a remembered package
+    receiver's method, a typed collection
+    literal or make, an element of one —
+    holds that fetch or dial in every
     func body, so it seeds where the func reset
     clears the locals. A name also declared at
     package level with any other type is dropped
     rather than guessed."""
     found: dict[str, tuple[str, str, bool]] = {}
     dropped: set[str] = set()
+    sources = sources or {}
+
+    def receiver_entry(value):
+        match = re.fullmatch(
+            r"(.+)\.(Get|Post|Head|PostForm"
+            r"|DialContext|Dial|LookupHost"
+            r"|LookupIPAddr|LookupAddr"
+            r"|LookupCNAME|LookupMX|LookupNS"
+            r"|LookupTXT|LookupSRV|LookupPort)",
+            value,
+            re.DOTALL,
+        )
+        if match is None:
+            return None
+        receiver = match.group(1).strip()
+        method = match.group(2)
+        needed = _GO_EMBEDDED_METHOD_KINDS[method]
+        # The package funcs with the method's own
+        # signature: http.Get and friends, net.Dial.
+        if receiver == "http" and needed == "client":
+            return needed, method, False
+        if receiver == "net" and method == "Dial":
+            return needed, method, False
+        kinds: set[str] = set()
+        methods = None
+        bare = receiver
+        while bare.startswith("(") and bare.endswith(")"):
+            bare = bare[1:-1].strip()
+        bare = bare.lstrip("&").strip()
+        if bare == "http.DefaultClient":
+            kinds.add("client")
+        elif bare == "net.DefaultResolver":
+            kinds.add("resolver")
+        elif re.fullmatch(r"[A-Za-z_]\w*", bare):
+            kinds.update(
+                (sources.get("scalar") or {}).get(bare, ())
+            )
+            methods = (
+                sources.get("interface") or {}
+            ).get(bare)
+        else:
+            element = re.fullmatch(
+                r"([A-Za-z_]\w*)\s*\[[^\]:]*\]", bare
+            )
+            field = re.fullmatch(
+                r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", bare
+            )
+            asserted = _go_asserted_type(bare)
+            helper = _go_helper_call_name(bare)
+            if element is not None:
+                kinds.update(
+                    (sources.get("plain") or {}).get(
+                        element.group(1), ()
+                    )
+                )
+                methods = (
+                    sources.get("interface_plain") or {}
+                ).get(element.group(1))
+            elif asserted is not None:
+                entry = _go_scalar_type_entry(
+                    asserted,
+                    sources.get("alias") or {},
+                    sources.get("interface_map") or {},
+                    sources.get("embedded"),
+                    sources.get("reconcile"),
+                )
+                if entry is not None:
+                    kinds.update(entry[0])
+                    methods = entry[1]
+            elif re.match(
+                r"new\s*\(\s*(.+)\)$", bare, re.DOTALL
+            ) is not None:
+                entry = _go_scalar_type_entry(
+                    re.match(
+                        r"new\s*\(\s*(.+)\)$",
+                        bare,
+                        re.DOTALL,
+                    ).group(1),
+                    sources.get("alias") or {},
+                    sources.get("interface_map") or {},
+                    sources.get("embedded"),
+                    sources.get("reconcile"),
+                )
+                if entry is not None:
+                    kinds.update(entry[0])
+                    methods = entry[1]
+            elif helper is not None:
+                found_h = (
+                    sources.get("helper_kinds") or {}
+                ).get(helper)
+                if found_h is not None and (
+                    found_h[1] == 0
+                ):
+                    kinds.add(found_h[0])
+                found_i = (
+                    sources.get("helper_interface") or {}
+                ).get(helper)
+                if found_i is not None and (
+                    found_i[1] == 0 and not found_i[2]
+                ):
+                    methods = found_i[0]
+            elif field is not None:
+                last = bare.rsplit(".", 1)[1]
+                kind = (
+                    sources.get("field") or {}
+                ).get(last)
+                if kind is not None:
+                    kinds.add(kind)
+                methods = (
+                    sources.get("interface_field") or {}
+                ).get(last)
+            else:
+                made_new = re.match(
+                    r"new\s*\(\s*(.+)\)$",
+                    bare,
+                    re.DOTALL,
+                )
+                spelled = None
+                conversion = False
+                if made_new is not None:
+                    spelled = made_new.group(1)
+                else:
+                    expr_type = _go_package_var_expr_type(
+                        bare
+                    )
+                    if expr_type is not None:
+                        spelled, conversion = expr_type
+                if spelled is not None:
+                    entry = _go_scalar_type_entry(
+                        spelled,
+                        sources.get("alias") or {},
+                        sources.get("interface_map") or {},
+                        sources.get("embedded"),
+                        sources.get("reconcile"),
+                        conversion=conversion,
+                    )
+                    if entry is not None:
+                        kinds.update(entry[0])
+                        methods = entry[1]
+        if needed in kinds or (
+            methods is not None
+            and (needed, method) in methods
+        ):
+            return needed, method, False
+        return None
+
+    def expr_entry(part, index=0):
+        value = part.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" in inner:
+                break
+            value = inner
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            return _go_method_value_type_entry(
+                asserted, known
+            )
+        helper_element = re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"\s*\(.*\)\s*\[[^\]:]*\]",
+            value,
+            re.DOTALL,
+        )
+        if helper_element is not None:
+            found_h = (sources.get("helper") or {}).get(
+                helper_element.group(1)
+            )
+            if found_h is not None and (
+                found_h[1] == 0 and found_h[0][2]
+            ):
+                entry = found_h[0]
+                return entry[0], entry[1], False
+            return None
+        helper = _go_helper_call_name(value)
+        if helper is not None:
+            found_h = (sources.get("helper") or {}).get(
+                helper
+            )
+            if found_h is not None and (
+                found_h[1] == index
+            ):
+                return found_h[0]
+            # A helper returning the receiver itself
+            # falls through to the method spelling;
+            # make, append and a conversion fall
+            # through to their own spellings below.
+            if re.search(
+                r"\.(?:Get|Post|Head|PostForm"
+                r"|DialContext|Dial|LookupHost"
+                r"|LookupIPAddr|LookupAddr"
+                r"|LookupCNAME|LookupMX|LookupNS"
+                r"|LookupTXT|LookupSRV|LookupPort)$",
+                value,
+            ):
+                return receiver_entry(value)
+        made = re.match(r"make\s*\(\s*", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                return _go_method_value_type_entry(
+                    parts[0], known
+                )
+            return None
+        append = re.match(r"append\s*\(\s*", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if not parts:
+                return None
+            entry = expr_entry(parts[0])
+            if entry is not None and entry[2]:
+                return entry
+            held = (copy_source or {}).get(
+                parts[0].strip()
+            )
+            if held is not None and held[2]:
+                return held
+            for extra in parts[1:]:
+                entry = expr_entry(
+                    extra.rstrip(".").strip()
+                )
+                if entry is not None and not entry[2]:
+                    return entry[0], entry[1], True
+            return None
+        literal_element = re.match(
+            r"^(.*\})\s*\[[^\]:]*\]\s*$",
+            value,
+            re.DOTALL,
+        )
+        if literal_element is not None:
+            spelled = literal_element.group(1)
+            brace = spelled.find("{")
+            if brace >= 0:
+                entry = _go_method_value_type_entry(
+                    spelled[:brace].strip(), known
+                )
+                if entry is not None and entry[2]:
+                    return entry[0], entry[1], False
+            return None
+        brace = value.find("{")
+        if brace >= 0:
+            entry = _go_method_value_type_entry(
+                value[:brace].strip().lstrip("&").strip(),
+                known,
+            )
+            if entry is not None:
+                return entry
+            return receiver_entry(value)
+        conversion = re.match(
+            r"([A-Za-z_]\w*)\s*\(", value
+        )
+        if conversion is not None:
+            entry = known.get(conversion.group(1))
+            if entry is not None:
+                return entry
+        return receiver_entry(value)
 
     def add(declaration: str) -> None:
         match = re.match(
@@ -10888,6 +11230,17 @@ def _go_package_method_values(
                                 entry = (
                                     held[0], held[1], False,
                                 )
+            if entry is None and not type_text:
+                if per_name or position == 0:
+                    entry = expr_entry(
+                        parts[position]
+                        if per_name else rhs
+                    )
+                else:
+                    # One helper call handing back a
+                    # pair seeds the name at the
+                    # result's own index.
+                    entry = expr_entry(rhs, position)
             if not name or name == "_":
                 continue
             if entry is None or (
@@ -14427,6 +14780,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         6: 12, 8: 16, 10: 20,
         12: 24, 16: 26, 20: 28,
     }
+    # A double receive skips one store: through
+    # a triple outer it binds the plain channel,
+    # through a quad outer the channel of a
+    # channel, for each family; an element of a
+    # collection of those outers sits one slot
+    # after the outer's own store.
+    cross_receive2_source = {
+        0: 12, 2: 16, 4: 20,
+        6: 24, 8: 26, 10: 28,
+    }
     for _ in range(len(channel_var_specs) + 1):
         changed = False
         for spec_index, (
@@ -14445,7 +14808,24 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if receive_source is not None
                 else None
             )
-            if not cross_element and not cross_receive:
+            receive2_source = (
+                cross_receive2_source.get(spec_index)
+            )
+            cross_receive2 = (
+                package_channel_vars[receive2_source]
+                if receive2_source is not None
+                else None
+            )
+            cross_receive2_element = (
+                package_channel_vars[receive2_source + 1]
+                if receive2_source is not None
+                else None
+            )
+            if not (
+                cross_element or cross_receive
+                or cross_receive2
+                or cross_receive2_element
+            ):
                 continue
             element = None
             if elem is not None:
@@ -14464,6 +14844,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 element=element,
                 cross_element=cross_element,
                 cross_receive=cross_receive,
+                cross_receive2=cross_receive2,
+                cross_receive2_element=(
+                    cross_receive2_element
+                ),
             )
             if settled_vars != package_channel_vars[spec_index]:
                 package_channel_vars[spec_index] = settled_vars
@@ -14587,9 +14971,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             strict=True,
         )
     }
+    helper_method_values = (
+        _go_helper_method_value_kinds(
+            text, method_value_type_map
+        )
+    )
+    method_value_sources = {
+        "helper": helper_method_values,
+        "scalar": package_scalar_vars,
+        "interface": package_interface_scalar_vars,
+        "plain": package_plain_collection_vars,
+        "interface_plain": (
+            package_interface_plain_collection_vars
+        ),
+        "helper_kinds": helper_kinds,
+        "helper_interface": helper_interface_methods,
+        "alias": alias_kinds,
+        "embedded": embedded_type_map,
+        "interface_map": interface_type_map,
+        "reconcile": reconcile,
+        "field": field_name_kinds,
+        "interface_field": interface_field_name_methods,
+    }
     package_method_values = _go_package_method_values(
         text, method_value_type_map,
         receive=method_receive_sources,
+        sources=method_value_sources,
     )
     # A package method var may also be
     # initialized from another such var or an
@@ -14604,6 +15011,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 text, method_value_type_map,
                 receive=method_receive_sources,
                 copy_source=package_method_values,
+                sources=method_value_sources,
             )
         )
         if settled_method_values == package_method_values:

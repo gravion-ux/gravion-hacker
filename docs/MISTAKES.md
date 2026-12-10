@@ -4607,3 +4607,85 @@ flagged.
 Rule: who chooses the target decides the
 finding, not whether the operand rode in
 parentheses first.
+
+## 2026-12-10 — Package double receive var audited clean
+
+A package-level var initialized by
+receiving twice through a package triple
+outer channel seeded nothing in any body,
+so receiving from it reached a
+request-named target clean, while the
+same double receive held locally, and a
+single receive from a package outer
+channel, flagged; only one cross-store
+receive was seeded.
+
+- Rejected: `var outer chan chan chan
+  *http.Client` with `var ch = <-<-outer`,
+  `cl := <-ch` and `cl.Get(v)` after a
+  request read reported nothing; the
+  parenthesised, spaced, grouped,
+  reverse-order, named, helper, interface,
+  method-value, dialer,
+  element-of-collection,
+  quad-to-channel-of-channel, multi-name
+  and copy-chain spellings audited clean
+  the same way.
+- Corrected: each receive hands over the
+  next channel either way, so each
+  spelling flags its SSRF title. A
+  send-only channel at any depth, another
+  package's element, an unknown outer, a
+  conflicting var, the comma-ok name, a
+  fixed target, a wrong-family method and
+  a clean reassignment stay clean. Pinned
+  by
+  `test_source_go_package_double_receive_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many package channels
+the channel arrived through first.
+
+## 2026-12-10 — Package method helper/literal var audited clean
+
+A package-level method-value var
+initialized from a helper returning the
+exact sink signature, or from a literal
+spelling of the fetch or dial, seeded
+nothing in any body, so it reached a
+request-named target clean, while the
+same var typed as the signature, or
+copied from another such package var,
+flagged.
+
+- Rejected: `func mk() func(string)
+  (*http.Response, error)` with
+  `var get = mk()` and `get(v)` after a
+  request read reported nothing, and
+  `var get = http.Get` the same; the
+  named and collection helper results,
+  pair and named-result spellings, helper
+  element, net.Dial, remembered package,
+  interface, embedded, element, field,
+  helper, asserted, literal and new
+  receivers, typed collection literal,
+  make, append, map and named collection,
+  literal element, conversion, assertion,
+  grouped and multi-name spellings
+  audited clean the same way.
+- Corrected: the helper or literal hands
+  over the fetch either way, so each
+  spelling flags its SSRF title. Another
+  package's func, a wrong-family method,
+  an unknown receiver, a helper returning
+  another signature or declared
+  conflictingly, net.LookupHost, the
+  pair's other name, a conflicting var, a
+  fixed target and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_package_method_helper_literal_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the fetch was spelled
+as a type, a helper result or a literal
+first.

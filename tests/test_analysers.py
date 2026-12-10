@@ -23856,6 +23856,377 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_package_double_receive_var_flagged(self):
+        # A package-level var initialized by
+        # receiving twice through a package triple
+        # outer channel seeded nothing in any
+        # body, so receiving from it reached a
+        # request-named target clean, while the
+        # same double receive held locally, and a
+        # single receive from a package outer
+        # channel, flagged. Each receive hands
+        # over the next channel either way, so
+        # each spelling flags, parenthesised,
+        # spaced, grouped, reverse-order, named,
+        # helper, interface, method-value,
+        # dialer, element-of-collection,
+        # quad-to-channel-of-channel, multi-name
+        # and copy-chain values included; a
+        # send-only channel at any depth, another
+        # package's element, an unknown outer, a
+        # conflicting var, the comma-ok name, a
+        # fixed target, a wrong-family method and
+        # a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        fetch = 'func(string) (*http.Response, error)'
+        recv = 'cl := <-ch\n    cl.Get(v)'
+        triple = 'var outer chan chan chan *http.Client\n'
+        for code, count in (
+            (handler(recv, triple + 'var ch = <-<-outer\n'), 1),
+            (handler(
+                recv, triple + 'var ch = <-(<-outer)\n'
+            ), 1),
+            (handler(
+                recv, triple + 'var ch = <- <- outer\n'
+            ), 1),
+            (handler(
+                recv,
+                'var (\n'
+                '    outer chan chan chan *http.Client\n'
+                '    ch = <-<-outer\n)\n',
+            ), 1),
+            (handler(
+                recv, 'var ch = <-<-outer\n' + triple
+            ), 1),
+            (handler(
+                recv,
+                'type Outer chan chan chan *http.Client\n'
+                'var outer Outer\nvar ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                recv,
+                'func mk() chan chan chan *http.Client '
+                '{ return nil }\n'
+                'var outer = mk()\nvar ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                'g := <-ch\n    g.Get(v)',
+                getter
+                + 'var outer chan chan chan Getter\n'
+                'var ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                'get := <-ch\n    get(v)',
+                f'var outer chan chan chan {fetch}\n'
+                'var ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                'd := <-ch\n    d.Dial("tcp", v)',
+                'var outer chan chan chan *net.Dialer\n'
+                'var ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                recv,
+                'var outers []chan chan chan *http.Client\n'
+                'var ch = <-<-outers[0]\n',
+            ), 1),
+            (handler(
+                'mid := <-ch\n    cl := <-mid\n'
+                '    cl.Get(v)',
+                'var outer chan chan chan chan '
+                '*http.Client\nvar ch = <-<-outer\n',
+            ), 1),
+            (handler(
+                'cl := <-ch2\n    cl.Get(v)',
+                triple
+                + 'var ch, ch2 = <-<-outer, <-<-outer\n',
+            ), 1),
+            (handler(
+                'cl := <-ch2\n    cl.Get(v)',
+                triple
+                + 'var ch = <-<-outer\nvar ch2 = ch\n',
+            ), 1),
+            (handler(
+                recv,
+                'var outer chan<- chan chan *http.Client\n'
+                'var ch = <-<-outer\n',
+            ), 0),
+            (handler(
+                recv,
+                'var outer chan chan<- chan *http.Client\n'
+                'var ch = <-<-outer\n',
+            ), 0),
+            (handler(
+                recv,
+                'var outer chan chan chan<- *http.Client\n'
+                'var ch = <-<-outer\n',
+            ), 0),
+            (handler(
+                recv,
+                'var outer chan chan chan *other.Client\n'
+                'var ch = <-<-outer\n',
+            ), 0),
+            (handler(recv, 'var ch = <-<-mystery\n'), 0),
+            (handler(
+                recv,
+                triple
+                + 'var ch = <-<-outer\nvar ch string\n',
+            ), 0),
+            (handler(
+                'cl := <-ok\n    cl.Get(v)',
+                triple + 'var ch, ok = <-<-outer\n',
+            ), 0),
+            (handler(
+                'cl := <-ch\n'
+                '    cl.Get("https://example.com")',
+                triple + 'var ch = <-<-outer\n',
+            ), 0),
+            (handler(
+                'd := <-ch\n    d.Dial("tcp", v)',
+                triple + 'var ch = <-<-outer\n',
+            ), 0),
+            (handler(
+                'ch = nil\n    ' + recv,
+                triple + 'var ch = <-<-outer\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_method_helper_literal_flagged(self):
+        # A package-level method-value var
+        # initialized from a helper returning the
+        # exact sink signature, or from a literal
+        # spelling of the fetch or dial, seeded
+        # nothing in any body, so it reached a
+        # request-named target clean, while the
+        # same var typed as the signature, or
+        # copied from another such package var,
+        # flagged. The helper or literal hands
+        # over the fetch either way, so each
+        # spelling flags, named and collection
+        # helper results, the pair and
+        # named-result spellings, a helper element,
+        # http.Get and net.Dial, a remembered
+        # package, interface, embedded, element,
+        # field, helper, asserted, literal and
+        # new receiver, a typed collection
+        # literal, make, append, map and named
+        # collection, a literal element, a
+        # conversion, an assertion, grouped and
+        # multi-name values included; another
+        # package's func, a wrong-family method,
+        # an unknown receiver, a helper returning
+        # another signature or declared
+        # conflictingly, net.LookupHost, the
+        # pair's other name, a conflicting var, a
+        # fixed target and a clean reassignment
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        helper = (
+            f'func mk() {fetch} {{ return nil }}\n'
+        )
+        for code, count in (
+            (handler('get(v)', helper + 'var get = mk()\n'), 1),
+            (handler(
+                'get(v)',
+                'type Fetch = ' + fetch + '\n'
+                'func mk() Fetch { return nil }\n'
+                'var get = mk()\n',
+            ), 1),
+            (handler(
+                'gets[0](v)',
+                f'func mk() []{fetch} {{ return nil }}\n'
+                'var gets = mk()\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'func mk() ({fetch}, error) '
+                '{ return nil, nil }\n'
+                'var get, err = mk()\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'func mk() (error, {fetch}) '
+                '{ return nil, nil }\n'
+                'var err, get = mk()\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'func mk() (get {fetch}) {{ return }}\n'
+                'var get = mk()\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'func mk() []{fetch} {{ return nil }}\n'
+                'var get = mk()[0]\n',
+            ), 1),
+            (handler('get(v)', 'var get = http.Get\n'), 1),
+            (handler('get(v)', 'var get = (http.Get)\n'), 1),
+            (handler(
+                'dial("tcp", v)', 'var dial = net.Dial\n'
+            ), 1),
+            (handler(
+                'get(v)',
+                'var cl = &http.Client{}\n'
+                'var get = cl.Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'var get = http.DefaultClient.Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'type Getter interface { '
+                'Get(string) (*http.Response, error) }\n'
+                'var g Getter\nvar get = g.Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'type S struct { *http.Client }\n'
+                'var s S\nvar get = s.Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'var cls []*http.Client\n'
+                'var get = cls[0].Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'type S struct { fetch *http.Client }\n'
+                'var s S\nvar get = s.fetch.Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'func mk() *http.Client { return nil }\n'
+                'var get = mk().Get\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'var x any\n'
+                'var get = x.(*http.Client).Get\n',
+            ), 1),
+            (handler(
+                'get(v)', 'var get = (&http.Client{}).Get\n'
+            ), 1),
+            (handler(
+                'get(v)', 'var get = new(http.Client).Get\n'
+            ), 1),
+            (handler(
+                'gets[0](v)',
+                f'var gets = []{fetch}{{http.Get}}\n',
+            ), 1),
+            (handler(
+                'gets[0](v)',
+                f'var gets = make([]{fetch}, 0)\n',
+            ), 1),
+            (handler(
+                'gets[0](v)',
+                f'var gets = append([]{fetch}{{}}'
+                ', http.Get)\n',
+            ), 1),
+            (handler(
+                'gets["k"](v)',
+                f'var gets = map[string]{fetch}{{}}' + '\n',
+            ), 1),
+            (handler(
+                'gets[0](v)',
+                'type Gets []' + fetch + '\n'
+                'var gets = Gets{}\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'var get = []{fetch}{{http.Get}}[0]\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'type Fetch ' + fetch + '\n'
+                'var get = Fetch(http.Get)\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                f'var x any\nvar get = x.({fetch})\n',
+            ), 1),
+            (handler(
+                'get(v)',
+                'var (\n    get = http.Get\n)\n',
+            ), 1),
+            (handler(
+                'get2(v)',
+                'var get, get2 = http.Get, http.Head\n',
+            ), 1),
+            (handler(
+                'get2(v)',
+                helper
+                + 'var get = mk()\nvar get2 = get\n',
+            ), 1),
+            (handler('get(v)', 'var get = other.Get\n'), 0),
+            (handler(
+                'dial("tcp", v)',
+                'var cl = &http.Client{}\n'
+                'var dial = cl.Dial\n',
+            ), 0),
+            (handler('get(v)', 'var get = mystery.Get\n'), 0),
+            (handler(
+                'get(v)',
+                'func mk() func(string) error '
+                '{ return nil }\nvar get = mk()\n',
+            ), 0),
+            (handler(
+                'get(v)',
+                helper
+                + 'func mk() string { return "" }\n'
+                'var get = mk()\n',
+            ), 0),
+            (handler(
+                'lookup(v)', 'var lookup = net.LookupHost\n'
+            ), 0),
+            (handler(
+                'err(v)',
+                f'func mk() ({fetch}, error) '
+                '{ return nil, nil }\n'
+                'var get, err = mk()\n',
+            ), 0),
+            (handler(
+                'get(v)',
+                'var get = http.Get\nvar get string\n',
+            ), 0),
+            (handler(
+                'get("https://example.com")',
+                'var get = http.Get\n',
+            ), 0),
+            (handler(
+                'get = nil\n    get(v)',
+                'var get = http.Get\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
