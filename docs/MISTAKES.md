@@ -4753,3 +4753,63 @@ taken from a remembered receiver, flagged.
 Rule: who chooses the target decides the
 finding, not whether the fetch was held
 locally or at package level first.
+
+## 2026-12-11 — Received nested collection audited clean
+
+A nested collection received from a channel
+holding one seeded in no position, so ranging
+or indexing it reached a request-named target
+clean, while the same collection held in a
+var, and a plain collection received the same
+way, flagged; only the held spelling seeded
+the inner collection.
+
+- Rejected: `var ch chan [][]*http.Client`
+  with `grid := <-ch` and ranging `grid` then
+  its row and `cl.Get(v)` after a request read
+  reported nothing; the package, double
+  receive, named, map, dialer, interface,
+  parameter, helper, field, element, asserted,
+  make, direct range, select, comma-ok and
+  copy spellings seeded nothing the same way.
+- Corrected: the receive hands over the nested
+  collection either way, so each spelling flags
+  while a send-only channel, another package's
+  element, an unknown channel, the comma-ok
+  name, a conflicting var, a fixed target, a
+  wrong-family method, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_received_nested_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+arrived through a channel first.
+
+## 2026-12-11 — Double-received channel collection audited clean
+
+A channel collection double-received through
+an outer channel seeded in no position, so
+receiving from its element reached a
+request-named target clean, while a single
+receive into the same collection flagged; only
+the single receive seeded the collection.
+
+- Rejected: `var outer chan chan []chan
+  *http.Client` with `coll := <-<-outer` and
+  `cl := <-coll[0]` and `cl.Get(v)` after a
+  request read reported nothing; the package,
+  interface, method-value, named, helper,
+  field, element, range and select spellings
+  seeded nothing the same way.
+- Corrected: each receive hands over the next
+  value either way, so each spelling flags
+  while a send-only channel at either depth,
+  another package's element, an unknown outer,
+  a conflicting var, a fixed target, a
+  wrong-family method and clean reassignments
+  stay clean. Pinned by
+  `test_source_go_double_receive_channel_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many outer channels the
+channel collection arrived through first.
