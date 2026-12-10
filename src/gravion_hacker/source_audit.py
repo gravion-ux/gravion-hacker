@@ -6825,13 +6825,15 @@ def _go_package_var_declarations(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"\s+(.+)$",
+            r"(?:\s+(.+)|(=.*))$",
             declaration.strip(),
             re.DOTALL,
         )
         if match is None:
             return
-        type_text, _eq, rhs = match.group(2).partition("=")
+        type_text, _eq, rhs = (
+            match.group(2) or match.group(3)
+        ).partition("=")
         declarations.append((
             [name.strip() for name in match.group(1).split(",")],
             type_text.strip(),
@@ -6862,8 +6864,10 @@ def _go_package_var_declarations(
                         add(statement)
                 elif re.fullmatch(r"var\s*\(", statement):
                     in_var_block = True
-                elif statement.startswith("var ("):
-                    rest = statement[5:].strip()
+                elif re.match(r"var\s*\(", statement):
+                    rest = statement[
+                        statement.index("(") + 1:
+                    ].strip()
                     if rest.endswith(")") and (
                         rest.count(")") > rest.count("(")
                     ):
@@ -6872,8 +6876,8 @@ def _go_package_var_declarations(
                         in_var_block = True
                         if rest:
                             add(rest)
-                elif statement.startswith("var "):
-                    add(statement[4:])
+                elif re.match(r"var\s", statement):
+                    add(statement[3:].strip())
         depth = max(
             0, depth + line.count("{") - line.count("}")
         )
@@ -7236,6 +7240,29 @@ def _go_package_var_expr_type(value):
     return None
 
 
+def _go_package_receive_name(rhs):
+    """Channel a package initializer receives
+    from, as (name, is-element): a plain
+    receive, or a receive from an element of
+    a channel collection. Anything else
+    receives from no remembered channel."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    received = re.fullmatch(
+        r"<-\s*([A-Za-z_]\w*)", value
+    )
+    if received is not None:
+        return received.group(1), False
+    element = re.fullmatch(
+        r"<-\s*([A-Za-z_]\w*)\s*\[[^\]:]*\]",
+        value,
+    )
+    if element is not None:
+        return element.group(1), True
+    return None
+
+
 def _go_scalar_expr_entry(
     rhs,
     known,
@@ -7411,6 +7438,8 @@ def _go_package_plain_collection_vars(
     reconcile=None,
     helper_collection=None,
     helper_interface=None,
+    receive=None,
+    element_receive=None,
 ):
     """Package-level vars holding a plain
     collection of the sink, as (network kinds,
@@ -7418,8 +7447,11 @@ def _go_package_plain_collection_vars(
     named or unnamed collection, or
     initialized from its literal, make,
     conversion, assertion, append, a helper
-    returning one, or another such package
-    var. Ranging or indexing the var in a body
+    returning one, another such package var,
+    or a receive from a package channel (or
+    an element of a package channel
+    collection) holding one. Ranging or
+    indexing the var in a body
     hands back the element exactly as the
     local spelling does."""
 
@@ -7429,6 +7461,14 @@ def _go_package_plain_collection_vars(
                 type_text, alias_kinds,
                 interface_type_map, reconcile,
             )
+        if index == 0:
+            received = _go_package_receive_name(rhs)
+            if received is not None:
+                source = (
+                    element_receive if received[1]
+                    else receive
+                )
+                return (source or {}).get(received[0])
         entry = _go_plain_collection_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, reconcile,
@@ -7477,6 +7517,8 @@ def _go_package_scalar_vars(
     helper_kinds=None,
     helper_embedded=None,
     helper_interface=None,
+    receive=None,
+    element_receive=None,
 ):
     """Package-level vars holding the sink
     itself, as (network kinds, interface
@@ -7486,7 +7528,11 @@ def _go_package_scalar_vars(
     or initialized from its constructor, new,
     a default value, an assertion, a helper
     returning it, another such package var,
-    or an element of a package collection.
+    an element of a package collection, or a
+    receive from a package channel (or an
+    element of a package channel collection)
+    holding it, at the first name of a
+    comma-ok pair only.
     Using the var in a body reaches the sink
     exactly as the local spelling does."""
 
@@ -7497,6 +7543,14 @@ def _go_package_scalar_vars(
                 interface_type_map, embedded_type_map,
                 reconcile,
             )
+        if index == 0:
+            received = _go_package_receive_name(rhs)
+            if received is not None:
+                source = (
+                    element_receive if received[1]
+                    else receive
+                )
+                return (source or {}).get(received[0])
         entry = _go_scalar_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, embedded_type_map,
@@ -7991,13 +8045,15 @@ def _go_package_nested_vars(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"\s+(.+)$",
+            r"(?:\s+(.+)|(=.*))$",
             declaration.strip(),
             re.DOTALL,
         )
         if match is None:
             return
-        type_text, _eq, rhs = match.group(2).partition("=")
+        type_text, _eq, rhs = (
+            match.group(2) or match.group(3)
+        ).partition("=")
         type_text = type_text.strip()
         rhs = rhs.strip()
         names = [
@@ -8090,8 +8146,10 @@ def _go_package_nested_vars(
                         add(statement)
                 elif re.fullmatch(r"var\s*\(", statement):
                     in_var_block = True
-                elif statement.startswith("var ("):
-                    rest = statement[5:].strip()
+                elif re.match(r"var\s*\(", statement):
+                    rest = statement[
+                        statement.index("(") + 1:
+                    ].strip()
                     if rest.endswith(")") and (
                         rest.count(")") > rest.count("(")
                     ):
@@ -8100,8 +8158,8 @@ def _go_package_nested_vars(
                         in_var_block = True
                         if rest:
                             add(rest)
-                elif statement.startswith("var "):
-                    add(statement[4:])
+                elif re.match(r"var\s", statement):
+                    add(statement[3:].strip())
         depth = max(
             0, depth + line.count("{") - line.count("}")
         )
@@ -10705,12 +10763,17 @@ def _go_method_value_type_map(
 def _go_package_method_values(
     text: str,
     known: dict[str, tuple[str, str, bool]],
+    receive=None,
+    element_receive=None,
 ) -> dict[str, tuple[str, str, bool]]:
     """Method values package-level vars bind: a
     var typed as the exact signature of a client,
     dialer or resolver method (or an alias or
     collection of one), grouped spellings
-    included, holds that fetch or dial in every
+    included, or initialized by receiving one
+    from a package channel (or an element of
+    a package channel collection), holds that
+    fetch or dial in every
     func body, so it seeds where the func reset
     clears the locals. A name also declared at
     package level with any other type is dropped
@@ -10721,19 +10784,46 @@ def _go_package_method_values(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"\s+(.+)$",
+            r"(?:\s+(.+)|(=.*))$",
             declaration.strip(),
             re.DOTALL,
         )
         if match is None:
             return
-        type_text = match.group(2).partition("=")[0].strip()
-        entry = (
+        type_text, _eq, rhs = (
+            match.group(2) or match.group(3)
+        ).partition("=")
+        type_text = type_text.strip()
+        rhs = rhs.strip()
+        typed_entry = (
             _go_method_value_type_entry(type_text, known)
             if type_text else None
         )
-        for name in match.group(1).split(","):
-            name = name.strip()
+        names = [
+            name.strip()
+            for name in match.group(1).split(",")
+        ]
+        parts = _go_split_args(rhs) if rhs else []
+        per_name = (
+            len(names) > 1 and not type_text
+            and len(parts) == len(names)
+        )
+        for position, name in enumerate(names):
+            entry = typed_entry
+            if entry is None and not type_text and (
+                per_name or position == 0
+            ):
+                received = _go_package_receive_name(
+                    parts[position] if per_name else rhs
+                )
+                if received is not None:
+                    source = (
+                        element_receive if received[1]
+                        else receive
+                    )
+                    entry = (source or {}).get(
+                        received[0]
+                    )
             if not name or name == "_":
                 continue
             if entry is None or (
@@ -10768,8 +10858,10 @@ def _go_package_method_values(
                         add(statement)
                 elif re.fullmatch(r"var\s*\(", statement):
                     in_var_block = True
-                elif statement.startswith("var ("):
-                    rest = statement[5:].strip()
+                elif re.match(r"var\s*\(", statement):
+                    rest = statement[
+                        statement.index("(") + 1:
+                    ].strip()
                     if rest.endswith(")") and (
                         rest.count(")") > rest.count("(")
                     ):
@@ -10778,8 +10870,8 @@ def _go_package_method_values(
                         in_var_block = True
                         if rest:
                             add(rest)
-                elif statement.startswith("var "):
-                    add(statement[4:])
+                elif re.match(r"var\s", statement):
+                    add(statement[3:].strip())
         depth = max(
             0, depth + line.count("{") - line.count("}")
         )
@@ -11309,13 +11401,15 @@ def _go_package_method_value_channels(
     def add(declaration: str) -> None:
         match = re.match(
             r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-            r"\s+(.+)$",
+            r"(?:\s+(.+)|(=.*))$",
             declaration.strip(),
             re.DOTALL,
         )
         if match is None:
             return
-        type_text = match.group(2).partition("=")[0].strip()
+        type_text = (
+            match.group(2) or match.group(3)
+        ).partition("=")[0].strip()
         entry = None
         if type_text:
             # Level 0 is a channel of the method
@@ -11494,8 +11588,10 @@ def _go_package_method_value_channels(
                         add(statement)
                 elif re.fullmatch(r"var\s*\(", statement):
                     in_var_block = True
-                elif statement.startswith("var ("):
-                    rest = statement[5:].strip()
+                elif re.match(r"var\s*\(", statement):
+                    rest = statement[
+                        statement.index("(") + 1:
+                    ].strip()
                     if rest.endswith(")") and (
                         rest.count(")") > rest.count("(")
                     ):
@@ -11504,8 +11600,8 @@ def _go_package_method_value_channels(
                         in_var_block = True
                         if rest:
                             add(rest)
-                elif statement.startswith("var "):
-                    add(statement[4:])
+                elif re.match(r"var\s", statement):
+                    add(statement[3:].strip())
         depth = max(
             0, depth + line.count("{") - line.count("}")
         )
@@ -14310,6 +14406,92 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 changed = True
         if not changed:
             break
+    # A package var may also be initialized by
+    # receiving the sink itself (or a plain
+    # collection or method value of it) from a
+    # package channel, or from an element of a
+    # package channel collection: the channel
+    # pair's scalar slot binds the scalar var
+    # and its collection slot the collection
+    # var, exactly as receiving locally does.
+    # The plain stores settle again now that
+    # the channel stores have, so a received
+    # collection feeding an element read, or a
+    # received value copied on, binds in turn.
+    def receive_entries(spec_index, slot):
+        entries = {}
+        for name, pair in (
+            package_channel_vars[spec_index].items()
+        ):
+            if pair[slot]:
+                entries[name] = pair[slot]
+        return entries
+
+    def merged_receive(network, interface):
+        merged = {}
+        for name in set(network) | set(interface):
+            merged[name] = (
+                frozenset(network.get(name, ())),
+                interface.get(name),
+            )
+        return merged
+
+    def method_receive(spec_index):
+        entries = {}
+        for name, pair in (
+            package_channel_vars[spec_index].items()
+        ):
+            for slot, is_collection in (
+                (0, False), (1, True),
+            ):
+                if pair[slot] is not None:
+                    entries[name] = (
+                        pair[slot][0], pair[slot][1],
+                        is_collection,
+                    )
+        return entries
+
+    (
+        package_plain_collection_vars,
+        package_interface_plain_collection_vars,
+    ) = _go_package_plain_collection_vars(
+        text, alias_kinds, interface_type_map,
+        reconcile, helper_collection_kinds,
+        helper_interface_methods,
+        receive=merged_receive(
+            receive_entries(0, 1),
+            receive_entries(2, 1),
+        ),
+        element_receive=merged_receive(
+            receive_entries(1, 1),
+            receive_entries(3, 1),
+        ),
+    )
+    (
+        package_scalar_vars,
+        package_interface_scalar_vars,
+    ) = _go_package_scalar_vars(
+        text, alias_kinds, interface_type_map,
+        embedded_type_map, reconcile,
+        package_plain_collection_vars,
+        package_interface_plain_collection_vars,
+        package_embedded_collection_vars,
+        helper_kinds, helper_embedded_kinds,
+        helper_interface_methods,
+        receive=merged_receive(
+            receive_entries(0, 0),
+            receive_entries(2, 0),
+        ),
+        element_receive=merged_receive(
+            receive_entries(1, 0),
+            receive_entries(3, 0),
+        ),
+    )
+    package_method_values = _go_package_method_values(
+        text, method_value_type_map,
+        receive=method_receive(4),
+        element_receive=method_receive(5),
+    )
     # A helper returning a collection of method
     # values hands the sink back by element, so
     # its result is remembered like a held
@@ -24923,11 +25105,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             elif decl_line == ")" and in_var_block:
                 in_var_block = False
                 decl_line = ""
-            elif decl_line.startswith("var ("):
+            elif re.match(r"var\s*\(", decl_line):
                 in_var_block = True
-                decl_line = decl_line[5:].strip()
-            elif decl_line.startswith("var "):
-                decl_line = decl_line[4:].strip()
+                decl_line = decl_line[
+                    decl_line.index("(") + 1:
+                ].strip()
+            elif re.match(r"var\s", decl_line):
+                decl_line = decl_line[3:].strip()
             elif in_var_block:
                 if decl_line.endswith(")"):
                     in_var_block = False
@@ -24936,13 +25120,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 decl_line = ""
             var_decl = re.match(
                 r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
-                r"\s+(.+)$",
+                r"(?:\s+(.+)|(=.*))$",
                 decl_line,
                 re.DOTALL,
             ) if decl_line else None
             if var_decl is not None:
                 type_text, _eq, decl_rhs = (
-                    var_decl.group(2).partition("=")
+                    (
+                        var_decl.group(2)
+                        or var_decl.group(3)
+                    ).partition("=")
                 )
                 type_text = type_text.strip()
                 if in_var_block:

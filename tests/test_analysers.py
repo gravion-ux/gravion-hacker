@@ -18175,6 +18175,158 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_no_space_var_declaration_flagged(self):
+        # A var declaration written without the
+        # usual spaces — var cl=&http.Client{},
+        # var(cl *http.Client), a tab after var,
+        # a grouped or multi-name entry joined
+        # straight to its initializer — parsed
+        # in no package store, so the value
+        # seeded nothing and reached a
+        # request-named target clean, while the
+        # spaced spelling flagged. Spacing is
+        # not part of the declaration, so each
+        # spelling flags, scalar, collection,
+        # channel, interface, method-value,
+        # embedded and nested values included;
+        # another package's value, an unknown
+        # initializer, a conflicting var, a
+        # fixed target, a clean reassignment
+        # and a wrong-family method stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+
+            (handler('cl.Get(v)','var cl=&http.Client{}\n'),1),
+            (handler('cl2.Get(v)','var cl *http.Client\nvar cl2=cl\n'),1),
+            (handler('cl.Get(v)','func mk() *http.Client { return nil }\nvar cl=mk()\n'),1),
+            (handler('cl := <-ch\n    cl.Get(v)','var ch=make(chan *http.Client)\n'),1),
+            (handler('cl := <-ch2\n    cl.Get(v)','var ch chan *http.Client\nvar ch2=ch\n'),1),
+            (handler('cls[0].Get(v)','var cls=[]*http.Client{}\n'),1),
+            (handler('cls2[0].Get(v)','var cls []*http.Client\nvar cls2=cls\n'),1),
+            (handler('e.Get(v)','type E struct { *http.Client }\nvar e=E{}\n'),1),
+            (handler('cl.Get(v)','var(cl *http.Client)\n'),1),
+            (handler('cl.Get(v)','var(cl=&http.Client{})\n'),1),
+            (handler('cl.Get(v)','var\tcl *http.Client\n'),1),
+            (handler('cl.Get(v)','var\tcl=&http.Client{}\n'),1),
+            (handler('cl2.Get(v)','var (\n    cl *http.Client\n    cl2=cl\n)\n'),1),
+            (handler('cl2.Get(v)','var (cl *http.Client; cl2=cl)\n'),1),
+            (handler('cl2.Get(v)','var cl *http.Client; var cl2=cl\n'),1),
+            (handler('cl2.Get(v)','var cl *http.Client\nvar a,cl2=1,cl\n'),1),
+            (handler('cl.Get(v)','var cls map[string]*http.Client\nvar cl,ok=cls["k"]\n'),1),
+            (handler('g2.Get(v)',getter+'var g Getter\nvar g2=g\n'),1),
+            (handler('get(v)',f'var(get {fetch})\n'),1),
+            (handler('get(v)',f'var\tget {fetch}\n'),1),
+            (handler('get := <-ch\n    get(v)',f'var(ch chan {fetch})\n'),1),
+            (handler(
+                'for _, cls := range pools {\n'
+                '        cls[0].Get(v)\n    }',
+                'type Pools [][]*http.Client\n'
+                'func mk() Pools { return nil }\n'
+                'var pools=mk()\n',
+            ), 1),
+            (handler('var(cl *http.Client)\n    cl.Get(v)'),1),
+            (handler('var\tcl *http.Client\n    cl.Get(v)'),1),
+            (handler('cl.Get(v)','var cl=&other.Client{}\n'),0),
+            (handler('cl.Get(v)','var cl=mystery\n'),0),
+            (handler('cl.Get(v)','var cl=&http.Client{}\nvar cl string\n'),0),
+            (handler('cl.Get("https://example.com")','var cl=&http.Client{}\n'),0),
+            (handler('cl = nil\n    cl.Get(v)','var cl=&http.Client{}\n'),0),
+            (handler('d.Get(v)','var d=&net.Dialer{}\n'),0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_channel_receive_var_flagged(self):
+        # A package-level var initialized by
+        # receiving the sink itself from a
+        # package channel seeded nothing in any
+        # body, so it reached a request-named
+        # target clean, while the same receive
+        # held locally flagged; only a channel
+        # var received across stores was seeded.
+        # The receive hands over the value
+        # either way, so each spelling flags,
+        # dialer, resolver, interface, embedded,
+        # plain-collection and method-value
+        # values, an element of a channel
+        # collection and a cross-store channel
+        # included; a send-only channel, another
+        # package's element, an unknown channel,
+        # a conflicting var, the comma-ok name,
+        # a fixed target, a clean reassignment
+        # and a wrong-family method stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar cl = <-ch\n'),1),
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar cl = (<-ch)\n'),1),
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar cl = <- ch\n'),1),
+            (handler('cl.Get(v)','var cl = <-ch\nvar ch chan *http.Client\n'),1),
+            (handler('cl.Get(v)','var (\n    ch chan *http.Client\n    cl = <-ch\n)\n'),1),
+            (handler('cl.Get(v)','func mk() chan *http.Client { return nil }\nvar ch = mk()\nvar cl = <-ch\n'),1),
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar ch2 = ch\nvar cl = <-ch2\n'),1),
+            (handler('cl.Get(v)','type Ch chan *http.Client\nvar ch Ch\nvar cl = <-ch\n'),1),
+            (handler('cl.Get(v)','type Cli = *http.Client\nvar ch chan Cli\nvar cl = <-ch\n'),1),
+            (handler('cl.Get(v)','var chs []chan *http.Client\nvar cl = <-chs[0]\n'),1),
+            (handler('cl.Get(v)','var chs map[string]chan *http.Client\nvar cl = <-chs["k"]\n'),1),
+            (handler('cl.Get(v)','var outer chan chan *http.Client\nvar ch = <-outer\nvar cl = <-ch\n'),1),
+            (handler('cl.Get(v)','var pool []chan *http.Client\nvar ch = pool[0]\nvar cl = <-ch\n'),1),
+            (handler('cl2.Get(v)','var ch chan *http.Client\nvar cl = <-ch\nvar cl2 = cl\n'),1),
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar cl, ok = <-ch\n'),1),
+            (handler('d.Dial("tcp", v)','var ch chan *net.Dialer\nvar d = <-ch\n'),1),
+            (handler('rs.LookupHost(r.Context(), v)','var ch chan *net.Resolver\nvar rs = <-ch\n'),1),
+            (handler('g.Get(v)',getter+'var ch chan Getter\nvar g = <-ch\n'),1),
+            (handler('g.Get(v)',getter+'var chs []chan Getter\nvar g = <-chs[0]\n'),1),
+            (handler('e.Get(v)','type E struct { *http.Client }\nvar ch chan E\nvar e = <-ch\n'),1),
+            (handler('cls[0].Get(v)','var ch chan []*http.Client\nvar cls = <-ch\n'),1),
+            (handler('cls[0].Get(v)','var chs []chan []*http.Client\nvar cls = <-chs[0]\n'),1),
+            (handler('cl.Get(v)','var ch chan []*http.Client\nvar cls = <-ch\nvar cl = cls[0]\n'),1),
+            (handler('gs[0].Get(v)',getter+'var ch chan []Getter\nvar gs = <-ch\n'),1),
+            (handler('get(v)',f'var ch chan {fetch}\nvar get = <-ch\n'),1),
+            (handler('get(v)',f'var chs []chan {fetch}\nvar get = <-chs[0]\n'),1),
+            (handler('gets[0](v)',f'var ch chan []{fetch}\nvar gets = <-ch\n'),1),
+            (handler('dial("tcp", v)','var ch chan func(string, string) (net.Conn, error)\nvar dial = <-ch\n'),1),
+            (handler('cl.Get(v)','var ch chan<- *http.Client\nvar cl = <-ch\n'),0),
+            (handler('cl.Get(v)','var ch chan *other.Client\nvar cl = <-ch\n'),0),
+            (handler('cl.Get(v)','var cl = <-mystery\n'),0),
+            (handler('cl.Get(v)','var ch chan *http.Client\nvar cl = <-ch\nvar cl string\n'),0),
+            (handler('ok.Get(v)','var ch chan *http.Client\nvar cl, ok = <-ch\n'),0),
+            (handler('cl.Get("https://example.com")','var ch chan *http.Client\nvar cl = <-ch\n'),0),
+            (handler('cl = nil\n    cl.Get(v)','var ch chan *http.Client\nvar cl = <-ch\n'),0),
+            (handler('d.Get(v)','var ch chan *net.Dialer\nvar d = <-ch\n'),0),
+            (handler('get(v)',f'var ch chan<- {fetch}\nvar get = <-ch\n'),0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_brace_case_range_flagged(self):
         # A range header riding after a block
         # brace or a case colon on the same line

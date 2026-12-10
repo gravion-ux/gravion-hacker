@@ -4407,3 +4407,68 @@ flagged.
 Rule: who chooses the target decides the
 finding, not whether the channel arrived
 through a package outer channel first.
+
+## 2026-12-10 — No-space var declaration audited clean
+
+A var declaration written without the
+usual spaces parsed in no package store,
+so the value seeded nothing in any body
+and reached a request-named target clean,
+while the spaced spelling flagged.
+
+- Rejected: `var cl=&http.Client{}` with
+  `cl.Get(v)` after a request read reported
+  nothing; the copy, helper, channel-make,
+  collection, embedded, `var(cl ...)`
+  grouped, tab-after-var, grouped-entry,
+  semicolon, multi-name, comma-ok,
+  interface, method-value, method-value
+  channel, nested-helper and local grouped
+  spellings audited clean the same way.
+- Corrected: spacing is not part of the
+  declaration, so each spelling flags its
+  SSRF title. Another package's value, an
+  unknown initializer, a conflicting var,
+  a fixed target, a wrong-family method
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_no_space_var_declaration_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the declaration was
+spaced the usual way.
+
+## 2026-12-10 — Package channel receive var audited clean
+
+A package-level var initialized by
+receiving the sink itself from a package
+channel seeded nothing in any body, so it
+reached a request-named target clean,
+while the same receive held locally
+flagged; only a channel var received
+across stores was seeded.
+
+- Rejected: `var ch chan *http.Client`
+  with `var cl = <-ch` and `cl.Get(v)`
+  after a request read reported nothing;
+  the parenthesised, spaced, reverse-order,
+  grouped, helper-channel, copy, named,
+  alias-element, channel-collection
+  element, cross-store channel, chained
+  copy, comma-ok, dialer, resolver,
+  interface, embedded, plain-collection
+  and method-value spellings audited clean
+  the same way.
+- Corrected: the receive hands over the
+  value either way, so each spelling flags
+  its SSRF title. A send-only channel,
+  another package's element, an unknown
+  channel, a conflicting var, the comma-ok
+  name, a fixed target, a wrong-family
+  method and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_package_channel_receive_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the value arrived
+through a package channel first.
