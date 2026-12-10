@@ -6892,14 +6892,20 @@ def _go_package_vars_by_classifier(text: str, classify):
             wait = False
             for index, _name in enumerate(names):
                 entry_rhs = parts[index] if per_name else rhs
-                bare = entry_rhs.strip().lstrip("&").strip()
-                if (
-                    not type_text
-                    and re.fullmatch(r"[A-Za-z_]\w*", bare)
-                    and bare in declared
-                    and bare not in found
-                    and bare not in dropped
+                referenced = (
+                    set(re.findall(
+                        r"[A-Za-z_]\w*", entry_rhs
+                    )) & declared
+                ) - set(names)
+                if not type_text and any(
+                    ref not in found and ref not in dropped
+                    for ref in referenced
                 ):
+                    # A copy, append or element read
+                    # naming another package var
+                    # settles once that name does,
+                    # whichever order they are
+                    # declared in.
                     wait = True
                 entries.append(
                     classify(type_text, entry_rhs, found)
@@ -7047,6 +7053,374 @@ def _go_package_unnamed_map_vars(
         return _go_unnamed_map_expr_kinds(
             rhs, alias_kinds, interface_type_map,
             embedded_type_map, reconcile,
+        )
+
+    found = _go_package_vars_by_classifier(text, classify)
+    network = {
+        name: entry[0] for name, entry in found.items()
+        if entry[0]
+    }
+    interface = {
+        name: entry[1] for name, entry in found.items()
+        if entry[1] is not None
+    }
+    return network, interface
+
+
+def _go_plain_collection_type_entry(
+    type_text, alias_kinds, interface_type_map, reconcile=None
+):
+    """Sink a plain collection type holds in its
+    element, as (network kinds, interface
+    methods): []*http.Client, a named or alias
+    collection of one, or a collection of an
+    interface carrying the sink signature. A
+    nested collection, a map holding the sink
+    only in its key, another package's element
+    and a defined element seed nothing here."""
+    kinds = set()
+    param = _go_param_type_kind(type_text, alias_kinds)
+    if param is not None and param[1]:
+        kinds.add(param[0])
+    methods = None
+    entry = _go_interface_type_entry(
+        type_text, interface_type_map, reconcile
+    )
+    if entry is not None and entry[1]:
+        methods = entry[0]
+    if not kinds and methods is None:
+        return None
+    return frozenset(kinds), methods
+
+
+def _go_scalar_type_entry(
+    type_text,
+    alias_kinds,
+    interface_type_map,
+    embedded_type_map=None,
+    reconcile=None,
+    *,
+    conversion=False,
+):
+    """Sink a scalar type holds, as (network
+    kinds, interface methods): *http.Client or
+    its alias, a struct embedding the sink, or
+    an interface carrying its signature. A
+    collection of one, another package's value
+    and a defined scalar seed nothing here; a
+    conversion to the plain value itself is
+    likewise no seed, matching the local
+    spelling, while a conversion to the
+    embedding struct or the interface is."""
+    kinds = set()
+    if not conversion:
+        param = _go_param_type_kind(type_text, alias_kinds)
+        if param is not None and not param[1]:
+            kinds.add(param[0])
+    embedded = _go_embedded_type_kind(
+        type_text, embedded_type_map or {},
+        alias_kinds, reconcile,
+    )
+    if embedded is not None and not embedded[1]:
+        kinds.update(embedded[0])
+    methods = None
+    entry = _go_interface_type_entry(
+        type_text, interface_type_map, reconcile
+    )
+    if entry is not None and not entry[1]:
+        methods = entry[0]
+    if not kinds and methods is None:
+        return None
+    return frozenset(kinds), methods
+
+
+def _go_package_var_expr_type(value):
+    """Type a package initializer spells, as
+    (type text, is-conversion): a literal or
+    conversion under a named, unnamed
+    collection or anonymous struct type. A
+    plain call names no type here unless the
+    name is such a type, which the caller
+    settles."""
+    value = value.strip().lstrip("&").strip()
+    anonymous = re.match(
+        r"((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+        r"\s*\*?\s*)?(struct\s*\{)",
+        value,
+    )
+    if anonymous is not None:
+        balanced = _go_balanced_braces(
+            value, anonymous.end()
+        )
+        if balanced is not None:
+            rest = value[balanced[1]:].lstrip()
+            if rest.startswith(("{", "(")):
+                return (
+                    value[:balanced[1]].strip(),
+                    rest.startswith("("),
+                )
+        return None
+    collection = re.match(
+        r"((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+        r"\s*\*?\s*[A-Za-z_]\w*"
+        r"(?:\.[A-Za-z_]\w*)?)\s*(\{|\()",
+        value,
+    )
+    if collection is not None:
+        return collection.group(1), collection.group(2) == "("
+    named = re.match(
+        r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)"
+        r"(?:\[[^\]]*\])?\s*(\{|\()",
+        value,
+    )
+    if named is not None and named.group(1) not in (
+        "make", "new", "append",
+    ):
+        return named.group(1), named.group(2) == "("
+    return None
+
+
+def _go_scalar_expr_entry(
+    rhs,
+    known,
+    alias_kinds,
+    interface_type_map,
+    embedded_type_map=None,
+    reconcile=None,
+    plain_network=None,
+    plain_interface=None,
+    embedded_collection=None,
+):
+    """Sink a scalar package initializer hands
+    over: its constructor, new, a default
+    value, an asserted spelling, a copy of
+    another such package var, or an element
+    read off a package collection or a
+    collection literal."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    asserted = _go_asserted_type(value)
+    if asserted is not None:
+        return _go_scalar_type_entry(
+            asserted, alias_kinds, interface_type_map,
+            embedded_type_map, reconcile,
+        )
+    bare = value.lstrip("&").strip()
+    if bare == "http.DefaultClient":
+        return frozenset({"client"}), None
+    if bare == "net.DefaultResolver":
+        return frozenset({"resolver"}), None
+    if re.fullmatch(r"[A-Za-z_]\w*", bare):
+        return known.get(bare)
+    element = re.fullmatch(
+        r"([A-Za-z_]\w*)\s*\[[^\]:]*\]", bare
+    )
+    if element is not None:
+        name = element.group(1)
+        kinds = set()
+        plain = (plain_network or {}).get(name)
+        if plain:
+            kinds.update(plain)
+        embedded = (embedded_collection or {}).get(name)
+        if embedded:
+            kinds.update(embedded)
+        methods = (plain_interface or {}).get(name)
+        if not kinds and methods is None:
+            return None
+        return frozenset(kinds), methods
+    made_new = re.match(r"new\s*\(\s*(.+)\)$", value, re.DOTALL)
+    if made_new is not None:
+        return _go_scalar_type_entry(
+            made_new.group(1), alias_kinds,
+            interface_type_map, embedded_type_map,
+            reconcile,
+        )
+    literal_element = re.match(
+        r"^(.*\})\s*\[[^\]:]*\]\s*$", value, re.DOTALL
+    )
+    if literal_element is not None:
+        spelled = _go_package_var_expr_type(
+            literal_element.group(1)
+        )
+        if spelled is None:
+            return None
+        entry = _go_plain_collection_type_entry(
+            spelled[0], alias_kinds,
+            interface_type_map, reconcile,
+        )
+        if entry is not None:
+            return entry
+        embedded = _go_embedded_type_kind(
+            spelled[0], embedded_type_map or {},
+            alias_kinds, reconcile,
+        )
+        if embedded is not None and embedded[1]:
+            return embedded[0], None
+        return None
+    spelled = _go_package_var_expr_type(value)
+    if spelled is None:
+        return None
+    return _go_scalar_type_entry(
+        spelled[0], alias_kinds, interface_type_map,
+        embedded_type_map, reconcile,
+        conversion=spelled[1],
+    )
+
+
+def _go_plain_collection_expr_entry(
+    rhs, known, alias_kinds, interface_type_map,
+    reconcile=None,
+):
+    """Sink a plain collection package
+    initializer holds in its element: its
+    literal, make, conversion or asserted
+    spelling, a copy or slice of another such
+    package var, or an append onto one (or of
+    the value itself). An element read off it
+    is the scalar, not the collection."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    asserted = _go_asserted_type(value)
+    if asserted is not None:
+        return _go_plain_collection_type_entry(
+            asserted, alias_kinds, interface_type_map,
+            reconcile,
+        )
+    bare = value.lstrip("&").strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", bare):
+        return known.get(bare)
+    sliced = re.fullmatch(
+        r"([A-Za-z_]\w*)\s*\[[^\]]*:[^\]]*\]", bare
+    )
+    if sliced is not None:
+        return known.get(sliced.group(1))
+    append = re.match(r"append\s*\(\s*", value)
+    if append is not None and value.endswith(")"):
+        parts = _go_split_args(value[append.end():])
+        if not parts:
+            return None
+        entry = _go_plain_collection_expr_entry(
+            parts[0], known, alias_kinds,
+            interface_type_map, reconcile,
+        )
+        if entry is not None:
+            return entry
+        for part in parts[1:]:
+            scalar = _go_scalar_expr_entry(
+                part.rstrip(".").strip(), {},
+                alias_kinds, interface_type_map,
+                reconcile=reconcile,
+            )
+            if scalar is not None:
+                return scalar
+        return None
+    made = re.match(r"make\s*\(\s*", value)
+    if made is not None:
+        parts = _go_split_args(value[made.end():])
+        if not parts:
+            return None
+        return _go_plain_collection_type_entry(
+            parts[0], alias_kinds, interface_type_map,
+            reconcile,
+        )
+    if re.search(r"\}\s*\[[^\]:]*\]\s*$", value):
+        return None
+    slice_literal = re.match(
+        r"^(.*\})\s*\[[^\]]*:[^\]]*\]\s*$",
+        value, re.DOTALL,
+    )
+    if slice_literal is not None:
+        value = slice_literal.group(1)
+    spelled = _go_package_var_expr_type(value)
+    if spelled is None:
+        return None
+    return _go_plain_collection_type_entry(
+        spelled[0], alias_kinds, interface_type_map,
+        reconcile,
+    )
+
+
+def _go_package_plain_collection_vars(
+    text,
+    alias_kinds,
+    interface_type_map,
+    reconcile=None,
+):
+    """Package-level vars holding a plain
+    collection of the sink, as (network kinds,
+    interface methods) by name: typed as the
+    named or unnamed collection, or
+    initialized from its literal, make,
+    conversion, assertion, append or another
+    such package var. Ranging or indexing the
+    var in a body hands back the element
+    exactly as the local spelling does."""
+
+    def classify(type_text, rhs, known):
+        if type_text:
+            return _go_plain_collection_type_entry(
+                type_text, alias_kinds,
+                interface_type_map, reconcile,
+            )
+        return _go_plain_collection_expr_entry(
+            rhs, known, alias_kinds,
+            interface_type_map, reconcile,
+        )
+
+    found = _go_package_vars_by_classifier(text, classify)
+    network = {
+        name: entry[0] for name, entry in found.items()
+        if entry[0]
+    }
+    interface = {
+        name: entry[1] for name, entry in found.items()
+        if entry[1] is not None
+    }
+    return network, interface
+
+
+def _go_package_scalar_vars(
+    text,
+    alias_kinds,
+    interface_type_map,
+    embedded_type_map=None,
+    reconcile=None,
+    plain_network=None,
+    plain_interface=None,
+    embedded_collection=None,
+):
+    """Package-level vars holding the sink
+    itself, as (network kinds, interface
+    methods) by name: typed as the plain
+    value, its alias, a struct embedding it
+    or an interface carrying its signature,
+    or initialized from its constructor, new,
+    a default value, an assertion, another
+    such package var, or an element of a
+    package collection. Using the var in a
+    body reaches the sink exactly as the
+    local spelling does."""
+
+    def classify(type_text, rhs, known):
+        if type_text:
+            return _go_scalar_type_entry(
+                type_text, alias_kinds,
+                interface_type_map, embedded_type_map,
+                reconcile,
+            )
+        return _go_scalar_expr_entry(
+            rhs, known, alias_kinds,
+            interface_type_map, embedded_type_map,
+            reconcile, plain_network, plain_interface,
+            embedded_collection,
         )
 
     found = _go_package_vars_by_classifier(text, classify)
@@ -12386,6 +12760,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text, alias_kinds, interface_type_map,
         embedded_type_map, reconcile,
     )
+    (
+        package_plain_collection_vars,
+        package_interface_plain_collection_vars,
+    ) = _go_package_plain_collection_vars(
+        text, alias_kinds, interface_type_map, reconcile
+    )
+    (
+        package_scalar_vars,
+        package_interface_scalar_vars,
+    ) = _go_package_scalar_vars(
+        text, alias_kinds, interface_type_map,
+        embedded_type_map, reconcile,
+        package_plain_collection_vars,
+        package_interface_plain_collection_vars,
+        package_embedded_collection_vars,
+    )
 
     def parse_channel(typ, alias, embedded, chan_map):
         return _go_channel_element_kinds(
@@ -17467,6 +17857,33 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_map_key_vars[pkg_name] = (
                         pkg_methods
                     )
+            for pkg_name, pkg_kinds in (
+                package_plain_collection_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    for pkg_kind in pkg_kinds:
+                        collection_var_sets[pkg_kind].add(
+                            pkg_name
+                        )
+            for pkg_name, pkg_methods in (
+                package_interface_plain_collection_vars
+                .items()
+            ):
+                if pkg_name not in bound_names:
+                    interface_collection_vars[pkg_name] = (
+                        pkg_methods
+                    )
+            for pkg_name, pkg_kinds in (
+                package_scalar_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    for pkg_kind in pkg_kinds:
+                        var_sets[pkg_kind].add(pkg_name)
+            for pkg_name, pkg_methods in (
+                package_interface_scalar_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    interface_vars[pkg_name] = pkg_methods
             for pkg_name, pkg_channel in (
                 package_method_value_channels.items()
             ):

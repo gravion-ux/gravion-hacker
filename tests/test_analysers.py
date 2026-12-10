@@ -16714,6 +16714,391 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_package_plain_collection_flagged(self):
+        # A package-level var holding a plain
+        # collection of the sink seeded nothing
+        # in any body, so ranging or indexing it
+        # reached a request-named target clean,
+        # while the same collection declared
+        # locally flagged. The element is the
+        # sink either way, so each spelling now
+        # flags, interface elements included;
+        # another package's or a defined element,
+        # a conflicting var, a pointer to the
+        # collection, the index name, a fixed
+        # target, a wrong-family method, a clean
+        # reassignment and a shadowing parameter
+        # or local stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        ranged = (
+            'for _, cl := range %s {\n'
+            '        cl.Get(v)\n    }'
+        )
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+            (handler(
+                ranged % 'cs', 'var cs []*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'type Clients []*http.Client\n'
+                'var cs Clients\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'type Clients []*http.Client\n'
+                'type More Clients\nvar cs More\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'type Alias = http.Client\n'
+                'var cs []*Alias\n',
+            ), 1),
+            (handler(
+                ranged % 'cs', 'var cs [2]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs map[string]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = []*http.Client{}\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs []*http.Client = '
+                '[]*http.Client{}\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = map[string]*http.Client{}\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = make([]*http.Client, 1)\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'type Clients []*http.Client\n'
+                'var cs = Clients(x)\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = []*http.Client(x)\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = x.([]*http.Client)\n',
+            ), 1),
+            (handler(
+                ranged % 'cs2',
+                'var cs []*http.Client\n'
+                'var cs2 = cs\n',
+            ), 1),
+            (handler(
+                ranged % 'cs2',
+                'var cs2 = cs\n'
+                'var cs []*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'cs2',
+                'var cs []*http.Client\n'
+                'var cs2 = append(cs, nil)\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var cs = append(nil, '
+                '&http.Client{})\n',
+            ), 1),
+            (handler(
+                ranged % 'cs2',
+                'var cs []*http.Client\n'
+                'var cs2 = cs[:]\n',
+            ), 1),
+            (handler(
+                ranged % 'cs2',
+                'var cs, cs2 []*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'cs',
+                'var (\n    cs []*http.Client\n)\n',
+            ), 1),
+            (handler(
+                'cs[0].Get(v)', 'var cs []*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range gs {\n'
+                '        g.Get(v)\n    }',
+                getter + 'var gs []Getter\n',
+            ), 1),
+            (handler(
+                'for _, g := range gs {\n'
+                '        g.Get(v)\n    }',
+                getter + 'type Getters []Getter\n'
+                'var gs = Getters{}\n',
+            ), 1),
+            (handler(
+                'for _, d := range ds {\n'
+                '        d.Dial("tcp", v)\n    }',
+                'var ds []*net.Dialer\n',
+            ), 1),
+            (handler(
+                'for _, rs := range rss {\n'
+                '        rs.LookupHost(nil, v)\n    }',
+                'var rss = []*net.Resolver{}\n',
+            ), 1),
+            (
+                'var cs []*http.Client\n'
+                'func h(r *http.Request, '
+                'cs []string) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, cl := range cs {\n'
+                '        cl.Get(v)\n    }\n}\n'
+                'func g(r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, cl := range cs {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                ranged % 'cs', 'var cs []*other.Client\n',
+            ), 0),
+            (handler(
+                ranged % 'cs',
+                'type My http.Client\nvar cs []*My\n',
+            ), 0),
+            (handler(
+                ranged % 'cs',
+                'var cs []*http.Client\n'
+                'var cs []string\n',
+            ), 0),
+            (handler(
+                ranged % 'cs',
+                'type Clients []*http.Client\n'
+                'var cs *Clients\n',
+            ), 0),
+            (handler(
+                'for cl := range cs {\n'
+                '        cl.Get(v)\n    }',
+                'var cs []*http.Client\n',
+            ), 0),
+            (handler(
+                'for _, cl := range cs {\n'
+                '        cl.Get('
+                '"https://example.com")\n    }',
+                'var cs []*http.Client\n',
+            ), 0),
+            (handler(
+                ranged % 'cs', 'var cs []*net.Dialer\n',
+            ), 0),
+            (handler(
+                'cs := []string{}\n    ' + ranged % 'cs',
+                'var cs []*http.Client\n',
+            ), 0),
+            (handler(
+                'cs = nil\n    ' + ranged % 'cs',
+                'var cs []*http.Client\n',
+            ), 0),
+            (handler(
+                ranged % 'cs',
+                'var cs = []*http.Client{}[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_scalar_flagged(self):
+        # A package-level var holding the sink
+        # itself seeded nothing in any body, so
+        # using it reached a request-named
+        # target clean, while the same value
+        # declared locally flagged. The value is
+        # the sink either way, so each spelling
+        # now flags, embedded and interface
+        # values included; another package's or
+        # a defined value, a conflicting var, a
+        # pointer to an interface, an own method
+        # shadowing the promoted one, a fixed
+        # target, a wrong-family method, a clean
+        # reassignment and a shadowing parameter
+        # stay clean, and a shadowed outer name
+        # comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+            (handler('cl.Get(v)', 'var cl *http.Client\n'), 1),
+            (handler('cl.Get(v)', 'var cl http.Client\n'), 1),
+            (handler(
+                'cl.Get(v)',
+                'var cl *http.Client = &http.Client{}\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)', 'var cl = &http.Client{}\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)', 'var cl = new(http.Client)\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'var cl = http.DefaultClient\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'type Alias = http.Client\nvar cl Alias\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)', 'var cl = x.(*http.Client)\n',
+            ), 1),
+            (handler(
+                'cl2.Get(v)',
+                'var cl *http.Client\nvar cl2 = cl\n',
+            ), 1),
+            (handler(
+                'cl2.Get(v)',
+                'var cl2 = cl\nvar cl *http.Client\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'var cs []*http.Client\n'
+                'var cl = cs[0]\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'var cl = []*http.Client{}[0]\n',
+            ), 1),
+            (handler(
+                'cl2.Get(v)',
+                'var cl, cl2 = &http.Client{}, '
+                '&http.Client{}\n',
+            ), 1),
+            (handler(
+                'cl.Get(v)',
+                'var (\n    cl *http.Client\n)\n',
+            ), 1),
+            (handler('s.Get(v)', embedded + 'var s S\n'), 1),
+            (handler('s.Get(v)', embedded + 'var s *S\n'), 1),
+            (handler(
+                's.Get(v)', embedded + 'var s = S{}\n',
+            ), 1),
+            (handler(
+                's.Get(v)', embedded + 'var s = &S{}\n',
+            ), 1),
+            (handler(
+                's.Get(v)',
+                'var s struct { *http.Client }\n',
+            ), 1),
+            (handler(
+                's.Get(v)',
+                'var s = struct { *http.Client }{}\n',
+            ), 1),
+            (handler(
+                's.Get(v)', embedded + 'var s = x.(S)\n',
+            ), 1),
+            (handler(
+                's.Get(v)',
+                embedded + 'var cs []S\nvar s = cs[0]\n',
+            ), 1),
+            (handler('g.Get(v)', getter + 'var g Getter\n'), 1),
+            (handler(
+                'g.Get(v)', getter + 'var g = y.(Getter)\n',
+            ), 1),
+            (handler(
+                'd.Dial("tcp", v)', 'var d *net.Dialer\n',
+            ), 1),
+            (handler(
+                's.Dial("tcp", v)',
+                'type S struct { *net.Dialer }\nvar s S\n',
+            ), 1),
+            (handler(
+                'rs.LookupHost(nil, v)',
+                'var rs = net.DefaultResolver\n',
+            ), 1),
+            (handler(
+                's.LookupHost(nil, v)',
+                'type S struct { *net.Resolver }\n'
+                'var s = S{}\n',
+            ), 1),
+            (
+                'var cl *http.Client\n'
+                'func h(r *http.Request, cl string) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl.Get(v)\n}\n'
+                'func g(r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    cl.Get(v)\n}',
+                1,
+            ),
+            (handler(
+                '{ cl := &http.Client{}; cl.Get(v) }\n'
+                '    cl.Get(v)',
+                'var cl *net.Dialer\n',
+            ), 1),
+            (handler('cl.Get(v)', 'var cl *other.Client\n'), 0),
+            (handler(
+                'cl.Get(v)',
+                'type My http.Client\nvar cl *My\n',
+            ), 0),
+            (handler(
+                'cl.Get(v)',
+                'var cl *http.Client\n'
+                'var cl *net.Dialer\n',
+            ), 0),
+            (handler('g.Get(v)', getter + 'var g *Getter\n'), 0),
+            (handler(
+                's.Get(v)',
+                embedded
+                + 'func (S) Get(string) '
+                '(*http.Response, error) '
+                '{ return nil, nil }\nvar s S\n',
+            ), 0),
+            (handler(
+                'cl.Get("https://example.com")',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler('d.Get(v)', 'var d *net.Dialer\n'), 0),
+            (handler(
+                'cl = nil\n    cl.Get(v)',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                'g = nil\n    g.Get(v)',
+                getter + 'var g Getter\n',
+            ), 0),
+            (handler(
+                'for _, x := range cl {\n'
+                '        x.Get(v)\n    }',
+                'var cl *http.Client\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_brace_case_range_flagged(self):
         # A range header riding after a block
         # brace or a case colon on the same line

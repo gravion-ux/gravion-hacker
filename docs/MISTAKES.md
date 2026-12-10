@@ -4165,3 +4165,63 @@ and a named map variable flagged.
 Rule: who chooses the target decides the
 finding, not whether the map holding it as
 a key was named first.
+
+## 2026-12-10 — Package plain collection audited clean
+
+A package-level var holding a plain
+collection of the sink seeded nothing in any
+body, so ranging or indexing it reached a
+request-named target clean, while the same
+collection declared locally flagged.
+
+- Rejected: `var cs []*http.Client` at
+  package level with `for _, cl := range cs`
+  and `cl.Get(v)` after a request read
+  reported nothing; the named, chain, alias,
+  array, map, initializer, make, conversion,
+  asserted, copy, append, slice, grouped,
+  multi-name, interface, dialer and resolver
+  spellings audited clean the same way.
+- Corrected: the element is the sink either
+  way, so each spelling flags its SSRF
+  title. Another package's or a defined
+  element, a conflicting var, a pointer to
+  the collection, the index name, a fixed
+  target, a wrong-family method, a clean
+  reassignment and a shadowing parameter or
+  local stay clean. Pinned by
+  `test_source_go_package_plain_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the plain collection
+was declared at package level.
+
+## 2026-12-10 — Package scalar audited clean
+
+A package-level var holding the sink itself
+seeded nothing in any body, so using it
+reached a request-named target clean, while
+the same value declared locally flagged.
+
+- Rejected: `var cl *http.Client` at
+  package level with `cl.Get(v)` after a
+  request read reported nothing; the
+  constructor, new, default, alias,
+  asserted, copy, element, grouped,
+  multi-name, embedded, anonymous,
+  interface, dialer and resolver spellings
+  audited clean the same way.
+- Corrected: the value is the sink either
+  way, so each spelling flags its SSRF
+  title. Another package's or a defined
+  value, a conflicting var, a pointer to an
+  interface, an own method shadowing the
+  promoted one, a fixed target, a
+  wrong-family method, a clean reassignment
+  and a shadowing parameter stay clean, and
+  a shadowed outer name comes back. Pinned
+  by `test_source_go_package_scalar_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the sink itself was
+declared at package level.
