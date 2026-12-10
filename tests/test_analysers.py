@@ -15966,6 +15966,336 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_two_name_map_key_range_flagged(self):
+        # Ranging a map under two names bound the
+        # value but seeded no key, so the first
+        # name reached a request-named target
+        # clean, while the single-name spelling
+        # flagged. The first name is the key
+        # either way, so each spelling now flags;
+        # a sink held only in the value, another
+        # package's or a defined key, a
+        # conflicting name, a fixed target, a
+        # wrong-family method, a clean
+        # reassignment and a use after the loop
+        # stay clean, and a shadowed outer name
+        # comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        keys = 'type Keys map[*http.Client]string\n'
+        ranged = (
+            'for cl, _ := range %s {\n'
+            '        cl.Get(v)\n    }'
+        )
+        for code, count in (
+            (handler(
+                ranged % 'map[*http.Client]string{}',
+            ), 1),
+            (handler(
+                'for cl, s := range '
+                'map[*http.Client]string{} {\n'
+                '        cl.Get(v)\n    }',
+            ), 1),
+            (handler(ranged % 'Keys{}', keys), 1),
+            (handler(
+                ranged % 'Keys{}',
+                'type Keys = map[*http.Client]string\n',
+            ), 1),
+            (handler(
+                ranged % 'More{}',
+                keys + 'type More Keys\n',
+            ), 1),
+            (handler(
+                'var ks Keys\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(
+                'ks := Keys{}\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(
+                ranged % 'make(map[*http.Client]string)',
+            ), 1),
+            (handler(ranged % 'make(Keys)', keys), 1),
+            (handler(ranged % 'Keys(x)', keys), 1),
+            (handler(ranged % 'x.(Keys)', keys), 1),
+            (handler(
+                ranged % 'mk()',
+                keys + 'func mk() Keys { return nil }\n',
+            ), 1),
+            (handler(
+                'ks, err := mk()\n    _ = err\n    '
+                + ranged % 'ks',
+                keys
+                + 'func mk() (Keys, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'x := X{}\n    ' + ranged % 'x.Keys',
+                keys + 'type X struct { Keys Keys }\n',
+            ), 1),
+            (
+                keys
+                + 'func h(r *http.Request, ks Keys) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for cl, _ := range ks {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (
+                keys + 'var ks Keys\n'
+                'func h(r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for cl, _ := range ks {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                'for d, _ := range Keys{} {\n'
+                '        d.Dial("tcp", v)\n    }',
+                'type Keys map[*net.Dialer]string\n',
+            ), 1),
+            (handler(
+                'for rs, _ := range Keys{} {\n'
+                '        rs.LookupHost(nil, v)\n    }',
+                'type Keys map[*net.Resolver]string\n',
+            ), 1),
+            (handler(
+                'for g, _ := range Keys{} {\n'
+                '        g.Get(v)\n    }',
+                'type Getter interface { '
+                'Get(string) (*http.Response, error) }\n'
+                'type Keys map[Getter]string\n',
+            ), 1),
+            (handler(
+                'for cl, c2 := range '
+                'map[*http.Client]*http.Client{} {\n'
+                '        cl.Get(v)\n'
+                '        c2.Get(v)\n    }',
+            ), 2),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    for cl, _ := range Others{} {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)',
+                'type Others map[string]string\n',
+            ), 1),
+            (handler(
+                'for k, cl := range Clients{} {\n'
+                '        k.Get(v)\n'
+                '        cl.Get(v)\n    }',
+                'type Clients map[string]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged % 'map[*other.Client]string{}',
+            ), 0),
+            (handler(
+                ranged % 'map[*MyClient]string{}',
+                'type MyClient http.Client\n',
+            ), 0),
+            (handler(
+                ranged % 'Keys{}',
+                keys + 'type Keys map[string]string\n',
+            ), 0),
+            (handler(
+                'for cl, _ := range Keys{} {\n'
+                '        cl.Get('
+                '"https://example.com")\n    }',
+                keys,
+            ), 0),
+            (handler(
+                'for d, _ := range Keys{} {\n'
+                '        d.Get(v)\n    }',
+                'type Keys map[*net.Dialer]string\n',
+            ), 0),
+            (handler(
+                'ks := Keys{}\n    ks = nil\n    '
+                + ranged % 'ks',
+                keys,
+            ), 0),
+            (handler(
+                'for cl, _ := range Keys{} {\n'
+                '        _ = cl\n    }\n    cl.Get(v)',
+                keys,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_embedded_map_key_range_flagged(self):
+        # A struct embedding the sink spelled as
+        # a map key seeded nothing in either
+        # range spelling, so its promoted method
+        # reached a request-named target clean,
+        # while the same struct as a collection
+        # element flagged. The key promotes the
+        # same sink either way, so each spelling
+        # now flags; a defined scalar, another
+        # package's element, a conflicting name,
+        # an own method shadowing the promoted
+        # one, a fixed target, a wrong-family
+        # method, a clean reassignment and a use
+        # after the loop stay clean, and a
+        # shadowed outer name comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        embedded = 'type S struct { *http.Client }\n'
+        keys = embedded + 'type Keys map[S]string\n'
+        ranged = (
+            'for s := range %s {\n'
+            '        s.Get(v)\n    }'
+        )
+        for code, count in (
+            (handler(ranged % 'map[S]string{}', embedded), 1),
+            (handler(ranged % 'map[*S]string{}', embedded), 1),
+            (handler(ranged % 'Keys{}', keys), 1),
+            (handler(
+                ranged % 'Keys{}',
+                embedded + 'type Keys map[*S]string\n',
+            ), 1),
+            (handler(
+                'for s, _ := range map[S]string{} {\n'
+                '        s.Get(v)\n    }',
+                embedded,
+            ), 1),
+            (handler(
+                'for s, _ := range Keys{} {\n'
+                '        s.Get(v)\n    }',
+                keys,
+            ), 1),
+            (handler(
+                ranged % 'map[struct{*http.Client}]string{}',
+            ), 1),
+            (handler(
+                ranged % 'Keys{}',
+                'type Keys '
+                'map[struct{*http.Client}]string\n',
+            ), 1),
+            (handler(
+                ranged % 'More{}',
+                keys + 'type More Keys\n',
+            ), 1),
+            (handler(
+                ranged % 'Keys{}',
+                embedded + 'type Keys = map[S]string\n',
+            ), 1),
+            (handler(
+                'var ks Keys\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(
+                'ks := Keys{}\n    ' + ranged % 'ks', keys,
+            ), 1),
+            (handler(ranged % 'make(map[S]string)', embedded), 1),
+            (handler(ranged % 'make(Keys)', keys), 1),
+            (handler(ranged % 'Keys(x)', keys), 1),
+            (handler(ranged % 'x.(Keys)', keys), 1),
+            (handler(
+                ranged % 'mk()',
+                keys + 'func mk() Keys { return nil }\n',
+            ), 1),
+            (handler(
+                'x := X{}\n    ' + ranged % 'x.Keys',
+                keys + 'type X struct { Keys Keys }\n',
+            ), 1),
+            (
+                keys
+                + 'func h(r *http.Request, ks Keys) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for s := range ks {\n'
+                '        s.Get(v)\n    }\n}',
+                1,
+            ),
+            (
+                keys + 'var ks Keys\n'
+                'func h(r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for s := range ks {\n'
+                '        s.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                'for s := range map[S]string{} {\n'
+                '        s.Dial("tcp", v)\n    }',
+                'type S struct { *net.Dialer }\n',
+            ), 1),
+            (handler(
+                'for s := range map[S]string{} {\n'
+                '        s.LookupHost(nil, v)\n    }',
+                'type S struct { *net.Resolver }\n',
+            ), 1),
+            (handler(
+                'for s, _ := range Keys{} {\n'
+                '        s.Get(v)\n'
+                '        s.Dial("tcp", v)\n    }',
+                'type S struct { *http.Client; '
+                '*net.Dialer }\n'
+                'type Keys map[S]string\n',
+            ), 2),
+            (handler(
+                's := &http.Client{}\n'
+                '    for s := range Others{} {\n'
+                '        s.Get(v)\n    }\n'
+                '    s.Get(v)',
+                'type Others map[string]string\n',
+            ), 1),
+            (handler(
+                ranged % 'map[T]string{}',
+                embedded + 'type T S\n',
+            ), 0),
+            (handler(
+                ranged % 'map[S]string{}',
+                'type S struct { *other.Client }\n',
+            ), 0),
+            (handler(
+                ranged % 'Keys{}',
+                keys + 'type Keys map[string]string\n',
+            ), 0),
+            (handler(
+                ranged % 'map[S]string{}',
+                embedded
+                + 'func (S) Get(string) '
+                '(*http.Response, error) '
+                '{ return nil, nil }\n',
+            ), 0),
+            (handler(
+                'for s := range Keys{} {\n'
+                '        s.Get('
+                '"https://example.com")\n    }',
+                keys,
+            ), 0),
+            (handler(
+                'for s := range map[S]string{} {\n'
+                '        s.Get(v)\n    }',
+                'type S struct { *net.Dialer }\n',
+            ), 0),
+            (handler(
+                'ks := Keys{}\n    ks = nil\n    '
+                + ranged % 'ks',
+                keys,
+            ), 0),
+            (handler(
+                'for s := range Keys{} {\n'
+                '        _ = s\n    }\n    s.Get(v)',
+                keys,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_brace_case_range_flagged(self):
         # A range header riding after a block
         # brace or a case colon on the same line

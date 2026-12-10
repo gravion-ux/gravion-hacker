@@ -6630,16 +6630,19 @@ def _go_map_key_collection_kinds(
     alias_kinds: dict[str, tuple[str, bool, bool]],
     interface_type_map: dict[str, tuple],
     reconcile: tuple | None = None,
-) -> tuple[dict[str, str], dict[str, frozenset]]:
+    embedded_type_map: dict | None = None,
+) -> tuple[dict[str, frozenset], dict[str, frozenset]]:
     """Map named map types to the sink their key
     holds: type Keys map[*http.Client]string, an
-    interface key, an alias or defined chain of
-    one. Ranging the named type under a single
-    name binds the key exactly as ranging the
-    unnamed map literal does. A name declared
-    with conflicting types is dropped."""
+    interface key, a struct embedding the sink
+    as its key, an alias or defined chain of
+    one. Ranging the named type binds the key —
+    under a single name, or as the first of two
+    names — exactly as ranging the unnamed map
+    literal does. A name declared with
+    conflicting types is dropped."""
     declarations = _go_full_type_declarations(text)
-    empty = (None, None)
+    empty = (frozenset(), None)
 
     def classify(rhs, known):
         value = rhs.strip().rstrip(",").strip()
@@ -6652,19 +6655,25 @@ def _go_map_key_collection_kinds(
         )
         if outer is not None:
             key = outer.group(1).strip()
-            kind = None
+            kinds = set()
             param = _go_param_type_kind(key, alias_kinds)
             if param is not None and not param[1]:
-                kind = param[0]
+                kinds.add(param[0])
+            embedded = _go_embedded_type_kind(
+                key, embedded_type_map or {},
+                alias_kinds, reconcile,
+            )
+            if embedded is not None and not embedded[1]:
+                kinds.update(embedded[0])
             methods = None
             entry = _go_interface_type_entry(
                 key, interface_type_map, reconcile
             )
             if entry is not None and not entry[1]:
                 methods = entry[0]
-            if kind is None and methods is None:
+            if not kinds and methods is None:
                 return empty
-            return (kind, methods)
+            return (frozenset(kinds), methods)
         bare = re.fullmatch(r"[A-Za-z_]\w*", value)
         if bare is not None:
             # A chain through another named type
@@ -6697,7 +6706,7 @@ def _go_map_key_collection_kinds(
     network = {
         name: kind[0]
         for name, kind in kinds.items()
-        if kind is not None and kind[0] is not None
+        if kind is not None and kind[0]
     }
     interface = {
         name: kind[1]
@@ -8702,6 +8711,25 @@ def _go_full_type_declarations(
                     match.end():balanced[1]
                 ]
                 index = balanced[1]
+                # A struct or interface spelled
+                # inside a map key — type Keys
+                # map[struct{*http.Client}]string
+                # — continues past its closing
+                # brace, so keep the rest of that
+                # line or the map type is lost.
+                closing_end = text.find(
+                    "\n", balanced[1]
+                )
+                if closing_end < 0:
+                    closing_end = len(text)
+                remainder = text[
+                    balanced[1]:closing_end
+                ]
+                if remainder.lstrip().startswith("]"):
+                    declaration += remainder.split(
+                        ";", 1
+                    )[0].rstrip()
+                    index = closing_end
         add(declaration)
     return declarations
 
@@ -11885,9 +11913,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     interface_nested_collection_vars: dict[str, frozenset] = {}
     interface_nested_collection_fields: dict[str, frozenset] = {}
     # A named map type holds its sink in the
-    # key, so ranging it under a single name
-    # binds that key; the variable and field
-    # memory sits beside the nested sets.
+    # key, so ranging it binds that key under a
+    # single name or as the first of two; the
+    # variable and field memory sits beside the
+    # nested sets.
     map_key_var_sets = {
         "client": set(),
         "dialer": set(),
@@ -11979,7 +12008,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         map_key_type_map,
         interface_map_key_type_map,
     ) = _go_map_key_collection_kinds(
-        text, alias_kinds, interface_type_map, reconcile
+        text, alias_kinds, interface_type_map, reconcile,
+        embedded_type_map,
     )
     (
         helper_map_key_kinds,
@@ -13289,15 +13319,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 None,
             ),
             interface_nested_collection_vars.get(name),
-            next(
-                (
-                    kind_name
-                    for kind_name, names in (
-                        map_key_var_sets.items()
-                    )
-                    if name in names
-                ),
-                None,
+            frozenset(
+                kind_name
+                for kind_name, names in (
+                    map_key_var_sets.items()
+                )
+                if name in names
             ),
             interface_map_key_vars.get(name),
         )
@@ -13439,7 +13466,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         else:
             interface_nested_collection_vars.pop(name, None)
         for kind_name, names in map_key_var_sets.items():
-            if snap[40] == kind_name:
+            if kind_name in snap[40]:
                 names.add(name)
             else:
                 names.discard(name)
@@ -14745,7 +14772,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     def map_key_collection_expr(rhs: str):
         """Sink a named map-key collection
         expression holds in its key, as
-        (network kind, interface methods), or
+        (network kinds, interface methods), or
         None when the expression is no named
         map-key collection: its literal, make or
         conversion, a remembered variable or
@@ -14760,39 +14787,39 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         asserted = _go_asserted_type(value)
         if asserted is not None:
             asserted = asserted.strip()
-            kind = map_key_type_map.get(asserted)
+            kinds = map_key_type_map.get(asserted)
             methods = interface_map_key_type_map.get(
                 asserted
             )
-            if kind is not None or methods is not None:
-                return kind, methods
+            if kinds or methods is not None:
+                return kinds or None, methods
             return None
-        kind = None
+        kinds = set()
         methods = None
         for kind_name, names in map_key_var_sets.items():
             if value in names:
-                kind = kind_name
+                kinds.add(kind_name)
         for kind_name, paths in map_key_field_sets.items():
             if value in paths:
-                kind = kind_name
+                kinds.add(kind_name)
         if value in interface_map_key_vars:
             methods = interface_map_key_vars[value]
         if value in interface_map_key_fields:
             methods = interface_map_key_fields[value]
-        if kind is not None or methods is not None:
-            return kind, methods
+        if kinds or methods is not None:
+            return frozenset(kinds) or None, methods
         if re.fullmatch(
             r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
         ):
             field = value.rsplit(".", 1)[1]
-            kind = field_name_map_key_kinds.get(field)
+            kinds = field_name_map_key_kinds.get(field)
             methods = (
                 interface_field_name_map_key_methods.get(
                     field
                 )
             )
-            if kind is not None or methods is not None:
-                return kind, methods
+            if kinds or methods is not None:
+                return kinds or None, methods
             return None
         named = re.match(
             r"&?\s*([A-Za-z_]\w*)\s*\{", value
@@ -14803,22 +14830,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
         if named is not None:
             type_name = named.group(1)
-            kind = map_key_type_map.get(type_name)
+            kinds = map_key_type_map.get(type_name)
             methods = interface_map_key_type_map.get(
                 type_name
             )
-            if kind is not None or methods is not None:
-                return kind, methods
+            if kinds or methods is not None:
+                return kinds or None, methods
             found = helper_map_key_kinds.get(type_name)
             if found is not None and found[1] == 0:
-                kind = found[0]
+                kinds = found[0]
             found_i = helper_interface_map_key_kinds.get(
                 type_name
             )
             if found_i is not None and found_i[1] == 0:
                 methods = found_i[0]
-            if kind is not None or methods is not None:
-                return kind, methods
+            if kinds or methods is not None:
+                return kinds or None, methods
         return None
 
     def embedded_rhs_kinds(
@@ -16176,10 +16203,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         nested_expr[1]
                     )
             if map_key_expr is not None:
-                if map_key_expr[0] is not None:
-                    map_key_var_sets[map_key_expr[0]].add(
-                        first
-                    )
+                for map_kind in map_key_expr[0] or ():
+                    map_key_var_sets[map_kind].add(first)
                 if map_key_expr[1] is not None:
                     interface_map_key_vars[first] = (
                         map_key_expr[1]
@@ -16458,9 +16483,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             and found_map_key[1] < len(names)
             and names[found_map_key[1]] != "_"
         ):
-            map_key_var_sets[found_map_key[0]].add(
-                names[found_map_key[1]]
-            )
+            for map_kind in found_map_key[0]:
+                map_key_var_sets[map_kind].add(
+                    names[found_map_key[1]]
+                )
         found_map_key_i = (
             helper_interface_map_key_kinds.get(helper_name)
         )
@@ -16788,8 +16814,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_map_key_type_map,
                 )
             )
-            for param_name, param_kind in param_map_key:
-                map_key_var_sets[param_kind].add(param_name)
+            for param_name, param_kinds in param_map_key:
+                for param_kind in param_kinds:
+                    map_key_var_sets[param_kind].add(
+                        param_name
+                    )
             for param_name, param_methods in (
                 param_map_key_iface
             ):
@@ -17033,11 +17062,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_nested_collection_vars[
                         pkg_name
                     ] = pkg_methods
-            for pkg_name, pkg_kind in (
+            for pkg_name, pkg_kinds in (
                 package_map_key_vars.items()
             ):
                 if pkg_name not in bound_names:
-                    map_key_var_sets[pkg_kind].add(pkg_name)
+                    for pkg_kind in pkg_kinds:
+                        map_key_var_sets[pkg_kind].add(
+                            pkg_name
+                        )
             for pkg_name, pkg_methods in (
                 package_interface_map_key_vars.items()
             ):
@@ -17274,8 +17306,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_map_key_type_map,
             )
         )
-        for param_name, param_kind in closure_map_key:
-            map_key_var_sets[param_kind].add(param_name)
+        for param_name, param_kinds in closure_map_key:
+            for param_kind in param_kinds:
+                map_key_var_sets[param_kind].add(param_name)
         for param_name, param_methods in closure_map_key_iface:
             interface_map_key_vars[param_name] = param_methods
         for param_name, scalar, collection in (
@@ -17724,10 +17757,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 type_text
                             ]
                         )
-                    if type_text in map_key_type_map:
-                        map_key_var_sets[
-                            map_key_type_map[type_text]
-                        ].add(name)
+                    for map_kind in map_key_type_map.get(
+                        type_text, ()
+                    ):
+                        map_key_var_sets[map_kind].add(name)
                     if type_text in interface_map_key_type_map:
                         interface_map_key_vars[name] = (
                             interface_map_key_type_map[type_text]
@@ -18833,20 +18866,29 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     outer_entry = outer_classifier(range_expr)
                     if outer_entry is not None:
                         outer_store[element_name] = outer_entry
-            elif single_name and element_name != "_":
-                # A single name over a map is its
-                # key, so a network-typed key is
-                # the sink inside the loop: the
-                # unnamed map literal spells the
-                # key type out, and a named map
-                # type — type Keys
-                # map[*http.Client]string — holds
-                # exactly that key, so ranging its
-                # literal, variable, field or
-                # helper result binds the same
-                # sink. A single name over a slice
-                # or array is its index and seeds
-                # nothing here.
+            # A map key binds under a single name
+            # and as the first of two names, so a
+            # network-typed key — or a struct
+            # embedding the sink as its key — is
+            # the sink inside the loop either way:
+            # the unnamed map literal spells the
+            # key type out, and a named map type
+            # — type Keys map[*http.Client]string
+            # — holds exactly that key, so ranging
+            # its literal, variable, field or
+            # helper result binds the same sink.
+            # A single name over a slice or array
+            # is its index and seeds nothing here,
+            # and the second name keeps whatever
+            # the element seeding above bound.
+            def seed_range_key(
+                name, range_expr=range_expr,
+                is_map_expr=is_map_expr,
+                var_sets=var_sets,
+                interface_vars=interface_vars,
+            ):
+                if name == "_":
+                    return
                 key_expr = range_expr.rstrip()
                 if key_expr.endswith("{"):
                     candidate = key_expr[:-1].rstrip()
@@ -18856,38 +18898,46 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         key_expr = candidate
                 named_key = map_key_collection_expr(key_expr)
                 if named_key is not None:
-                    clear_name(element_name)
-                    if named_key[0] is not None:
-                        var_sets[named_key[0]].add(
-                            element_name
-                        )
+                    clear_name(name)
+                    for map_kind in named_key[0] or ():
+                        var_sets[map_kind].add(name)
                     if named_key[1] is not None:
-                        interface_vars[element_name] = (
-                            named_key[1]
-                        )
+                        interface_vars[name] = named_key[1]
                 elif is_map_expr:
                     key_type = re.match(
-                        r"&?\s*map\s*\[([^\]]+)\]",
+                        r"(?:make\s*\(\s*)?&?\s*map\s*"
+                        r"\[([^\]]+)\]",
                         range_expr,
                     )
                     if key_type is not None:
+                        key_text = key_type.group(1).strip()
+                        clear_name(name)
                         param = _go_param_type_kind(
-                            key_type.group(1).strip(),
-                            alias_kinds,
+                            key_text, alias_kinds
                         )
-                        clear_name(element_name)
                         if param is not None and not param[1]:
-                            var_sets[param[0]].add(
-                                element_name
-                            )
+                            var_sets[param[0]].add(name)
+                        embedded = _go_embedded_type_kind(
+                            key_text, embedded_type_map,
+                            alias_kinds, reconcile,
+                        )
+                        if (
+                            embedded is not None
+                            and not embedded[1]
+                        ):
+                            for map_kind in embedded[0]:
+                                var_sets[map_kind].add(name)
                         entry = _go_interface_type_entry(
-                            key_type.group(1).strip(),
+                            key_text,
                             interface_type_map, reconcile,
                         )
                         if entry is not None and not entry[1]:
-                            interface_vars[element_name] = (
-                                entry[0]
-                            )
+                            interface_vars[name] = entry[0]
+
+            if single_name:
+                seed_range_key(element_name)
+            elif key_name != element_name:
+                seed_range_key(key_name)
         # Ranging a collection of channels binds
         # each channel, so receiving from the range
         # variable holds the value; the index
@@ -22238,9 +22288,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     found_map_key is not None
                     and found_map_key[1] < len(names)
                 ):
-                    map_key_var_sets[found_map_key[0]].add(
-                        names[found_map_key[1]]
-                    )
+                    for map_kind in found_map_key[0]:
+                        map_key_var_sets[map_kind].add(
+                            names[found_map_key[1]]
+                        )
                 found_map_key_i = (
                     helper_interface_map_key_kinds.get(
                         helper.group(1)
@@ -23167,7 +23218,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ):
                 if (
                     map_key_expr is not None
-                    and name_kind == map_key_expr[0]
+                    and name_kind in (map_key_expr[0] or ())
                 ):
                     names_set.add(name)
                 else:
@@ -23927,10 +23978,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                     type_text
                                 ]
                             )
-                        if type_text in map_key_type_map:
-                            map_key_var_sets[
-                                map_key_type_map[type_text]
-                            ].add(decl_name)
+                        for map_kind in (
+                            map_key_type_map.get(type_text, ())
+                        ):
+                            map_key_var_sets[map_kind].add(
+                                decl_name
+                            )
                         if (
                             type_text
                             in interface_map_key_type_map

@@ -4043,3 +4043,64 @@ map literal flagged.
 Rule: who chooses the target decides the
 finding, not whether the map holding it as a
 key was named first.
+
+## 2026-12-10 — Two-name map-key range audited clean
+
+Ranging a map under two names bound the
+value but seeded no key, so the first name
+reached a request-named target clean, while
+the single-name spelling flagged.
+
+- Rejected: `for cl, _ := range Keys{}`
+  with `type Keys map[*http.Client]string`
+  and `cl.Get(v)` after a request read
+  reported nothing; the unnamed, alias,
+  chain, dialer, resolver, interface,
+  variable, make, conversion, asserted,
+  helper, field, package and parameter
+  spellings audited clean the same way.
+- Corrected: the first of two names is the
+  key, so each spelling flags its SSRF
+  title. A sink held only in the value,
+  another package's or a defined key, a
+  conflicting name, a fixed target, a
+  wrong-family method, a clean
+  reassignment and a use after the loop
+  stay clean, and a shadowed outer name
+  comes back. Pinned by
+  `test_source_go_two_name_map_key_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the map key was bound
+beside its value.
+
+## 2026-12-10 — Embedded-struct map key audited clean
+
+A struct embedding the sink spelled as a
+map key seeded nothing in either range
+spelling, so its promoted method reached a
+request-named target clean, while the same
+struct as a collection element flagged.
+
+- Rejected: `type S struct { *http.Client }`
+  with `for s := range map[S]string{}` and
+  `s.Get(v)` after a request read reported
+  nothing; the pointer, named, anonymous,
+  chain, dialer, resolver, variable, make,
+  conversion, asserted, helper, field,
+  package, parameter and two-name spellings
+  audited clean the same way.
+- Corrected: the key promotes exactly that
+  sink, so each spelling flags its SSRF
+  title. A defined scalar, another
+  package's element, a conflicting name, an
+  own method shadowing the promoted one, a
+  fixed target, a wrong-family method, a
+  clean reassignment and a use after the
+  loop stay clean, and a shadowed outer
+  name comes back. Pinned by
+  `test_source_go_embedded_map_key_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the embedded value
+arrived as a map key.
