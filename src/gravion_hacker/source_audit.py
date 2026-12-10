@@ -6716,6 +6716,351 @@ def _go_map_key_collection_kinds(
     return network, interface
 
 
+def _go_unnamed_map_key_kinds(
+    type_text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    embedded_type_map: dict | None = None,
+    reconcile: tuple | None = None,
+) -> tuple[frozenset, frozenset | None] | None:
+    """Sink an unnamed map type holds in its key,
+    as (network kinds, interface methods):
+    map[*http.Client]string, an interface key, or
+    a struct embedding the sink as its key. A map
+    holding the sink only in its value, another
+    package's key and a defined key seed nothing."""
+    value = type_text.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    outer = re.fullmatch(
+        r"map\s*\[([^\]]+)\]\s*(.+)", value, re.DOTALL
+    )
+    if outer is None:
+        return None
+    key = outer.group(1).strip()
+    kinds = set()
+    param = _go_param_type_kind(key, alias_kinds)
+    if param is not None and not param[1]:
+        kinds.add(param[0])
+    embedded = _go_embedded_type_kind(
+        key, embedded_type_map or {}, alias_kinds, reconcile
+    )
+    if embedded is not None and not embedded[1]:
+        kinds.update(embedded[0])
+    methods = None
+    entry = _go_interface_type_entry(
+        key, interface_type_map, reconcile
+    )
+    if entry is not None and not entry[1]:
+        methods = entry[0]
+    if not kinds and methods is None:
+        return None
+    return frozenset(kinds), methods
+
+
+def _go_unnamed_map_expr_kinds(
+    rhs: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    embedded_type_map: dict | None = None,
+    reconcile: tuple | None = None,
+) -> tuple[frozenset, frozenset | None] | None:
+    """Sink an unnamed map expression holds in its
+    key: its literal, make or conversion spelling,
+    or the bare type a range header leaves behind.
+    An element read off the literal is the value,
+    not the map, and seeds nothing here."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    if re.search(r"\}\s*\[[^\]]*\]\s*$", value):
+        return None
+    made = re.match(r"make\s*\(\s*", value)
+    if made is not None:
+        parts = _go_split_args(value[made.end():])
+        if not parts:
+            return None
+        return _go_unnamed_map_key_kinds(
+            parts[0], alias_kinds, interface_type_map,
+            embedded_type_map, reconcile,
+        )
+    outer = re.match(r"&?\s*map\s*\[([^\]]+)\]\s*(.+)$", value, re.DOTALL)
+    if outer is None:
+        return None
+    return _go_unnamed_map_key_kinds(
+        value.lstrip("&").strip(), alias_kinds,
+        interface_type_map, embedded_type_map, reconcile,
+    )
+
+
+def _go_package_var_declarations(
+    text: str,
+) -> list[tuple[list[str], str, str]]:
+    """Package-level var declarations as (names,
+    type text, initializer): plain, grouped and
+    multi-name spellings at depth zero only."""
+    declarations: list[tuple[list[str], str, str]] = []
+
+    def add(declaration: str) -> None:
+        match = re.match(
+            r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+            r"\s+(.+)$",
+            declaration.strip(),
+            re.DOTALL,
+        )
+        if match is None:
+            return
+        type_text, _eq, rhs = match.group(2).partition("=")
+        declarations.append((
+            [name.strip() for name in match.group(1).split(",")],
+            type_text.strip(),
+            rhs.strip(),
+        ))
+
+    depth = 0
+    in_var_block = False
+    for raw_line in text.splitlines():
+        line = _GO_STRING_LITERAL.sub('""', raw_line)
+        line = line.split("//", 1)[0]
+        stripped = line.strip()
+        if depth == 0:
+            for statement in stripped.split(";"):
+                statement = statement.strip()
+                if in_var_block:
+                    if statement == ")":
+                        in_var_block = False
+                    elif statement.startswith(")"):
+                        in_var_block = False
+                    else:
+                        if statement.endswith(")") and (
+                            statement.count(")")
+                            > statement.count("(")
+                        ):
+                            statement = statement[:-1].strip()
+                            in_var_block = False
+                        add(statement)
+                elif re.fullmatch(r"var\s*\(", statement):
+                    in_var_block = True
+                elif statement.startswith("var ("):
+                    rest = statement[5:].strip()
+                    if rest.endswith(")") and (
+                        rest.count(")") > rest.count("(")
+                    ):
+                        add(rest[:-1])
+                    else:
+                        in_var_block = True
+                        if rest:
+                            add(rest)
+                elif statement.startswith("var "):
+                    add(statement[4:])
+        depth = max(
+            0, depth + line.count("{") - line.count("}")
+        )
+    return declarations
+
+
+def _go_package_vars_by_classifier(text: str, classify):
+    """Package-level vars a classifier accepts, by
+    name. A name also declared at package level
+    with any other type, or with a conflicting
+    entry, is dropped rather than guessed; an
+    initializer naming another package var
+    settles once that name does."""
+    declarations = _go_package_var_declarations(text)
+    declared = {
+        name for names, _type, _rhs in declarations
+        for name in names
+    }
+    found: dict = {}
+    dropped: set[str] = set()
+    pending = list(declarations)
+    for _ in range(len(declarations) + 1):
+        if not pending:
+            break
+        deferred = []
+        progressed = False
+        for names, type_text, rhs in pending:
+            parts = _go_split_args(rhs) if rhs else []
+            per_name = (
+                len(names) > 1 and not type_text
+                and len(parts) == len(names)
+            )
+            entries = []
+            wait = False
+            for index, _name in enumerate(names):
+                entry_rhs = parts[index] if per_name else rhs
+                bare = entry_rhs.strip().lstrip("&").strip()
+                if (
+                    not type_text
+                    and re.fullmatch(r"[A-Za-z_]\w*", bare)
+                    and bare in declared
+                    and bare not in found
+                    and bare not in dropped
+                ):
+                    wait = True
+                entries.append(
+                    classify(type_text, entry_rhs, found)
+                )
+            if wait:
+                deferred.append((names, type_text, rhs))
+                continue
+            progressed = True
+            for name, entry in zip(names, entries, strict=True):
+                if not name or name == "_":
+                    continue
+                if entry is None or (
+                    name in found and found[name] != entry
+                ):
+                    dropped.add(name)
+                    found.pop(name, None)
+                elif name not in dropped:
+                    found[name] = entry
+        pending = deferred
+        if not progressed:
+            break
+    for names, _type_text, _rhs in pending:
+        for name in names:
+            dropped.add(name)
+            found.pop(name, None)
+    return found
+
+
+def _go_package_embedded_collection_vars(
+    text: str,
+    embedded_type_map: dict,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    reconcile: tuple | None = None,
+) -> dict[str, frozenset]:
+    """Package-level vars holding a collection of
+    a struct embedding the sink: typed as the
+    named or unnamed collection, or initialized
+    from its literal, make, conversion or another
+    such package var. Ranging or indexing the var
+    in a body hands back the promoted sink
+    exactly as the local spelling does."""
+
+    def classify(type_text, rhs, known):
+        if type_text:
+            found = _go_embedded_type_kind(
+                type_text, embedded_type_map, alias_kinds,
+                reconcile,
+            )
+            if found is not None and found[1]:
+                return found[0]
+            return None
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        if re.search(r"\}\s*\[[^\]]*\]\s*$", value):
+            return None
+        bare = value.lstrip("&").strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", bare):
+            return known.get(bare)
+        made = re.match(r"make\s*\(\s*", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                found = _go_embedded_type_kind(
+                    parts[0], embedded_type_map, alias_kinds,
+                    reconcile,
+                )
+                if found is not None and found[1]:
+                    return found[0]
+            return None
+        append = re.match(r"append\s*\(\s*", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                return classify("", parts[0], known)
+            return None
+        anonymous = re.match(
+            r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?\s*)(struct\s*\{)",
+            value,
+        )
+        if anonymous is not None:
+            balanced = _go_balanced_braces(
+                value, anonymous.end()
+            )
+            if balanced is not None and value[
+                balanced[1]:
+            ].lstrip().startswith(("{", "(")):
+                found = _go_embedded_type_kind(
+                    value[:balanced[1]].lstrip("&").strip(),
+                    embedded_type_map, alias_kinds, reconcile,
+                )
+                if found is not None and found[1]:
+                    return found[0]
+            return None
+        collection = re.match(
+            r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*\*?\s*[A-Za-z_]\w*(?:\[[^\]]*\])?)"
+            r"\s*(?:\{|\()",
+            value,
+        )
+        if collection is not None:
+            found = _go_embedded_type_kind(
+                collection.group(1), embedded_type_map,
+                alias_kinds, reconcile,
+            )
+            if found is not None and found[1]:
+                return found[0]
+            return None
+        named = re.match(
+            r"&?\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*(?:\{|\()",
+            value,
+        )
+        if named is not None:
+            entry = embedded_type_map.get(named.group(1))
+            if entry is not None and entry[1] and not entry[2]:
+                return entry[0]
+        return None
+
+    return _go_package_vars_by_classifier(text, classify)
+
+
+def _go_package_unnamed_map_vars(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    embedded_type_map: dict | None = None,
+    reconcile: tuple | None = None,
+) -> tuple[dict[str, frozenset], dict[str, frozenset]]:
+    """Package-level vars typed or initialized as
+    an unnamed map holding the sink in its key,
+    as (network kinds, interface methods) by
+    name; ranging the var binds that key exactly
+    as ranging the named map type does."""
+
+    def classify(type_text, rhs, known):
+        if type_text:
+            return _go_unnamed_map_key_kinds(
+                type_text, alias_kinds, interface_type_map,
+                embedded_type_map, reconcile,
+            )
+        bare = rhs.strip().lstrip("&").strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", bare):
+            return known.get(bare)
+        return _go_unnamed_map_expr_kinds(
+            rhs, alias_kinds, interface_type_map,
+            embedded_type_map, reconcile,
+        )
+
+    found = _go_package_vars_by_classifier(text, classify)
+    network = {
+        name: entry[0] for name, entry in found.items()
+        if entry[0]
+    }
+    interface = {
+        name: entry[1] for name, entry in found.items()
+        if entry[1] is not None
+    }
+    return network, interface
+
+
 def _go_helper_nested_kinds(
     text: str,
     network_map: dict[str, str],
@@ -12029,6 +12374,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     ) = _go_package_nested_vars(
         text, map_key_type_map, interface_map_key_type_map
     )
+    package_embedded_collection_vars = (
+        _go_package_embedded_collection_vars(
+            text, embedded_type_map, alias_kinds, reconcile
+        )
+    )
+    (
+        package_unnamed_map_vars,
+        package_interface_unnamed_map_vars,
+    ) = _go_package_unnamed_map_vars(
+        text, alias_kinds, interface_type_map,
+        embedded_type_map, reconcile,
+    )
 
     def parse_channel(typ, alias, embedded, chan_map):
         return _go_channel_element_kinds(
@@ -14770,14 +15127,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         return None
 
     def map_key_collection_expr(rhs: str):
-        """Sink a named map-key collection
-        expression holds in its key, as
-        (network kinds, interface methods), or
-        None when the expression is no named
-        map-key collection: its literal, make or
+        """Sink a map-key collection expression
+        holds in its key, as (network kinds,
+        interface methods), or None when the
+        expression is no such collection: a
+        named or unnamed map literal, make or
         conversion, a remembered variable or
-        field, a typed field, an asserted
-        spelling, or a helper returning one."""
+        field, a typed field, an asserted named
+        spelling, or a helper returning a named
+        one. Assigning the unnamed spelling to a
+        variable remembers it exactly as the
+        named spelling does, so ranging the
+        variable binds the same key."""
         value = rhs.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -14821,6 +15182,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if kinds or methods is not None:
                 return kinds or None, methods
             return None
+        unnamed = _go_unnamed_map_expr_kinds(
+            value, alias_kinds, interface_type_map,
+            embedded_type_map, reconcile,
+        )
+        if unnamed is not None:
+            return unnamed[0] or None, unnamed[1]
         named = re.match(
             r"&?\s*([A-Za-z_]\w*)\s*\{", value
         ) or re.match(
@@ -17077,6 +17444,29 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_map_key_vars[pkg_name] = (
                         pkg_methods
                     )
+            for pkg_name, pkg_kinds in (
+                package_embedded_collection_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    for pkg_kind in pkg_kinds:
+                        collection_var_sets[pkg_kind].add(
+                            pkg_name
+                        )
+            for pkg_name, pkg_kinds in (
+                package_unnamed_map_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    for pkg_kind in pkg_kinds:
+                        map_key_var_sets[pkg_kind].add(
+                            pkg_name
+                        )
+            for pkg_name, pkg_methods in (
+                package_interface_unnamed_map_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    interface_map_key_vars[pkg_name] = (
+                        pkg_methods
+                    )
             for pkg_name, pkg_channel in (
                 package_method_value_channels.items()
             ):
@@ -17695,6 +18085,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     type_text, embedded_type_map,
                     alias_kinds, reconcile,
                 )
+                unnamed_map_decl = _go_unnamed_map_key_kinds(
+                    type_text, alias_kinds,
+                    interface_type_map, embedded_type_map,
+                    reconcile,
+                )
                 channel_decl = _go_channel_element_kinds(
                     type_text,
                     alias_kinds,
@@ -17765,6 +18160,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_map_key_vars[name] = (
                             interface_map_key_type_map[type_text]
                         )
+                    if unnamed_map_decl is not None:
+                        for map_kind in unnamed_map_decl[0]:
+                            map_key_var_sets[map_kind].add(name)
+                        if unnamed_map_decl[1] is not None:
+                            interface_map_key_vars[name] = (
+                                unnamed_map_decl[1]
+                            )
                     if embedded_decl is not None:
                         seeded = (
                             collection_var_sets
@@ -23571,6 +23973,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         type_text, embedded_type_map,
                         alias_kinds, reconcile,
                     )
+                    unnamed_map_decl = (
+                        _go_unnamed_map_key_kinds(
+                            type_text, alias_kinds,
+                            interface_type_map,
+                            embedded_type_map, reconcile,
+                        )
+                    )
                     channel_decl = _go_channel_element_kinds(
                         type_text,
                         alias_kinds,
@@ -23995,6 +24404,17 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                     type_text
                                 ]
                             )
+                        if unnamed_map_decl is not None:
+                            for map_kind in (
+                                unnamed_map_decl[0]
+                            ):
+                                map_key_var_sets[
+                                    map_kind
+                                ].add(decl_name)
+                            if unnamed_map_decl[1] is not None:
+                                interface_map_key_vars[
+                                    decl_name
+                                ] = unnamed_map_decl[1]
                         if embedded_decl is not None:
                             seeded = (
                                 collection_var_sets

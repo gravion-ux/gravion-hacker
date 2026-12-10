@@ -4104,3 +4104,64 @@ struct as a collection element flagged.
 Rule: who chooses the target decides the
 finding, not whether the embedded value
 arrived as a map key.
+
+## 2026-12-10 — Package embedded collection audited clean
+
+A package-level var holding a collection of
+an embedding struct seeded nothing in any
+body, so ranging or indexing it reached a
+request-named target clean, while the same
+collection declared locally flagged.
+
+- Rejected: `type Clients []S` with
+  `var cs Clients` at package level and
+  `for _, s := range cs` with `s.Get(v)`
+  after a request read reported nothing;
+  the initializer, unnamed, map, alias,
+  chain, dialer, resolver, grouped and
+  multi-name spellings audited clean the
+  same way.
+- Corrected: the element promotes exactly
+  that sink, so each spelling flags its
+  SSRF title. Another package's element, a
+  conflicting type or var, an own method
+  shadowing the promoted one, the index
+  name, a fixed target, a wrong-family
+  method, a clean reassignment and a
+  shadowing parameter or local stay clean.
+  Pinned by
+  `test_source_go_package_embedded_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the embedded
+collection was declared at package level.
+
+## 2026-12-10 — Unnamed map variable audited clean
+
+A variable holding an unnamed map type
+seeded no key, so ranging it under one
+name or two reached a request-named target
+clean, while ranging the unnamed literal
+and a named map variable flagged.
+
+- Rejected: `ks := map[*http.Client]string{}`
+  with `for cl := range ks` and `cl.Get(v)`
+  after a request read reported nothing;
+  the typed, make, conversion, copy,
+  grouped, dialer, resolver, interface,
+  embedded-key and package spellings
+  audited clean the same way.
+- Corrected: the key type is exact either
+  way, so each spelling flags its SSRF
+  title. A sink held only in the value,
+  another package's or a defined key, a
+  conflicting package var, a fixed target,
+  a wrong-family method, a clean
+  reassignment and a use after the loop
+  stay clean, and a shadowed outer name
+  comes back. Pinned by
+  `test_source_go_unnamed_map_variable_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the map holding it as
+a key was named first.
