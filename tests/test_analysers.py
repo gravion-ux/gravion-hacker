@@ -15046,6 +15046,341 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_named_collection_range_flagged(self):
+        # A defined collection type — type Clients
+        # []*http.Client, no alias = — mapped in no
+        # position, so ranging its literal (or a
+        # variable, parameter, field or helper
+        # result of the type) seeded no element
+        # and reached a request-named target
+        # clean, while the alias spelling flagged.
+        # The element type is exact either way, so
+        # each spelling now flags; a defined
+        # scalar type, another package's or a
+        # defined element, a conflicting name, a
+        # pointer to the collection, the index
+        # name, a fixed target, a wrong-family
+        # method and a use after the loop stay
+        # clean, and a shadowed outer name comes
+        # back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        clients = 'type Clients []*http.Client\n'
+        for code, count in (
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 1),
+            (handler(
+                'for _, cl := range Clients{} {\n'
+                '        cl.Get(v)\n    }',
+                'type Clients map[string]*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type Clients [1]*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, d := range Dialers{{}} {\n'
+                '        d.Dial("tcp", v)\n    }',
+                'type Dialers []*net.Dialer\n',
+            ), 1),
+            (handler(
+                'for _, rs := range Resolvers{{}} {\n'
+                '        rs.LookupHost(nil, v)\n    }',
+                'type Resolvers []*net.Resolver\n',
+            ), 1),
+            (handler(
+                'var cls Clients\n'
+                '    for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 1),
+            (handler(
+                'for _, cl := range make(Clients, 1) {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 1),
+            (handler(
+                'cls := []*http.Client{{}}\n'
+                '    for _, cl := range Clients(cls) {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 1),
+            (handler(
+                'cls := Clients{{}}\n'
+                '    for _, cl := range cls[:] {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 1),
+            (handler(
+                'cls := Clients{{}}\n    cls[0].Get(v)',
+                clients,
+            ), 1),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type (\n    Clients []*http.Client\n)\n',
+            ), 1),
+            (handler(
+                'for _, cl := range More{{}} {\n'
+                '        cl.Get(v)\n    }',
+                clients + 'type More Clients\n',
+            ), 1),
+            (handler(
+                'for _, cl := range More{{}} {\n'
+                '        cl.Get(v)\n    }',
+                clients + 'type More = Clients\n',
+            ), 1),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type Alias = http.Client\n'
+                'type Clients []*Alias\n',
+            ), 1),
+            (handler(
+                's := S{}\n'
+                '    for _, cl := range s.Clients {\n'
+                '        cl.Get(v)\n    }',
+                clients
+                + 'type S struct { Clients Clients }\n',
+            ), 1),
+            (handler(
+                'for _, cl := range mk() {\n'
+                '        cl.Get(v)\n    }',
+                clients
+                + 'func mk() Clients { return nil }\n',
+            ), 1),
+            (
+                clients
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request, cls Clients) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }\n}',
+                1,
+            ),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    for _, cl := range Others{{}} {\n'
+                '        cl.Get(v)\n    }\n'
+                '    cl.Get(v)',
+                'type Others []*other.Client\n',
+            ), 1),
+            (handler(
+                'var cl *MyClient\n    cl.Get(v)',
+                'type MyClient http.Client\n',
+            ), 0),
+            (handler(
+                'var cl *More\n    cl.Get(v)',
+                'type MyClient = http.Client\n'
+                'type More MyClient\n',
+            ), 0),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type Clients []*other.Client\n',
+            ), 0),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                'type MyClient http.Client\n'
+                'type Clients []*MyClient\n',
+            ), 0),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }',
+                clients + 'type Clients []*net.Dialer\n',
+            ), 0),
+            (handler(
+                'var cls *Clients\n'
+                '    for _, cl := range *cls {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 0),
+            (handler(
+                'for cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    }', clients,
+            ), 0),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        cl.Get("https://example.com")'
+                '\n    }', clients,
+            ), 0),
+            (handler(
+                'for _, d := range Dialers{{}} {\n'
+                '        d.Get(v)\n    }',
+                'type Dialers []*net.Dialer\n',
+            ), 0),
+            (handler(
+                'for _, cl := range Clients{{}} {\n'
+                '        _ = cl\n    }\n    cl.Get(v)',
+                clients,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_brace_case_range_flagged(self):
+        # A range header riding after a block
+        # brace or a case colon on the same line
+        # kept every anchored range pattern from
+        # matching, so the element seeded nothing
+        # and reached a request-named target
+        # clean while the same header on its own
+        # line flagged. The header now walks as
+        # its own statement after its prefix, so
+        # each spelling seeds as the own-line
+        # header does, while another package's
+        # element, a fixed target and a use after
+        # the loop, block or switch stay clean, a
+        # shadowed outer name comes back in the
+        # next clause, and request data ranged
+        # the same way taints inside only.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        cls = 'cls := []*http.Client{{}}\n    '
+        for code, count in (
+            (handler(
+                cls + '{ for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                '{ for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                cls + 'switch 1 {\n'
+                '    case 1: for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }\n    }'
+            ), 1),
+            (handler(
+                'switch 1 {\n'
+                '    case 1: for _, cl := range '
+                '[]*http.Client{{}} {\n'
+                '        cl.Get(v)\n    }\n    }'
+            ), 1),
+            (handler(
+                cls + 'switch 1 { case 1: '
+                'for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                cls + 'ch := make(chan int)\n'
+                '    select {\n'
+                '    case <-ch: for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }\n'
+                '    default:\n    }'
+            ), 1),
+            (handler(
+                cls + 'if true { for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                cls + 'if false {\n    } else { '
+                'for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                cls + 'f := func() { '
+                'for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }\n    _ = f'
+            ), 1),
+            (handler(
+                cls + '{ outer: for _, cl := range cls {\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                cls + 'switch 1 {\n'
+                '    case 1: outer: '
+                'for _, cl := range cls {\n'
+                '        cl.Get(v)\n    }\n    }'
+            ), 1),
+            (handler(
+                cls + '{ for _, cl := range cls '
+                '{ cl.Get(v) } }'
+            ), 1),
+            (handler(
+                cls + 'switch 1 {\n'
+                '    case 1: for _, cl := range cls '
+                '{ cl.Get(v) }\n    }'
+            ), 1),
+            (handler(
+                'chs := []chan *http.Client{}\n'
+                '    { for _, ch := range chs {\n'
+                '        cl := <-ch\n'
+                '        cl.Get(v)\n    } }'
+            ), 1),
+            (handler(
+                'switch 1 {\n'
+                f'    case 1: for _, get := range '
+                f'[]{fetch}{{}} {{\n'
+                '        get(v)\n    }\n    }'
+            ), 1),
+            (handler(
+                '{ for _, cl := range Clients{{}} {\n'
+                '        cl.Get(v)\n    } }',
+                'type Clients []*http.Client\n',
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    { for _, x := range []string{v} {\n'
+                '        cl.Get(x)\n    } }\n'
+                '    cl.Get(x)'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    switch 1 {\n'
+                '    case 1: for _, x := range '
+                '[]string{v} {\n'
+                '        cl.Get(x)\n    }\n'
+                '    case 2:\n        cl.Get(x)\n    }'
+            ), 1),
+            (handler(
+                'cl := &http.Client{}\n'
+                '    switch 1 {\n'
+                '    case 1: for _, cl := range '
+                '[]*other.Client{{}} {\n'
+                '        cl.Get(v)\n    }\n'
+                '    case 2:\n        cl.Get(v)\n    }'
+            ), 1),
+            (handler(
+                cls + '{ for _, cl := range cls {\n'
+                '        cl.Get("https://example.com")'
+                '\n    } }'
+            ), 0),
+            (handler(
+                cls + '{ for _, cl := range cls {\n'
+                '        _ = cl\n    } }\n    cl.Get(v)'
+            ), 0),
+            (handler(
+                cls + 'switch 1 {\n'
+                '    case 1: for _, cl := range cls {\n'
+                '        _ = cl\n    }\n    }\n'
+                '    cl.Get(v)'
+            ), 0),
+            (handler(
+                's := "{ for _, cl := range cls '
+                '{ cl.Get(v) }"\n    _ = s'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_literal_method_value_range_flagged(self):
         # A literal collection of method values
         # classified only by its entries, so an

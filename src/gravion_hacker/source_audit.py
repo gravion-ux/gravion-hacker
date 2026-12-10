@@ -5998,6 +5998,50 @@ def _go_statements(line: str) -> list[str]:
     return statements
 
 
+def _go_range_header_split(statement: str) -> list[str]:
+    """Split a range header riding after a block
+    brace or a case colon — { for _, cl := range
+    cls { ... } } or case 1: for _, cl := range
+    cls { ... } — from its prefix, so the header
+    walks as its own statement and the anchored
+    range patterns seed its element exactly as
+    the same header on its own line does; riding
+    the prefix, every range pattern missed it
+    and the element reached a request-named
+    target clean. The prefix walks first, so
+    its brace depth and clause binding land
+    before the header reads them."""
+    masked = _GO_STRING_LITERAL.sub(
+        lambda match: " " * len(match.group(0)), statement
+    )
+    pattern = re.compile(
+        r"(?:[A-Za-z_]\w*\s*:\s*)?for\s+"
+        r"(?:[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?"
+        r"\s*:?=\s*)?range\b"
+    )
+    pos = 0
+    while True:
+        match = pattern.search(masked, pos)
+        if match is None:
+            return [statement]
+        prefix = statement[:match.start()]
+        stripped = prefix.rstrip()
+        if stripped and stripped[-1] in "{:" and not (
+            stripped[-1] == ":" and not re.search(
+                r"\b(?:case\b[^;{]*|default\s*):$",
+                masked[:match.start()].rstrip(),
+            )
+        ):
+            return (
+                _go_range_header_split(prefix)
+                + [statement[match.start():]]
+            )
+        # A rejected match may have swallowed the
+        # header as a label — case <-ch: for reads
+        # ch: as one — so retry inside it.
+        pos = match.start() + 1
+
+
 def _go_range_body_split(statement: str) -> list[str]:
     """Split a range statement at its body
     brace, so a body riding on the range
@@ -6320,12 +6364,17 @@ def _go_network_alias_kinds(
     typed with the alias holds the sink. The tuple is
     (kind, collection, pointer). A name declared with
     conflicting types is dropped rather than guessed.
-    A defined type (no =) is not an alias and keeps
-    its own methods, so it is not mapped."""
-    declarations: list[tuple[str, str]] = [
-        (match.group(1), match.group(2))
+    A defined scalar type (no =) is not an alias and
+    keeps its own methods, so it is not mapped; a
+    defined collection type — type Clients
+    []*http.Client — still holds exactly those
+    elements, so ranging or indexing it hands back
+    the value itself and it maps as a collection,
+    through a chain of named collections included."""
+    declarations: list[tuple[str, str, bool]] = [
+        (match.group(1), match.group(3), bool(match.group(2)))
         for match in re.finditer(
-            r"\btype\s+([A-Za-z_]\w*)\s*=\s*([^\n;]+)", text
+            r"\btype\s+([A-Za-z_]\w*)\s*(=)?\s*([^\n;]+)", text
         )
     ]
     for match in re.finditer(r"\btype\s*\(", text):
@@ -6343,16 +6392,18 @@ def _go_network_alias_kinds(
             r"[;\n]", text[match.end():index - 1]
         ):
             grouped = re.match(
-                r"\s*([A-Za-z_]\w*)\s*=\s*(.+)$", declaration
+                r"\s*([A-Za-z_]\w*)\s*(=)?\s*(.+)$", declaration
             )
             if grouped is not None:
-                declarations.append(
-                    (grouped.group(1), grouped.group(2))
-                )
+                declarations.append((
+                    grouped.group(1), grouped.group(3),
+                    bool(grouped.group(2)),
+                ))
 
     def classify(
         rhs: str,
         known: dict[str, tuple[str, bool, bool]],
+        is_alias: bool,
     ) -> tuple[str, bool, bool] | None:
         value = rhs.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
@@ -6382,13 +6433,24 @@ def _go_network_alias_kinds(
             return None
         name = scalar.group(2)
         if name in _GO_NETWORK_TYPES:
+            if not is_alias:
+                return None
             return (
                 _GO_NETWORK_TYPES[name],
                 False,
                 bool(scalar.group(1)),
             )
         alias = known.get(name)
-        if alias is None or alias[1]:
+        if alias is None:
+            return None
+        if alias[1]:
+            # A named collection under another name,
+            # alias or defined, holds the same
+            # elements; a pointer to it holds none.
+            if scalar.group(1):
+                return None
+            return alias
+        if not is_alias:
             return None
         if scalar.group(1) and alias[2]:
             return None
@@ -6405,8 +6467,8 @@ def _go_network_alias_kinds(
             name: kind
             for name, kind in kinds.items() if kind is not None
         }
-        for name, rhs in declarations:
-            found = classify(rhs, known)
+        for name, rhs, is_alias in declarations:
+            found = classify(rhs, known, is_alias)
             if found is None:
                 continue
             if name in kinds and kinds[name] != found:
@@ -11111,6 +11173,10 @@ def _go_network_collection_kind(
         r"&?\s*([A-Za-z_]\w*)\s*\{", value
     ) or re.match(
         r"make\s*\(\s*([A-Za-z_]\w*)\b", value
+    ) or re.match(
+        # A conversion to a named collection —
+        # Clients(cls) — holds the same elements.
+        r"([A-Za-z_]\w*)\s*\(", value
     )
     if alias_literal is not None:
         alias = alias_kinds.get(alias_literal.group(1))
@@ -15263,8 +15329,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             else:
                 parts = [statement]
             for part in parts:
-                for split_part in _go_range_body_split(part):
-                    expanded.append((line_no, split_part))
+                for header_part in _go_range_header_split(part):
+                    for split_part in _go_range_body_split(
+                        header_part
+                    ):
+                        expanded.append((line_no, split_part))
     for line_no, line in expanded:
         brace_depth += prev_brace_delta
         brace_text_top = _GO_STRING_LITERAL.sub('""', line)

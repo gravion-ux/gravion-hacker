@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-10 — Named client-collection range audited clean
+
+A defined collection type of a client, dialer
+or resolver mapped in no position, even though
+its element type is exact, so ranging its
+literal reached a request-named target clean;
+only the alias spelling of the collection
+seeded.
+
+- Rejected: `type Clients []*http.Client` with
+  `for _, cl := range Clients{{}}` and `cl.Get(v)`
+  after a request read reported nothing; the
+  map, array, dialer, resolver, variable, make,
+  conversion, sliced, indexed, grouped, chained,
+  alias-element, field, helper and parameter
+  spellings seeded nothing the same way.
+- Corrected: a named collection holds exactly
+  its elements under either spelling, so each
+  flags while a defined scalar type, another
+  package's or a defined element, a conflicting
+  name, a pointer to the collection, the index
+  name, a fixed target, a wrong-family method
+  and a use after the loop stay clean, and a
+  shadowed outer name comes back. Pinned by
+  `test_source_go_named_collection_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection type was
+declared with an alias `=` first.
+
+## 2026-12-10 — Brace/case same-line range audited clean
+
+A range header riding after a block brace or a
+case colon on the same line kept every anchored
+range pattern from matching, so its element
+seeded nothing and reached a request-named
+target clean while the same header on its own
+line flagged.
+
+- Rejected: `{ for _, cl := range cls {` and
+  `case 1: for _, cl := range cls {` with
+  `cl.Get(v)` after a request read reported
+  nothing; the literal, switch-opener, select
+  case, if/else brace, closure brace, labelled,
+  one-line body, channel-collection,
+  method-value and named-literal spellings
+  seeded nothing the same way.
+- Corrected: the header walks as its own
+  statement after its prefix, so each spelling
+  flags while a fixed target and a use after
+  the loop, block or switch stay clean, a
+  shadowed outer name comes back in the next
+  clause, and request data ranged the same way
+  taints inside only. Pinned by
+  `test_source_go_brace_case_range_flagged`.
+
+Rule: a brace or case colon before a header
+opens its scope — it is no part of the binding
+the range declares.
+
 ## 2026-12-10 — Triple-channel chain receive audited clean
 
 A channel of a channel of a channel seeded
