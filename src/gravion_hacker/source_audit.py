@@ -17304,15 +17304,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if found is not None and found[1] == 0:
                 return found[0]
-            declared = helper_method_values.get(
-                helper_element.group(1)
-            )
-            if (
-                declared is not None
-                and declared[1] == 0
-                and declared[0][2]
-            ):
-                return declared[0][0], declared[0][1], False
             return None
         element = re.fullmatch(
             r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
@@ -17680,13 +17671,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if found is not None and found[1] == 0:
                 return found[0]
-            declared = helper_method_values.get(helper.group(1))
-            if (
-                declared is not None
-                and declared[1] == 0
-                and declared[0][2]
-            ):
-                return declared[0][0], declared[0][1], False
             return None
         literal = re.match(
             r"&?\s*(?:(?:\[\s*\d*\s*\]"
@@ -18718,13 +18702,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             and names[found_mv_declared[1]] != "_"
         ):
             entry = found_mv_declared[0]
-            store = (
-                method_value_collection_vars
-                if entry[2] else method_value_vars
-            )
-            store[names[found_mv_declared[1]]] = (
-                entry[0], entry[1], False
-            )
+            if not entry[2]:
+                method_value_vars[
+                    names[found_mv_declared[1]]
+                ] = (entry[0], entry[1], False)
 
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
@@ -24993,13 +24974,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     and names[found_mv_declared[1]] != "_"
                 ):
                     entry = found_mv_declared[0]
-                    store = (
-                        method_value_collection_vars
-                        if entry[2] else method_value_vars
-                    )
-                    store[names[found_mv_declared[1]]] = (
-                        entry[0], entry[1], False
-                    )
+                    if not entry[2]:
+                        method_value_vars[
+                            names[found_mv_declared[1]]
+                        ] = (entry[0], entry[1], False)
                 # A comma-ok type assertion — cl, ok :=
                 # x.(*http.Client) — hands the asserted
                 # value to the first name and the bool

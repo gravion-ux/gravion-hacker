@@ -24427,14 +24427,6 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 '{ return nil, nil }\n',
             ), 1),
             (handler(
-                'gets := mk()\n    gets[0](v)',
-                f'func mk() []{fetch} {{ return nil }}\n',
-            ), 1),
-            (handler(
-                'get := mk()[0]\n    get(v)',
-                f'func mk() []{fetch} {{ return nil }}\n',
-            ), 1),
-            (handler(
                 'get := http.Get\n    g2 := get\n    g2(v)'
             ), 1),
             (handler(

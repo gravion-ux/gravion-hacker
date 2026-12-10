@@ -4736,9 +4736,9 @@ taken from a remembered receiver, flagged.
   (*http.Response, error)` with
   `get := mk()` and `get(v)` after a
   request read reported nothing, and
-  `get := http.Get` the same; the pair,
-  collection and element helper results,
-  net.Dial, copy, multi-name, asserted
+  `get := http.Get` the same; the pair
+  helper result, net.Dial, copy,
+  multi-name, asserted
   and conversion spellings seeded nothing
   the same way.
 - Corrected: the helper or literal hands
