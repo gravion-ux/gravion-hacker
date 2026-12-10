@@ -6796,6 +6796,24 @@ def _go_unnamed_map_expr_kinds(
     )
 
 
+def _go_helper_call_name(rhs: str) -> str | None:
+    """Name a plain or selector helper call
+    invokes, or None when the expression is
+    no such call."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    match = re.fullmatch(
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+        value,
+        re.DOTALL,
+    )
+    return match.group(1) if match is not None else None
+
+
 def _go_package_var_declarations(
     text: str,
 ) -> list[tuple[list[str], str, str]]:
@@ -6868,7 +6886,10 @@ def _go_package_vars_by_classifier(text: str, classify):
     with any other type, or with a conflicting
     entry, is dropped rather than guessed; an
     initializer naming another package var
-    settles once that name does."""
+    settles once that name does. The classifier
+    also receives the name's position, so one
+    helper call handing back a pair seeds the
+    name at the result's own index."""
     declarations = _go_package_var_declarations(text)
     declared = {
         name for names, _type, _rhs in declarations
@@ -6908,7 +6929,10 @@ def _go_package_vars_by_classifier(text: str, classify):
                     # declared in.
                     wait = True
                 entries.append(
-                    classify(type_text, entry_rhs, found)
+                    classify(
+                        type_text, entry_rhs, found,
+                        0 if per_name else index,
+                    )
                 )
             if wait:
                 deferred.append((names, type_text, rhs))
@@ -6939,16 +6963,18 @@ def _go_package_embedded_collection_vars(
     embedded_type_map: dict,
     alias_kinds: dict[str, tuple[str, bool, bool]],
     reconcile: tuple | None = None,
+    helper_embedded=None,
 ) -> dict[str, frozenset]:
     """Package-level vars holding a collection of
     a struct embedding the sink: typed as the
     named or unnamed collection, or initialized
-    from its literal, make, conversion or another
-    such package var. Ranging or indexing the var
-    in a body hands back the promoted sink
-    exactly as the local spelling does."""
+    from its literal, make, conversion, a helper
+    returning one, or another such package var.
+    Ranging or indexing the var in a body hands
+    back the promoted sink exactly as the local
+    spelling does."""
 
-    def classify(type_text, rhs, known):
+    def classify(type_text, rhs, known, index=0):
         if type_text:
             found = _go_embedded_type_kind(
                 type_text, embedded_type_map, alias_kinds,
@@ -7023,6 +7049,14 @@ def _go_package_embedded_collection_vars(
             entry = embedded_type_map.get(named.group(1))
             if entry is not None and entry[1] and not entry[2]:
                 return entry[0]
+        helper = _go_helper_call_name(value)
+        if helper is not None and helper_embedded:
+            found = helper_embedded.get(helper)
+            if (
+                found is not None and found[2]
+                and found[1] == index
+            ):
+                return found[0]
         return None
 
     return _go_package_vars_by_classifier(text, classify)
@@ -7034,14 +7068,18 @@ def _go_package_unnamed_map_vars(
     interface_type_map: dict[str, tuple],
     embedded_type_map: dict | None = None,
     reconcile: tuple | None = None,
+    helper_map_key=None,
+    helper_interface_map_key=None,
 ) -> tuple[dict[str, frozenset], dict[str, frozenset]]:
     """Package-level vars typed or initialized as
     an unnamed map holding the sink in its key,
-    as (network kinds, interface methods) by
-    name; ranging the var binds that key exactly
-    as ranging the named map type does."""
+    or initialized from a helper returning such
+    a map named or unnamed, as (network kinds,
+    interface methods) by name; ranging the var
+    binds that key exactly as ranging the named
+    map type does."""
 
-    def classify(type_text, rhs, known):
+    def classify(type_text, rhs, known, index=0):
         if type_text:
             return _go_unnamed_map_key_kinds(
                 type_text, alias_kinds, interface_type_map,
@@ -7050,10 +7088,28 @@ def _go_package_unnamed_map_vars(
         bare = rhs.strip().lstrip("&").strip()
         if re.fullmatch(r"[A-Za-z_]\w*", bare):
             return known.get(bare)
-        return _go_unnamed_map_expr_kinds(
+        entry = _go_unnamed_map_expr_kinds(
             rhs, alias_kinds, interface_type_map,
             embedded_type_map, reconcile,
         )
+        if entry is not None:
+            return entry
+        helper = _go_helper_call_name(rhs)
+        if helper is None:
+            return None
+        kinds = None
+        found = (helper_map_key or {}).get(helper)
+        if found is not None and found[1] == index:
+            kinds = found[0]
+        methods = None
+        found_i = (helper_interface_map_key or {}).get(
+            helper
+        )
+        if found_i is not None and found_i[1] == index:
+            methods = found_i[0]
+        if not kinds and methods is None:
+            return None
+        return frozenset(kinds or ()), methods
 
     found = _go_package_vars_by_classifier(text, classify)
     network = {
@@ -7353,27 +7409,49 @@ def _go_package_plain_collection_vars(
     alias_kinds,
     interface_type_map,
     reconcile=None,
+    helper_collection=None,
+    helper_interface=None,
 ):
     """Package-level vars holding a plain
     collection of the sink, as (network kinds,
     interface methods) by name: typed as the
     named or unnamed collection, or
     initialized from its literal, make,
-    conversion, assertion, append or another
-    such package var. Ranging or indexing the
-    var in a body hands back the element
-    exactly as the local spelling does."""
+    conversion, assertion, append, a helper
+    returning one, or another such package
+    var. Ranging or indexing the var in a body
+    hands back the element exactly as the
+    local spelling does."""
 
-    def classify(type_text, rhs, known):
+    def classify(type_text, rhs, known, index=0):
         if type_text:
             return _go_plain_collection_type_entry(
                 type_text, alias_kinds,
                 interface_type_map, reconcile,
             )
-        return _go_plain_collection_expr_entry(
+        entry = _go_plain_collection_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, reconcile,
         )
+        if entry is not None:
+            return entry
+        helper = _go_helper_call_name(rhs)
+        if helper is None:
+            return None
+        kinds = set()
+        found = (helper_collection or {}).get(helper)
+        if found is not None and found[1] == index:
+            kinds.add(found[0])
+        methods = None
+        found_i = (helper_interface or {}).get(helper)
+        if (
+            found_i is not None and found_i[2]
+            and found_i[1] == index
+        ):
+            methods = found_i[0]
+        if not kinds and methods is None:
+            return None
+        return frozenset(kinds), methods
 
     found = _go_package_vars_by_classifier(text, classify)
     network = {
@@ -7396,6 +7474,9 @@ def _go_package_scalar_vars(
     plain_network=None,
     plain_interface=None,
     embedded_collection=None,
+    helper_kinds=None,
+    helper_embedded=None,
+    helper_interface=None,
 ):
     """Package-level vars holding the sink
     itself, as (network kinds, interface
@@ -7403,25 +7484,50 @@ def _go_package_scalar_vars(
     value, its alias, a struct embedding it
     or an interface carrying its signature,
     or initialized from its constructor, new,
-    a default value, an assertion, another
-    such package var, or an element of a
-    package collection. Using the var in a
-    body reaches the sink exactly as the
-    local spelling does."""
+    a default value, an assertion, a helper
+    returning it, another such package var,
+    or an element of a package collection.
+    Using the var in a body reaches the sink
+    exactly as the local spelling does."""
 
-    def classify(type_text, rhs, known):
+    def classify(type_text, rhs, known, index=0):
         if type_text:
             return _go_scalar_type_entry(
                 type_text, alias_kinds,
                 interface_type_map, embedded_type_map,
                 reconcile,
             )
-        return _go_scalar_expr_entry(
+        entry = _go_scalar_expr_entry(
             rhs, known, alias_kinds,
             interface_type_map, embedded_type_map,
             reconcile, plain_network, plain_interface,
             embedded_collection,
         )
+        if entry is not None:
+            return entry
+        helper = _go_helper_call_name(rhs)
+        if helper is None:
+            return None
+        kinds = set()
+        found = (helper_kinds or {}).get(helper)
+        if found is not None and found[1] == index:
+            kinds.add(found[0])
+        found_e = (helper_embedded or {}).get(helper)
+        if (
+            found_e is not None and not found_e[2]
+            and found_e[1] == index
+        ):
+            kinds.update(found_e[0])
+        methods = None
+        found_i = (helper_interface or {}).get(helper)
+        if (
+            found_i is not None and not found_i[2]
+            and found_i[1] == index
+        ):
+            methods = found_i[0]
+        if not kinds and methods is None:
+            return None
+        return frozenset(kinds), methods
 
     found = _go_package_vars_by_classifier(text, classify)
     network = {
@@ -7439,11 +7545,16 @@ def _go_helper_nested_kinds(
     text: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    unnamed=None,
 ) -> tuple[dict[str, tuple[str, int]], dict[str, tuple[frozenset, int]]]:
     """Helpers returning a named nested
     collection, by result index; a name
     declared with conflicting results is
-    dropped rather than guessed."""
+    dropped rather than guessed. An unnamed
+    classifier, when given, reads a result
+    type spelled out in full — an unnamed
+    map type — exactly as the named type
+    naming it is read."""
     network: dict[str, tuple[str, int] | None] = {}
     interface: dict[str, tuple[frozenset, int] | None] = {}
     for match in re.finditer(
@@ -7472,14 +7583,27 @@ def _go_helper_nested_kinds(
             slots.append((signature, 0))
         name = match.group(1)
         for type_text, position in slots:
-            if type_text in network_map:
-                found = (network_map[type_text], position)
+            entry = (
+                unnamed(type_text)
+                if unnamed is not None
+                and type_text not in network_map
+                and type_text not in interface_map
+                else None
+            )
+            net_value = network_map.get(type_text)
+            if net_value is None and entry is not None:
+                net_value = entry[0] or None
+            if net_value is not None:
+                found = (net_value, position)
                 if name in network and network[name] != found:
                     network[name] = None
                 else:
                     network[name] = found
-            if type_text in interface_map:
-                found_i = (interface_map[type_text], position)
+            iface_value = interface_map.get(type_text)
+            if iface_value is None and entry is not None:
+                iface_value = entry[1]
+            if iface_value is not None:
+                found_i = (iface_value, position)
                 if (
                     name in interface
                     and interface[name] != found_i
@@ -7505,11 +7629,15 @@ def _go_struct_field_nested_kinds(
     text: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    unnamed=None,
 ) -> tuple[dict[str, str], dict[str, frozenset]]:
     """Struct field names declared with a named
     nested collection type, on any receiver; a
     field name declared with conflicting types
-    is dropped rather than guessed."""
+    is dropped rather than guessed. An unnamed
+    classifier, when given, reads a field type
+    spelled out in full exactly as the named
+    type naming it is read."""
     network: dict[str, str | None] = {}
     interface: dict[str, frozenset | None] = {}
     for match in re.finditer(r"\bstruct\s*\{", text):
@@ -7531,16 +7659,29 @@ def _go_struct_field_nested_kinds(
             if field_match is None:
                 continue
             type_text = field_match.group(2).split("`")[0].strip()
+            entry = (
+                unnamed(type_text)
+                if unnamed is not None
+                and type_text not in network_map
+                and type_text not in interface_map
+                else None
+            )
+            net_value = network_map.get(type_text)
+            if net_value is None and entry is not None:
+                net_value = entry[0] or None
+            iface_value = interface_map.get(type_text)
+            if iface_value is None and entry is not None:
+                iface_value = entry[1]
             for name in field_match.group(1).split(","):
                 name = name.strip()
-                if type_text in network_map:
-                    kind = network_map[type_text]
+                if net_value is not None:
+                    kind = net_value
                     if name in network and network[name] != kind:
                         network[name] = None
                     else:
                         network[name] = kind
-                if type_text in interface_map:
-                    methods = interface_map[type_text]
+                if iface_value is not None:
+                    methods = iface_value
                     if (
                         name in interface
                         and interface[name] != methods
@@ -7567,24 +7708,40 @@ def _go_signature_nested_kinds(
     rest: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    unnamed=None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]], str]:
     """Named nested collections a signature
     binds: typed parameters and named results
-    alike."""
+    alike. An unnamed classifier, when given,
+    reads a type spelled out in full exactly
+    as the named type naming it is read."""
     network: list[tuple[str, str]] = []
     interface: list[tuple[str, frozenset]] = []
 
     def collect(inner: str) -> None:
         for names, type_text in _go_typed_list_raw_slots(inner):
             type_text = type_text.strip()
-            if type_text in network_map:
+            entry = (
+                unnamed(type_text)
+                if unnamed is not None
+                and type_text not in network_map
+                and type_text not in interface_map
+                else None
+            )
+            net_value = network_map.get(type_text)
+            if net_value is None and entry is not None:
+                net_value = entry[0] or None
+            if net_value is not None:
                 network.extend(
-                    (name, network_map[type_text])
+                    (name, net_value)
                     for name in names if name != "_"
                 )
-            if type_text in interface_map:
+            iface_value = interface_map.get(type_text)
+            if iface_value is None and entry is not None:
+                iface_value = entry[1]
+            if iface_value is not None:
                 interface.extend(
-                    (name, interface_map[type_text])
+                    (name, iface_value)
                     for name in names if name != "_"
                 )
 
@@ -7602,6 +7759,7 @@ def _go_param_nested_kinds(
     line: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    unnamed=None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]]]:
     match = re.match(
         r"\s*func\s+(?:\(([^)]*)\)\s*)?"
@@ -7615,12 +7773,12 @@ def _go_param_nested_kinds(
         return [], []
     network, interface, _rest = _go_signature_nested_kinds(
         balanced[0], line[balanced[1]:],
-        network_map, interface_map,
+        network_map, interface_map, unnamed,
     )
     receiver = match.group(1)
     if receiver:
         recv_net, recv_iface, _r = _go_signature_nested_kinds(
-            receiver, "", network_map, interface_map
+            receiver, "", network_map, interface_map, unnamed
         )
         network.extend(recv_net)
         interface.extend(recv_iface)
@@ -7631,6 +7789,7 @@ def _go_closure_nested_kinds(
     line: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    unnamed=None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]]]:
     network: list[tuple[str, str]] = []
     interface: list[tuple[str, frozenset]] = []
@@ -7650,7 +7809,7 @@ def _go_closure_nested_kinds(
         seeds_net, seeds_iface, rest = (
             _go_signature_nested_kinds(
                 balanced[0], line[balanced[1]:],
-                network_map, interface_map,
+                network_map, interface_map, unnamed,
             )
         )
         if rest and not rest.startswith("{"):
@@ -7671,9 +7830,12 @@ def _go_package_nested_vars(
     text: str,
     network_map: dict[str, str],
     interface_map: dict[str, frozenset],
+    helper_network=None,
+    helper_interface=None,
 ) -> tuple[dict[str, str], dict[str, frozenset]]:
     """Package-level vars typed as a named
-    nested collection; a name also declared
+    nested collection, or initialized from a
+    helper returning one; a name also declared
     at package level with any other type is
     dropped rather than guessed."""
     network: dict[str, str] = {}
@@ -7689,38 +7851,70 @@ def _go_package_nested_vars(
         )
         if match is None:
             return
-        type_text = match.group(2).partition("=")[0].strip()
-        for name in match.group(1).split(","):
-            name = name.strip()
+        type_text, _eq, rhs = match.group(2).partition("=")
+        type_text = type_text.strip()
+        rhs = rhs.strip()
+        names = [
+            name.strip()
+            for name in match.group(1).split(",")
+        ]
+        parts = _go_split_args(rhs) if rhs else []
+        per_name = len(names) > 1 and len(parts) == len(names)
+        for position, name in enumerate(names):
             if not name or name == "_":
                 continue
-            if type_text in network_map or (
-                type_text in interface_map
+            net_value = network_map.get(type_text)
+            iface_value = interface_map.get(type_text)
+            if (
+                net_value is None and iface_value is None
+                and not type_text and rhs
+            ):
+                helper = _go_helper_call_name(
+                    parts[position] if per_name else rhs
+                )
+                index = 0 if per_name else position
+                if helper is not None:
+                    found = (helper_network or {}).get(
+                        helper
+                    )
+                    if (
+                        found is not None
+                        and found[1] == index
+                    ):
+                        net_value = found[0]
+                    found_i = (helper_interface or {}).get(
+                        helper
+                    )
+                    if (
+                        found_i is not None
+                        and found_i[1] == index
+                    ):
+                        iface_value = found_i[0]
+            if net_value is not None or (
+                iface_value is not None
             ):
                 if name in dropped:
                     continue
-                if type_text in network_map:
+                if net_value is not None:
                     if (
                         name in network
-                        and network[name]
-                        != network_map[type_text]
+                        and network[name] != net_value
                     ):
                         dropped.add(name)
                         network.pop(name, None)
                         interface.pop(name, None)
                     else:
-                        network[name] = network_map[type_text]
-                if type_text in interface_map:
+                        network[name] = net_value
+                if iface_value is not None:
                     if (
                         name in interface
-                        and interface[name]
-                        != interface_map[type_text]
+                        and interface[name] != iface_value
                     ):
                         dropped.add(name)
                         network.pop(name, None)
                         interface.pop(name, None)
                     else:
-                        interface[name] = interface_map[type_text]
+                        interface[name] = iface_value
             elif name in network or name in interface:
                 dropped.add(name)
                 network.pop(name, None)
@@ -12719,6 +12913,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text,
         nested_collection_type_map,
         interface_nested_collection_type_map,
+        helper_nested_kinds,
+        helper_interface_nested_kinds,
     )
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds, reconcile
@@ -12730,17 +12926,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text, alias_kinds, interface_type_map, reconcile,
         embedded_type_map,
     )
+    def unnamed_map_key(type_text):
+        return _go_unnamed_map_key_kinds(
+            type_text, alias_kinds, interface_type_map,
+            embedded_type_map, reconcile,
+        )
+
     (
         helper_map_key_kinds,
         helper_interface_map_key_kinds,
     ) = _go_helper_nested_kinds(
-        text, map_key_type_map, interface_map_key_type_map
+        text, map_key_type_map, interface_map_key_type_map,
+        unnamed_map_key,
     )
     (
         field_name_map_key_kinds,
         interface_field_name_map_key_methods,
     ) = _go_struct_field_nested_kinds(
-        text, map_key_type_map, interface_map_key_type_map
+        text, map_key_type_map, interface_map_key_type_map,
+        unnamed_map_key,
     )
     (
         package_map_key_vars,
@@ -12748,9 +12952,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     ) = _go_package_nested_vars(
         text, map_key_type_map, interface_map_key_type_map
     )
+    helper_interface_methods = _go_helper_interface_methods(
+        text, interface_type_map, reconcile
+    )
     package_embedded_collection_vars = (
         _go_package_embedded_collection_vars(
-            text, embedded_type_map, alias_kinds, reconcile
+            text, embedded_type_map, alias_kinds, reconcile,
+            helper_embedded_kinds,
         )
     )
     (
@@ -12759,12 +12967,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     ) = _go_package_unnamed_map_vars(
         text, alias_kinds, interface_type_map,
         embedded_type_map, reconcile,
+        helper_map_key_kinds,
+        helper_interface_map_key_kinds,
     )
     (
         package_plain_collection_vars,
         package_interface_plain_collection_vars,
     ) = _go_package_plain_collection_vars(
-        text, alias_kinds, interface_type_map, reconcile
+        text, alias_kinds, interface_type_map, reconcile,
+        helper_collection_kinds, helper_interface_methods,
     )
     (
         package_scalar_vars,
@@ -12775,6 +12986,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         package_plain_collection_vars,
         package_interface_plain_collection_vars,
         package_embedded_collection_vars,
+        helper_kinds, helper_embedded_kinds,
+        helper_interface_methods,
     )
 
     def parse_channel(typ, alias, embedded, chan_map):
@@ -12835,9 +13048,6 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         interface_field_name_methods,
         interface_field_name_collection_methods,
     ) = _go_interface_field_name_methods(
-        text, interface_type_map, reconcile
-    )
-    helper_interface_methods = _go_helper_interface_methods(
         text, interface_type_map, reconcile
     )
     # A channel of an interface value is remembered
@@ -15492,7 +15702,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) or re.match(
             r"make\s*\(\s*([A-Za-z_]\w*)\b", value
         ) or re.match(
-            r"([A-Za-z_]\w*)\s*\(", value
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(",
+            value,
         )
         if named is not None:
             type_name = named.group(1)
@@ -15524,8 +15735,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         named or unnamed map literal, make or
         conversion, a remembered variable or
         field, a typed field, an asserted named
-        spelling, or a helper returning a named
-        one. Assigning the unnamed spelling to a
+        or unnamed spelling, or a helper
+        returning a named or unnamed one.
+        Assigning the unnamed spelling to a
         variable remembers it exactly as the
         named spelling does, so ranging the
         variable binds the same key."""
@@ -15544,6 +15756,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if kinds or methods is not None:
                 return kinds or None, methods
+            unnamed = _go_unnamed_map_key_kinds(
+                asserted, alias_kinds,
+                interface_type_map, embedded_type_map,
+                reconcile,
+            )
+            if unnamed is not None:
+                return unnamed[0] or None, unnamed[1]
             return None
         kinds = set()
         methods = None
@@ -15583,7 +15802,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) or re.match(
             r"make\s*\(\s*([A-Za-z_]\w*)\b", value
         ) or re.match(
-            r"([A-Za-z_]\w*)\s*\(", value
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(",
+            value,
         )
         if named is not None:
             type_name = named.group(1)
@@ -17569,6 +17789,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     line,
                     map_key_type_map,
                     interface_map_key_type_map,
+                    unnamed_map_key,
                 )
             )
             for param_name, param_kinds in param_map_key:
@@ -18111,6 +18332,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 line,
                 map_key_type_map,
                 interface_map_key_type_map,
+                unnamed_map_key,
             )
         )
         for param_name, param_kinds in closure_map_key:
@@ -23125,6 +23347,48 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_map_key_vars[
                         names[found_map_key_i[1]]
                     ] = found_map_key_i[0]
+                # The two-value assertion spelling
+                # hands the map to its first name
+                # exactly as the single-value
+                # spelling does.
+                asserted_map = _go_asserted_type(parts[0])
+                if asserted_map is not None and names:
+                    asserted_map = asserted_map.strip()
+                    asserted_kinds = map_key_type_map.get(
+                        asserted_map
+                    )
+                    asserted_methods = (
+                        interface_map_key_type_map.get(
+                            asserted_map
+                        )
+                    )
+                    if (
+                        asserted_kinds is None
+                        and asserted_methods is None
+                    ):
+                        unnamed_asserted = (
+                            _go_unnamed_map_key_kinds(
+                                asserted_map, alias_kinds,
+                                interface_type_map,
+                                embedded_type_map, reconcile,
+                            )
+                        )
+                        if unnamed_asserted is not None:
+                            asserted_kinds = (
+                                unnamed_asserted[0] or None
+                            )
+                            asserted_methods = (
+                                unnamed_asserted[1]
+                            )
+                    if names[0] != "_":
+                        for map_kind in asserted_kinds or ():
+                            map_key_var_sets[map_kind].add(
+                                names[0]
+                            )
+                        if asserted_methods is not None:
+                            interface_map_key_vars[names[0]] = (
+                                asserted_methods
+                            )
                 found_embedded = (
                     helper_embedded_kinds.get(helper.group(1))
                     if helper is not None

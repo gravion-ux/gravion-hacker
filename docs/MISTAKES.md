@@ -4225,3 +4225,62 @@ the same value declared locally flagged.
 Rule: who chooses the target decides the
 finding, not whether the sink itself was
 declared at package level.
+
+## 2026-12-10 — Unnamed map position audited clean
+
+An unnamed map type spelled in an asserted,
+helper-return, field or parameter position
+seeded no key, so ranging it reached a
+request-named target clean, while the named
+map type in each position flagged.
+
+- Rejected: `ks := x.(map[*http.Client]string)`
+  with `for cl := range ks` and `cl.Get(v)`
+  after a request read reported nothing; the
+  direct and two-value asserted, helper,
+  pair, named-result, method, field, grouped,
+  parameter, named-result parameter and
+  closure spellings audited clean the same
+  way.
+- Corrected: the key type is exact either
+  way, so each spelling flags its SSRF
+  title. A sink held only in the value,
+  another package's or a defined key, a
+  fixed target, a wrong-family method and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_unnamed_map_position_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the map holding it as
+a key was named in that position first.
+
+## 2026-12-10 — Package helper var audited clean
+
+A package-level var initialized from a
+helper call seeded nothing in any body, so
+using it reached a request-named target
+clean, while the same helper result held
+locally flagged.
+
+- Rejected: `var cl = newClient()` at
+  package level with `cl.Get(v)` after a
+  request read reported nothing; the
+  collection, named, pair, grouped,
+  multi-name, selector, alias, embedded,
+  interface, nested, map-key, dialer and
+  resolver spellings audited clean the same
+  way.
+- Corrected: the helper result is the sink
+  either way, at its own index in a pair,
+  so each spelling flags its SSRF title.
+  Another package's or a defined value, an
+  unknown helper, a conflicting var, the
+  wrong pair name, a fixed target, a
+  wrong-family method, a clean reassignment
+  and a shadowing parameter stay clean.
+  Pinned by
+  `test_source_go_package_helper_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper result was
+stored at package level first.
