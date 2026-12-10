@@ -6539,6 +6539,425 @@ def _go_param_type_kind(
         return None
     return (kind, variadic)
 
+def _go_nested_collection_kinds(
+    text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
+) -> tuple[dict[str, str], dict[str, frozenset]]:
+    """Map named nested collection types to the
+    sink their inner collection holds: type
+    Nested [][]*http.Client, a map or array
+    spelling, a collection of a named
+    collection or of an interface collection,
+    an alias or defined chain of one. Ranging
+    the named type hands back the inner
+    collection exactly as ranging the unnamed
+    nested literal does. A name declared with
+    conflicting types is dropped."""
+    declarations = _go_full_type_declarations(text)
+    empty = (None, None)
+
+    def classify(rhs, known):
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        outer = re.fullmatch(
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+            r"\s*(.+)",
+            value,
+            re.DOTALL,
+        )
+        if outer is not None:
+            inner = outer.group(1).strip()
+            kind = None
+            param = _go_param_type_kind(inner, alias_kinds)
+            if param is not None and param[1]:
+                kind = param[0]
+            methods = None
+            entry = _go_interface_type_entry(
+                inner, interface_type_map, reconcile
+            )
+            if entry is not None and entry[1]:
+                methods = entry[0]
+            if kind is None and methods is None:
+                return empty
+            return (kind, methods)
+        bare = re.fullmatch(r"[A-Za-z_]\w*", value)
+        if bare is not None:
+            # A chain through another named type
+            # settles once that name does; an
+            # unknown name is no verdict yet.
+            return known.get(value)
+        return empty
+
+    kinds: dict[str, tuple | None] = {}
+    for _ in range(len(declarations) + 1):
+        changed = False
+        known = {
+            name: kind
+            for name, kind in kinds.items()
+            if kind is not None
+        }
+        for name, rhs in declarations:
+            found = classify(rhs, known)
+            if found is None:
+                continue
+            if name in kinds and kinds[name] != found:
+                if kinds[name] is not None:
+                    kinds[name] = None
+                    changed = True
+            elif name not in kinds:
+                kinds[name] = found
+                changed = True
+        if not changed:
+            break
+    network = {
+        name: kind[0]
+        for name, kind in kinds.items()
+        if kind is not None and kind[0] is not None
+    }
+    interface = {
+        name: kind[1]
+        for name, kind in kinds.items()
+        if kind is not None and kind[1] is not None
+    }
+    return network, interface
+
+
+def _go_helper_nested_kinds(
+    text: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[dict[str, tuple[str, int]], dict[str, tuple[frozenset, int]]]:
+    """Helpers returning a named nested
+    collection, by result index; a name
+    declared with conflicting results is
+    dropped rather than guessed."""
+    network: dict[str, tuple[str, int] | None] = {}
+    interface: dict[str, tuple[frozenset, int] | None] = {}
+    for match in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 300]
+        brace = _go_body_brace_index(rest)
+        signature = rest[:brace] if brace >= 0 else rest
+        if "func" in signature:
+            continue
+        signature = signature.strip()
+        slots = []
+        if signature.startswith("(") and signature.endswith(")"):
+            position = 0
+            for names, type_text in _go_typed_list_raw_slots(
+                signature[1:-1]
+            ):
+                slots.append((type_text.strip(), position))
+                position += max(len(names), 1)
+        elif signature:
+            slots.append((signature, 0))
+        name = match.group(1)
+        for type_text, position in slots:
+            if type_text in network_map:
+                found = (network_map[type_text], position)
+                if name in network and network[name] != found:
+                    network[name] = None
+                else:
+                    network[name] = found
+            if type_text in interface_map:
+                found_i = (interface_map[type_text], position)
+                if (
+                    name in interface
+                    and interface[name] != found_i
+                ):
+                    interface[name] = None
+                else:
+                    interface[name] = found_i
+    return (
+        {
+            name: kind
+            for name, kind in network.items()
+            if kind is not None
+        },
+        {
+            name: kind
+            for name, kind in interface.items()
+            if kind is not None
+        },
+    )
+
+
+def _go_struct_field_nested_kinds(
+    text: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[dict[str, str], dict[str, frozenset]]:
+    """Struct field names declared with a named
+    nested collection type, on any receiver; a
+    field name declared with conflicting types
+    is dropped rather than guessed."""
+    network: dict[str, str | None] = {}
+    interface: dict[str, frozenset | None] = {}
+    for match in re.finditer(r"\bstruct\s*\{", text):
+        depth = 1
+        index = match.end()
+        while index < len(text) and depth:
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+            index += 1
+        body = text[match.end():index - 1]
+        for declaration in re.split(r"[;\n]", body):
+            field_match = re.match(
+                r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(.+)$",
+                declaration.strip(),
+            )
+            if field_match is None:
+                continue
+            type_text = field_match.group(2).split("`")[0].strip()
+            for name in field_match.group(1).split(","):
+                name = name.strip()
+                if type_text in network_map:
+                    kind = network_map[type_text]
+                    if name in network and network[name] != kind:
+                        network[name] = None
+                    else:
+                        network[name] = kind
+                if type_text in interface_map:
+                    methods = interface_map[type_text]
+                    if (
+                        name in interface
+                        and interface[name] != methods
+                    ):
+                        interface[name] = None
+                    else:
+                        interface[name] = methods
+    return (
+        {
+            name: kind
+            for name, kind in network.items()
+            if kind is not None
+        },
+        {
+            name: kind
+            for name, kind in interface.items()
+            if kind is not None
+        },
+    )
+
+
+def _go_signature_nested_kinds(
+    params: str,
+    rest: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]], str]:
+    """Named nested collections a signature
+    binds: typed parameters and named results
+    alike."""
+    network: list[tuple[str, str]] = []
+    interface: list[tuple[str, frozenset]] = []
+
+    def collect(inner: str) -> None:
+        for names, type_text in _go_typed_list_raw_slots(inner):
+            type_text = type_text.strip()
+            if type_text in network_map:
+                network.extend(
+                    (name, network_map[type_text])
+                    for name in names if name != "_"
+                )
+            if type_text in interface_map:
+                interface.extend(
+                    (name, interface_map[type_text])
+                    for name in names if name != "_"
+                )
+
+    collect(params)
+    rest = rest.lstrip()
+    if rest.startswith("("):
+        balanced = _go_balanced_parens(rest, 1)
+        if balanced is not None:
+            collect(balanced[0])
+            rest = rest[balanced[1]:].lstrip()
+    return network, interface, rest
+
+
+def _go_param_nested_kinds(
+    line: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]]]:
+    match = re.match(
+        r"\s*func\s+(?:\(([^)]*)\)\s*)?"
+        r"(?:[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?)?\(",
+        line,
+    )
+    if match is None:
+        return [], []
+    balanced = _go_balanced_parens(line, match.end())
+    if balanced is None:
+        return [], []
+    network, interface, _rest = _go_signature_nested_kinds(
+        balanced[0], line[balanced[1]:],
+        network_map, interface_map,
+    )
+    receiver = match.group(1)
+    if receiver:
+        recv_net, recv_iface, _r = _go_signature_nested_kinds(
+            receiver, "", network_map, interface_map
+        )
+        network.extend(recv_net)
+        interface.extend(recv_iface)
+    return network, interface
+
+
+def _go_closure_nested_kinds(
+    line: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[list[tuple[str, str]], list[tuple[str, frozenset]]]:
+    network: list[tuple[str, str]] = []
+    interface: list[tuple[str, frozenset]] = []
+    for match in re.finditer(r"(?<![\w.])func\s*\(", line):
+        prefix = line[:match.start()].rstrip()
+        if prefix and not (
+            prefix.endswith((
+                ":=", "=", "(", ",", "{", ";", ":", "[",
+                "<-",
+            ))
+            or re.search(r"\b(?:return|go|defer)$", prefix)
+        ):
+            continue
+        balanced = _go_balanced_parens(line, match.end())
+        if balanced is None:
+            continue
+        seeds_net, seeds_iface, rest = (
+            _go_signature_nested_kinds(
+                balanced[0], line[balanced[1]:],
+                network_map, interface_map,
+            )
+        )
+        if rest and not rest.startswith("{"):
+            result = re.match(
+                r"(?:\*|\[\]|map\[[^\]]+\])\s*"
+                r"[A-Za-z_][\w.]*\s*(?=\{)",
+                rest,
+            )
+            if result is not None:
+                rest = rest[result.end():].lstrip()
+        if rest.startswith("{"):
+            network.extend(seeds_net)
+            interface.extend(seeds_iface)
+    return network, interface
+
+
+def _go_package_nested_vars(
+    text: str,
+    network_map: dict[str, str],
+    interface_map: dict[str, frozenset],
+) -> tuple[dict[str, str], dict[str, frozenset]]:
+    """Package-level vars typed as a named
+    nested collection; a name also declared
+    at package level with any other type is
+    dropped rather than guessed."""
+    network: dict[str, str] = {}
+    interface: dict[str, frozenset] = {}
+    dropped: set[str] = set()
+
+    def add(declaration: str) -> None:
+        match = re.match(
+            r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+            r"\s+(.+)$",
+            declaration.strip(),
+            re.DOTALL,
+        )
+        if match is None:
+            return
+        type_text = match.group(2).partition("=")[0].strip()
+        for name in match.group(1).split(","):
+            name = name.strip()
+            if not name or name == "_":
+                continue
+            if type_text in network_map or (
+                type_text in interface_map
+            ):
+                if name in dropped:
+                    continue
+                if type_text in network_map:
+                    if (
+                        name in network
+                        and network[name]
+                        != network_map[type_text]
+                    ):
+                        dropped.add(name)
+                        network.pop(name, None)
+                        interface.pop(name, None)
+                    else:
+                        network[name] = network_map[type_text]
+                if type_text in interface_map:
+                    if (
+                        name in interface
+                        and interface[name]
+                        != interface_map[type_text]
+                    ):
+                        dropped.add(name)
+                        network.pop(name, None)
+                        interface.pop(name, None)
+                    else:
+                        interface[name] = interface_map[type_text]
+            elif name in network or name in interface:
+                dropped.add(name)
+                network.pop(name, None)
+                interface.pop(name, None)
+
+    depth = 0
+    in_var_block = False
+    for raw_line in text.splitlines():
+        line = _GO_STRING_LITERAL.sub('""', raw_line)
+        line = line.split("//", 1)[0]
+        stripped = line.strip()
+        if depth == 0:
+            for statement in stripped.split(";"):
+                statement = statement.strip()
+                if in_var_block:
+                    if statement == ")":
+                        in_var_block = False
+                    elif statement.startswith(")"):
+                        in_var_block = False
+                    else:
+                        if statement.endswith(")") and (
+                            statement.count(")")
+                            > statement.count("(")
+                        ):
+                            statement = statement[:-1].strip()
+                            in_var_block = False
+                        add(statement)
+                elif re.fullmatch(r"var\s*\(", statement):
+                    in_var_block = True
+                elif statement.startswith("var ("):
+                    rest = statement[5:].strip()
+                    if rest.endswith(")") and (
+                        rest.count(")") > rest.count("(")
+                    ):
+                        add(rest[:-1])
+                    else:
+                        in_var_block = True
+                        if rest:
+                            add(rest)
+                elif statement.startswith("var "):
+                    add(statement[4:])
+        depth = max(
+            0, depth + line.count("{") - line.count("}")
+        )
+    return network, interface
+
+
 # An embedded field promotes the embedded value's
 # methods to the outer struct: type S struct {
 # *http.Client } makes s.Get fetch and s.Client.Get
@@ -9711,8 +10130,11 @@ def _go_package_method_value_channels(
             # 4 a channel of a channel of a
             # channel, 5 a collection of those,
             # 6 a channel of a collection of
-            # channels and 7 a collection of
-            # those; an empty pair names no
+            # channels, 7 a collection of
+            # those, 8 a channel of a channel
+            # of a channel of a channel and 9
+            # a collection of those; an empty
+            # pair names no
             # sink, so the next level is read
             # instead of settling for it.
             for level, candidate in (
@@ -9789,6 +10211,48 @@ def _go_package_method_value_channels(
                                 inner, known, channel_type_map,
                                 collection_type_map,
                             )
+                        ),
+                    ),
+                )),                (8, _go_deep_channel_type(
+                    type_text,
+                    deep_type_maps[4] if len(deep_type_maps) > 4
+                    else None,
+                    (None, None),
+                    lambda inner: _go_deep_channel_type(
+                        inner,
+                        deep_type_maps[0] if deep_type_maps
+                        else None,
+                        (None, None),
+                        lambda inner2: (
+                            _go_channel_channel_method_value(
+                                inner2, known,
+                                channel_type_map,
+                                outer_type_map,
+                            )
+                        ),
+                    ),
+                )),
+                (9, _go_deep_channel_collection_type(
+                    type_text,
+                    deep_type_maps[5] if len(deep_type_maps) > 5
+                    else None,
+                    lambda elem: _go_deep_channel_type(
+                        elem,
+                        deep_type_maps[4]
+                        if len(deep_type_maps) > 4 else None,
+                        (None, None),
+                        lambda inner: _go_deep_channel_type(
+                            inner,
+                            deep_type_maps[0]
+                            if deep_type_maps else None,
+                            (None, None),
+                            lambda inner2: (
+                                _go_channel_channel_method_value(
+                                    inner2, known,
+                                    channel_type_map,
+                                    outer_type_map,
+                                )
+                            ),
                         ),
                     ),
                 )),
@@ -11295,6 +11759,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         "dialer": dialer_collection_fields,
         "resolver": resolver_collection_fields,
     }
+    # A named nested collection holds a
+    # collection of the sink, so ranging it
+    # binds that inner collection; the
+    # variable and field memory sits one
+    # level out from the collection sets.
+    nested_collection_var_sets = {
+        "client": set(),
+        "dialer": set(),
+        "resolver": set(),
+    }
+    nested_collection_field_sets = {
+        "client": set(),
+        "dialer": set(),
+        "resolver": set(),
+    }
+    interface_nested_collection_vars: dict[str, frozenset] = {}
+    interface_nested_collection_fields: dict[str, frozenset] = {}
     alias_kinds = _go_network_alias_kinds(text)
     helper_kinds = _go_helper_return_kinds(text, alias_kinds)
     helper_collection_kinds = _go_helper_return_kinds(
@@ -11336,6 +11817,36 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     reconcile = (
         text, alias_kinds, embedded_type_map,
         interface_type_map,
+    )
+    (
+        nested_collection_type_map,
+        interface_nested_collection_type_map,
+    ) = _go_nested_collection_kinds(
+        text, alias_kinds, interface_type_map, reconcile
+    )
+    (
+        helper_nested_kinds,
+        helper_interface_nested_kinds,
+    ) = _go_helper_nested_kinds(
+        text,
+        nested_collection_type_map,
+        interface_nested_collection_type_map,
+    )
+    (
+        field_name_nested_kinds,
+        interface_field_name_nested_methods,
+    ) = _go_struct_field_nested_kinds(
+        text,
+        nested_collection_type_map,
+        interface_nested_collection_type_map,
+    )
+    (
+        package_nested_vars,
+        package_interface_nested_vars,
+    ) = _go_package_nested_vars(
+        text,
+        nested_collection_type_map,
+        interface_nested_collection_type_map,
     )
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds, reconcile
@@ -12175,6 +12686,201 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             channel_type_map, parse_method_value_chan_collection_collection,
         )
     )
+    # One level further out again: a channel
+    # of a channel of a channel of a channel
+    # hands a triple channel back on receive,
+    # so the outer name carries exactly the
+    # pair that triple channel receives, for
+    # the network value, interface and method
+    # value spellings alike, with a collection
+    # of such outer channels handing one back
+    # per element.
+    quad_channel_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: parse_triple_channel(
+                inner, None, None, None
+            ),
+        ),
+    )
+    def parse_quad_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, quad_channel_type_map, (frozenset(), frozenset()),
+            lambda inner: parse_triple_channel(
+                inner, None, None, None
+            ),
+        )
+
+    def parse_quad_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, quad_channel_collection_type_map,
+            lambda elem: parse_quad_channel(
+                elem, None, None, None
+            ),
+        )
+
+    quad_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_quad_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    quad_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_quad_channel,
+            quad_channel_type_map,
+        )
+    )
+    helper_quad_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_quad_channel,
+        )
+    )
+    quad_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_quad_channel_collection,
+            quad_channel_collection_type_map,
+        )
+    )
+    helper_quad_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_quad_channel_collection,
+        )
+    )
+    interface_quad_channel_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (frozenset(), frozenset()),
+            lambda inner: parse_interface_triple_channel(
+                inner, None, None, None
+            ),
+        ),
+    )
+    def parse_interface_quad_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, interface_quad_channel_type_map, (frozenset(), frozenset()),
+            lambda inner: parse_interface_triple_channel(
+                inner, None, None, None
+            ),
+        )
+
+    def parse_interface_quad_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, interface_quad_channel_collection_type_map,
+            lambda elem: parse_interface_quad_channel(
+                elem, None, None, None
+            ),
+        )
+
+    interface_quad_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (frozenset(), frozenset()),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_interface_quad_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    interface_quad_channel_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_quad_channel,
+            interface_quad_channel_type_map,
+        )
+    )
+    helper_interface_quad_channel_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_quad_channel,
+        )
+    )
+    interface_quad_channel_collection_field_name_methods = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_quad_channel_collection,
+            interface_quad_channel_collection_type_map,
+        )
+    )
+    helper_interface_quad_channel_collection_methods = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_interface_quad_channel_collection,
+        )
+    )
+    method_value_quad_channel_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: _go_deep_channel_type(
+            rhs, settled, (None, None),
+            lambda inner: parse_method_value_triple_channel(
+                inner, None, None, None
+            ),
+        ),
+    )
+    def parse_method_value_quad_channel(typ, _a, _e, _c):
+        return _go_deep_channel_type(
+            typ, method_value_quad_channel_type_map, (None, None),
+            lambda inner: parse_method_value_triple_channel(
+                inner, None, None, None
+            ),
+        )
+
+    def parse_method_value_quad_channel_collection(typ, _a, _e, _c):
+        return _go_deep_channel_collection_type(
+            typ, method_value_quad_channel_collection_type_map,
+            lambda elem: parse_method_value_quad_channel(
+                elem, None, None, None
+            ),
+        )
+
+    method_value_quad_channel_collection_type_map = _go_outer_channel_type_map(
+        text, (None, None),
+        lambda rhs, settled: (
+            _go_deep_channel_collection_type(
+                rhs, settled,
+                lambda elem: parse_method_value_quad_channel(
+                    elem, None, None, None
+                ),
+            )
+        ),
+    )
+    method_value_quad_channel_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_quad_channel,
+            method_value_quad_channel_type_map,
+        )
+    )
+    helper_method_value_quad_channel_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_quad_channel,
+        )
+    )
+    method_value_quad_channel_collection_field_name_kinds = (
+        _go_channel_field_name_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_quad_channel_collection,
+            method_value_quad_channel_collection_type_map,
+        )
+    )
+    helper_method_value_quad_channel_collection_kinds = (
+        _go_helper_channel_kinds(
+            text, alias_kinds, embedded_type_map,
+            channel_type_map, parse_method_value_quad_channel_collection,
+        )
+    )
     package_method_value_channels = (
         _go_package_method_value_channels(
             text,
@@ -12188,6 +12894,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_triple_channel_collection_type_map,
                 method_value_chan_collection_type_map,
                 method_value_chan_collection_collection_type_map,
+                method_value_quad_channel_type_map,
+                method_value_quad_channel_collection_type_map,
             ),
         )
     )
@@ -12301,6 +13009,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     method_value_chan_collection_field_kinds: dict[str, tuple] = {}
     method_value_chan_collection_collection_var_kinds: dict[str, tuple] = {}
     method_value_chan_collection_collection_field_kinds: dict[str, tuple] = {}
+    quad_channel_var_kinds: dict[str, tuple] = {}
+    quad_channel_field_kinds: dict[str, tuple] = {}
+    quad_channel_collection_var_kinds: dict[str, tuple] = {}
+    quad_channel_collection_field_kinds: dict[str, tuple] = {}
+    interface_quad_channel_var_methods: dict[str, tuple] = {}
+    interface_quad_channel_field_methods: dict[str, tuple] = {}
+    interface_quad_channel_collection_var_methods: dict[str, tuple] = {}
+    interface_quad_channel_collection_field_methods: dict[str, tuple] = {}
+    method_value_quad_channel_var_kinds: dict[str, tuple] = {}
+    method_value_quad_channel_field_kinds: dict[str, tuple] = {}
+    method_value_quad_channel_collection_var_kinds: dict[str, tuple] = {}
+    method_value_quad_channel_collection_field_kinds: dict[str, tuple] = {}
     # Switches and selects being walked: each
     # entry is [bound name or None, body brace
     # depth, entered, snapshot of the shadowed
@@ -12404,6 +13124,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_triple_channel_collection_var_kinds.get(name),
             method_value_chan_collection_var_kinds.get(name),
             method_value_chan_collection_collection_var_kinds.get(name),
+            quad_channel_var_kinds.get(name),
+            quad_channel_collection_var_kinds.get(name),
+            interface_quad_channel_var_methods.get(name),
+            interface_quad_channel_collection_var_methods.get(name),
+            method_value_quad_channel_var_kinds.get(name),
+            method_value_quad_channel_collection_var_kinds.get(name),
+            next(
+                (
+                    kind_name
+                    for kind_name, names in (
+                        nested_collection_var_sets.items()
+                    )
+                    if name in names
+                ),
+                None,
+            ),
+            interface_nested_collection_vars.get(name),
         )
 
     def clear_name(name):
@@ -12411,6 +13148,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             names.discard(name)
         for names in collection_var_sets.values():
             names.discard(name)
+        for names in nested_collection_var_sets.values():
+            names.discard(name)
+        interface_nested_collection_vars.pop(name, None)
         channel_var_kinds.pop(name, None)
         channel_collection_var_kinds.pop(name, None)
         method_value_vars.pop(name, None)
@@ -12436,15 +13176,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             name, None
         )
         triple_channel_var_kinds.pop(name, None)
+        quad_channel_var_kinds.pop(name, None)
         triple_channel_collection_var_kinds.pop(name, None)
+        quad_channel_collection_var_kinds.pop(name, None)
         chan_collection_var_kinds.pop(name, None)
         chan_collection_collection_var_kinds.pop(name, None)
         interface_triple_channel_var_methods.pop(name, None)
+        interface_quad_channel_var_methods.pop(name, None)
         interface_triple_channel_collection_var_methods.pop(name, None)
+        interface_quad_channel_collection_var_methods.pop(name, None)
         interface_chan_collection_var_methods.pop(name, None)
         interface_chan_collection_collection_var_methods.pop(name, None)
         method_value_triple_channel_var_kinds.pop(name, None)
+        method_value_quad_channel_var_kinds.pop(name, None)
         method_value_triple_channel_collection_var_kinds.pop(name, None)
+        method_value_quad_channel_collection_var_kinds.pop(name, None)
         method_value_chan_collection_var_kinds.pop(name, None)
         method_value_chan_collection_collection_var_kinds.pop(name, None)
 
@@ -12508,11 +13254,28 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             (method_value_triple_channel_collection_var_kinds, snap[29]),
             (method_value_chan_collection_var_kinds, snap[30]),
             (method_value_chan_collection_collection_var_kinds, snap[31]),
+            (quad_channel_var_kinds, snap[32]),
+            (quad_channel_collection_var_kinds, snap[33]),
+            (interface_quad_channel_var_methods, snap[34]),
+            (interface_quad_channel_collection_var_methods, snap[35]),
+            (method_value_quad_channel_var_kinds, snap[36]),
+            (method_value_quad_channel_collection_var_kinds, snap[37]),
         ):
             if value is not None:
                 store[name] = value
             else:
                 store.pop(name, None)
+        for kind_name, names in (
+            nested_collection_var_sets.items()
+        ):
+            if snap[38] == kind_name:
+                names.add(name)
+            else:
+                names.discard(name)
+        if snap[39] is not None:
+            interface_nested_collection_vars[name] = snap[39]
+        else:
+            interface_nested_collection_vars.pop(name, None)
         # Request-data memory scopes with the name
         # too: a tainted name declared inside a
         # block, range or init statement is that
@@ -13395,6 +14158,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def triple_channel_expr_kinds(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return quad_channel_expr_kinds(received)
         return _outer_channel_expr(
             expr, triple_channel_var_kinds,
             triple_channel_field_kinds,
@@ -13447,6 +14213,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def interface_triple_channel_expr_methods(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return interface_quad_channel_expr_methods(received)
         return _outer_channel_expr(
             expr, interface_triple_channel_var_methods,
             interface_triple_channel_field_methods,
@@ -13499,6 +14268,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         )
 
     def method_value_triple_channel_expr(expr):
+        received = _receive_channel_expr(expr)
+        if received is not None:
+            return method_value_quad_channel_expr(received)
         return _outer_channel_expr(
             expr, method_value_triple_channel_var_kinds,
             method_value_triple_channel_field_kinds,
@@ -13548,6 +14320,84 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ),
             method_value_chan_collection_collection_type_map,
             helper_method_value_chan_collection_collection_kinds,
+        )
+
+    def quad_channel_expr_kinds(expr):
+        return _outer_channel_expr(
+            expr, quad_channel_var_kinds,
+            quad_channel_field_kinds,
+            quad_channel_field_name_kinds,
+            quad_channel_collection_expr_kinds,
+            lambda typ: parse_quad_channel(
+                typ, None, None, None
+            ),
+            quad_channel_type_map,
+            helper_quad_channel_kinds,
+        )
+
+    def quad_channel_collection_expr_kinds(expr):
+        return _outer_channel_collection_expr(
+            expr, quad_channel_collection_var_kinds,
+            quad_channel_collection_field_kinds,
+            quad_channel_collection_field_name_kinds,
+            quad_channel_expr_kinds,
+            lambda typ: parse_quad_channel_collection(
+                typ, None, None, None
+            ),
+            quad_channel_collection_type_map,
+            helper_quad_channel_collection_kinds,
+        )
+
+    def interface_quad_channel_expr_methods(expr):
+        return _outer_channel_expr(
+            expr, interface_quad_channel_var_methods,
+            interface_quad_channel_field_methods,
+            interface_quad_channel_field_name_methods,
+            interface_quad_channel_collection_expr_methods,
+            lambda typ: parse_interface_quad_channel(
+                typ, None, None, None
+            ),
+            interface_quad_channel_type_map,
+            helper_interface_quad_channel_methods,
+        )
+
+    def interface_quad_channel_collection_expr_methods(expr):
+        return _outer_channel_collection_expr(
+            expr, interface_quad_channel_collection_var_methods,
+            interface_quad_channel_collection_field_methods,
+            interface_quad_channel_collection_field_name_methods,
+            interface_quad_channel_expr_methods,
+            lambda typ: parse_interface_quad_channel_collection(
+                typ, None, None, None
+            ),
+            interface_quad_channel_collection_type_map,
+            helper_interface_quad_channel_collection_methods,
+        )
+
+    def method_value_quad_channel_expr(expr):
+        return _outer_channel_expr(
+            expr, method_value_quad_channel_var_kinds,
+            method_value_quad_channel_field_kinds,
+            method_value_quad_channel_field_name_kinds,
+            method_value_quad_channel_collection_expr,
+            lambda typ: parse_method_value_quad_channel(
+                typ, None, None, None
+            ),
+            method_value_quad_channel_type_map,
+            helper_method_value_quad_channel_kinds,
+        )
+
+    def method_value_quad_channel_collection_expr(expr):
+        return _outer_channel_collection_expr(
+            expr, method_value_quad_channel_collection_var_kinds,
+            method_value_quad_channel_collection_field_kinds,
+            method_value_quad_channel_collection_field_name_kinds,
+            method_value_quad_channel_expr,
+            lambda typ: parse_method_value_quad_channel_collection(
+                typ, None, None, None
+            ),
+            method_value_quad_channel_collection_type_map,
+            helper_method_value_quad_channel_collection_kinds,
         )
 
     def receive_method_value(
@@ -13635,6 +14485,91 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             field_name_collection_kinds,
             helper_collection_kinds, value_kind, alias_kinds,
         )
+
+    def nested_collection_expr(rhs: str):
+        """Sink a named nested collection
+        expression holds one level in, as
+        (network kind, interface methods), or
+        None when the expression is no named
+        nested collection: its literal, make or
+        conversion, a remembered variable or
+        field, a typed field, an asserted
+        spelling, or a helper returning one."""
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" in inner:
+                break
+            value = inner
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            asserted = asserted.strip()
+            kind = nested_collection_type_map.get(asserted)
+            methods = (
+                interface_nested_collection_type_map.get(
+                    asserted
+                )
+            )
+            if kind is not None or methods is not None:
+                return kind, methods
+            return None
+        kind = None
+        methods = None
+        for kind_name, names in (
+            nested_collection_var_sets.items()
+        ):
+            if value in names:
+                kind = kind_name
+        for kind_name, paths in (
+            nested_collection_field_sets.items()
+        ):
+            if value in paths:
+                kind = kind_name
+        if value in interface_nested_collection_vars:
+            methods = interface_nested_collection_vars[value]
+        if value in interface_nested_collection_fields:
+            methods = interface_nested_collection_fields[value]
+        if kind is not None or methods is not None:
+            return kind, methods
+        if re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+        ):
+            field = value.rsplit(".", 1)[1]
+            kind = field_name_nested_kinds.get(field)
+            methods = (
+                interface_field_name_nested_methods.get(field)
+            )
+            if kind is not None or methods is not None:
+                return kind, methods
+            return None
+        named = re.match(
+            r"&?\s*([A-Za-z_]\w*)\s*\{", value
+        ) or re.match(
+            r"make\s*\(\s*([A-Za-z_]\w*)\b", value
+        ) or re.match(
+            r"([A-Za-z_]\w*)\s*\(", value
+        )
+        if named is not None:
+            type_name = named.group(1)
+            kind = nested_collection_type_map.get(type_name)
+            methods = (
+                interface_nested_collection_type_map.get(
+                    type_name
+                )
+            )
+            if kind is not None or methods is not None:
+                return kind, methods
+            found = helper_nested_kinds.get(type_name)
+            if found is not None and found[1] == 0:
+                kind = found[0]
+            found_i = helper_interface_nested_kinds.get(
+                type_name
+            )
+            if found_i is not None and found_i[1] == 0:
+                methods = found_i[0]
+            if kind is not None or methods is not None:
+                return kind, methods
+        return None
 
     def embedded_rhs_kinds(
         rhs: str,
@@ -14683,8 +15618,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 triple_channel_field_kinds,
             ),
             (
+                quad_channel_expr_kinds(rhs),
+                quad_channel_field_kinds,
+            ),
+            (
                 triple_channel_collection_expr_kinds(rhs),
                 triple_channel_collection_field_kinds,
+            ),
+            (
+                quad_channel_collection_expr_kinds(rhs),
+                quad_channel_collection_field_kinds,
             ),
             (
                 chan_collection_expr_kinds(rhs),
@@ -14699,8 +15642,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_triple_channel_field_methods,
             ),
             (
+                interface_quad_channel_expr_methods(rhs),
+                interface_quad_channel_field_methods,
+            ),
+            (
                 interface_triple_channel_collection_expr_methods(rhs),
                 interface_triple_channel_collection_field_methods,
+            ),
+            (
+                interface_quad_channel_collection_expr_methods(rhs),
+                interface_quad_channel_collection_field_methods,
             ),
             (
                 interface_chan_collection_expr_methods(rhs),
@@ -14715,8 +15666,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_triple_channel_field_kinds,
             ),
             (
+                method_value_quad_channel_expr(rhs),
+                method_value_quad_channel_field_kinds,
+            ),
+            (
                 method_value_triple_channel_collection_expr(rhs),
                 method_value_triple_channel_collection_field_kinds,
+            ),
+            (
+                method_value_quad_channel_collection_expr(rhs),
+                method_value_quad_channel_collection_field_kinds,
             ),
             (
                 method_value_chan_collection_expr(rhs),
@@ -14813,6 +15772,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         # first would lose what it hands over.
         kind = value_kind(rhs)
         coll_kind = collection_kind(rhs)
+        nested_expr = nested_collection_expr(rhs)
         embedded_kinds = embedded_rhs_kinds(rhs)
         store_values = (
             (channel_var_kinds, channel_expr_kinds(rhs)),
@@ -14874,8 +15834,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 triple_channel_expr_kinds(rhs),
             ),
             (
+                quad_channel_var_kinds,
+                quad_channel_expr_kinds(rhs),
+            ),
+            (
                 triple_channel_collection_var_kinds,
                 triple_channel_collection_expr_kinds(rhs),
+            ),
+            (
+                quad_channel_collection_var_kinds,
+                quad_channel_collection_expr_kinds(rhs),
             ),
             (
                 chan_collection_var_kinds,
@@ -14890,8 +15858,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_triple_channel_expr_methods(rhs),
             ),
             (
+                interface_quad_channel_var_methods,
+                interface_quad_channel_expr_methods(rhs),
+            ),
+            (
                 interface_triple_channel_collection_var_methods,
                 interface_triple_channel_collection_expr_methods(rhs),
+            ),
+            (
+                interface_quad_channel_collection_var_methods,
+                interface_quad_channel_collection_expr_methods(rhs),
             ),
             (
                 interface_chan_collection_var_methods,
@@ -14906,8 +15882,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_triple_channel_expr(rhs),
             ),
             (
+                method_value_quad_channel_var_kinds,
+                method_value_quad_channel_expr(rhs),
+            ),
+            (
                 method_value_triple_channel_collection_var_kinds,
                 method_value_triple_channel_collection_expr(rhs),
+            ),
+            (
+                method_value_quad_channel_collection_var_kinds,
+                method_value_quad_channel_collection_expr(rhs),
             ),
             (
                 method_value_chan_collection_var_kinds,
@@ -14931,6 +15915,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 var_sets[kind].add(first)
             if coll_kind is not None:
                 collection_var_sets[coll_kind].add(first)
+            if nested_expr is not None:
+                if nested_expr[0] is not None:
+                    nested_collection_var_sets[
+                        nested_expr[0]
+                    ].add(first)
+                if nested_expr[1] is not None:
+                    interface_nested_collection_vars[first] = (
+                        nested_expr[1]
+                    )
             seed_embedded_var(first, rhs, embedded_kinds)
             for store, found in store_values:
                 if found is not None:
@@ -15056,10 +16049,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 triple_channel_var_kinds,
             ),
             (
+                helper_quad_channel_kinds.get(
+                    helper_name
+                ),
+                quad_channel_var_kinds,
+            ),
+            (
                 helper_triple_channel_collection_kinds.get(
                     helper_name
                 ),
                 triple_channel_collection_var_kinds,
+            ),
+            (
+                helper_quad_channel_collection_kinds.get(
+                    helper_name
+                ),
+                quad_channel_collection_var_kinds,
             ),
             (
                 helper_chan_collection_kinds.get(
@@ -15080,10 +16085,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_triple_channel_var_methods,
             ),
             (
+                helper_interface_quad_channel_methods.get(
+                    helper_name
+                ),
+                interface_quad_channel_var_methods,
+            ),
+            (
                 helper_interface_triple_channel_collection_methods.get(
                     helper_name
                 ),
                 interface_triple_channel_collection_var_methods,
+            ),
+            (
+                helper_interface_quad_channel_collection_methods.get(
+                    helper_name
+                ),
+                interface_quad_channel_collection_var_methods,
             ),
             (
                 helper_interface_chan_collection_methods.get(
@@ -15104,10 +16121,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_triple_channel_var_kinds,
             ),
             (
+                helper_method_value_quad_channel_kinds.get(
+                    helper_name
+                ),
+                method_value_quad_channel_var_kinds,
+            ),
+            (
                 helper_method_value_triple_channel_collection_kinds.get(
                     helper_name
                 ),
                 method_value_triple_channel_collection_var_kinds,
+            ),
+            (
+                helper_method_value_quad_channel_collection_kinds.get(
+                    helper_name
+                ),
+                method_value_quad_channel_collection_var_kinds,
             ),
             (
                 helper_method_value_chan_collection_kinds.get(
@@ -15143,6 +16172,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             store[names[helper_interface[1]]] = (
                 helper_interface[0]
             )
+        found_nested = helper_nested_kinds.get(helper_name)
+        if (
+            found_nested is not None
+            and found_nested[1] < len(names)
+            and names[found_nested[1]] != "_"
+        ):
+            nested_collection_var_sets[found_nested[0]].add(
+                names[found_nested[1]]
+            )
+        found_nested_i = helper_interface_nested_kinds.get(
+            helper_name
+        )
+        if (
+            found_nested_i is not None
+            and found_nested_i[1] < len(names)
+            and names[found_nested_i[1]] != "_"
+        ):
+            interface_nested_collection_vars[
+                names[found_nested_i[1]]
+            ] = found_nested_i[0]
         found_mv = helper_method_value_collection_kinds.get(
             helper_name
         )
@@ -15387,21 +16436,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_channel_channel_var_kinds = {}
             method_value_channel_channel_collection_var_kinds = {}
             triple_channel_var_kinds = {}
+            quad_channel_var_kinds = {}
             triple_channel_collection_var_kinds = {}
+            quad_channel_collection_var_kinds = {}
             chan_collection_var_kinds = {}
             chan_collection_collection_var_kinds = {}
             interface_triple_channel_var_methods = {}
+            interface_quad_channel_var_methods = {}
             interface_triple_channel_collection_var_methods = {}
+            interface_quad_channel_collection_var_methods = {}
             interface_chan_collection_var_methods = {}
             interface_chan_collection_collection_var_methods = {}
             method_value_triple_channel_var_kinds = {}
+            method_value_quad_channel_var_kinds = {}
             method_value_triple_channel_collection_var_kinds = {}
+            method_value_quad_channel_collection_var_kinds = {}
             method_value_chan_collection_var_kinds = {}
             method_value_chan_collection_collection_var_kinds = {}
             method_value_vars = {}
             method_value_collection_vars = {}
             interface_vars = {}
             interface_collection_vars = {}
+            for names in nested_collection_var_sets.values():
+                names.clear()
+            interface_nested_collection_vars = {}
             type_switch_stack = []
             init_scope_stack = []
             # A parameter typed as the network value
@@ -15425,6 +16483,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     if param_coll else var_sets
                 )
                 seeded[param_kind].add(param_name)
+            param_nested, param_nested_iface = (
+                _go_param_nested_kinds(
+                    line,
+                    nested_collection_type_map,
+                    interface_nested_collection_type_map,
+                )
+            )
+            for param_name, param_kind in param_nested:
+                nested_collection_var_sets[param_kind].add(
+                    param_name
+                )
+            for param_name, param_methods in param_nested_iface:
+                interface_nested_collection_vars[
+                    param_name
+                ] = param_methods
             for param_name, scalar, collection in (
                 _go_param_channel_kinds(
                     line, alias_kinds, embedded_type_map,
@@ -15543,8 +16616,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     triple_channel_var_kinds,
                 ),
                 (
+                    parse_quad_channel,
+                    quad_channel_var_kinds,
+                ),
+                (
                     parse_triple_channel_collection,
                     triple_channel_collection_var_kinds,
+                ),
+                (
+                    parse_quad_channel_collection,
+                    quad_channel_collection_var_kinds,
                 ),
                 (
                     parse_chan_collection,
@@ -15559,8 +16640,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_triple_channel_var_methods,
                 ),
                 (
+                    parse_interface_quad_channel,
+                    interface_quad_channel_var_methods,
+                ),
+                (
                     parse_interface_triple_channel_collection,
                     interface_triple_channel_collection_var_methods,
+                ),
+                (
+                    parse_interface_quad_channel_collection,
+                    interface_quad_channel_collection_var_methods,
                 ),
                 (
                     parse_interface_chan_collection,
@@ -15575,8 +16664,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_triple_channel_var_kinds,
                 ),
                 (
+                    parse_method_value_quad_channel,
+                    method_value_quad_channel_var_kinds,
+                ),
+                (
                     parse_method_value_triple_channel_collection,
                     method_value_triple_channel_collection_var_kinds,
+                ),
+                (
+                    parse_method_value_quad_channel_collection,
+                    method_value_quad_channel_collection_var_kinds,
                 ),
                 (
                     parse_method_value_chan_collection,
@@ -15624,6 +16721,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # seeding below re-adds the name only
             # when its own type is the sink.
             bound_names = _go_func_bound_names(line)
+            for pkg_name, pkg_kind in (
+                package_nested_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    nested_collection_var_sets[pkg_kind].add(
+                        pkg_name
+                    )
+            for pkg_name, pkg_methods in (
+                package_interface_nested_vars.items()
+            ):
+                if pkg_name not in bound_names:
+                    interface_nested_collection_vars[
+                        pkg_name
+                    ] = pkg_methods
             for pkg_name, pkg_channel in (
                 package_method_value_channels.items()
             ):
@@ -15638,6 +16749,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_triple_channel_collection_var_kinds,
                     method_value_chan_collection_var_kinds,
                     method_value_chan_collection_collection_var_kinds,
+                    method_value_quad_channel_var_kinds,
+                    method_value_quad_channel_collection_var_kinds,
                 )[pkg_channel[0]]
                 seeded_channels[pkg_name] = pkg_channel[1]
             for pkg_name, pkg_entry in (
@@ -15829,6 +16942,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 collection_var_sets if param_coll else var_sets
             )
             seeded[param_kind].add(param_name)
+        closure_nested, closure_nested_iface = (
+            _go_closure_nested_kinds(
+                line,
+                nested_collection_type_map,
+                interface_nested_collection_type_map,
+            )
+        )
+        for param_name, param_kind in closure_nested:
+            nested_collection_var_sets[param_kind].add(
+                param_name
+            )
+        for param_name, param_methods in closure_nested_iface:
+            interface_nested_collection_vars[param_name] = (
+                param_methods
+            )
         for param_name, scalar, collection in (
             _go_closure_channel_kinds(
                 line, alias_kinds, embedded_type_map,
@@ -15915,8 +17043,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 triple_channel_var_kinds,
             ),
             (
+                parse_quad_channel,
+                quad_channel_var_kinds,
+            ),
+            (
                 parse_triple_channel_collection,
                 triple_channel_collection_var_kinds,
+            ),
+            (
+                parse_quad_channel_collection,
+                quad_channel_collection_var_kinds,
             ),
             (
                 parse_chan_collection,
@@ -15931,8 +17067,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 interface_triple_channel_var_methods,
             ),
             (
+                parse_interface_quad_channel,
+                interface_quad_channel_var_methods,
+            ),
+            (
                 parse_interface_triple_channel_collection,
                 interface_triple_channel_collection_var_methods,
+            ),
+            (
+                parse_interface_quad_channel_collection,
+                interface_quad_channel_collection_var_methods,
             ),
             (
                 parse_interface_chan_collection,
@@ -15947,8 +17091,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_triple_channel_var_kinds,
             ),
             (
+                parse_method_value_quad_channel,
+                method_value_quad_channel_var_kinds,
+            ),
+            (
                 parse_method_value_triple_channel_collection,
                 method_value_triple_channel_collection_var_kinds,
+            ),
+            (
+                parse_method_value_quad_channel_collection,
+                method_value_quad_channel_collection_var_kinds,
             ),
             (
                 parse_method_value_chan_collection,
@@ -16238,6 +17390,19 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             if decl_kind[1] else var_sets
                         )
                         seeded[decl_kind[0]].add(name)
+                    if type_text in nested_collection_type_map:
+                        nested_collection_var_sets[
+                            nested_collection_type_map[type_text]
+                        ].add(name)
+                    if (
+                        type_text
+                        in interface_nested_collection_type_map
+                    ):
+                        interface_nested_collection_vars[name] = (
+                            interface_nested_collection_type_map[
+                                type_text
+                            ]
+                        )
                     if embedded_decl is not None:
                         seeded = (
                             collection_var_sets
@@ -16285,8 +17450,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             triple_channel_var_kinds,
                         ),
                         (
+                            parse_quad_channel,
+                            quad_channel_var_kinds,
+                        ),
+                        (
                             parse_triple_channel_collection,
                             triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_quad_channel_collection,
+                            quad_channel_collection_var_kinds,
                         ),
                         (
                             parse_chan_collection,
@@ -16301,8 +17474,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_triple_channel_var_methods,
                         ),
                         (
+                            parse_interface_quad_channel,
+                            interface_quad_channel_var_methods,
+                        ),
+                        (
                             parse_interface_triple_channel_collection,
                             interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_quad_channel_collection,
+                            interface_quad_channel_collection_var_methods,
                         ),
                         (
                             parse_interface_chan_collection,
@@ -16317,8 +17498,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_triple_channel_var_kinds,
                         ),
                         (
+                            parse_method_value_quad_channel,
+                            method_value_quad_channel_var_kinds,
+                        ),
+                        (
                             parse_method_value_triple_channel_collection,
                             method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_quad_channel_collection,
+                            method_value_quad_channel_collection_var_kinds,
                         ),
                         (
                             parse_method_value_chan_collection,
@@ -16724,8 +17913,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             triple_channel_var_kinds,
                         ),
                         (
+                            parse_quad_channel,
+                            quad_channel_var_kinds,
+                        ),
+                        (
                             parse_triple_channel_collection,
                             triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_quad_channel_collection,
+                            quad_channel_collection_var_kinds,
                         ),
                         (
                             parse_chan_collection,
@@ -16740,8 +17937,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_triple_channel_var_methods,
                         ),
                         (
+                            parse_interface_quad_channel,
+                            interface_quad_channel_var_methods,
+                        ),
+                        (
                             parse_interface_triple_channel_collection,
                             interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            parse_interface_quad_channel_collection,
+                            interface_quad_channel_collection_var_methods,
                         ),
                         (
                             parse_interface_chan_collection,
@@ -16756,8 +17961,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_triple_channel_var_kinds,
                         ),
                         (
+                            parse_method_value_quad_channel,
+                            method_value_quad_channel_var_kinds,
+                        ),
+                        (
                             parse_method_value_triple_channel_collection,
                             method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            parse_method_value_quad_channel_collection,
+                            method_value_quad_channel_collection_var_kinds,
                         ),
                         (
                             parse_method_value_chan_collection,
@@ -16919,6 +18132,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
                 if iface_methods is not None:
                     interface_vars[element_var] = iface_methods
+                # Ranging a named nested collection
+                # binds its inner collection, so
+                # ranging the element again binds
+                # the sink itself.
+                nested_base = nested_collection_expr(base)
+                for names in nested_collection_var_sets.values():
+                    names.discard(element_var)
+                interface_nested_collection_vars.pop(
+                    element_var, None
+                )
+                if nested_base is not None:
+                    if nested_base[0] is not None:
+                        collection_var_sets[
+                            nested_base[0]
+                        ].add(element_var)
+                    if nested_base[1] is not None:
+                        interface_collection_vars[
+                            element_var
+                        ] = nested_base[1]
                 for outer_var, outer_field, outer_name_map, outer_store in (
                     (
                         channel_channel_collection_var_kinds,
@@ -16945,6 +18177,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         triple_channel_var_kinds,
                     ),
                     (
+                        quad_channel_collection_var_kinds,
+                        quad_channel_collection_field_kinds,
+                        quad_channel_collection_field_name_kinds,
+                        quad_channel_var_kinds,
+                    ),
+                    (
                         chan_collection_collection_var_kinds,
                         chan_collection_collection_field_kinds,
                         chan_collection_collection_field_name_kinds,
@@ -16957,6 +18195,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_triple_channel_var_methods,
                     ),
                     (
+                        interface_quad_channel_collection_var_methods,
+                        interface_quad_channel_collection_field_methods,
+                        interface_quad_channel_collection_field_name_methods,
+                        interface_quad_channel_var_methods,
+                    ),
+                    (
                         interface_chan_collection_collection_var_methods,
                         interface_chan_collection_collection_field_methods,
                         interface_chan_collection_collection_field_name_methods,
@@ -16967,6 +18211,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_triple_channel_collection_field_kinds,
                         method_value_triple_channel_collection_field_name_kinds,
                         method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_quad_channel_collection_var_kinds,
+                        method_value_quad_channel_collection_field_kinds,
+                        method_value_quad_channel_collection_field_name_kinds,
+                        method_value_quad_channel_var_kinds,
                     ),
                     (
                         method_value_chan_collection_collection_var_kinds,
@@ -17145,6 +18395,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     )
                     if embedded is not None and embedded[1]:
                         nested_embedded = embedded[0]
+                named_nested = nested_collection_expr(
+                    range_expr
+                )
+                if named_nested is not None:
+                    if named_nested[0] is not None:
+                        nested_kind = named_nested[0]
+                    if named_nested[1] is not None:
+                        nested_interface = named_nested[1]
                 clear_name(element_name)
                 if kind is not None:
                     var_sets[kind].add(element_name)
@@ -17203,6 +18461,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         triple_channel_var_kinds,
                     ),
                     (
+                        quad_channel_collection_expr_kinds,
+                        quad_channel_var_kinds,
+                    ),
+                    (
                         chan_collection_collection_expr_kinds,
                         chan_collection_var_kinds,
                     ),
@@ -17211,12 +18473,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_triple_channel_var_methods,
                     ),
                     (
+                        interface_quad_channel_collection_expr_methods,
+                        interface_quad_channel_var_methods,
+                    ),
+                    (
                         interface_chan_collection_collection_expr_methods,
                         interface_chan_collection_var_methods,
                     ),
                     (
                         method_value_triple_channel_collection_expr,
                         method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_quad_channel_collection_expr,
+                        method_value_quad_channel_var_kinds,
                     ),
                     (
                         method_value_chan_collection_collection_expr,
@@ -17340,6 +18610,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         triple_channel_var_kinds,
                     ),
                     (
+                        quad_channel_collection_expr_kinds,
+                        quad_channel_var_kinds,
+                    ),
+                    (
                         chan_collection_collection_expr_kinds,
                         chan_collection_var_kinds,
                     ),
@@ -17348,12 +18622,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_triple_channel_var_methods,
                     ),
                     (
+                        interface_quad_channel_collection_expr_methods,
+                        interface_quad_channel_var_methods,
+                    ),
+                    (
                         interface_chan_collection_collection_expr_methods,
                         interface_chan_collection_var_methods,
                     ),
                     (
                         method_value_triple_channel_collection_expr,
                         method_value_triple_channel_var_kinds,
+                    ),
+                    (
+                        method_value_quad_channel_collection_expr,
+                        method_value_quad_channel_var_kinds,
                     ),
                     (
                         method_value_chan_collection_collection_expr,
@@ -17489,6 +18771,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         channel_channel_var_kinds,
                     ),
                     (
+                        quad_channel_expr_kinds,
+                        triple_channel_var_kinds,
+                    ),
+                    (
                         chan_collection_expr_kinds,
                         channel_collection_var_kinds,
                     ),
@@ -17497,12 +18783,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_channel_channel_var_methods,
                     ),
                     (
+                        interface_quad_channel_expr_methods,
+                        interface_triple_channel_var_methods,
+                    ),
+                    (
                         interface_chan_collection_expr_methods,
                         interface_channel_collection_var_methods,
                     ),
                     (
                         method_value_triple_channel_expr,
                         method_value_channel_channel_var_kinds,
+                    ),
+                    (
+                        method_value_quad_channel_expr,
+                        method_value_triple_channel_var_kinds,
                     ),
                     (
                         method_value_chan_collection_expr,
@@ -17727,15 +19021,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     name, None
                 )
                 triple_channel_var_kinds.pop(name, None)
+                quad_channel_var_kinds.pop(name, None)
                 triple_channel_collection_var_kinds.pop(name, None)
+                quad_channel_collection_var_kinds.pop(name, None)
                 chan_collection_var_kinds.pop(name, None)
                 chan_collection_collection_var_kinds.pop(name, None)
                 interface_triple_channel_var_methods.pop(name, None)
+                interface_quad_channel_var_methods.pop(name, None)
                 interface_triple_channel_collection_var_methods.pop(name, None)
+                interface_quad_channel_collection_var_methods.pop(name, None)
                 interface_chan_collection_var_methods.pop(name, None)
                 interface_chan_collection_collection_var_methods.pop(name, None)
                 method_value_triple_channel_var_kinds.pop(name, None)
+                method_value_quad_channel_var_kinds.pop(name, None)
                 method_value_triple_channel_collection_var_kinds.pop(name, None)
+                method_value_quad_channel_collection_var_kinds.pop(name, None)
                 method_value_chan_collection_var_kinds.pop(name, None)
                 method_value_chan_collection_collection_var_kinds.pop(name, None)
                 if index == 0:
@@ -17780,6 +19080,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         (
                             method_value_channel_collection_expr,
                             method_value_channel_collection_var_kinds,
+                        ),
+                        (
+                            triple_channel_expr_kinds,
+                            triple_channel_var_kinds,
+                        ),
+                        (
+                            interface_triple_channel_expr_methods,
+                            interface_triple_channel_var_methods,
+                        ),
+                        (
+                            method_value_triple_channel_expr,
+                            method_value_triple_channel_var_kinds,
                         ),
                     ):
                         found_entry = classifier(
@@ -20193,8 +21505,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     triple_channel_field_kinds,
                 ),
                 (
+                    quad_channel_expr_kinds,
+                    quad_channel_field_kinds,
+                ),
+                (
                     triple_channel_collection_expr_kinds,
                     triple_channel_collection_field_kinds,
+                ),
+                (
+                    quad_channel_collection_expr_kinds,
+                    quad_channel_collection_field_kinds,
                 ),
                 (
                     chan_collection_expr_kinds,
@@ -20209,8 +21529,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_triple_channel_field_methods,
                 ),
                 (
+                    interface_quad_channel_expr_methods,
+                    interface_quad_channel_field_methods,
+                ),
+                (
                     interface_triple_channel_collection_expr_methods,
                     interface_triple_channel_collection_field_methods,
+                ),
+                (
+                    interface_quad_channel_collection_expr_methods,
+                    interface_quad_channel_collection_field_methods,
                 ),
                 (
                     interface_chan_collection_expr_methods,
@@ -20225,8 +21553,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_triple_channel_field_kinds,
                 ),
                 (
+                    method_value_quad_channel_expr,
+                    method_value_quad_channel_field_kinds,
+                ),
+                (
                     method_value_triple_channel_collection_expr,
                     method_value_triple_channel_collection_field_kinds,
+                ),
+                (
+                    method_value_quad_channel_collection_expr,
+                    method_value_quad_channel_collection_field_kinds,
                 ),
                 (
                     method_value_chan_collection_expr,
@@ -20441,21 +21777,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     name, None
                 )
                 triple_channel_var_kinds.pop(name, None)
+                quad_channel_var_kinds.pop(name, None)
                 triple_channel_collection_var_kinds.pop(name, None)
+                quad_channel_collection_var_kinds.pop(name, None)
                 chan_collection_var_kinds.pop(name, None)
                 chan_collection_collection_var_kinds.pop(name, None)
                 interface_triple_channel_var_methods.pop(name, None)
+                interface_quad_channel_var_methods.pop(name, None)
                 interface_triple_channel_collection_var_methods.pop(name, None)
+                interface_quad_channel_collection_var_methods.pop(name, None)
                 interface_chan_collection_var_methods.pop(name, None)
                 interface_chan_collection_collection_var_methods.pop(name, None)
                 method_value_triple_channel_var_kinds.pop(name, None)
+                method_value_quad_channel_var_kinds.pop(name, None)
                 method_value_triple_channel_collection_var_kinds.pop(name, None)
+                method_value_quad_channel_collection_var_kinds.pop(name, None)
                 method_value_chan_collection_var_kinds.pop(name, None)
                 method_value_chan_collection_collection_var_kinds.pop(name, None)
                 method_value_vars.pop(name, None)
                 method_value_collection_vars.pop(name, None)
                 interface_vars.pop(name, None)
                 interface_collection_vars.pop(name, None)
+                for names_set in (
+                    nested_collection_var_sets.values()
+                ):
+                    names_set.discard(name)
+                interface_nested_collection_vars.pop(name, None)
             if (
                 clone_match is not None
                 and clone_match.group(1) in template_vars
@@ -20491,6 +21838,32 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     collection_var_sets[found_coll[0]].add(
                         names[found_coll[1]]
                     )
+                found_nested = (
+                    helper_nested_kinds.get(helper.group(1))
+                    if helper is not None
+                    else None
+                )
+                if (
+                    found_nested is not None
+                    and found_nested[1] < len(names)
+                ):
+                    nested_collection_var_sets[
+                        found_nested[0]
+                    ].add(names[found_nested[1]])
+                found_nested_i = (
+                    helper_interface_nested_kinds.get(
+                        helper.group(1)
+                    )
+                    if helper is not None
+                    else None
+                )
+                if (
+                    found_nested_i is not None
+                    and found_nested_i[1] < len(names)
+                ):
+                    interface_nested_collection_vars[
+                        names[found_nested_i[1]]
+                    ] = found_nested_i[0]
                 found_embedded = (
                     helper_embedded_kinds.get(helper.group(1))
                     if helper is not None
@@ -20646,11 +22019,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         triple_channel_var_kinds,
                     ),
                     (
+                        helper_quad_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        quad_channel_var_kinds,
+                    ),
+                    (
                         helper_triple_channel_collection_kinds.get(
                             helper.group(1)
                         )
                         if helper is not None else None,
                         triple_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_quad_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        quad_channel_collection_var_kinds,
                     ),
                     (
                         helper_chan_collection_kinds.get(
@@ -20674,11 +22061,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         interface_triple_channel_var_methods,
                     ),
                     (
+                        helper_interface_quad_channel_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_quad_channel_var_methods,
+                    ),
+                    (
                         helper_interface_triple_channel_collection_methods.get(
                             helper.group(1)
                         )
                         if helper is not None else None,
                         interface_triple_channel_collection_var_methods,
+                    ),
+                    (
+                        helper_interface_quad_channel_collection_methods.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        interface_quad_channel_collection_var_methods,
                     ),
                     (
                         helper_interface_chan_collection_methods.get(
@@ -20702,11 +22103,25 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_triple_channel_var_kinds,
                     ),
                     (
+                        helper_method_value_quad_channel_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_quad_channel_var_kinds,
+                    ),
+                    (
                         helper_method_value_triple_channel_collection_kinds.get(
                             helper.group(1)
                         )
                         if helper is not None else None,
                         method_value_triple_channel_collection_var_kinds,
+                    ),
+                    (
+                        helper_method_value_quad_channel_collection_kinds.get(
+                            helper.group(1)
+                        )
+                        if helper is not None else None,
+                        method_value_quad_channel_collection_var_kinds,
                     ),
                     (
                         helper_method_value_chan_collection_kinds.get(
@@ -20878,8 +22293,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             triple_channel_var_kinds,
                         ),
                         (
+                            quad_channel_expr_kinds,
+                            quad_channel_var_kinds,
+                        ),
+                        (
                             triple_channel_collection_expr_kinds,
                             triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            quad_channel_collection_expr_kinds,
+                            quad_channel_collection_var_kinds,
                         ),
                         (
                             chan_collection_expr_kinds,
@@ -20894,8 +22317,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_triple_channel_var_methods,
                         ),
                         (
+                            interface_quad_channel_expr_methods,
+                            interface_quad_channel_var_methods,
+                        ),
+                        (
                             interface_triple_channel_collection_expr_methods,
                             interface_triple_channel_collection_var_methods,
+                        ),
+                        (
+                            interface_quad_channel_collection_expr_methods,
+                            interface_quad_channel_collection_var_methods,
                         ),
                         (
                             interface_chan_collection_expr_methods,
@@ -20910,8 +22341,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             method_value_triple_channel_var_kinds,
                         ),
                         (
+                            method_value_quad_channel_expr,
+                            method_value_quad_channel_var_kinds,
+                        ),
+                        (
                             method_value_triple_channel_collection_expr,
                             method_value_triple_channel_collection_var_kinds,
+                        ),
+                        (
+                            method_value_quad_channel_collection_expr,
+                            method_value_quad_channel_collection_var_kinds,
                         ),
                         (
                             method_value_chan_collection_expr,
@@ -21015,8 +22454,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 triple_channel_var_kinds,
                             ),
                             (
+                                quad_channel_expr_kinds,
+                                quad_channel_var_kinds,
+                            ),
+                            (
                                 triple_channel_collection_expr_kinds,
                                 triple_channel_collection_var_kinds,
+                            ),
+                            (
+                                quad_channel_collection_expr_kinds,
+                                quad_channel_collection_var_kinds,
                             ),
                             (
                                 chan_collection_expr_kinds,
@@ -21031,8 +22478,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_triple_channel_var_methods,
                             ),
                             (
+                                interface_quad_channel_expr_methods,
+                                interface_quad_channel_var_methods,
+                            ),
+                            (
                                 interface_triple_channel_collection_expr_methods,
                                 interface_triple_channel_collection_var_methods,
+                            ),
+                            (
+                                interface_quad_channel_collection_expr_methods,
+                                interface_quad_channel_collection_var_methods,
                             ),
                             (
                                 interface_chan_collection_expr_methods,
@@ -21047,8 +22502,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 method_value_triple_channel_var_kinds,
                             ),
                             (
+                                method_value_quad_channel_expr,
+                                method_value_quad_channel_var_kinds,
+                            ),
+                            (
                                 method_value_triple_channel_collection_expr,
                                 method_value_triple_channel_collection_var_kinds,
+                            ),
+                            (
+                                method_value_quad_channel_collection_expr,
+                                method_value_quad_channel_collection_var_kinds,
                             ),
                             (
                                 method_value_chan_collection_expr,
@@ -21287,6 +22750,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     names_set.add(name)
                 else:
                     names_set.discard(name)
+            nested_expr = nested_collection_expr(rhs)
+            for name_kind, names_set in (
+                nested_collection_var_sets.items()
+            ):
+                if (
+                    nested_expr is not None
+                    and name_kind == nested_expr[0]
+                ):
+                    names_set.add(name)
+                else:
+                    names_set.discard(name)
+            if (
+                nested_expr is not None
+                and nested_expr[1] is not None
+            ):
+                interface_nested_collection_vars[name] = (
+                    nested_expr[1]
+                )
+            else:
+                interface_nested_collection_vars.pop(name, None)
             seed_embedded_var(name, rhs, embedded_kinds)
             channel = channel_expr_kinds(rhs)
             if channel is not None:
@@ -21370,8 +22853,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     triple_channel_var_kinds,
                 ),
                 (
+                    quad_channel_expr_kinds,
+                    quad_channel_var_kinds,
+                ),
+                (
                     triple_channel_collection_expr_kinds,
                     triple_channel_collection_var_kinds,
+                ),
+                (
+                    quad_channel_collection_expr_kinds,
+                    quad_channel_collection_var_kinds,
                 ),
                 (
                     chan_collection_expr_kinds,
@@ -21386,8 +22877,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_triple_channel_var_methods,
                 ),
                 (
+                    interface_quad_channel_expr_methods,
+                    interface_quad_channel_var_methods,
+                ),
+                (
                     interface_triple_channel_collection_expr_methods,
                     interface_triple_channel_collection_var_methods,
+                ),
+                (
+                    interface_quad_channel_collection_expr_methods,
+                    interface_quad_channel_collection_var_methods,
                 ),
                 (
                     interface_chan_collection_expr_methods,
@@ -21402,8 +22901,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_triple_channel_var_kinds,
                 ),
                 (
+                    method_value_quad_channel_expr,
+                    method_value_quad_channel_var_kinds,
+                ),
+                (
                     method_value_triple_channel_collection_expr,
                     method_value_triple_channel_collection_var_kinds,
+                ),
+                (
+                    method_value_quad_channel_collection_expr,
+                    method_value_quad_channel_collection_var_kinds,
                 ),
                 (
                     method_value_chan_collection_expr,
@@ -21763,6 +23270,30 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 parse_method_value_chan_collection_collection,
                                 17,
                             ),
+                            (
+                                parse_quad_channel,
+                                18,
+                            ),
+                            (
+                                parse_quad_channel_collection,
+                                19,
+                            ),
+                            (
+                                parse_interface_quad_channel,
+                                20,
+                            ),
+                            (
+                                parse_interface_quad_channel_collection,
+                                21,
+                            ),
+                            (
+                                parse_method_value_quad_channel,
+                                22,
+                            ),
+                            (
+                                parse_method_value_quad_channel_collection,
+                                23,
+                            ),
                         )
                     ]
                     if decl_rhs.strip():
@@ -21787,6 +23318,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 method_value_triple_channel_collection_expr,
                                 method_value_chan_collection_expr,
                                 method_value_chan_collection_collection_expr,
+                                quad_channel_expr_kinds,
+                                quad_channel_collection_expr_kinds,
+                                interface_quad_channel_expr_methods,
+                                interface_quad_channel_collection_expr_methods,
+                                method_value_quad_channel_expr,
+                                method_value_quad_channel_collection_expr,
                             )
                         ]
                         outer_decls = [
@@ -21906,6 +23443,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 method_value_triple_channel_collection_var_kinds,
                                 method_value_chan_collection_var_kinds,
                                 method_value_chan_collection_collection_var_kinds,
+                                quad_channel_var_kinds,
+                                quad_channel_collection_var_kinds,
+                                interface_quad_channel_var_methods,
+                                interface_quad_channel_collection_var_methods,
+                                method_value_quad_channel_var_kinds,
+                                method_value_quad_channel_collection_var_kinds,
                             )
                             outer_store = outer_stores[
                                 outer_store_name
@@ -21955,6 +23498,26 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 if decl_kind[1] else var_sets
                             )
                             seeded[decl_kind[0]].add(decl_name)
+                        if (
+                            type_text
+                            in nested_collection_type_map
+                        ):
+                            nested_collection_var_sets[
+                                nested_collection_type_map[
+                                    type_text
+                                ]
+                            ].add(decl_name)
+                        if (
+                            type_text
+                            in interface_nested_collection_type_map
+                        ):
+                            interface_nested_collection_vars[
+                                decl_name
+                            ] = (
+                                interface_nested_collection_type_map[
+                                    type_text
+                                ]
+                            )
                         if embedded_decl is not None:
                             seeded = (
                                 collection_var_sets

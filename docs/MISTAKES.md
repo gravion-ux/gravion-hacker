@@ -3919,3 +3919,65 @@ target clean.
 Rule: who chooses the target decides the finding,
 not whether the sink arrived over a channel
 first.
+
+## 2026-12-10 — Quad-channel receive audited clean
+
+A channel of a channel of a channel of a
+channel seeded nothing on receive, so the
+triple channel it hands back held no memory
+and three more receives reached a
+request-named target clean.
+
+- Rejected: `var outer chan chan chan chan
+  func(string) (*http.Response, error)` with
+  four receives and a call on the last value
+  after a request read reported nothing; the
+  client, interface, make, grouped, package,
+  parameter, closure, field, helper, alias,
+  asserted, collection, select, init, range
+  and direct spellings audited clean the same
+  way.
+- Corrected: each receive hands back exactly
+  the next inner channel, so each spelling
+  flags its SSRF title. A send-only channel
+  at any level, an inexact inner signature, a
+  fixed target, a conflicting type name, an
+  unfinished chain and a clean reassignment
+  stay clean. Pinned by
+  `test_source_go_quad_channel_receive_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many channels the sink
+arrived through first.
+
+## 2026-12-10 — Named nested collection range audited clean
+
+A named nested collection type mapped in no
+position, so ranging its literal seeded no
+inner collection and the element reached a
+request-named target clean, while the
+unnamed nested literal flagged.
+
+- Rejected: `type Nested [][]*http.Client`
+  with `for _, inner := range Nested{{}}`
+  and an inner range calling the element on
+  request data reported nothing; the map,
+  dialer, resolver, interface, named-inner,
+  chain, variable, make, conversion,
+  asserted, helper, field, package and
+  parameter spellings audited clean the same
+  way.
+- Corrected: the named type holds exactly
+  those inner collections, so each spelling
+  flags its SSRF title. Another package's or
+  a defined element, a conflicting name, a
+  pointer to the collection, a fixed target,
+  a wrong-family method, a clean
+  reassignment and a use after the loop stay
+  clean, and a shadowed outer name comes
+  back. Pinned by
+  `test_source_go_named_nested_collection_range_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+was named first.

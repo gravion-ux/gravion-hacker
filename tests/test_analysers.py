@@ -14650,6 +14650,235 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_quad_channel_receive_flagged(self):
+        # A channel of a channel of a channel
+        # of a channel seeded nothing on
+        # receive, even though each receive
+        # hands back exactly the next inner
+        # channel: a := <-outer held no
+        # triple-channel memory, so receiving
+        # three more times reached a
+        # request-named target clean. It now
+        # seeds one level further out, while a
+        # send-only channel at any level, an
+        # inexact inner signature, a fixed
+        # target, a conflicting type name, an
+        # unfinished chain and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        recv = (
+            'a := <-outer\n    b := <-a\n'
+            '    c := <-b\n    get := <-c\n    get(v)'
+        )
+        for code, count in (
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                f'    {recv}'
+            ), 1),
+            (handler(
+                'var outer chan chan chan chan '
+                '*http.Client\n'
+                '    a := <-outer\n    b := <-a\n'
+                '    c := <-b\n    cl := <-c\n'
+                '    cl.Get(v)'
+            ), 1),
+            (handler(
+                'var outer chan chan chan chan Getter\n'
+                '    a := <-outer\n    b := <-a\n'
+                '    c := <-b\n    g := <-c\n'
+                '    g.Get(v)',
+                getter,
+            ), 1),
+            (handler(
+                f'outer := make(chan chan chan chan '
+                f'{fetch})\n    {recv}'
+            ), 1),
+            (handler(
+                f'var (\n outer chan chan chan chan '
+                f'{fetch}\n)\n    {recv}'
+            ), 1),
+            (handler(
+                recv,
+                f'var outer chan chan chan chan {fetch}\n',
+            ), 1),
+            (
+                f'func h(outer chan chan chan chan '
+                f'{fetch}, r *http.Request) {{ '
+                'v := r.FormValue("u"); '
+                'a := <-outer; b := <-a; c := <-b; '
+                'get := <-c; get(v) }',
+                1,
+            ),
+            (handler(
+                f'f := func(outer chan chan chan chan '
+                f'{fetch}) {{ a := <-outer; b := <-a; '
+                'c := <-b; get := <-c; get(v) }\n'
+                '    _ = f'
+            ), 1),
+            (handler(
+                'var s S\n    a := <-s.ch\n'
+                '    b := <-a\n    c := <-b\n'
+                '    get := <-c\n    get(v)',
+                f'type S struct {{ ch chan chan chan '
+                f'chan {fetch} }}\n',
+            ), 1),
+            (handler(
+                'a := <-mk()\n    b := <-a\n'
+                '    c := <-b\n    get := <-c\n'
+                '    get(v)',
+                f'func mk() chan chan chan chan {fetch} '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'outer, err := mk()\n    _ = err\n    '
+                + recv,
+                f'func mk() (chan chan chan chan '
+                f'{fetch}, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan chan chan chan '
+                f'{fetch}\n',
+            ), 1),
+            (handler(
+                f'var outer chan Ch\n    {recv}',
+                f'type Ch = chan chan chan {fetch}\n',
+            ), 1),
+            (handler(
+                'var x any\n'
+                f'    a := <-x.(chan chan chan chan '
+                f'{fetch})\n'
+                '    b := <-a\n    c := <-b\n'
+                '    get := <-c\n    get(v)'
+            ), 1),
+            (handler(
+                'for _, outer := range '
+                f'[]chan chan chan chan {fetch}{{}} {{\n'
+                '        a := <-outer\n'
+                '        b := <-a\n'
+                '        c := <-b\n'
+                '        get := <-c\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outers []chan chan chan chan '
+                f'{fetch}\n'
+                '    for _, outer := range outers {\n'
+                '        a := <-outer\n'
+                '        b := <-a\n'
+                '        c := <-b\n'
+                '        get := <-c\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outers []chan chan chan chan '
+                f'{fetch}\n'
+                '    a := <-outers[0]\n'
+                '    b := <-a\n    c := <-b\n'
+                '    get := <-c\n    get(v)'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    select {\n'
+                '    case a := <-outer:\n'
+                '        b := <-a\n'
+                '        c := <-b\n'
+                '        get := <-c\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    if a := <-outer; a != nil {\n'
+                '        b := <-a\n'
+                '        c := <-b\n'
+                '        get := <-c\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    for a := range outer {\n'
+                '        b := <-a\n'
+                '        c := <-b\n'
+                '        get := <-c\n'
+                '        get(v)\n    }'
+            ), 1),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    (<- (<- (<- (<-outer))))(v)'
+            ), 1),
+            (handler(
+                'var outer chan chan chan chan '
+                'func(string, string) (net.Conn, error)\n'
+                '    a := <-outer\n    b := <-a\n'
+                '    c := <-b\n    dial := <-c\n'
+                '    dial("tcp", v)'
+            ), 1),
+            (handler(
+                f'var outer <-chan chan chan chan '
+                f'{fetch}\n    {recv}'
+            ), 1),
+            (handler(
+                f'var outer chan<- chan chan chan '
+                f'{fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan chan<- chan chan '
+                f'{fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan chan chan<- chan '
+                f'{fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                f'var outer chan chan chan chan<- '
+                f'{fetch}\n    {recv}'
+            ), 0),
+            (handler(
+                'var outer chan chan chan chan '
+                'func(string) (string, error)\n    '
+                + recv
+            ), 0),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    a := <-outer\n    b := <-a\n'
+                '    c := <-b\n    get := <-c\n'
+                '    get("https://example.com")'
+            ), 0),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    outer = nil\n    ' + recv
+            ), 0),
+            (handler(
+                'var outer Outer\n    ' + recv,
+                f'type Outer = chan chan chan chan '
+                f'{fetch}\n'
+                'func other() { type Outer chan int; '
+                '_ = Outer(nil) }\n',
+            ), 0),
+            (handler(
+                f'var outer chan chan chan chan {fetch}\n'
+                '    a := <-outer\n    b := <-a\n'
+                '    get := <-b\n    get(v)'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_chan_collection_element_receive_flagged(self):
         # A channel of a collection of channels
         # seeded nothing on receive, even though
@@ -15219,6 +15448,193 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 'for _, cl := range Clients{{}} {\n'
                 '        _ = cl\n    }\n    cl.Get(v)',
                 clients,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_named_nested_collection_range_flagged(self):
+        # A named nested collection type — type
+        # Nested [][]*http.Client — mapped in no
+        # position, so ranging its literal (or a
+        # variable, parameter, field or helper
+        # result of the type) seeded no inner
+        # collection and reached a request-named
+        # target clean, while the unnamed nested
+        # literal flagged. The inner element
+        # type is exact either way, so each
+        # spelling now flags; another package's
+        # or a defined element, a conflicting
+        # name, a pointer to the collection, the
+        # index name, a fixed target, a
+        # wrong-family method, a clean
+        # reassignment and a use after the loop
+        # stay clean, and a shadowed outer name
+        # comes back.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        nested = 'type Nested [][]*http.Client\n'
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+
+        def ranged(expr):
+            return (
+                f'for _, inner := range {expr} {{\n'
+                '        for _, cl := range inner {\n'
+                '            cl.Get(v)\n'
+                '        }\n    }'
+            )
+
+        for code, count in (
+            (handler(ranged('Nested{{}}'), nested), 1),
+            (handler(
+                ranged('Nested{}'),
+                'type Nested map[string]'
+                'map[string]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged('Nested{{}}'),
+                'type Nested []map[string]'
+                '*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        for _, d := range inner {\n'
+                '            d.Dial("tcp", v)\n'
+                '        }\n    }',
+                'type Nested [][]*net.Dialer\n',
+            ), 1),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        for _, rs := range inner {\n'
+                '            rs.LookupHost(nil, v)\n'
+                '        }\n    }',
+                'type Nested [][]*net.Resolver\n',
+            ), 1),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        for _, g := range inner {\n'
+                '            g.Get(v)\n'
+                '        }\n    }',
+                getter + 'type Nested [][]Getter\n',
+            ), 1),
+            (handler(
+                ranged('Nested{{}}'),
+                'type Clients []*http.Client\n'
+                'type Nested []Clients\n',
+            ), 1),
+            (handler(
+                ranged('More{{}}'),
+                nested + 'type More Nested\n',
+            ), 1),
+            (handler(
+                ranged('Nested{{}}'),
+                'type Nested = [][]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged('Nested{{}}'),
+                'type (\n    Nested [][]*http.Client\n)\n',
+            ), 1),
+            (handler(
+                'var n Nested\n    ' + ranged('n'),
+                nested,
+            ), 1),
+            (handler(
+                'n := Nested{{}}\n    ' + ranged('n'),
+                nested,
+            ), 1),
+            (handler(ranged('make(Nested, 1)'), nested), 1),
+            (handler(ranged('Nested(x)'), nested), 1),
+            (handler(ranged('x.(Nested)'), nested), 1),
+            (handler(
+                ranged('mk()'),
+                nested
+                + 'func mk() Nested { return nil }\n',
+            ), 1),
+            (handler(
+                'n, err := mk()\n    _ = err\n    '
+                + ranged('n'),
+                nested
+                + 'func mk() (Nested, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                's := S{}\n    ' + ranged('s.Nested'),
+                nested
+                + 'type S struct { Nested Nested }\n',
+            ), 1),
+            (handler(
+                ranged('n'), nested + 'var n Nested\n'
+            ), 1),
+            (
+                nested
+                + 'func h(r *http.Request, n Nested) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, inner := range n {\n'
+                '        for _, cl := range inner {\n'
+                '            cl.Get(v)\n'
+                '        }\n    }\n}',
+                1,
+            ),
+            (handler(
+                'n := Nested{{}}\n'
+                '    { n := [][]string{{}}\n'
+                '        _ = n }\n    ' + ranged('n'),
+                nested,
+            ), 1),
+            (handler(
+                ranged('Nested{{}}'),
+                'type Nested [][]*other.Client\n',
+            ), 0),
+            (handler(
+                ranged('Nested{{}}'),
+                'type MyClient http.Client\n'
+                'type Nested [][]*MyClient\n',
+            ), 0),
+            (handler(
+                ranged('Nested{{}}'),
+                nested + 'type Nested [][]*net.Dialer\n',
+            ), 0),
+            (handler(
+                'var n *Nested\n    ' + ranged('*n'),
+                nested,
+            ), 0),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        for _, cl := range inner {\n'
+                '            cl.Get('
+                '"https://example.com")\n'
+                '        }\n    }',
+                nested,
+            ), 0),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        for _, d := range inner {\n'
+                '            d.Get(v)\n'
+                '        }\n    }',
+                'type Nested [][]*net.Dialer\n',
+            ), 0),
+            (handler(
+                'n := Nested{{}}\n    n = nil\n    '
+                + ranged('n'),
+                nested,
+            ), 0),
+            (handler(
+                'for _, inner := range Nested{{}} {\n'
+                '        _ = inner\n    }\n'
+                '    for _, cl := range inner {\n'
+                '        cl.Get(v)\n    }',
+                nested,
             ), 0),
         ):
             self.assertEqual(
