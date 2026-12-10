@@ -4284,3 +4284,64 @@ locally flagged.
 Rule: who chooses the target decides the
 finding, not whether the helper result was
 stored at package level first.
+
+## 2026-12-10 — Package channel var audited clean
+
+A package-level var typed as a channel of
+the sink seeded nothing in any body, so
+receiving from it reached a request-named
+target clean, while the same channel held
+locally flagged.
+
+- Rejected: `var ch chan *http.Client` at
+  package level with `cl := <-ch` and
+  `cl.Get(v)` after a request read reported
+  nothing; the make, named, grouped,
+  multi-name, copy, receive-only, embedded,
+  interface, method-value, collection,
+  nested-channel, dialer, resolver and
+  asserted spellings audited clean the same
+  way.
+- Corrected: the element type is exact
+  either way, so each spelling flags its
+  SSRF title. A send-only channel, another
+  package's or a defined element, a
+  conflicting var, a fixed target, a
+  wrong-family method, a clean reassignment
+  and a shadowing parameter stay clean.
+  Pinned by
+  `test_source_go_package_channel_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel holding it
+was declared at package level first.
+
+## 2026-12-10 — Package helper channel var audited clean
+
+A package-level var initialized from a
+helper returning a channel of the sink
+seeded nothing in any body, so receiving
+from it reached a request-named target
+clean, while the same helper result held
+locally flagged.
+
+- Rejected: `var ch = mk()` at package
+  level, with `mk` returning
+  `chan *http.Client`, and `cl := <-ch`
+  with `cl.Get(v)` after a request read
+  reported nothing; the pair, grouped,
+  selector, interface, method-value,
+  collection, nested-channel and resolver
+  spellings audited clean the same way.
+- Corrected: the helper result is the
+  channel either way, at its own index in
+  a pair, so each spelling flags its SSRF
+  title. An unknown helper, a send-only
+  channel, another package's element, the
+  wrong pair name, a fixed target and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_package_helper_channel_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper's channel
+was stored at package level first.

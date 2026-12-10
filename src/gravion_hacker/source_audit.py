@@ -7541,6 +7541,127 @@ def _go_package_scalar_vars(
     return network, interface
 
 
+def _go_package_channel_vars(
+    text: str,
+    parse_type,
+    helper_kinds=None,
+    *,
+    collection: bool = False,
+    element=None,
+) -> dict[str, tuple]:
+    """Package-level vars holding a channel (or,
+    with collection, a collection of channels)
+    of the sink, by name, as the pair receiving
+    from the channel binds: typed as the
+    channel, or initialized from its make,
+    literal, conversion, assertion, append, a
+    helper returning one, or another such
+    package var. Receiving from the var in a
+    body hands back the element exactly as
+    receiving from the local spelling does; a
+    send-only channel, another package's
+    element and a defined element seed
+    nothing, as their pair names no sink. The
+    element triple, when given, reads an
+    appended channel itself, whose pair is
+    the collection's pair."""
+
+    def settled(entry):
+        if entry is not None and (entry[0] or entry[1]):
+            return entry
+        return None
+
+    def expr_entry(
+        rhs, parse, helper_map, known, is_collection,
+        index=0,
+    ):
+        value = rhs.strip().rstrip(",").strip()
+        while value.startswith("(") and value.endswith(")"):
+            inner = value[1:-1].strip()
+            if ".(" in inner:
+                break
+            value = inner
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            return settled(parse(asserted))
+        bare = value.lstrip("&").strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", bare):
+            return known.get(bare)
+        if is_collection:
+            sliced = re.fullmatch(
+                r"([A-Za-z_]\w*)\s*\[[^\]]*:[^\]]*\]",
+                bare,
+            )
+            if sliced is not None:
+                return known.get(sliced.group(1))
+        append = re.match(r"append\s*\(\s*", value)
+        if append is not None and value.endswith(")"):
+            if not is_collection:
+                return None
+            parts = _go_split_args(value[append.end():])
+            if not parts:
+                return None
+            entry = expr_entry(
+                parts[0], parse, helper_map, known, True
+            )
+            if entry is not None:
+                return entry
+            if element is None:
+                return None
+            for part in parts[1:]:
+                entry = expr_entry(
+                    part.rstrip(".").strip(),
+                    element[0], element[1], element[2],
+                    False,
+                )
+                if entry is not None:
+                    return entry
+            return None
+        made = re.match(r"make\s*\(\s*", value)
+        if made is not None:
+            parts = _go_split_args(value[made.end():])
+            if parts:
+                return settled(parse(parts[0]))
+            return None
+        # A literal spells its type before the
+        # brace: []chan *http.Client{nil} and
+        # map[string]chan Getter{} alike, an
+        # anonymous struct element's own brace
+        # included, so each brace prefix is read
+        # until one names the sink. A named
+        # literal or conversion spells the name
+        # alone before its brace or parenthesis.
+        for brace in re.finditer(r"\{", value):
+            entry = settled(
+                parse(value[:brace.start()].strip())
+            )
+            if entry is not None:
+                return entry
+        named = re.match(
+            r"([A-Za-z_]\w*)\s*(?:\{|\()", value
+        )
+        if named is not None:
+            entry = settled(parse(named.group(1)))
+            if entry is not None:
+                return entry
+        helper = _go_helper_call_name(value)
+        if helper is not None and helper_map:
+            found = helper_map.get(helper)
+            if found is not None and found[2] == index:
+                return settled((found[0], found[1]))
+        return None
+
+    def classify(type_text, rhs, known, index=0):
+        if type_text:
+            return settled(parse_type(type_text))
+        return expr_entry(
+            rhs, parse_type, helper_kinds, known,
+            collection, index,
+        )
+
+    return _go_package_vars_by_classifier(text, classify)
+
+
 def _go_helper_nested_kinds(
     text: str,
     network_map: dict[str, str],
@@ -14034,6 +14155,77 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ),
         )
     )
+    # A package-level channel var receives
+    # its element in every body, typed or
+    # helper-initialized, for the network,
+    # interface and method-value families
+    # at every channel depth; each entry
+    # below seeds the matching local store
+    # in the same order at the func reset.
+    def channel_type_parser(parse):
+        def parse_type(typ):
+            return parse(
+                typ, alias_kinds,
+                embedded_type_map,
+                channel_type_map,
+            )
+
+        return parse_type
+
+    channel_var_specs = (
+        (parse_channel, helper_channel_kinds, False, None),
+        (parse_channel_collection, helper_channel_collection_kinds, True, 0),
+        (parse_interface_channel, helper_interface_channel_methods, False, None),
+        (parse_interface_channel_collection, helper_interface_channel_collection_methods, True, 2),
+        (parse_method_value_channel, helper_method_value_channel_kinds, False, None),
+        (parse_method_value_channel_collection, helper_method_value_channel_collection_kinds, True, 4),
+        (parse_channel_channel, helper_channel_channel_kinds, False, None),
+        (parse_channel_channel_collection, helper_channel_channel_collection_kinds, True, 6),
+        (parse_interface_channel_channel, helper_interface_channel_channel_methods, False, None),
+        (parse_interface_channel_channel_collection, helper_interface_channel_channel_collection_methods, True, 8),
+        (parse_method_value_channel_channel, helper_method_value_channel_channel_kinds, False, None),
+        (parse_method_value_channel_channel_collection, helper_method_value_channel_channel_collection_kinds, True, 10),
+        (parse_triple_channel, helper_triple_channel_kinds, False, None),
+        (parse_triple_channel_collection, helper_triple_channel_collection_kinds, True, 12),
+        (parse_chan_collection, helper_chan_collection_kinds, False, None),
+        (parse_chan_collection_collection, helper_chan_collection_collection_kinds, True, 14),
+        (parse_interface_triple_channel, helper_interface_triple_channel_methods, False, None),
+        (parse_interface_triple_channel_collection, helper_interface_triple_channel_collection_methods, True, 16),
+        (parse_interface_chan_collection, helper_interface_chan_collection_methods, False, None),
+        (parse_interface_chan_collection_collection, helper_interface_chan_collection_collection_methods, True, 18),
+        (parse_method_value_triple_channel, helper_method_value_triple_channel_kinds, False, None),
+        (parse_method_value_triple_channel_collection, helper_method_value_triple_channel_collection_kinds, True, 20),
+        (parse_method_value_chan_collection, helper_method_value_chan_collection_kinds, False, None),
+        (parse_method_value_chan_collection_collection, helper_method_value_chan_collection_collection_kinds, True, 22),
+        (parse_quad_channel, helper_quad_channel_kinds, False, None),
+        (parse_quad_channel_collection, helper_quad_channel_collection_kinds, True, 24),
+        (parse_interface_quad_channel, helper_interface_quad_channel_methods, False, None),
+        (parse_interface_quad_channel_collection, helper_interface_quad_channel_collection_methods, True, 26),
+        (parse_method_value_quad_channel, helper_method_value_quad_channel_kinds, False, None),
+        (parse_method_value_quad_channel_collection, helper_method_value_quad_channel_collection_kinds, True, 28),
+    )
+    package_channel_vars = []
+    for parse, helper, is_collection, elem in (
+        channel_var_specs
+    ):
+        element = None
+        if elem is not None:
+            element = (
+                channel_type_parser(
+                    channel_var_specs[elem][0]
+                ),
+                channel_var_specs[elem][1],
+                package_channel_vars[elem],
+            )
+        package_channel_vars.append(
+            _go_package_channel_vars(
+                text,
+                channel_type_parser(parse),
+                helper,
+                collection=is_collection,
+                element=element,
+            )
+        )
     # A helper returning a collection of method
     # values hands the sink back by element, so
     # its result is remembered like a held
@@ -18123,6 +18315,49 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_quad_channel_collection_var_kinds,
                 )[pkg_channel[0]]
                 seeded_channels[pkg_name] = pkg_channel[1]
+            for pkg_channels, seeded_channels in zip(
+                package_channel_vars,
+                (
+                    channel_var_kinds,
+                    channel_collection_var_kinds,
+                    interface_channel_var_methods,
+                    interface_channel_collection_var_methods,
+                    method_value_channel_var_kinds,
+                    method_value_channel_collection_var_kinds,
+                    channel_channel_var_kinds,
+                    channel_channel_collection_var_kinds,
+                    interface_channel_channel_var_methods,
+                    interface_channel_channel_collection_var_methods,
+                    method_value_channel_channel_var_kinds,
+                    method_value_channel_channel_collection_var_kinds,
+                    triple_channel_var_kinds,
+                    triple_channel_collection_var_kinds,
+                    chan_collection_var_kinds,
+                    chan_collection_collection_var_kinds,
+                    interface_triple_channel_var_methods,
+                    interface_triple_channel_collection_var_methods,
+                    interface_chan_collection_var_methods,
+                    interface_chan_collection_collection_var_methods,
+                    method_value_triple_channel_var_kinds,
+                    method_value_triple_channel_collection_var_kinds,
+                    method_value_chan_collection_var_kinds,
+                    method_value_chan_collection_collection_var_kinds,
+                    quad_channel_var_kinds,
+                    quad_channel_collection_var_kinds,
+                    interface_quad_channel_var_methods,
+                    interface_quad_channel_collection_var_methods,
+                    method_value_quad_channel_var_kinds,
+                    method_value_quad_channel_collection_var_kinds,
+                ),
+                strict=True,
+            ):
+                for pkg_name, pkg_entry in (
+                    pkg_channels.items()
+                ):
+                    if pkg_name not in bound_names:
+                        seeded_channels[pkg_name] = (
+                            pkg_entry
+                        )
             for pkg_name, pkg_entry in (
                 package_method_values.items()
             ):
