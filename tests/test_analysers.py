@@ -24227,6 +24227,250 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_unnamed_nested_collection_flagged(self):
+        # An unnamed nested collection —
+        # [][]*http.Client held in a package or
+        # local var, parameter, field or helper
+        # result — seeded in no position, so
+        # ranging or indexing it reached a
+        # request-named target clean, while the
+        # named type and the unnamed literal
+        # ranged directly flagged. The inner
+        # element type is exact either way, so
+        # each spelling flags; another
+        # package's or a defined element, a
+        # fixed target, a wrong-family method
+        # and a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        for code, count in (
+            (handler(
+                ranged('grid'),
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged('grid'),
+                'var grid = [][]*http.Client{{}}\n',
+            ), 1),
+            (handler(
+                ranged('grid'),
+                'var grid = make([][]*http.Client, 1)\n',
+            ), 1),
+            (handler(
+                'var grid [][]*http.Client\n    '
+                + ranged('grid')
+            ), 1),
+            (handler(
+                'grid := [][]*http.Client{{}}\n    '
+                + ranged('grid')
+            ), 1),
+            (handler(
+                'grid := make([][]*http.Client, 1)\n    '
+                + ranged('grid')
+            ), 1),
+            (handler(
+                'cl := grid["a"]["b"]\n    cl.Get(v)',
+                'var grid map[string]map[string]'
+                '*http.Client\n',
+            ), 1),
+            (handler(
+                'row := grid[0]\n    cl := row[0]\n'
+                '    cl.Get(v)',
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'cl := grid[0][0]\n    cl.Get(v)',
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (
+                'func h(r *http.Request, '
+                'grid [][]*http.Client) {\n'
+                '    v := r.FormValue("u")\n    '
+                + ranged('grid') + '\n}',
+                1,
+            ),
+            (handler(
+                ranged('mk()'),
+                'func mk() [][]*http.Client '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'grid, err := mk()\n    _ = err\n    '
+                + ranged('grid'),
+                'func mk() ([][]*http.Client, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                's := S{}\n    ' + ranged('s.Grid'),
+                'type S struct { Grid [][]*http.Client }\n',
+            ), 1),
+            (handler(
+                'grid := x.([][]*http.Client)\n    '
+                + ranged('grid'),
+                'var x any\n',
+            ), 1),
+            (handler(
+                'grid := [][]*http.Client(nil)\n    '
+                + ranged('grid')
+            ), 1),
+            (handler(
+                'grid := [][]*http.Client{{}}\n'
+                '    g2 := grid[:]\n    ' + ranged('g2')
+            ), 1),
+            (handler(
+                'grid := append([][]*http.Client{}, nil)\n'
+                '    ' + ranged('grid')
+            ), 1),
+            (handler(
+                'for _, row := range grid { '
+                'for _, d := range row { '
+                'd.Dial("tcp", v) } }',
+                'var grid [][]*net.Dialer\n',
+            ), 1),
+            (handler(
+                'for _, row := range grid { '
+                'for _, g := range row { g.Get(v) } }',
+                getter + 'var grid [][]Getter\n',
+            ), 1),
+            (handler(
+                'g := grid[0][0]\n    g.Get(v)',
+                getter + 'var grid [][]Getter\n',
+            ), 1),
+            (handler(
+                ranged('grid'),
+                'var grid [][]*other.Client\n',
+            ), 0),
+            (handler(
+                ranged('grid'),
+                'type My http.Client\n'
+                'var grid [][]*My\n',
+            ), 0),
+            (handler(
+                'for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") } }',
+                'var grid [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'grid := [][]*http.Client{{}}\n'
+                '    grid = nil\n    ' + ranged('grid')
+            ), 0),
+            (handler(
+                'for _, row := range grid { '
+                'for _, d := range row { d.Get(v) } }',
+                'var grid [][]*net.Dialer\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_local_method_helper_literal_flagged(self):
+        # A local method-value var initialized
+        # from a helper returning the exact sink
+        # signature, or from a literal spelling
+        # of the fetch or dial, seeded nothing,
+        # so it reached a request-named target
+        # clean, while the same var at package
+        # level, or taken from a remembered
+        # receiver, flagged. The helper or
+        # literal hands over the fetch either
+        # way, so each spelling flags; another
+        # package's func, a helper returning
+        # another signature, net.LookupHost, a
+        # fixed target and a clean reassignment
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        fetch = 'func(string) (*http.Response, error)'
+        helper = f'func mk() {fetch} {{ return nil }}\n'
+        for code, count in (
+            (handler('get := mk()\n    get(v)', helper), 1),
+            (handler('get := http.Get\n    get(v)'), 1),
+            (handler('var get = http.Get\n    get(v)'), 1),
+            (handler(
+                'dial := net.Dial\n    dial("tcp", v)'
+            ), 1),
+            (handler(
+                'get, err := mk()\n    _ = err\n    get(v)',
+                f'func mk() ({fetch}, error) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'err, get := mk()\n    _ = err\n    get(v)',
+                f'func mk() (error, {fetch}) '
+                '{ return nil, nil }\n',
+            ), 1),
+            (handler(
+                'gets := mk()\n    gets[0](v)',
+                f'func mk() []{fetch} {{ return nil }}\n',
+            ), 1),
+            (handler(
+                'get := mk()[0]\n    get(v)',
+                f'func mk() []{fetch} {{ return nil }}\n',
+            ), 1),
+            (handler(
+                'get := http.Get\n    g2 := get\n    g2(v)'
+            ), 1),
+            (handler(
+                'get, get2 := http.Get, http.Head\n'
+                '    get2(v)'
+            ), 1),
+            (handler(
+                f'get := x.({fetch})\n    get(v)',
+                'var x any\n',
+            ), 1),
+            (handler(
+                'get := Fetch(http.Get)\n    get(v)',
+                'type Fetch ' + fetch + '\n',
+            ), 1),
+            (handler('get := other.Get\n    get(v)'), 0),
+            (handler(
+                'get := mk()\n    get(v)',
+                'func mk() func(string) error '
+                '{ return nil }\n',
+            ), 0),
+            (handler(
+                'get := net.LookupHost\n    get(v)'
+            ), 0),
+            (handler(
+                'get := http.Get\n    get = nil\n    get(v)'
+            ), 0),
+            (handler(
+                'get := http.Get\n'
+                '    get("https://example.com")'
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

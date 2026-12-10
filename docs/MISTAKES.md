@@ -4689,3 +4689,67 @@ Rule: who chooses the target decides the
 finding, not whether the fetch was spelled
 as a type, a helper result or a literal
 first.
+
+## 2026-12-10 — Unnamed nested collection audited clean
+
+An unnamed nested collection held in a
+package or local var, parameter, field or
+helper result seeded in no position, so
+ranging or indexing it reached a
+request-named target clean, while the
+named type and the unnamed literal ranged
+directly flagged; only the named spelling
+seeded the inner collection.
+
+- Rejected: `var grid [][]*http.Client`
+  with ranging `grid` then its row and
+  `cl.Get(v)` after a request read
+  reported nothing; the literal, make,
+  map, row and double index, parameter,
+  helper and pair, field, asserted,
+  conversion, slice, append, dialer and
+  interface spellings seeded nothing the
+  same way.
+- Corrected: the inner element type is
+  exact either way, so each spelling flags
+  while another package's or a defined
+  element, a fixed target, a wrong-family
+  method and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_unnamed_nested_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+type was given a name first.
+
+## 2026-12-10 — Local method helper/literal var audited clean
+
+A local method-value var initialized from
+a helper returning the exact sink
+signature, or from a literal spelling of
+the fetch or dial, seeded nothing, so it
+reached a request-named target clean,
+while the same var at package level, or
+taken from a remembered receiver, flagged.
+
+- Rejected: `func mk() func(string)
+  (*http.Response, error)` with
+  `get := mk()` and `get(v)` after a
+  request read reported nothing, and
+  `get := http.Get` the same; the pair,
+  collection and element helper results,
+  net.Dial, copy, multi-name, asserted
+  and conversion spellings seeded nothing
+  the same way.
+- Corrected: the helper or literal hands
+  over the fetch either way, so each
+  spelling flags while another package's
+  func, a helper returning another
+  signature, net.LookupHost, a fixed
+  target and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_local_method_helper_literal_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the fetch was held
+locally or at package level first.

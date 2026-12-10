@@ -6796,6 +6796,105 @@ def _go_unnamed_map_expr_kinds(
     )
 
 
+def _go_unnamed_nested_kinds(
+    type_text: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
+) -> tuple[str | None, frozenset | None] | None:
+    """Sink an unnamed nested collection type
+    holds one level in, as (network kind,
+    interface methods): [][]*http.Client, a
+    map or array spelling, a collection of a
+    named collection or of an interface
+    collection. Ranging it hands back the
+    inner collection exactly as ranging the
+    named type naming it does. Another
+    package's or a defined element, and a
+    plain collection, seed nothing here."""
+    value = type_text.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    outer = re.fullmatch(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
+        r"\s*(.+)",
+        value,
+        re.DOTALL,
+    )
+    if outer is None:
+        return None
+    inner = outer.group(1).strip()
+    kind = None
+    param = _go_param_type_kind(inner, alias_kinds)
+    if param is not None and param[1]:
+        kind = param[0]
+    methods = None
+    entry = _go_interface_type_entry(
+        inner, interface_type_map, reconcile
+    )
+    if entry is not None and entry[1]:
+        methods = entry[0]
+    if kind is None and methods is None:
+        return None
+    return kind, methods
+
+
+def _go_unnamed_nested_expr_kinds(
+    rhs: str,
+    alias_kinds: dict[str, tuple[str, bool, bool]],
+    interface_type_map: dict[str, tuple],
+    reconcile: tuple | None = None,
+) -> tuple[str | None, frozenset | None] | None:
+    """Sink an unnamed nested collection
+    expression holds one level in: its
+    literal, make or conversion spelling, or
+    the bare type a range header leaves
+    behind. An element read off the literal
+    is the inner collection, not the nested
+    one, and seeds nothing here."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    if re.search(r"\}\s*\[[^\]]*\]\s*$", value):
+        return None
+    made = re.match(r"make\s*\(\s*", value)
+    if made is not None:
+        parts = _go_split_args(value[made.end():])
+        if not parts:
+            return None
+        return _go_unnamed_nested_kinds(
+            parts[0], alias_kinds, interface_type_map,
+            reconcile,
+        )
+    append = re.match(r"append\s*\(\s*", value)
+    if append is not None and value.endswith(")"):
+        parts = _go_split_args(value[append.end():])
+        if parts:
+            return _go_unnamed_nested_expr_kinds(
+                parts[0].rstrip(".").strip(),
+                alias_kinds, interface_type_map, reconcile,
+            )
+        return None
+    spelled = re.match(
+        r"&?\s*((?:\[\s*\d*\s*\]"
+        r"|map\s*\[[^\]]+\])\s*"
+        r"(?:(?:\[\s*\d*\s*\]"
+        r"|map\s*\[[^\]]+\])\s*\*?\s*[\w.]+"
+        r"|[A-Za-z_]\w*))\s*(?:\{|\(|$)",
+        value,
+        re.DOTALL,
+    )
+    if spelled is None:
+        return None
+    return _go_unnamed_nested_kinds(
+        spelled.group(1), alias_kinds,
+        interface_type_map, reconcile,
+    )
+
+
 def _go_helper_call_name(rhs: str) -> str | None:
     """Name a plain or selector helper call
     invokes, or None when the expression is
@@ -8086,12 +8185,15 @@ def _go_package_nested_vars(
     interface_map: dict[str, frozenset],
     helper_network=None,
     helper_interface=None,
+    unnamed=None,
+    unnamed_expr=None,
 ) -> tuple[dict[str, str], dict[str, frozenset]]:
-    """Package-level vars typed as a named
-    nested collection, or initialized from a
-    helper returning one; a name also declared
-    at package level with any other type is
-    dropped rather than guessed."""
+    """Package-level vars typed as a named or
+    unnamed nested collection, or initialized
+    from its literal, make or conversion, or
+    a helper returning one; a name also
+    declared at package level with any other
+    type is dropped rather than guessed."""
     network: dict[str, str] = {}
     interface: dict[str, frozenset] = {}
     dropped: set[str] = set()
@@ -8121,6 +8223,23 @@ def _go_package_nested_vars(
                 continue
             net_value = network_map.get(type_text)
             iface_value = interface_map.get(type_text)
+            if (
+                net_value is None and iface_value is None
+                and unnamed is not None and type_text
+            ):
+                entry = unnamed(type_text)
+                if entry is not None:
+                    net_value, iface_value = entry
+            if (
+                net_value is None and iface_value is None
+                and unnamed_expr is not None
+                and not type_text and rhs
+            ):
+                entry = unnamed_expr(
+                    parts[position] if per_name else rhs
+                )
+                if entry is not None:
+                    net_value, iface_value = entry
             if (
                 net_value is None and iface_value is None
                 and not type_text and rhs
@@ -13543,6 +13662,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text, alias_kinds, embedded_type_map,
         interface_type_map,
     )
+    def unnamed_nested(type_text):
+        return _go_unnamed_nested_kinds(
+            type_text, alias_kinds, interface_type_map,
+            reconcile,
+        )
+
+    def unnamed_nested_expr(rhs):
+        return _go_unnamed_nested_expr_kinds(
+            rhs, alias_kinds, interface_type_map,
+            reconcile,
+        )
+
     (
         nested_collection_type_map,
         interface_nested_collection_type_map,
@@ -13556,6 +13687,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text,
         nested_collection_type_map,
         interface_nested_collection_type_map,
+        unnamed_nested,
     )
     (
         field_name_nested_kinds,
@@ -13564,6 +13696,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         text,
         nested_collection_type_map,
         interface_nested_collection_type_map,
+        unnamed_nested,
     )
     (
         package_nested_vars,
@@ -13574,6 +13707,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         interface_nested_collection_type_map,
         helper_nested_kinds,
         helper_interface_nested_kinds,
+        unnamed_nested,
+        unnamed_nested_expr,
     )
     helper_embedded_kinds = _go_helper_embedded_kinds(
         text, embedded_type_map, alias_kinds, reconcile
@@ -16605,6 +16740,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if received is not None:
             scalar = sorted(received[0])
             return scalar[0] if scalar else None
+        double = re.fullmatch(
+            r"(.+)\s*\[[^\]:]*\]\s*\[[^\]:]*\]",
+            rhs.strip().rstrip(",").strip(),
+            re.DOTALL,
+        )
+        if double is not None:
+            nested = nested_collection_expr(double.group(1))
+            if nested is not None and nested[0]:
+                return nested[0]
         return _go_network_value_kind(
             rhs, var_sets, field_sets,
             field_name_kinds, helper_kinds,
@@ -16618,6 +16762,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if received is not None:
             collection = sorted(received[1])
             return collection[0] if collection else None
+        element = re.fullmatch(
+            r"(.+)\s*\[[^\]:]*\]",
+            rhs.strip().rstrip(",").strip(),
+            re.DOTALL,
+        )
+        if element is not None:
+            nested = nested_collection_expr(element.group(1))
+            if nested is not None and nested[0]:
+                return nested[0]
         return _go_network_collection_kind(
             rhs, collection_var_sets, collection_field_sets,
             field_name_collection_kinds,
@@ -16650,7 +16803,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if kind is not None or methods is not None:
                 return kind, methods
-            return None
+            return unnamed_nested(asserted)
+        sliced = re.fullmatch(
+            r"(.+)\[[^\]]*:[^\]]*\]", value, re.DOTALL
+        )
+        if sliced is not None:
+            return nested_collection_expr(sliced.group(1))
+        append = re.match(r"append\s*\(\s*", value)
+        if append is not None and value.endswith(")"):
+            parts = _go_split_args(value[append.end():])
+            if parts:
+                found = nested_collection_expr(
+                    parts[0].rstrip(".").strip()
+                )
+                if found is not None:
+                    return found
+            return unnamed_nested_expr(value)
         kind = None
         methods = None
         for kind_name, names in (
@@ -16680,6 +16848,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if kind is not None or methods is not None:
                 return kind, methods
             return None
+        unnamed = unnamed_nested_expr(value)
+        if unnamed is not None:
+            return unnamed
         named = re.match(
             r"&?\s*([A-Za-z_]\w*)\s*\{", value
         ) or re.match(
@@ -17083,6 +17254,40 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         received = receive_method_value(value)
         if received is not None:
             return received[0]
+        asserted = _go_asserted_type(value)
+        if asserted is not None:
+            entry = _go_method_value_type_entry(
+                asserted, method_value_type_map
+            )
+            if entry is not None and not entry[2]:
+                return entry[0], entry[1], False
+            return None
+        helper_call = _go_helper_call_name(value)
+        if helper_call is not None:
+            found = helper_method_values.get(helper_call)
+            if (
+                found is not None and found[1] == 0
+                and not found[0][2]
+            ):
+                return found[0][0], found[0][1], False
+            if not re.search(
+                r"\.(?:Get|Post|Head|PostForm"
+                r"|DialContext|Dial|LookupHost"
+                r"|LookupIPAddr|LookupAddr"
+                r"|LookupCNAME|LookupMX|LookupNS"
+                r"|LookupTXT|LookupSRV|LookupPort)$",
+                value,
+            ):
+                conversion = re.match(
+                    r"([A-Za-z_]\w*)\s*\(", value
+                )
+                if conversion is not None:
+                    entry = method_value_type_map.get(
+                        conversion.group(1)
+                    )
+                    if entry is not None and not entry[2]:
+                        return entry[0], entry[1], False
+                return None
         if value in method_value_vars:
             return method_value_vars[value]
         if value in method_value_fields:
@@ -17099,6 +17304,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if found is not None and found[1] == 0:
                 return found[0]
+            declared = helper_method_values.get(
+                helper_element.group(1)
+            )
+            if (
+                declared is not None
+                and declared[1] == 0
+                and declared[0][2]
+            ):
+                return declared[0][0], declared[0][1], False
             return None
         element = re.fullmatch(
             r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
@@ -17138,6 +17352,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             return None
         receiver, method = match.group(1).strip(), match.group(2)
         needed = _GO_EMBEDDED_METHOD_KINDS[method]
+        # The package funcs with the method's
+        # own signature: http.Get and friends,
+        # net.Dial, held in a local name exactly
+        # as in a package var.
+        if receiver == "http" and needed == "client":
+            return needed, method, False
+        if receiver == "net" and method == "Dial":
+            return needed, method, False
         # A method expression names the type, not a
         # value: (*http.Client).Get, http.Client.Get,
         # an alias or embedding struct type name.
@@ -17238,6 +17460,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_field_name_collection_methods[last],
                     True,
                 )
+        double = re.fullmatch(
+            r"(.+)\s*\[[^\]:]*\]\s*\[[^\]:]*\]",
+            value,
+            re.DOTALL,
+        )
+        if double is not None:
+            nested = nested_collection_expr(double.group(1))
+            if nested is not None and nested[1]:
+                return nested[1], False
         element = re.fullmatch(
             r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*"
             + _GO_INDEX,
@@ -17257,6 +17488,10 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 )
             if methods is not None:
                 return methods, sliced
+            if not sliced:
+                nested = nested_collection_expr(base)
+                if nested is not None and nested[1]:
+                    return nested[1], True
             return None
         literal = re.match(
             r"&?\s*((?:\[\s*\d*\s*\]|map\s*\[[^\]]+\])"
@@ -17445,6 +17680,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             )
             if found is not None and found[1] == 0:
                 return found[0]
+            declared = helper_method_values.get(helper.group(1))
+            if (
+                declared is not None
+                and declared[1] == 0
+                and declared[0][2]
+            ):
+                return declared[0][0], declared[0][1], False
             return None
         literal = re.match(
             r"&?\s*(?:(?:\[\s*\d*\s*\]"
@@ -18469,6 +18711,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             method_value_collection_vars[
                 names[found_mv[1]]
             ] = found_mv[0]
+        found_mv_declared = helper_method_values.get(helper_name)
+        if (
+            found_mv_declared is not None
+            and found_mv_declared[1] < len(names)
+            and names[found_mv_declared[1]] != "_"
+        ):
+            entry = found_mv_declared[0]
+            store = (
+                method_value_collection_vars
+                if entry[2] else method_value_vars
+            )
+            store[names[found_mv_declared[1]]] = (
+                entry[0], entry[1], False
+            )
 
     # Unclosed multi-line cache options literals:
     # (variable name or None for an inline client
@@ -18757,6 +19013,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     line,
                     nested_collection_type_map,
                     interface_nested_collection_type_map,
+                    unnamed_nested,
                 )
             )
             for param_name, param_kind in param_nested:
@@ -19343,6 +19600,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 line,
                 nested_collection_type_map,
                 interface_nested_collection_type_map,
+                unnamed_nested,
             )
         )
         for param_name, param_kind in closure_nested:
@@ -19755,6 +20013,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     interface_type_map, embedded_type_map,
                     reconcile,
                 )
+                unnamed_nested_decl = unnamed_nested(type_text)
                 channel_decl = _go_channel_element_kinds(
                     type_text,
                     alias_kinds,
@@ -19832,6 +20091,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                             interface_map_key_vars[name] = (
                                 unnamed_map_decl[1]
                             )
+                    if unnamed_nested_decl is not None:
+                        if unnamed_nested_decl[0]:
+                            nested_collection_var_sets[
+                                unnamed_nested_decl[0]
+                            ].add(name)
+                        if unnamed_nested_decl[1] is not None:
+                            interface_nested_collection_vars[
+                                name
+                            ] = unnamed_nested_decl[1]
                     if embedded_decl is not None:
                         seeded = (
                             collection_var_sets
@@ -24715,6 +24983,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     method_value_collection_vars[
                         names[found_mv_collection[1]]
                     ] = found_mv_collection[0]
+                found_mv_declared = (
+                    helper_method_values.get(helper.group(1))
+                    if helper is not None else None
+                )
+                if (
+                    found_mv_declared is not None
+                    and found_mv_declared[1] < len(names)
+                    and names[found_mv_declared[1]] != "_"
+                ):
+                    entry = found_mv_declared[0]
+                    store = (
+                        method_value_collection_vars
+                        if entry[2] else method_value_vars
+                    )
+                    store[names[found_mv_declared[1]]] = (
+                        entry[0], entry[1], False
+                    )
                 # A comma-ok type assertion — cl, ok :=
                 # x.(*http.Client) — hands the asserted
                 # value to the first name and the bool
@@ -25685,6 +25970,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         type_text, embedded_type_map,
                         alias_kinds, reconcile,
                     )
+                    unnamed_nested_decl = unnamed_nested(
+                        type_text
+                    )
                     unnamed_map_decl = (
                         _go_unnamed_map_key_kinds(
                             type_text, alias_kinds,
@@ -26127,6 +26415,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                                 interface_map_key_vars[
                                     decl_name
                                 ] = unnamed_map_decl[1]
+                        if unnamed_nested_decl is not None:
+                            if unnamed_nested_decl[0]:
+                                nested_collection_var_sets[
+                                    unnamed_nested_decl[0]
+                                ].add(decl_name)
+                            if unnamed_nested_decl[1] is not None:
+                                interface_nested_collection_vars[
+                                    decl_name
+                                ] = unnamed_nested_decl[1]
                         if embedded_decl is not None:
                             seeded = (
                                 collection_var_sets
