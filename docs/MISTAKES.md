@@ -5078,3 +5078,77 @@ Rule: who chooses the target decides the
 finding, not whether the received
 channel collection lives in a package
 field.
+
+## 2026-12-11 — Package named-var held received-element audited clean
+
+A channel taken as an element of a
+received channel collection, held in a
+package-level var and then received from
+in a body, seeded nothing, so ranging
+the received nested collection reached
+a request-named target clean, while the
+same element received in one line, and
+the same spelling received locally,
+flagged; only the plain-var and local
+spellings seeded the package var.
+
+- Rejected: `var outer chan []chan
+  [][]*http.Client` with
+  `var mid = (<-outer)[0]` and
+  `grid := <-mid` and ranging `grid`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  field, named, map, dialer, interface,
+  comma-ok, copy and embedded spellings
+  seeded nothing the same way.
+- Corrected: receiving from the held
+  element hands over the same nested
+  collection either way, so each spelling
+  flags while a send-only element
+  channel, another package's element,
+  an unknown outer, a fixed target, a
+  shadow and clean reassignments stay
+  clean. Pinned by
+  `test_source_go_package_named_var_received_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received
+element was held in a package-level var
+first.
+
+## 2026-12-11 — Helper and asserted struct field received-element audited clean
+
+A channel taken as an element of a
+received channel collection held in a
+helper result's field, or in an asserted
+value's field, seeded nothing, so ranging
+the received nested collection reached
+a request-named target clean, while the
+same element taken from a plain field
+flagged; only the plain-field spelling
+seeded the helper and asserted spellings.
+
+- Rejected: `type S struct { Outer
+  chan []chan [][]*http.Client }` with
+  `func mk() S` and
+  `mid := (<-mk().Outer)[0]` and
+  `grid := <-mid` and ranging `grid`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  asserted `(<-x.(S).Outer)[0]`, one-line,
+  named, map, dialer, interface, comma-ok
+  and embedded spellings seeded nothing
+  the same way.
+- Corrected: receiving from the held
+  element hands over the same nested
+  collection either way, so each spelling
+  flags while a send-only element
+  channel, another package's element,
+  an unknown field, a fixed target and
+  clean reassignments stay clean. Pinned by
+  `test_source_go_helper_asserted_field_received_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received
+element's struct came from a helper
+call or an assertion.

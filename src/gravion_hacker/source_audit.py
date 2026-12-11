@@ -7392,6 +7392,33 @@ def _go_package_receive_name(rhs):
     return None
 
 
+def _go_package_received_element_name(rhs):
+    """Channel a package initializer takes as
+    an element of a received channel
+    collection, as (name, is_field): (<-outer)
+    [0] and (<-s.Outer)[0] alike hand over the
+    element channel itself, so receiving from
+    it later hands over the same nested
+    collection as receiving from the element
+    in one line. Anything else takes no such
+    element."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    element = re.fullmatch(
+        r"\(\s*((?:<-\s*)+)"
+        r"((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)"
+        r"\s*\)\s*\[[^\]:]*\]",
+        value,
+    )
+    if element is None:
+        return None
+    name = element.group(2)
+    if "." in name:
+        return name.rsplit(".", 1)[1], True
+    return name, False
+
+
 def _go_scalar_expr_entry(
     rhs,
     known,
@@ -7733,6 +7760,8 @@ def _go_package_channel_vars(
     cross_receive=None,
     cross_receive2=None,
     cross_receive2_element=None,
+    cross_received_element=None,
+    cross_received_element_field=None,
 ) -> dict[str, tuple]:
     """Package-level vars holding a channel (or,
     with collection, a collection of channels)
@@ -7814,6 +7843,32 @@ def _go_package_channel_vars(
                     )
                     if source:
                         return source.get(recv_name)
+        if index == 0 and (
+            cross_received_element
+            or cross_received_element_field
+        ):
+            # An element of a received channel
+            # collection held in a package var —
+            # var mid = (<-outer)[0] — is the
+            # channel itself, so it binds the
+            # pair of the channel collection it
+            # was taken from, plain or field.
+            element_received = (
+                _go_package_received_element_name(bare)
+            )
+            if element_received is not None:
+                recv_name, recv_field = element_received
+                if recv_field:
+                    if cross_received_element_field:
+                        return (
+                            cross_received_element_field.get(
+                                recv_name
+                            )
+                        )
+                elif cross_received_element:
+                    return cross_received_element.get(
+                        recv_name
+                    )
         if index == 0 and cross_element:
             element_read = re.fullmatch(
                 operand + r"\s*\[[^\]:]*\]", bare
@@ -15493,6 +15548,12 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if name
             not in package_nested_channel_channel_collection_vars
         },
+        cross_received_element=(
+            package_nested_chan_collection_vars
+        ),
+        cross_received_element_field=(
+            nested_chan_collection_field_name_kinds
+        ),
     )
     package_nested_channel_collection_vars = (
         _go_package_channel_vars(
@@ -15745,8 +15806,15 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         return gated
             return None
         if re.fullmatch(
-            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*"
+            r"|\.\([^)]*\)|\([^)]*\))*"
+            r"\.[A-Za-z_]\w*",
+            value,
         ):
+            # A field read off a helper result or
+            # an asserted value — mk().Outer and
+            # x.(S).Outer — hands over the same
+            # field as the plain s.Outer spelling.
             entry = field_map.get(value.rsplit(".", 1)[1])
             if entry is not None and (
                 entry[0] or entry[1]
