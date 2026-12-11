@@ -5004,3 +5004,77 @@ Rule: who chooses the target decides the
 finding, not whether the channel collection
 was received twice before its element was
 read.
+
+## 2026-12-11 — Received-element held channel audited clean
+
+A channel taken as an element of a
+received channel collection, held in a
+variable and then received from, seeded
+nothing in any position, so ranging the
+received nested collection reached a
+request-named target clean, while the
+same element received in one line
+flagged; only the one-line spelling
+seeded the held channel.
+
+- Rejected: `var outer chan []chan
+  [][]*http.Client` with
+  `mid := (<-outer)[0]` and
+  `grid := <-mid` and ranging `grid`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  named, map, dialer, interface,
+  parameter, helper, field, asserted,
+  make, comma-ok, mid-chain and
+  receive-only spellings seeded nothing
+  the same way.
+- Corrected: receiving from the held
+  element hands over the same nested
+  collection either way, so each
+  spelling flags while a send-only
+  element channel, another package's
+  element, an unknown outer, a fixed
+  target, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_received_element_held_channel_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received
+element was held in a variable first.
+
+## 2026-12-11 — Package field received-element audited clean
+
+A nested collection received from an
+element of a received package field
+channel collection, held in a
+package-level var, seeded nothing, so
+ranging it reached a request-named
+target clean, while the same spelling
+for a plain channel var, and the same
+field spelling received locally,
+flagged; only the plain-var and local
+spellings seeded the package var.
+
+- Rejected: `type S struct { Outer
+  chan []chan [][]*http.Client }` with
+  `var s S` and
+  `var grid = <-(<-s.Outer)[0]` and
+  ranging `grid` then its row and
+  `cl.Get(v)` after a request read
+  reported nothing; the named, map,
+  dialer, interface, copy and embedded
+  spellings seeded nothing the same way.
+- Corrected: receiving the collection
+  first hands over the same element
+  either way, so each spelling flags
+  while a send-only element channel,
+  another package's element, an unknown
+  outer, a conflicting var, a fixed
+  target and clean reassignments stay
+  clean. Pinned by
+  `test_source_go_package_field_received_element_nested_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received
+channel collection lives in a package
+field.

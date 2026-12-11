@@ -7355,7 +7355,8 @@ def _go_package_receive_name(rhs):
         value = value[1:-1].strip()
     received_element = re.fullmatch(
         r"((?:<-\s*)+)\(\s*((?:<-\s*)+)"
-        r"([A-Za-z_]\w*)\s*\)\s*\[[^\]:]*\]",
+        r"((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)"
+        r"\s*\)\s*\[[^\]:]*\]",
         value,
     )
     if received_element is not None:
@@ -7363,7 +7364,12 @@ def _go_package_receive_name(rhs):
             received_element.group(1).count("<-")
             + received_element.group(2).count("<-")
         )
-        return received_element.group(3), (
+        name = received_element.group(3)
+        if "." in name:
+            return name.rsplit(".", 1)[1], (
+                "received_element_field", count,
+            )
+        return name, (
             "received_element", count,
         )
     received = re.fullmatch(
@@ -15711,6 +15717,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         field_map, coll_field_map, parse, type_map,
         helper, coll_parse, coll_type_map, coll_helper,
         receive_fn=None, coll_expr_fn=None,
+        gate_fallback=False,
     ):
         value = expr.strip().rstrip(",").strip()
         value = value.rstrip("{:").strip()
@@ -15731,6 +15738,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 for store in gates
             ):
                 return entry
+            if gate_fallback:
+                for store in gates:
+                    gated = store.get(value)
+                    if gated is not None and any(gated):
+                        return gated
             return None
         if re.fullmatch(
             r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value
@@ -15755,6 +15767,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     for store in coll_gates
                 ):
                     return entry
+                if gate_fallback:
+                    for store in coll_gates:
+                        gated = store.get(base)
+                        if gated is not None and any(gated):
+                            return gated
                 return None
             if re.fullmatch(
                 r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", base
@@ -15774,6 +15791,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 coll_field_map, {}, coll_parse,
                 coll_type_map, coll_helper, coll_parse,
                 coll_type_map, coll_helper,
+                gate_fallback=gate_fallback,
             )
         append = re.match(r"append\s*\(\s*", value)
         if append is not None and value.endswith(")"):
@@ -15785,6 +15803,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     coll_field_map, parse, type_map, helper,
                     coll_parse, coll_type_map, coll_helper,
                     receive_fn, coll_expr_fn,
+                    gate_fallback=gate_fallback,
                 )
             return None
         sliced = re.fullmatch(
@@ -15796,6 +15815,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 coll_gates, field_map, coll_field_map, parse,
                 type_map, helper, coll_parse, coll_type_map,
                 coll_helper, receive_fn, coll_expr_fn,
+                gate_fallback=gate_fallback,
             )
         literal = re.match(r"&?\s*(.+?)\s*\{", value, re.DOTALL)
         if literal is not None:
@@ -15906,6 +15926,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             helper_nested_channel_collection_kinds,
             nested_channel_channel_expr,
             nested_channel_collection_expr,
+            gate_fallback=True,
         )
 
     def chan_chan_collection_expr(expr):
@@ -16380,6 +16401,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             ),
             ("received_element", 2): (
                 package_nested_chan_collection_vars
+            ),
+            ("received_element_field", 2): (
+                nested_chan_collection_field_name_kinds
             ),
         },
     )
