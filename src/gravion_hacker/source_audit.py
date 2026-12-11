@@ -13552,7 +13552,224 @@ def _go_network_collection_kind(
     return None
 
 
+def _go_collapse_deep_nested_channels(text: str) -> str:
+    """Collapse one outer channel layer from a
+    deeply channelled nested collection, and
+    one receive from each operand of that
+    type, until the spelling the audit already
+    seeds remains: a quadruple receive into a
+    nested collection reads as the triple
+    receive, and receiving an element of a
+    double-received channel collection as the
+    received element. Each receive hands over
+    the next value either way, so who chooses
+    the target is unchanged; a send-only layer
+    at any depth, another package's element
+    and an unknown operand stay exactly as
+    clean as the shallower spelling. Only a
+    nested collection tail collapses, so the
+    scalar and plain-collection depths the
+    audit already seeds are untouched."""
+    layer = r"(?:<-\s*)?chan\s+"
+    coll = r"(?:\[\]|\[\d+\]|map\[[^\]]*\])\s*"
+    for _ in range(16):
+        type_rhs = {}
+        for match in re.finditer(
+            r"\btype\s+([A-Za-z_]\w*)\s*=?\s*([^\n;{]+)",
+            text,
+        ):
+            type_rhs.setdefault(
+                match.group(1), match.group(2).strip()
+            )
+        collection_names = {
+            name
+            for name, rhs in type_rhs.items()
+            if re.match(coll, rhs)
+        }
+
+        def names_alt(names):
+            return r"(?:%s)\b" % "|".join(
+                re.escape(name) for name in sorted(names)
+            )
+
+        def nested_tail(nested_names):
+            parts = [coll + coll]
+            if collection_names:
+                parts.append(
+                    coll + names_alt(collection_names)
+                )
+            if nested_names:
+                parts.append(names_alt(nested_names))
+            return r"(?:%s)" % "|".join(parts)
+
+        nested_names = set()
+        for _round in range(len(type_rhs) + 1):
+            tail = nested_tail(nested_names)
+            found = {
+                name
+                for name, rhs in type_rhs.items()
+                if re.match(tail, rhs)
+            }
+            if found <= nested_names:
+                break
+            nested_names |= found
+        tail = nested_tail(nested_names)
+        nested_chan_names = {
+            name
+            for name, rhs in type_rhs.items()
+            if re.match(layer + tail, rhs)
+        }
+        chan_collection_names = {
+            name
+            for name, rhs in type_rhs.items()
+            if re.match(coll + layer + tail, rhs)
+            or (
+                nested_chan_names
+                and re.match(
+                    coll + names_alt(nested_chan_names),
+                    rhs,
+                )
+            )
+        }
+        deep_parts = [
+            r"(?:%s){4,}%s" % (layer, tail),
+            r"(?:%s){2,}%s%s%s"
+            % (layer, coll, layer, tail),
+        ]
+        if chan_collection_names:
+            deep_parts.append(
+                r"(?:%s){2,}%s"
+                % (layer, names_alt(chan_collection_names))
+            )
+        if nested_chan_names:
+            deep_parts.append(
+                r"(?:%s){2,}%s%s"
+                % (layer, coll, names_alt(nested_chan_names))
+            )
+        deep = r"(?:%s)" % "|".join(deep_parts)
+        collapse_parts = [
+            r"(?:%s){3,}%s" % (layer, tail),
+            r"(?:%s)+%s%s%s" % (layer, coll, layer, tail),
+        ]
+        if chan_collection_names:
+            collapse_parts.append(
+                r"(?:%s)+%s"
+                % (layer, names_alt(chan_collection_names))
+            )
+        if nested_chan_names:
+            collapse_parts.append(
+                r"(?:%s)+%s%s"
+                % (layer, coll, names_alt(nested_chan_names))
+            )
+        collapse = re.compile(
+            r"(?<![\w.])%s(?=(?:%s))"
+            % (layer, "|".join(collapse_parts))
+        )
+        if collapse.search(text) is None:
+            break
+        deep_named = {
+            name
+            for name, rhs in type_rhs.items()
+            if re.match(deep, rhs)
+        }
+        deep_type = deep
+        if deep_named:
+            deep_type = r"(?:%s|%s)" % (
+                deep,
+                names_alt(deep_named),
+            )
+        operand_names = set()
+        declaration = re.compile(
+            r"(?<![\w.])([A-Za-z_]\w*)\s+"
+            r"(?:\[\]\s*|map\[[^\]]*\]\s*)?" + deep_type
+        )
+        for match in declaration.finditer(text):
+            before = text[: match.start()].rstrip()
+            if before.endswith("type"):
+                continue
+            operand_names.add(match.group(1))
+        for match in re.finditer(
+            r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\s+"
+            r"(?:\[\]\s*|map\[[^\]]*\]\s*)?" + deep_type,
+            text,
+        ):
+            for name in match.group(1).split(","):
+                operand_names.add(name.strip())
+        helpers = {
+            match.group(1)
+            for match in re.finditer(
+                r"\bfunc\s+(?:\([^)]*\)\s*)?"
+                r"([A-Za-z_]\w*)\s*\([^)]*\)\s*\(?\s*"
+                + deep_type,
+                text,
+            )
+        }
+        for _round in range(16):
+            copies = {
+                match.group(1)
+                for match in re.finditer(
+                    r"\b([A-Za-z_]\w*)\s*(?::=|=)\s*\(?\s*"
+                    r"([A-Za-z_]\w*)\s*"
+                    r"(?:\[[^\]]*\])?\s*\)?\s*(?:\n|;|})",
+                    text,
+                )
+                if match.group(2) in operand_names
+            }
+            if copies <= operand_names:
+                break
+            operand_names |= copies
+        operands = [
+            r"make\s*\(\s*" + deep_type,
+            r"[A-Za-z_]\w*\s*\.\(\s*" + deep_type,
+        ]
+        if operand_names:
+            operands.append(
+                r"(?:[A-Za-z_]\w*\s*\.\s*)?"
+                + names_alt(operand_names)
+            )
+        if helpers:
+            operands.append(
+                r"(?:[A-Za-z_]\w*\s*\.\s*)?"
+                + names_alt(helpers)
+                + r"\s*\("
+            )
+        if deep_named:
+            operands.append(names_alt(deep_named) + r"\s*\(")
+        receive = re.compile(
+            r"<-\s*((?:<-\s*)*)(\(?\s*(?:%s))"
+            % "|".join(operands)
+        )
+
+        def drop_one(match, text=text):
+            before = text[: match.start()].rstrip()
+            word = re.search(r"([A-Za-z_]\w*)$", before)
+            if before.endswith(("]", ")")) or (
+                word is not None
+                and word.group(1)
+                not in ("case", "range", "return")
+            ):
+                return match.group(0)
+            return match.group(1) + match.group(2)
+
+        text = receive.sub(drop_one, text)
+        # One layer per type occurrence: the
+        # next layer of a deeper type also
+        # matches, adjacent to the first, and
+        # collapses on the next pass, when its
+        # operand drops another receive.
+        collapsed = {"end": -1}
+
+        def collapse_one(match):
+            adjacent = match.start() == collapsed["end"]
+            collapsed["end"] = match.end()
+            return match.group(0) if adjacent else ""
+
+        text = collapse.sub(collapse_one, text)
+    return text
+
+
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
+    text = _go_collapse_deep_nested_channels(text)
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
     tainted: set[str] = set()

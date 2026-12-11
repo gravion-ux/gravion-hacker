@@ -4935,3 +4935,72 @@ only those spellings split at the case colon.
 Rule: who chooses the target decides the
 finding, not whether the select body shared
 the case line.
+
+## 2026-12-11 — Quadruple-received nested collection audited clean
+
+A nested collection quadruple-received
+through three outer channels seeded in no
+position, so ranging or indexing it reached a
+request-named target clean, while a triple
+receive into the same collection flagged;
+only the triple receive seeded the inner
+collection.
+
+- Rejected: `var outer chan chan chan chan
+  [][]*http.Client` with
+  `grid := <-<-<-<-outer` and ranging `grid`
+  then its row and `cl.Get(v)` after a request
+  read reported nothing; the package,
+  element, named, map, dialer, interface,
+  parameter, helper, field, asserted, make,
+  direct range, select, comma-ok,
+  received-channel and receive-only spellings
+  seeded nothing the same way.
+- Corrected: each receive hands over the
+  next value either way, so each spelling
+  flags while a send-only channel at any
+  depth, another package's element, an
+  unknown outer, the comma-ok name, a
+  conflicting var, a fixed target, a
+  wrong-family method, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_quadruple_receive_nested_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many outer channels the
+nested collection arrived through first.
+
+## 2026-12-11 — Double-received element nested collection audited clean
+
+A nested collection received from an element
+of a double-received channel collection
+seeded in no position, so ranging or
+indexing it reached a request-named target
+clean, while an element of a
+single-received collection flagged; only
+the single receive seeded the inner
+collection.
+
+- Rejected: `var outer chan chan []chan
+  [][]*http.Client` with
+  `var grid = <-(<-<-outer)[0]` and ranging
+  `grid` then its row and `cl.Get(v)` after a
+  request read reported nothing; the local,
+  named, map, interface, parameter, helper,
+  field, asserted, make, direct range,
+  select, comma-ok, copy,
+  received-collection and receive-only
+  spellings seeded nothing the same way.
+- Corrected: receiving the collection first
+  hands over the same element either way,
+  so each spelling flags while a send-only
+  channel at any depth, another package's
+  element, an unknown outer, a conflicting
+  var, a fixed target, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_double_received_element_nested_collection_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel collection
+was received twice before its element was
+read.
