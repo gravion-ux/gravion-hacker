@@ -13588,11 +13588,11 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
         }
 
         def names_alt(names):
-            return r"(?:%s)\b" % "|".join(
+            return "(?:" + "|".join(
                 re.escape(name) for name in sorted(names)
-            )
+            ) + r")\b"
 
-        def nested_tail(nested_names):
+        def nested_tail(nested_names, collection_names=collection_names):
             parts = [coll + coll]
             if collection_names:
                 parts.append(
@@ -13600,7 +13600,7 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
                 )
             if nested_names:
                 parts.append(names_alt(nested_names))
-            return r"(?:%s)" % "|".join(parts)
+            return "(?:" + "|".join(parts) + ")"
 
         nested_names = set()
         for _round in range(len(type_rhs) + 1):
@@ -13632,38 +13632,37 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
             )
         }
         deep_parts = [
-            r"(?:%s){4,}%s" % (layer, tail),
-            r"(?:%s){2,}%s%s%s"
-            % (layer, coll, layer, tail),
+            "(?:" + layer + "){4,}" + tail,
+            "(?:" + layer + "){2,}" + coll + layer + tail,
         ]
         if chan_collection_names:
             deep_parts.append(
-                r"(?:%s){2,}%s"
-                % (layer, names_alt(chan_collection_names))
+                "(?:" + layer + "){2,}"
+                + names_alt(chan_collection_names)
             )
         if nested_chan_names:
             deep_parts.append(
-                r"(?:%s){2,}%s%s"
-                % (layer, coll, names_alt(nested_chan_names))
+                "(?:" + layer + "){2,}" + coll
+                + names_alt(nested_chan_names)
             )
-        deep = r"(?:%s)" % "|".join(deep_parts)
+        deep = "(?:" + "|".join(deep_parts) + ")"
         collapse_parts = [
-            r"(?:%s){3,}%s" % (layer, tail),
-            r"(?:%s)+%s%s%s" % (layer, coll, layer, tail),
+            "(?:" + layer + "){3,}" + tail,
+            "(?:" + layer + ")+" + coll + layer + tail,
         ]
         if chan_collection_names:
             collapse_parts.append(
-                r"(?:%s)+%s"
-                % (layer, names_alt(chan_collection_names))
+                "(?:" + layer + ")+"
+                + names_alt(chan_collection_names)
             )
         if nested_chan_names:
             collapse_parts.append(
-                r"(?:%s)+%s%s"
-                % (layer, coll, names_alt(nested_chan_names))
+                "(?:" + layer + ")+" + coll
+                + names_alt(nested_chan_names)
             )
         collapse = re.compile(
-            r"(?<![\w.])%s(?=(?:%s))"
-            % (layer, "|".join(collapse_parts))
+            r"(?<![\w.])" + layer + "(?=(?:"
+            + "|".join(collapse_parts) + "))"
         )
         if collapse.search(text) is None:
             break
@@ -13674,9 +13673,8 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
         }
         deep_type = deep
         if deep_named:
-            deep_type = r"(?:%s|%s)" % (
-                deep,
-                names_alt(deep_named),
+            deep_type = (
+                "(?:" + deep + "|" + names_alt(deep_named) + ")"
             )
         operand_names = set()
         declaration = re.compile(
@@ -13736,8 +13734,8 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
         if deep_named:
             operands.append(names_alt(deep_named) + r"\s*\(")
         receive = re.compile(
-            r"<-\s*((?:<-\s*)*)(\(?\s*(?:%s))"
-            % "|".join(operands)
+            r"<-\s*((?:<-\s*)*)(\(?\s*(?:"
+            + "|".join(operands) + "))"
         )
 
         def drop_one(match, text=text):
@@ -13759,7 +13757,7 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
         # operand drops another receive.
         collapsed = {"end": -1}
 
-        def collapse_one(match):
+        def collapse_one(match, collapsed=collapsed):
             adjacent = match.start() == collapsed["end"]
             collapsed["end"] = match.end()
             return match.group(0) if adjacent else ""
