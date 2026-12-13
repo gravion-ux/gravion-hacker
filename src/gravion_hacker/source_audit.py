@@ -7395,28 +7395,53 @@ def _go_package_receive_name(rhs):
 def _go_package_received_element_name(rhs):
     """Channel a package initializer takes as
     an element of a received channel
-    collection, as (name, is_field): (<-outer)
-    [0] and (<-s.Outer)[0] alike hand over the
-    element channel itself, so receiving from
-    it later hands over the same nested
+    collection, as (name, spelling): (<-outer)
+    [0], (<-s.Outer)[0], (<-mk())[0],
+    (<-mk().Outer)[0] and the asserted
+    spellings alike hand over the element
+    channel itself, so receiving from it
+    later hands over the same nested
     collection as receiving from the element
-    in one line. Anything else takes no such
-    element."""
+    in one line. The spelling is "plain",
+    "field" or "helper" with the name to look
+    up, or "asserted" with the asserted type.
+    Anything else takes no such element."""
     value = rhs.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
     element = re.fullmatch(
-        r"\(\s*((?:<-\s*)+)"
-        r"((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)"
-        r"\s*\)\s*\[[^\]:]*\]",
+        r"\(\s*(?:<-\s*)+(.+)\)\s*\[[^\]:]*\]",
         value,
+        re.DOTALL,
     )
     if element is None:
         return None
-    name = element.group(2)
-    if "." in name:
-        return name.rsplit(".", 1)[1], True
-    return name, False
+    operand = element.group(1).strip()
+    if re.fullmatch(
+        r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*", operand
+    ):
+        if "." in operand:
+            return operand.rsplit(".", 1)[1], "field"
+        return operand, "plain"
+    asserted = _go_asserted_type(operand)
+    if asserted is not None:
+        return asserted, "asserted"
+    helper = re.fullmatch(
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+        r"\s*\(.*\)",
+        operand,
+        re.DOTALL,
+    )
+    if helper is not None:
+        return helper.group(1), "helper"
+    field = re.fullmatch(
+        r".+\.([A-Za-z_]\w*)", operand, re.DOTALL
+    )
+    if field is not None and (
+        ")." in operand or ".(" in operand
+    ):
+        return field.group(1), "field"
+    return None
 
 
 def _go_scalar_expr_entry(
@@ -7762,6 +7787,8 @@ def _go_package_channel_vars(
     cross_receive2_element=None,
     cross_received_element=None,
     cross_received_element_field=None,
+    cross_received_element_helper=None,
+    cross_received_element_parse=None,
 ) -> dict[str, tuple]:
     """Package-level vars holding a channel (or,
     with collection, a collection of channels)
@@ -7846,22 +7873,41 @@ def _go_package_channel_vars(
         if index == 0 and (
             cross_received_element
             or cross_received_element_field
+            or cross_received_element_helper
+            or cross_received_element_parse
         ):
             # An element of a received channel
             # collection held in a package var —
             # var mid = (<-outer)[0] — is the
             # channel itself, so it binds the
             # pair of the channel collection it
-            # was taken from, plain or field.
+            # was taken from, plain, field,
+            # helper or asserted alike.
             element_received = (
                 _go_package_received_element_name(bare)
             )
             if element_received is not None:
-                recv_name, recv_field = element_received
-                if recv_field:
+                recv_name, recv_spelling = (
+                    element_received
+                )
+                if recv_spelling == "field":
                     if cross_received_element_field:
                         return (
                             cross_received_element_field.get(
+                                recv_name
+                            )
+                        )
+                elif recv_spelling == "helper":
+                    if cross_received_element_helper:
+                        return (
+                            cross_received_element_helper.get(
+                                recv_name
+                            )
+                        )
+                elif recv_spelling == "asserted":
+                    if cross_received_element_parse:
+                        return settled(
+                            cross_received_element_parse(
                                 recv_name
                             )
                         )
@@ -15554,6 +15600,16 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         cross_received_element_field=(
             nested_chan_collection_field_name_kinds
         ),
+        cross_received_element_helper={
+            name: (entry[0], entry[1])
+            for name, entry in (
+                helper_nested_chan_collection_kinds.items()
+            )
+            if entry[2] == 0
+        },
+        cross_received_element_parse=(
+            parse_nested_chan_collection
+        ),
     )
     package_nested_channel_collection_vars = (
         _go_package_channel_vars(
@@ -15942,6 +15998,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_nested_channel_channel_channel_collection,
             nested_channel_channel_channel_collection_type_map,
             helper_nested_channel_channel_channel_collection_kinds,
+            gate_fallback=True,
         )
 
     def nested_chan_collection_expr(expr):
@@ -15958,6 +16015,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             parse_nested_chan_collection_collection,
             nested_chan_collection_collection_type_map,
             helper_nested_chan_collection_collection_kinds,
+            gate_fallback=True,
         )
 
     def nested_channel_channel_expr(expr):
@@ -15976,6 +16034,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             helper_nested_channel_channel_collection_kinds,
             nested_channel_channel_channel_expr,
             nested_channel_channel_collection_expr,
+            gate_fallback=True,
         )
 
     def nested_channel_expr(expr):
@@ -16062,6 +16121,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             nested_channel_collection_type_map,
             helper_nested_channel_collection_kinds,
             nested_chan_collection_expr,
+            gate_fallback=True,
         )
 
     def nested_channel_channel_channel_collection_expr(expr):
@@ -23412,10 +23472,44 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         method_value_chan_collection_expr,
                         method_value_channel_collection_var_kinds,
                     ),
+                    (
+                        nested_channel_channel_expr,
+                        nested_channel_var_kinds,
+                    ),
+                    (
+                        nested_channel_channel_channel_expr,
+                        nested_channel_channel_var_kinds,
+                    ),
+                    (
+                        nested_chan_collection_expr,
+                        nested_channel_collection_var_kinds,
+                    ),
                 ):
                     outer_entry = outer_classifier(range_expr)
                     if outer_entry is not None:
                         channel_store[range_name] = outer_entry
+                # Ranging a channel holding a
+                # nested collection binds the
+                # nested collection itself, so
+                # ranging the range name holds
+                # what receiving from the channel
+                # and ranging that value holds.
+                nested_found = nested_channel_expr(
+                    range_expr
+                )
+                if nested_found is not None and (
+                    nested_found[0] or nested_found[1]
+                ):
+                    if nested_found[0] in (
+                        nested_collection_var_sets
+                    ):
+                        nested_collection_var_sets[
+                            nested_found[0]
+                        ].add(range_name)
+                    if nested_found[1]:
+                        interface_nested_collection_vars[
+                            range_name
+                        ] = nested_found[1]
         # A one-line select opens and receives in
         # the same statement — select { case cl :=
         # <-ch: cl.Get(v); default: } — under a

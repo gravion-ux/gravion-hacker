@@ -5152,3 +5152,83 @@ Rule: who chooses the target decides the
 finding, not whether the received
 element's struct came from a helper
 call or an assertion.
+
+## 2026-12-13 — Package helper/asserted received-element audited clean
+
+A channel taken as an element of a
+received channel collection held in a
+helper result, an asserted value, or a
+field of either, then held in a
+package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the
+same element held locally, and the plain
+package var spelling, flagged; only the
+plain, field and local spellings seeded
+the package var.
+
+- Rejected: `type S struct { Outer
+  chan []chan [][]*http.Client }` with
+  `func mk() S` and
+  `var mid = (<-mk().Outer)[0]` and
+  `grid := <-mid` and ranging `grid`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  asserted `(<-x.(S).Outer)[0]`,
+  helper `(<-mk())[0]`, asserted
+  `(<-x.(chan []chan [][]*http.Client))[0]`,
+  named, map, dialer, interface,
+  comma-ok, copy, embedded and
+  receive-only spellings seeded nothing
+  the same way.
+- Corrected: receiving from the held
+  element hands over the same nested
+  collection either way, so each spelling
+  flags while a send-only element
+  channel, another package's element, an
+  unknown field or helper, a fixed
+  target, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_package_helper_asserted_received_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received
+element's channel collection came from a
+helper call or an assertion before it was
+held in a package-level var.
+
+## 2026-12-13 — Ranging a nested channel audited clean
+
+Ranging a channel holding a nested
+collection seeded nothing, so ranging
+the bound grid reached a request-named
+target clean, while receiving from the
+same channel, ranging a channel of
+clients or of collections, and a select
+case receiving the grid all flagged; the
+range seeding read the plain channel
+shapes only and never the nested ones.
+
+- Rejected: `var ch chan [][]*http.Client`
+  with `for grid := range ch` and ranging
+  `grid` then its row and `cl.Get(v)`
+  after a request read reported nothing;
+  the field, helper, asserted, held
+  element, named, map, dialer, interface,
+  copy, direct index, receive-only and
+  deeper outer channel spellings seeded
+  nothing the same way.
+- Corrected: ranging a channel binds each
+  received value either way, so each
+  spelling flags while a send-only
+  channel, another package's element, an
+  unknown channel, a fixed target, a
+  shadow and clean reassignments stay
+  clean. Pinned by
+  `test_source_go_range_nested_channel_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested
+collection was received or ranged out of
+its channel.

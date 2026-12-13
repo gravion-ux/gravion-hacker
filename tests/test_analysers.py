@@ -26445,6 +26445,381 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_package_helper_asserted_received_element_flagged(self):
+        # A channel taken as an element of a
+        # received channel collection held in a
+        # helper result, an asserted value, or a
+        # field of either, then held in a
+        # package-level var and received from in
+        # a body, seeded nothing, so ranging the
+        # received nested collection reached a
+        # request-named target clean, while the
+        # same element held locally, and the
+        # plain package var spelling, flagged.
+        # Receiving from the held element hands
+        # over the same nested collection either
+        # way, so each spelling flags, named,
+        # map, dialer, interface, comma-ok, copy,
+        # embedded and receive-only spellings
+        # included; a send-only element channel,
+        # another package's element, an unknown
+        # field or helper, a fixed target, a
+        # shadow and clean reassignments stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        sdecl = (
+            'type S struct { '
+            'Outer chan []chan [][]*http.Client }\n'
+        )
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        for code, count in (
+            (handler(
+                recv_mid,
+                sdecl + 'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Outer)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                sdecl + 'var x any\n'
+                'var mid = (<-x.(S).Outer)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'func mk() chan []chan '
+                '[][]*http.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var x any\nvar mid = '
+                '(<-x.(chan []chan '
+                '[][]*http.Client))[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type Outer chan []chan '
+                '[][]*http.Client\n'
+                'func mk() Outer { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 1),
+            (handler(
+                'grid := <-mid\n'
+                '    cl := grid["a"]["b"]\n'
+                '    cl.Get(v)',
+                'func mk() chan map[string]chan '
+                'map[string]map[string]'
+                '*http.Client { return nil }\n'
+                'var mid = (<-mk())["a"]\n',
+            ), 1),
+            (handler(
+                'grid := <-mid\n'
+                '    for _, row := range grid { '
+                'for _, d := range row { '
+                'd.Dial("tcp", v) } }',
+                'type S struct { Outer chan []chan '
+                '[][]*net.Dialer }\n'
+                'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Outer)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                getter + 'var x any\nvar mid = '
+                '(<-x.(chan []chan [][]Getter))[0]\n',
+            ), 1),
+            (handler(
+                'grid, ok := <-mid\n    _ = ok\n    '
+                + ranged('grid'),
+                sdecl + 'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Outer)[0]\n',
+            ), 1),
+            (handler(
+                'm2 := mid\n    grid := <-m2\n    '
+                + ranged('grid'),
+                'func mk() chan []chan '
+                '[][]*http.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type Inner struct { Outer chan '
+                '[]chan [][]*http.Client }\n'
+                'type S struct { Inner }\n'
+                'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Inner.Outer)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'func mk() <-chan []chan '
+                '[][]*http.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type S struct { Outer chan []chan<- '
+                '[][]*http.Client }\n'
+                'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Outer)[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'func mk() chan []chan<- '
+                '[][]*http.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var x any\nvar mid = '
+                '(<-x.(chan []chan<- '
+                '[][]*http.Client))[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'func mk() chan []chan '
+                '[][]*other.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                sdecl + 'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Mystery)[0]\n',
+            ), 0),
+            (handler(recv_mid, 'var mid = (<-mk())[0]\n'), 0),
+            (handler(
+                'grid := <-mid\n'
+                '    for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") } }',
+                sdecl + 'func mk() S { return S{} }\n'
+                'var mid = (<-mk().Outer)[0]\n',
+            ), 0),
+            (handler(
+                'mid := "x"\n    grid := <-mid\n    '
+                + ranged('grid'),
+                'func mk() chan []chan '
+                '[][]*http.Client { return nil }\n'
+                'var mid = (<-mk())[0]\n',
+            ), 0),
+            (handler(
+                'mid = nil\n    grid := <-mid\n    '
+                + ranged('grid'),
+                sdecl + 'var x any\n'
+                'var mid = (<-x.(S).Outer)[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n    grid = nil\n    '
+                + ranged('grid'),
+                'var x any\nvar mid = '
+                '(<-x.(chan []chan '
+                '[][]*http.Client))[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_range_nested_channel_flagged(self):
+        # Ranging a channel holding a nested
+        # collection seeded nothing, so ranging
+        # the bound grid reached a request-named
+        # target clean, while receiving from the
+        # same channel, ranging a channel of
+        # clients or of collections, and a select
+        # case receiving the grid all flagged.
+        # Ranging a channel binds each received
+        # value either way, so each spelling
+        # flags, field, helper, asserted, held
+        # element, named, map, dialer, interface,
+        # copy, direct index, receive-only and
+        # deeper outer channel spellings
+        # included; a send-only channel, another
+        # package's element, an unknown channel,
+        # a fixed target, a shadow and clean
+        # reassignments stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        getter = (
+            'type Getter interface { '
+            'Get(string) (*http.Response, error) }\n'
+        )
+        chan_decl = 'var ch chan [][]*http.Client\n'
+        range_grid = (
+            'for grid := range ch { '
+            + ranged('grid') + ' }'
+        )
+        for code, count in (
+            (handler(range_grid, chan_decl), 1),
+            (handler(
+                'for grid := range s.Ch { '
+                + ranged('grid') + ' }',
+                'type S struct { '
+                'Ch chan [][]*http.Client }\n'
+                'var s S\n',
+            ), 1),
+            (handler(
+                'for grid := range mk() { '
+                + ranged('grid') + ' }',
+                'func mk() chan [][]*http.Client '
+                '{ return nil }\n',
+            ), 1),
+            (handler(
+                'for grid := range '
+                'x.(chan [][]*http.Client) { '
+                + ranged('grid') + ' }',
+                'var x any\n',
+            ), 1),
+            (handler(
+                'mid := (<-outer)[0]\n'
+                '    for grid := range mid { '
+                + ranged('grid') + ' }',
+                'var outer chan []chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'for grid := range mid { '
+                + ranged('grid') + ' }',
+                'var outer chan []chan '
+                '[][]*http.Client\n'
+                'var mid = (<-outer)[0]\n',
+            ), 1),
+            (handler(
+                range_grid,
+                'var ch <-chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                range_grid,
+                'type Ch chan [][]*http.Client\n'
+                'var ch Ch\n',
+            ), 1),
+            (handler(
+                'for grid := range ch { '
+                'grid["a"]["b"].Get(v) }',
+                'var ch chan map[string]'
+                'map[string]*http.Client\n',
+            ), 1),
+            (handler(
+                'for grid := range ch { '
+                'for _, row := range grid { '
+                'for _, d := range row { '
+                'd.Dial("tcp", v) } } }',
+                'var ch chan [][]*net.Dialer\n',
+            ), 1),
+            (handler(
+                range_grid,
+                getter + 'var ch chan [][]Getter\n',
+            ), 1),
+            (handler(
+                'for grid := range ch { '
+                'g2 := grid\n    '
+                + ranged('g2') + ' }',
+                chan_decl,
+            ), 1),
+            (handler(
+                'for grid := range ch { '
+                'grid[0][0].Get(v) }',
+                chan_decl,
+            ), 1),
+            (handler(
+                'for mid := range ch { '
+                'grid := <-mid\n    '
+                + ranged('grid') + ' }',
+                'var ch chan chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'for mid := range ch { '
+                'grid := <-<-mid\n    '
+                + ranged('grid') + ' }',
+                'var ch chan chan chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'for coll := range outer { '
+                'mid := coll[0]\n'
+                '    grid := <-mid\n    '
+                + ranged('grid') + ' }',
+                'var outer chan []chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                'for coll := range outer { '
+                'for _, mid := range coll { '
+                'grid := <-mid\n    '
+                + ranged('grid') + ' } }',
+                'var outer chan []chan '
+                '[][]*http.Client\n',
+            ), 1),
+            (handler(
+                range_grid,
+                'var ch chan<- [][]*http.Client\n',
+            ), 0),
+            (handler(
+                range_grid,
+                'var ch chan [][]*other.Client\n',
+            ), 0),
+            (handler(
+                'for grid := range mystery { '
+                + ranged('grid') + ' }'
+            ), 0),
+            (handler(
+                'for grid := range ch { '
+                'for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") '
+                '} } }',
+                chan_decl,
+            ), 0),
+            (handler(
+                'ch := "x"\n    ' + range_grid,
+                chan_decl,
+            ), 0),
+            (handler(
+                'ch = nil\n    ' + range_grid,
+                chan_decl,
+            ), 0),
+            (handler(
+                'for grid := range ch { '
+                'grid = nil\n    '
+                + ranged('grid') + ' }',
+                chan_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
