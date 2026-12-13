@@ -14037,8 +14037,738 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
     return text
 
 
+def _go_collapse_collection_elements(text: str) -> str:
+    """Collapse one collection or pointer layer
+    around a channel collection, and one
+    element read or dereference from each
+    operand of that type, until the spelling
+    the audit already seeds remains: a nested
+    collection element — cc[0][0], m["k"][0],
+    [][]chan T{coll}[0][0] — reads as the
+    plain collection element coll[0], and a
+    pointer element — pcoll := &coll with
+    (*pcoll)[0], (*m["k"])[0] from a map of
+    pointers — reads the same way. Each
+    collapsed layer hands over the same
+    channel either way, so who chooses the
+    target is unchanged; a send-only element
+    channel, another package's element and
+    an unknown operand stay exactly as clean
+    as the shallower spelling. Only a
+    collection of channels collapses, so the
+    plain and nested collections the audit
+    already seeds are untouched."""
+    coll = r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*"
+    chan = r"(?:<-\s*)?chan\s+"
+    if re.search(
+        coll + coll
+        + "|" + coll + r"\*"
+        + "|" + coll + r"[A-Z_]\w*"
+        + r"|\*\s*" + coll + chan
+        + r"|\*\s*[A-Z_]\w*"
+        + r"|:?=\s*&\s*[A-Za-z_]\w*\s*(?=[\n;}]|$)",
+        text,
+    ) is None:
+        return text
+
+    def alt(names):
+        if not names:
+            return r"(?!)"
+        return (
+            "(?:"
+            + "|".join(
+                re.escape(name)
+                for name in sorted(names)
+            )
+            + r")\b"
+        )
+
+    def index_groups(text, start):
+        """Bracket groups at start, as (end,
+        [(group_start, group_end, is_slice)])."""
+        groups = []
+        pos = start
+        while True:
+            while pos < len(text) and text[pos] in " \t":
+                pos += 1
+            if pos >= len(text) or text[pos] != "[":
+                break
+            span = _go_balanced(text, pos, "[", "]")
+            if not span.endswith("]"):
+                break
+            inner = span[1:-1]
+            groups.append(
+                (pos, pos + len(span), ":" in inner)
+            )
+            pos += len(span)
+        return pos, groups
+
+    def drop_first_element(text, start):
+        """Text from start with its first element
+        index group dropped, a slice group kept;
+        None when start opens no element read,
+        or opens a type spelling instead —
+        [][]chan T after a name is the declared
+        type, not two element reads."""
+        end, groups = index_groups(text, start)
+        if not groups:
+            return None
+        first = text[groups[0][0]:groups[0][1]]
+        if re.fullmatch(r"\[\s*\d*\s*\]", first):
+            rest = text[end:].lstrip()
+            if re.match(
+                r"(?:<-\s*)?chan\b|map\s*\[", rest
+            ):
+                return None
+        for group_start, group_end, is_slice in groups:
+            if is_slice:
+                continue
+            return (
+                text[start:group_start]
+                + text[group_end:end]
+            ), end
+        return None
+
+    for _pass in range(8):
+        type_rhs = {}
+        for match in re.finditer(
+            r"\btype\s+([A-Za-z_]\w*)\s*=?\s*([^\n;{]+)",
+            text,
+        ):
+            type_rhs.setdefault(
+                match.group(1), match.group(2).strip()
+            )
+        chan_names = set()
+        coll_chan_names = set()
+        nested_names = set()
+        ptr_names = set()
+        ptr_elem_names = set()
+        for _round in range(len(type_rhs) + 1):
+            inner = (
+                "(?:"
+                + coll + chan
+                + "|" + coll + alt(chan_names)
+                + "|" + alt(coll_chan_names)
+                + ")"
+            )
+            found = (
+                {
+                    name
+                    for name, rhs in type_rhs.items()
+                    if re.match(chan, rhs)
+                },
+                {
+                    name
+                    for name, rhs in type_rhs.items()
+                    if re.match(inner + r"(?![\w])", rhs)
+                    and not re.match(
+                        coll + inner, rhs
+                    )
+                },
+                {
+                    name
+                    for name, rhs in type_rhs.items()
+                    if re.match(coll + inner, rhs)
+                },
+                {
+                    name
+                    for name, rhs in type_rhs.items()
+                    if re.match(r"\*\s*" + inner, rhs)
+                },
+                {
+                    name
+                    for name, rhs in type_rhs.items()
+                    if re.match(
+                        coll + r"\*\s*" + inner, rhs
+                    )
+                },
+            )
+            sets = (
+                chan_names, coll_chan_names,
+                nested_names, ptr_names,
+                ptr_elem_names,
+            )
+            if all(
+                new <= old
+                for new, old in zip(found, sets, strict=True)
+            ):
+                break
+            for old, new in zip(sets, found, strict=True):
+                old |= new
+        inner = (
+            "(?:"
+            + coll + chan
+            + "|" + coll + alt(chan_names)
+            + "|" + alt(coll_chan_names)
+            + ")"
+        )
+        nested_type = coll + inner
+        ptr_elem_type = coll + r"\*\s*" + inner
+        ptr_type = r"(?:\*\s*)+" + inner
+        categories = (
+            (nested_type, nested_names, "nested"),
+            (ptr_elem_type, ptr_elem_names, "ptr_elem"),
+            (ptr_type, ptr_names, "ptr"),
+        )
+        tracked = {
+            "nested": set(),
+            "ptr_elem": set(),
+            "ptr": set(),
+        }
+        helpers = {
+            "nested": set(),
+            "ptr_elem": set(),
+            "ptr": set(),
+        }
+        for pattern, names, kind in categories:
+            spelling = (
+                "(?:(?:"
+                + coll
+                + ")*"
+                + pattern
+                + "|(?:"
+                + coll
+                + ")*"
+                + alt(names)
+                + ")"
+            )
+            for match in re.finditer(
+                r"(?<![\w.])([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+" + spelling,
+                text,
+            ):
+                before = text[:match.start()].rstrip()
+                word = re.search(
+                    r"([A-Za-z_]\w*)$", before
+                )
+                if word and word.group(1) == "type":
+                    continue
+                for name in match.group(1).split(","):
+                    tracked[kind].add(name.strip())
+            for match in re.finditer(
+                r"(?<![\w.])([A-Za-z_]\w*)\s*:?=\s*"
+                r"(?:make\s*\(\s*"
+                + spelling
+                + r"|"
+                + spelling
+                + r"[^=\n{]*\{"
+                r"|[A-Za-z_]\w*\s*\.\(\s*"
+                + spelling
+                + r")",
+                text,
+            ):
+                tracked[kind].add(match.group(1))
+            for match in re.finditer(
+                r"\bfunc\s+(?:\([^)]*\)\s*)?"
+                r"([A-Za-z_]\w*)\s*\([^)]*\)"
+                r"\s*\(?\s*" + spelling,
+                text,
+            ):
+                helpers[kind].add(match.group(1))
+        # A map or slice of pointers also
+        # spells as a collection around a
+        # pointer type; the element pointer
+        # reading is the one that hands over
+        # the channel, so it wins.
+        tracked["ptr"] -= tracked["ptr_elem"]
+        helpers["ptr"] -= helpers["ptr_elem"]
+        # A local pointer to a collection —
+        # pcoll := &coll — holds the same
+        # elements the package spelling does,
+        # so the name is tracked as a pointer
+        # and the address taken is read past.
+        address = re.compile(
+            r"(?<![\w.])([A-Za-z_]\w*)\s*(:?=)\s*"
+            r"&\s*([A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)?)\s*(?=[\n;}]|$)"
+        )
+        for match in address.finditer(text):
+            tracked["ptr"].add(match.group(1))
+        # A copy of a tracked operand, or the
+        # address of one, holds the same
+        # elements, so it is tracked the same
+        # way for this pass; once the source
+        # type has collapsed, the copy is no
+        # longer tracked and its read, already
+        # collapsed with it, is left alone.
+        for match in re.finditer(
+            r"(?<![\w.])([A-Za-z_]\w*)\s*:?=\s*"
+            r"&?\s*([A-Za-z_]\w*)\s*(?=[\n;}]|$)",
+            text,
+        ):
+            for kind in tracked:
+                if match.group(2) in tracked[kind]:
+                    tracked[kind].add(match.group(1))
+        # Struct fields of a collapsed type are
+        # tracked by field name, unless another
+        # struct spells the same field with a
+        # different type, which is dropped
+        # rather than guessed.
+        field_tracked = {
+            "nested": set(),
+            "ptr_elem": set(),
+            "ptr": set(),
+        }
+        field_other = set()
+        for match in re.finditer(
+            r"\bstruct\s*\{", text
+        ):
+            body = _go_balanced(
+                text, match.end() - 1, "{", "}"
+            )
+            for line in body[1:-1].splitlines():
+                field = re.match(
+                    r"\s*([A-Za-z_]\w*)\s+(.+)$",
+                    line,
+                )
+                if field is None:
+                    continue
+                name, rest = field.groups()
+                kind = None
+                for pattern, names, cat in categories:
+                    if re.match(
+                        "(?:"
+                        + pattern
+                        + "|"
+                        + alt(names)
+                        + ")",
+                        rest,
+                    ):
+                        kind = cat
+                        break
+                if kind is None:
+                    field_other.add(name)
+                else:
+                    field_tracked[kind].add(name)
+        for kind in field_tracked:
+            field_tracked[kind] -= field_other
+            tracked[kind] |= field_tracked[kind]
+
+        def rewrite_reads(text, names, kind, helpers=helpers):
+            if not names:
+                return text
+            pattern = re.compile(
+                r"(?<![\w.])("
+                + "|".join(
+                    re.escape(name)
+                    for name in sorted(names)
+                )
+                + r")\b"
+            )
+            out = []
+            pos = 0
+            for match in pattern.finditer(text):
+                if match.start() < pos:
+                    continue
+                end = match.end()
+                # A helper call rides before its
+                # element read: mkcc()[0][0].
+                probe = end
+                while (
+                    probe < len(text)
+                    and text[probe] in " \t"
+                ):
+                    probe += 1
+                if (
+                    kind == "nested"
+                    and match.group(1)
+                    in helpers["nested"]
+                    and probe < len(text)
+                    and text[probe] == "("
+                ):
+                    span = _go_balanced(
+                        text, probe, "(", ")"
+                    )
+                    end = probe + len(span)
+                dropped = drop_first_element(text, end)
+                if dropped is None:
+                    continue
+                kept, group_end = dropped
+                out.append(text[pos:match.start()])
+                out.append(text[match.start():end])
+                out.append(kept)
+                pos = group_end
+            out.append(text[pos:])
+            return "".join(out)
+
+        def rewrite_fields(text, names):
+            if not names:
+                return text
+            pattern = re.compile(
+                r"\.("
+                + "|".join(
+                    re.escape(name)
+                    for name in sorted(names)
+                )
+                + r")\b"
+            )
+            out = []
+            pos = 0
+            for match in pattern.finditer(text):
+                if match.start() < pos:
+                    continue
+                dropped = drop_first_element(
+                    text, match.end()
+                )
+                if dropped is None:
+                    continue
+                kept, group_end = dropped
+                out.append(text[pos:match.start()])
+                out.append(
+                    text[match.start():match.end()]
+                )
+                out.append(kept)
+                pos = group_end
+            out.append(text[pos:])
+            return "".join(out)
+
+        # Ranging a nested or pointer-element
+        # collection hands its element — the
+        # channel collection, or a pointer to
+        # it — to the range variable, so the
+        # body opens by copying the collapsed
+        # operand into that name; ranging the
+        # collapsed spelling hands the channel
+        # itself over instead, which is a
+        # different value.
+        range_pattern = re.compile(
+            r"\bfor\s+[A-Za-z_]\w*\s*,\s*"
+            r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
+            r"([A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)?"
+            r"(?:\s*\(\s*\))?)\s*\{"
+        )
+        out = []
+        pos = 0
+        for match in range_pattern.finditer(text):
+            if match.start() < pos:
+                continue
+            elem, operand = match.groups()
+            base = operand.split(".")[0].rstrip("()")
+            field = operand.rsplit(".", 1)[-1]
+            field = field.rstrip("()")
+            kind = None
+            for cat in ("nested", "ptr_elem"):
+                if (
+                    base in tracked[cat]
+                    or base in helpers[cat]
+                    or field in field_tracked[cat]
+                ):
+                    kind = cat
+                    break
+            if kind is None or elem == "_":
+                continue
+            if kind == "ptr_elem":
+                tracked["ptr"].add(elem)
+            out.append(text[pos:match.end()])
+            out.append(
+                " " + elem + " := " + operand + ";"
+            )
+            pos = match.end()
+        out.append(text[pos:])
+        text = "".join(out)
+
+        before = text
+        # Pointer element reads drop the
+        # dereference: (*pcoll)[0] and
+        # (*m["k"])[0] read as the plain
+        # element, and a bare dereference as
+        # the collection itself. An unknown
+        # pointer is left exactly as written.
+        ptr_names_all = tracked["ptr"]
+        if ptr_names_all or field_tracked["ptr"]:
+            deref = re.compile(
+                r"\(\s*\*+\s*"
+                r"([A-Za-z_]\w*"
+                r"(?:\.[A-Za-z_]\w*)?)\s*\)"
+            )
+
+            def drop_deref(
+                match,
+                ptr_names_all=ptr_names_all,
+                field_tracked=field_tracked,
+            ):
+                base = match.group(1)
+                field = base.rsplit(".", 1)[-1]
+                if (
+                    base in ptr_names_all
+                    or field in field_tracked["ptr"]
+                ):
+                    return base
+                return match.group(0)
+
+            text = deref.sub(drop_deref, text)
+            bare = re.compile(
+                r"\*+\s*("
+                + "|".join(
+                    re.escape(name)
+                    for name in sorted(ptr_names_all)
+                )
+                + r")\b"
+            ) if ptr_names_all else None
+            if bare is not None:
+                out = []
+                pos = 0
+                for match in bare.finditer(text):
+                    if match.start() < pos:
+                        continue
+                    prefix = text[:match.start()].rstrip()
+                    word = re.search(
+                        r"([A-Za-z_]\w*)$", prefix
+                    )
+                    if prefix and (
+                        (
+                            word
+                            and word.group(1)
+                            not in (
+                                "return", "case",
+                                "range",
+                            )
+                        )
+                        or prefix[-1] in ")]"
+                        or prefix[-1].isdigit()
+                    ):
+                        continue
+                    out.append(text[pos:match.start()])
+                    out.append(match.group(1))
+                    pos = match.end()
+                out.append(text[pos:])
+                text = "".join(out)
+        # Taking an element through the address
+        # of the collection itself — (&arr)[0],
+        # (&s.Coll)[0] — hands over the same
+        # element, tracked or not; an unknown
+        # operand stays unknown either way.
+        text = re.sub(
+            r"\(\s*&\s*([A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)?)\s*\)"
+            r"(?=\s*\[)",
+            r"\1",
+            text,
+        )
+        if tracked["ptr_elem"] or field_tracked["ptr_elem"]:
+            names = tracked["ptr_elem"]
+            pattern = re.compile(
+                r"\(\s*\*+\s*"
+                r"([A-Za-z_]\w*"
+                r"(?:\.[A-Za-z_]\w*)?)\s*"
+                r"(\[[^\]]*\])\s*\)"
+            )
+
+            def drop_elem_deref(
+                match,
+                names=names,
+                field_tracked=field_tracked,
+            ):
+                base = match.group(1)
+                field = base.rsplit(".", 1)[-1]
+                if (
+                    base in names
+                    or field
+                    in field_tracked["ptr_elem"]
+                ):
+                    return base
+                return match.group(0)
+
+            text = pattern.sub(drop_elem_deref, text)
+            if names:
+                bare = re.compile(
+                    r"\*+\s*("
+                    + "|".join(
+                        re.escape(name)
+                        for name in sorted(names)
+                    )
+                    + r")\s*\[[^\]]*\]"
+                )
+                out = []
+                pos = 0
+                for match in bare.finditer(text):
+                    if match.start() < pos:
+                        continue
+                    prefix = text[:match.start()].rstrip()
+                    word = re.search(
+                        r"([A-Za-z_]\w*)$", prefix
+                    )
+                    if prefix and (
+                        (
+                            word
+                            and word.group(1)
+                            not in (
+                                "return", "case",
+                                "range",
+                            )
+                        )
+                        or prefix[-1] in ")]"
+                        or prefix[-1].isdigit()
+                    ):
+                        continue
+                    out.append(text[pos:match.start()])
+                    out.append(match.group(1))
+                    pos = match.end()
+                out.append(text[pos:])
+                text = "".join(out)
+        # Nested element reads drop their first
+        # element index, on a tracked name, a
+        # field, a helper result, a literal or
+        # an asserted spelling alike; append
+        # onto a tracked nested collection
+        # reads the same way.
+        text = rewrite_reads(
+            text, tracked["nested"], "nested"
+        )
+        text = rewrite_fields(
+            text, field_tracked["nested"]
+        )
+        literal = re.compile(
+            "(?:"
+            + nested_type
+            + "|"
+            + alt(nested_names)
+            + r")[^{}\n]*\{"
+        )
+        out = []
+        pos = 0
+        for match in literal.finditer(text):
+            if match.start() < pos:
+                continue
+            brace = text.index("{", match.start())
+            span = _go_balanced(text, brace, "{", "}")
+            end = brace + len(span)
+            dropped = drop_first_element(text, end)
+            if dropped is None:
+                continue
+            kept, group_end = dropped
+            out.append(text[pos:match.start()])
+            out.append(text[match.start():end])
+            out.append(kept)
+            pos = group_end
+        out.append(text[pos:])
+        text = "".join(out)
+        asserted = re.compile(
+            r"\.\(\s*(?:"
+            + nested_type
+            + "|"
+            + alt(nested_names)
+            + ")"
+        )
+        out = []
+        pos = 0
+        for match in asserted.finditer(text):
+            if match.start() < pos:
+                continue
+            paren = text.index("(", match.start())
+            span = _go_balanced(text, paren, "(", ")")
+            end = paren + len(span)
+            dropped = drop_first_element(text, end)
+            if dropped is None:
+                continue
+            kept, group_end = dropped
+            out.append(text[pos:match.start()])
+            out.append(text[match.start():end])
+            out.append(kept)
+            pos = group_end
+        out.append(text[pos:])
+        text = "".join(out)
+        if tracked["nested"]:
+            append = re.compile(
+                r"\bappend\s*\(\s*(?:"
+                + "|".join(
+                    re.escape(name)
+                    for name in sorted(
+                        tracked["nested"]
+                    )
+                )
+                + r")\b"
+            )
+            out = []
+            pos = 0
+            for match in append.finditer(text):
+                if match.start() < pos:
+                    continue
+                paren = text.index("(", match.start())
+                span = _go_balanced(
+                    text, paren, "(", ")"
+                )
+                end = paren + len(span)
+                dropped = drop_first_element(text, end)
+                if dropped is None:
+                    continue
+                kept, group_end = dropped
+                out.append(text[pos:match.start()])
+                out.append(text[match.start():end])
+                out.append(kept)
+                pos = group_end
+            out.append(text[pos:])
+            text = "".join(out)
+        # The address taken for a local pointer
+        # is read past, so pcoll := &coll
+        # seeds exactly as the copy does, and
+        # a clean reassignment clears it the
+        # same way.
+        text = address.sub(
+            lambda match: (
+                match.group(1)
+                + " "
+                + match.group(2)
+                + " "
+                + match.group(3)
+            ),
+            text,
+        )
+        # One layer of the type spelling itself
+        # collapses, so the tracked operand is
+        # remembered as the channel collection
+        # its element read now names. A layer
+        # riding under an outer channel is left
+        # alone; receiving hands over the
+        # nested collection itself there.
+        for names in (
+            nested_names, ptr_elem_names,
+        ):
+            if names:
+                text = re.sub(
+                    coll + "(" + alt(names) + ")",
+                    r"\1",
+                    text,
+                )
+        if ptr_names:
+            text = re.sub(
+                r"(?:\*\s*)+(" + alt(ptr_names) + ")",
+                r"\1",
+                text,
+            )
+        for pattern in (
+            nested_type, ptr_elem_type, ptr_type,
+        ):
+            if pattern == nested_type:
+                whole = re.compile(
+                    coll + "(?P<inner>" + inner + ")"
+                )
+            elif pattern == ptr_elem_type:
+                whole = re.compile(
+                    coll + r"\*\s*(?P<inner>" + inner + ")"
+                )
+            else:
+                whole = re.compile(
+                    r"(?:\*\s*)+(?P<inner>" + inner + ")"
+                )
+
+            def collapse_whole(match, text=text):
+                prefix = text[:match.start()].rstrip()
+                if prefix.endswith(("chan", "<-")):
+                    return match.group(0)
+                return match.group("inner")
+
+            text = whole.sub(collapse_whole, text)
+        if text == before:
+            break
+    return text
+
+
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_strip_all_comments(text)
+    text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()

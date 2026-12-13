@@ -3,6 +3,71 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-13 — Nested collection element audited clean
+
+A channel taken as an element of a nested
+channel collection seeded nothing, even
+though each collection layer hands over
+exactly the next inner collection, so
+receiving from the held element reached a
+request-named target clean; only the plain
+collection element seeded.
+
+- Rejected: `var cc [][]chan [][]*http.Client`
+  with `var mid = cc[0][0]` and ranging the
+  received nested collection reported
+  nothing; the map, literal, local,
+  parameter, field, helper, asserted, make,
+  named, array, map-of-map, triple, sliced,
+  appended, copied and ranged spellings
+  seeded nothing the same way.
+- Corrected: one collection layer collapses
+  in the type and one element read with it,
+  so each spelling flags while a send-only
+  element channel, another package's or a
+  defined element, an unknown operand, a
+  fixed target, a shadow, clean
+  reassignments and the inner collection
+  itself stay clean. Pinned by
+  `test_source_go_nested_collection_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many collection layers
+the channel was nested under.
+
+## 2026-12-13 — Local pointer element audited clean
+
+A channel taken as an element of a
+dereferenced local pointer to a channel
+collection, or of a map value pointer,
+seeded nothing, even though dereferencing
+hands over exactly the same elements, so
+receiving from the held element reached a
+request-named target clean; only the
+package pointer element seeded.
+
+- Rejected: `pcoll := &coll` with
+  `mid := (*pcoll)[0]`, and
+  `var mid = (*m["k"])[0]` from a map of
+  pointers, reported nothing; the double
+  pointer, field and array address, slice
+  element pointer, named, parameter, make,
+  ranged and dereferenced-copy spellings
+  seeded nothing the same way.
+- Corrected: the local address taken and
+  the pointer layer collapse with the
+  dereference, so each spelling flags
+  while an unknown pointer, a send-only
+  element channel, another package's
+  element, a fixed target, a shadow and
+  clean reassignments stay clean. Pinned
+  by
+  `test_source_go_local_pointer_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+reached through a pointer first.
+
 ## 2026-12-10 — Named client-collection range audited clean
 
 A defined collection type of a client, dialer
