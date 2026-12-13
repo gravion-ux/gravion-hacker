@@ -5381,3 +5381,76 @@ parameters.
 Rule: who chooses the target decides the
 finding, not whether the helper's type
 arguments were spelled out at the call.
+
+## 2026-12-13 — Package append element audited clean
+
+A channel taken as an element of an
+appended channel collection, then held in
+a package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the same
+element held locally, the unappended
+package element, and a package var holding
+the appended collection itself flagged;
+the package element reading took append
+for an unknown helper and never read past
+it to the collection it builds on.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with
+  `var mid = append(coll, ch)[0]` and
+  `grid := <-mid` and ranging `grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; the spread,
+  nested, sliced, field, helper, asserted,
+  parenthesised and sliced-result
+  spellings seeded nothing the same way.
+- Corrected: appending hands over the same
+  elements either way, so each spelling
+  flags while a send-only element channel,
+  another package's element, an unknown
+  collection, a fixed target, a shadow and
+  clean reassignments stay clean. Pinned by
+  `test_source_go_package_append_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+appended to before its element channel was
+held in a package-level var.
+
+## 2026-12-13 — Package literal element audited clean
+
+A channel taken as an element of a channel
+collection literal, then held in a
+package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the same
+element held locally and a package var
+holding the literal itself flagged; the
+package element reading refused every
+operand holding a brace.
+
+- Rejected: `var mid =
+  []chan [][]*http.Client{ch}[0]` and
+  `grid := <-mid` and ranging `grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; the array, map,
+  struct field, pointer struct field,
+  positional, empty, sliced-field,
+  receive-only and named literal spellings
+  seeded nothing the same way.
+- Corrected: a literal hands over the
+  elements its type spells either way, so
+  each spelling flags while a send-only
+  element channel, another package's
+  element, an unknown field, a fixed
+  target, a shadow and clean reassignments
+  stay clean. Pinned by
+  `test_source_go_package_literal_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+spelled as a literal before its element
+channel was held in a package-level var.

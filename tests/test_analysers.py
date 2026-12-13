@@ -27555,6 +27555,276 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_package_append_element_flagged(self):
+        # A channel taken as an element of an
+        # appended channel collection, then held
+        # in a package-level var and received
+        # from in a body, seeded nothing, so
+        # ranging the received nested collection
+        # reached a request-named target clean,
+        # while the same element held locally,
+        # the unappended package element, and a
+        # package var holding the appended
+        # collection itself flagged; the package
+        # element reading took append for an
+        # unknown helper. Appending hands over
+        # the same elements either way, so each
+        # spelling flags, spread, nested,
+        # sliced, field, helper, asserted,
+        # parenthesised and sliced-result
+        # spellings included; a send-only
+        # element channel, another package's
+        # element, an unknown collection, a
+        # fixed target, a shadow and clean
+        # reassignments stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        coll_decl = (
+            'var coll []chan [][]*http.Client\n'
+            'var ch chan [][]*http.Client\n'
+        )
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        for code, count in (
+            (handler(
+                recv_mid,
+                coll_decl + 'var mid = append(coll, ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                coll_decl
+                + 'var mid = append(coll, coll...)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                coll_decl + 'var mid = '
+                'append(append(coll, ch), ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                coll_decl
+                + 'var mid = append(coll[:], ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type S struct { Coll []chan '
+                '[][]*http.Client }\nvar s S\n'
+                'var ch chan [][]*http.Client\n'
+                'var mid = append(s.Coll, ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'func mkc() []chan [][]*http.Client '
+                '{ return nil }\n'
+                'var ch chan [][]*http.Client\n'
+                'var mid = append(mkc(), ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var x any\n'
+                'var ch chan [][]*http.Client\n'
+                'var mid = append('
+                'x.([]chan [][]*http.Client), ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                coll_decl
+                + 'var mid = (append(coll, ch))[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                coll_decl
+                + 'var mid = append(coll, ch)[:][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var coll []chan<- [][]*http.Client\n'
+                'var ch chan<- [][]*http.Client\n'
+                'var mid = append(coll, ch)[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var coll []chan [][]*other.Client\n'
+                'var ch chan [][]*other.Client\n'
+                'var mid = append(coll, ch)[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var ch chan [][]*http.Client\n'
+                'var mid = append(mystery, ch)[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n'
+                '    for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") } }',
+                coll_decl + 'var mid = append(coll, ch)[0]\n',
+            ), 0),
+            (handler(
+                'mid := "x"\n    ' + recv_mid,
+                coll_decl + 'var mid = append(coll, ch)[0]\n',
+            ), 0),
+            (handler(
+                'mid = nil\n    ' + recv_mid,
+                coll_decl + 'var mid = append(coll, ch)[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n    grid = nil\n    '
+                + ranged('grid'),
+                coll_decl + 'var mid = append(coll, ch)[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_literal_element_flagged(self):
+        # A channel taken as an element of a
+        # channel collection literal, then held
+        # in a package-level var and received
+        # from in a body, seeded nothing, so
+        # ranging the received nested collection
+        # reached a request-named target clean,
+        # while the same element held locally
+        # and a package var holding the literal
+        # itself flagged; the package element
+        # reading refused every operand holding
+        # a brace. A literal hands over the
+        # elements its type spells either way,
+        # so each spelling flags, slice, array,
+        # map, struct field, pointer struct
+        # field, positional, empty and
+        # sliced-field spellings included; a
+        # send-only element channel, another
+        # package's element, an unknown field,
+        # a fixed target, a shadow and clean
+        # reassignments stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        struct_decl = (
+            'type S struct { Coll []chan '
+            '[][]*http.Client }\n'
+            'var coll []chan [][]*http.Client\n'
+        )
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        for code, count in (
+            (handler(
+                recv_mid,
+                'var ch chan [][]*http.Client\n'
+                'var mid = []chan [][]*http.Client{ch}[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var ch chan [][]*http.Client\n'
+                'var mid = [1]chan [][]*http.Client{ch}[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var ch chan [][]*http.Client\n'
+                'var mid = map[string]chan '
+                '[][]*http.Client{"k": ch}["k"]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                struct_decl + 'var mid = S{Coll: coll}.Coll[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                struct_decl
+                + 'var mid = (&S{Coll: coll}).Coll[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                struct_decl + 'var mid = S{coll}.Coll[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                struct_decl + 'var mid = S{}.Coll[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                struct_decl
+                + 'var mid = S{Coll: coll}.Coll[:][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var ch <-chan [][]*http.Client\n'
+                'var mid = []<-chan [][]*http.Client{ch}[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type Coll []chan [][]*http.Client\n'
+                'var ch chan [][]*http.Client\n'
+                'var mid = Coll{ch}[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var ch chan<- [][]*http.Client\n'
+                'var mid = []chan<- [][]*http.Client{ch}[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var ch chan [][]*other.Client\n'
+                'var mid = []chan [][]*other.Client{ch}[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'type S struct { Other []int }\n'
+                'var mid = S{Other: nil}.Other[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n'
+                '    for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") } }',
+                struct_decl + 'var mid = S{Coll: coll}.Coll[0]\n',
+            ), 0),
+            (handler(
+                'mid := "x"\n    ' + recv_mid,
+                struct_decl + 'var mid = S{Coll: coll}.Coll[0]\n',
+            ), 0),
+            (handler(
+                'mid = nil\n    ' + recv_mid,
+                struct_decl + 'var mid = S{Coll: coll}.Coll[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n    grid = nil\n    '
+                + ranged('grid'),
+                struct_decl + 'var mid = S{Coll: coll}.Coll[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

@@ -7429,15 +7429,35 @@ def _go_element_operand(operand):
     """Collection operand an element read takes
     from, as (name, spelling): a plain name, a
     field path, a helper call, a field of a
-    helper result or asserted value, or an
-    asserted collection type. Anything else
+    helper result, asserted value or struct
+    literal, an asserted collection type, or
+    the collection type a slice, array or map
+    literal spells. Slicing or appending the
+    collection first hands over the same
+    elements, so slice expressions and append
+    calls on the operand are read past to the
+    collection they build on. Anything else
     names no remembered collection."""
     operand = operand.strip()
-    while operand.startswith("(") and operand.endswith(")"):
-        inner = operand[1:-1].strip()
-        if ".(" in inner:
+    while True:
+        while operand.startswith("(") and operand.endswith(")"):
+            inner = operand[1:-1].strip()
+            if ".(" in inner:
+                break
+            operand = inner
+        append = re.match(r"append\s*\(\s*", operand)
+        if append is not None and operand.endswith(")"):
+            parts = _go_split_args(operand[append.end():])
+            if not parts:
+                return None
+            operand = parts[0].strip()
+            continue
+        sliced = re.fullmatch(
+            r"(.+)\[[^\]]*:[^\]]*\]", operand, re.DOTALL
+        )
+        if sliced is None:
             break
-        operand = inner
+        operand = sliced.group(1).strip()
     if re.fullmatch(
         r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*", operand
     ):
@@ -7447,6 +7467,22 @@ def _go_element_operand(operand):
     asserted = _go_asserted_type(operand)
     if asserted is not None:
         return asserted, "asserted"
+    if "{" in operand:
+        field = re.fullmatch(
+            r".+\.([A-Za-z_]\w*)", operand, re.DOTALL
+        )
+        if field is not None and (
+            "}." in operand or "})." in operand
+        ):
+            return field.group(1), "field"
+        literal = operand[:operand.index("{")].strip()
+        if literal.startswith(("[", "map[")) or re.fullmatch(
+            r"(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*"
+            r"(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?",
+            literal,
+        ):
+            return literal, "asserted"
+        return None
     helper = re.fullmatch(
         r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
         r"(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
@@ -7475,12 +7511,16 @@ def _go_package_element_name(rhs):
     channel itself, so receiving from it
     later hands over the same value as
     receiving from the element in one line.
-    Slicing the collection first — coll[:]
-    [0] — hands over the same element, so
-    slice expressions on the operand are
-    read past. A received collection is no
-    plain element read here; anything else
-    takes no such element."""
+    Slicing or appending the collection
+    first — coll[:][0], append(coll, ch)[0]
+    — and taking the element of a collection
+    literal — []chan T{ch}[0], S{Coll: coll}
+    .Coll[0] — hand over the same element,
+    so those operand spellings are read
+    past or by the type they spell. A
+    received collection is no plain element
+    read here; anything else takes no such
+    element."""
     value = rhs.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         inner = value[1:-1].strip()
@@ -7493,20 +7533,8 @@ def _go_package_element_name(rhs):
     if element is None:
         return None
     operand = element.group(1).strip()
-    if "<-" in operand or "{" in operand:
+    if "<-" in re.sub(r"<-\s*chan\b", "", operand):
         return None
-    while True:
-        while operand.startswith("(") and operand.endswith(")"):
-            inner = operand[1:-1].strip()
-            if ".(" in inner:
-                break
-            operand = inner
-        sliced = re.fullmatch(
-            r"(.+)\[[^\]]*:[^\]]*\]", operand, re.DOTALL
-        )
-        if sliced is None:
-            break
-        operand = sliced.group(1).strip()
     return _go_element_operand(operand)
 
 
