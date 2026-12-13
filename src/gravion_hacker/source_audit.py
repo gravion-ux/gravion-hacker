@@ -5447,6 +5447,19 @@ def _go_cookie_findings(text: str, *, source: str) -> list[Finding]:
     HttpOnly: true or without Secure: true, or a variable whose literal
     lacks either flag. A literal with both flags true, and a cookie
     from an untracked source, stay clean."""
+    # Spaced or split selectors and declarations
+    # — http . SetCookie, &http . Cookie, a
+    # selector split after its dot — set the
+    # same cookie as the tight one-line
+    # spelling, so the text is normalised the
+    # way the taint pass normalises it before
+    # either spelling is read; a cookie written
+    # inside a comment sets nothing.
+    text = _go_tighten_spaced_selectors(
+        _go_join_split_declarations(
+            _go_strip_all_comments(text)
+        )
+    )
     findings: list[Finding] = []
     cookie_vars: dict[str, tuple[bool, bool]] = {}
     for match in _GO_COOKIE_LITERAL.finditer(text):
@@ -5511,6 +5524,23 @@ def _go_wildcard_addr_findings(text: str, *, source: str) -> list[Finding]:
     literal clears the tracking, a variable never assigned a wildcard
     literal stays clean, and a literal address is left to the
     call-site pattern so nothing is reported twice."""
+    # Spaced or split selectors, declarations
+    # and sink calls — http . Server, srv .
+    # Addr, addr split after its =, a Listen
+    # call split inside its parentheses — bind
+    # the same address as the tight one-line
+    # spelling, so the text is normalised the
+    # way the taint pass normalises it, with
+    # split calls joined, before either
+    # spelling is read; a binding written
+    # inside a comment binds nothing.
+    text = _go_tighten_spaced_selectors(
+        _go_join_split_calls(
+            _go_join_split_declarations(
+                _go_strip_all_comments(text)
+            )
+        )
+    )
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
     wildcard: set[str] = set()
@@ -6008,6 +6038,25 @@ def _go_tighten_spaced_selectors(text: str) -> str:
     return "".join(out)
 
 
+def _go_brace_inside_parens(masked: str) -> bool:
+    """True when a brace opens while a
+    parenthesis is still open — a func or
+    composite literal handed to a call — so
+    joining the call's continuation would
+    swallow the literal's body lines; a brace
+    opened before the parenthesis, such as
+    the enclosing func body, joins safely."""
+    depth = 0
+    for char in masked:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "{" and depth > 0:
+            return True
+    return False
+
+
 def _go_join_split_declarations(text: str) -> str:
     """Join a declaration split across lines —
     var mid = / coll[0] at package level, a
@@ -6048,6 +6097,9 @@ def _go_join_split_declarations(text: str) -> str:
                 bracket > 0
                 or (
                     paren > 0
+                    and not _go_brace_inside_parens(
+                        stripped
+                    )
                     and start_depth == 0
                     and not re.match(
                         r"\s*(?:var|type|const|import)\s*\(",
@@ -6108,6 +6160,45 @@ def _go_join_split_declarations(text: str) -> str:
                 in_var_block = True
             elif in_var_block and masked.strip() == ")":
                 in_var_block = False
+    return "\n".join(out)
+
+
+def _go_join_split_calls(text: str) -> str:
+    """Join a call split inside its parentheses
+    — a Listen call whose address rides on the
+    next line — so the split spelling reads
+    exactly as the one-line spelling does; the
+    declaration join only joins parentheses at
+    package level, so a sink call split inside
+    a body stayed unread. A line that also
+    opens a brace keeps its own lines, so a
+    func literal handed to a call keeps its
+    body separate, and the joined lines leave
+    blank lines behind them, so line count and
+    finding line numbers are unchanged."""
+    lines = text.split("\n")
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        joined = 0
+        while index < len(lines):
+            masked = _GO_STRING_LITERAL.sub('""', line)
+            if "`" in masked:
+                break
+            paren = masked.count("(") - masked.count(")")
+            if paren <= 0 or _go_brace_inside_parens(
+                masked
+            ):
+                break
+            line = (
+                line.rstrip() + " " + lines[index].strip()
+            )
+            index += 1
+            joined += 1
+        out.append(line)
+        out.extend([""] * joined)
     return "\n".join(out)
 
 
@@ -7616,7 +7707,11 @@ def _go_element_operand(operand):
     (*mkp())[0] — or taking the address of an
     array — (&arr)[0] — hands over the same
     elements too, so a leading * or & on the
-    operand is read past the same way.
+    operand is read past the same way. A
+    collection built by make hands over the
+    elements its type spells, exactly as the
+    same collection literal does, so the make
+    type is read as the asserted spelling.
     Anything else names no remembered
     collection."""
     operand = operand.strip()
@@ -7648,6 +7743,12 @@ def _go_element_operand(operand):
         if "." in operand:
             return operand.rsplit(".", 1)[1], "field"
         return operand, "plain"
+    made = re.match(r"make\s*\(\s*", operand)
+    if made is not None and operand.endswith(")"):
+        parts = _go_split_args(operand[made.end():])
+        if parts and parts[0].strip():
+            return parts[0].strip(), "asserted"
+        return None
     asserted = _go_asserted_type(operand)
     if asserted is not None:
         return asserted, "asserted"
@@ -7698,8 +7799,10 @@ def _go_package_element_name(rhs):
     Slicing or appending the collection
     first — coll[:][0], append(coll, ch)[0]
     — and taking the element of a collection
-    literal — []chan T{ch}[0], S{Coll: coll}
-    .Coll[0] — hand over the same element,
+    literal or a made collection —
+    []chan T{ch}[0], make([]chan T, 1)[0],
+    S{Coll: coll}.Coll[0] — hand over the
+    same element,
     so those operand spellings are read
     past or by the type they spell. A
     received collection is no plain element
@@ -30321,9 +30424,22 @@ def _php_tainted_output_findings(text: str, *, source: str) -> list[Finding]:
 
 def audit_source(text: str, *, source: str = "input") -> list[Finding]:
     findings: list[Finding] = []
+    # A call-site pattern spelled with a spaced
+    # or split selector — http . Server,
+    # srv . Addr, a selector split after its
+    # dot — binds, sets or launches exactly as
+    # the tight spelling does, so the patterns
+    # read the same normalised text the taint,
+    # cookie and wildcard passes read; line
+    # count is kept, so finding line numbers
+    # are unchanged, and a dot inside a literal
+    # stays literal.
+    pattern_text = _go_tighten_spaced_selectors(
+        _go_join_split_declarations(text)
+    )
     for label, pattern, severity, fix in _PATTERNS:
-        for match in pattern.finditer(text):
-            line_no = text.count("\n", 0, match.start()) + 1
+        for match in pattern.finditer(pattern_text):
+            line_no = pattern_text.count("\n", 0, match.start()) + 1
             findings.append(Finding("source", label, severity, f"{source}:{line_no}", fix))
     findings.extend(_go_tainted_sink_findings(text, source=source))
     findings.extend(_go_wildcard_addr_findings(text, source=source))

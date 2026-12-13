@@ -3,6 +3,76 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Package make element audited clean
+
+A channel taken as an element of a made
+channel collection, then held in a
+package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the same
+element held locally, a package var holding
+the made collection itself and the literal
+element spelling flagged; the element
+reading took make for a helper call and
+looked its name up among the helpers.
+
+- Rejected: `var mid = make([]chan
+  [][]*http.Client, 1)[0]` and ranging the
+  received nested collection reported
+  nothing; the map, named, appended, sliced
+  and received spellings seeded nothing the
+  same way.
+- Corrected: a made collection hands over
+  the elements its type spells, exactly as
+  the same collection literal does, so each
+  spelling flags while a send-only element
+  channel, another package's or an unknown
+  element, a fixed target, a shadow and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_package_make_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+made before its element channel was held
+in a package-level var.
+
+## 2026-12-14 — Spaced and split cookie and wildcard audited clean
+
+Whitespace around a selector dot and a
+declaration or sink call split across
+lines seeded and sank nothing in the
+cookie and wildcard passes, while the
+tight one-line spellings flagged and the
+taint pass already normalised both
+spellings, so the passes disagreed on what
+a spaced or split spelling is.
+
+- Rejected: `http . SetCookie` with
+  `&http . Cookie`, `http . Server` with a
+  wildcard Addr, `srv . Addr`, an address
+  split after its `=` and a Listen call
+  split inside its parentheses reported
+  nothing; a selector split after its dot
+  seeded and sank nothing the same way.
+- Corrected: the cookie and wildcard
+  passes and the call-site patterns read
+  the same normalised text, split calls
+  joined, so each spelling flags while a
+  cookie carrying both flags, another
+  package's cookie, a loopback or hostname
+  address, a clean split reassignment, a
+  unix-socket listen and a cookie or
+  address written inside a comment stay
+  clean, and a dot inside a string stays
+  literal. Pinned by
+  `test_source_go_spaced_split_cookie_wildcard_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether whitespace rides
+around the selector dot or the declaration
+is split across lines.
+
 ## 2026-12-14 — Spaced selector audited clean
 
 Whitespace riding around a selector dot

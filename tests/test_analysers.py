@@ -28883,6 +28883,308 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_package_make_element_flagged(self):
+        # A channel taken as an element of a
+        # made channel collection, then held in
+        # a package-level var and received from
+        # in a body, seeded nothing, so ranging
+        # the received nested collection reached
+        # a request-named target clean, while
+        # the same element held locally, a
+        # package var holding the made
+        # collection itself and the literal
+        # element spelling flagged; the element
+        # reading took make for a helper call
+        # and looked its name up among the
+        # helpers. A made collection hands over
+        # the elements its type spells either
+        # way, so each spelling flags, map,
+        # named, appended, sliced and received
+        # spellings included; a send-only
+        # element channel, another package's
+        # or an unknown element, a fixed
+        # target, a shadow and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                'cl.Get(v) } }'
+            )
+
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        for code, count in (
+            (handler(
+                recv_mid,
+                'var mid = make('
+                '[]chan [][]*http.Client, 1)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var mid = make(map[string]chan '
+                '[][]*http.Client)["k"]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type Coll []chan [][]*http.Client\n'
+                'var mid = make(Coll, 1)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var ch chan [][]*http.Client\n'
+                'var mid = append(make('
+                '[]chan [][]*http.Client, 0), '
+                'ch)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var mid = make('
+                '[]chan [][]*http.Client, 1)[:][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var mid = (<-make('
+                'chan []chan [][]*http.Client))[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var (\n'
+                '    mid = make('
+                '[]chan [][]*http.Client, 1)[0]\n'
+                ')\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var mid, x = make('
+                '[]chan [][]*http.Client, 1)[0], 1\n',
+            ), 1),
+            (handler(
+                'cl := <-mid\n    cl.Get(v)',
+                'var mid = make('
+                '[]chan *http.Client, 1)[0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var mid = make('
+                '[]chan<- [][]*http.Client, 1)[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var mid = make('
+                '[]chan [][]*other.Client, 1)[0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'var mid = make('
+                '[]chan [][]*mystery.Client, 1)[0]\n',
+            ), 0),
+            (handler(
+                'grid := <-mid\n'
+                '    for _, row := range grid { '
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") } }',
+                'var mid = make('
+                '[]chan [][]*http.Client, 1)[0]\n',
+            ), 0),
+            (handler(
+                'mid := "x"\n    ' + recv_mid,
+                'var mid = make('
+                '[]chan [][]*http.Client, 1)[0]\n',
+            ), 0),
+            (handler(
+                'mid = nil\n    ' + recv_mid,
+                'var mid = make('
+                '[]chan [][]*http.Client, 1)[0]\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_spaced_split_cookie_wildcard_flagged(self):
+        # Whitespace around a selector dot and
+        # a declaration or sink call split
+        # across lines seeded and sank nothing
+        # in the cookie and wildcard passes —
+        # http . SetCookie, &http . Cookie,
+        # http . Server, srv . Addr, an address
+        # split after its = and a Listen call
+        # split inside its parentheses — while
+        # the tight one-line spellings flagged
+        # and the taint pass already normalised
+        # both spellings, so the passes
+        # disagreed on what a spaced or split
+        # spelling is. The cookie and wildcard
+        # passes and the call-site patterns now
+        # read the same normalised text, split
+        # calls joined, so each spelling flags;
+        # a cookie carrying both flags, another
+        # package's cookie, a loopback or
+        # hostname address, a clean split
+        # reassignment, a unix-socket listen
+        # and a cookie or address written
+        # inside a comment stay clean, and a
+        # dot inside a string stays literal.
+        for code, count in (
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'http . SetCookie(w, '
+                '&http . Cookie{Name: "s"}) }',
+                2,
+            ),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'c := &http . Cookie{Name: "s"}\n'
+                'http.SetCookie(w, c) }',
+                2,
+            ),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'http.\nSetCookie(w, '
+                '&http.Cookie{Name: "s"}) }',
+                2,
+            ),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'http /* held */ . SetCookie(w, '
+                '&http.Cookie{Name: "s"}) }',
+                2,
+            ),
+            (
+                'func main() { '
+                'srv := &http . Server'
+                '{Addr: ":8080"}\n_ = srv }',
+                1,
+            ),
+            (
+                'func main() { '
+                'srv := &http.\nServer'
+                '{Addr: ":8080"}\n_ = srv }',
+                1,
+            ),
+            (
+                'func main() { '
+                'net . ListenTCP("tcp", '
+                '&net . TCPAddr{}) }',
+                1,
+            ),
+            (
+                'func main() { '
+                'srv . Addr = ":8080" }',
+                1,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'srv := &http . Server'
+                '{Addr: addr}\n_ = srv }',
+                1,
+            ),
+            (
+                'func main() { addr :=\n":8080"\n'
+                'http.ListenAndServe(addr, nil) }',
+                1,
+            ),
+            (
+                'var addr =\n":8080"\n'
+                'func main() { '
+                'http.ListenAndServe(addr, nil) }',
+                1,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'http.ListenAndServe(\naddr, nil) }',
+                1,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'net.Listen("tcp",\naddr) }',
+                1,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'srv.\nAddr = addr }',
+                1,
+            ),
+            (
+                'func main() { '
+                'http.HandleFunc("/", '
+                'func(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                'addr := ":8080"\n'
+                'http.ListenAndServe(addr, nil)'
+                '\n}) }',
+                1,
+            ),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'http . SetCookie(w, '
+                '&http . Cookie{Name: "a . b", '
+                'HttpOnly: true, Secure: true}) }',
+                0,
+            ),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request) { '
+                'other . SetCookie(w, '
+                '&other . Cookie{Name: "s"}) }',
+                0,
+            ),
+            (
+                '// http.SetCookie(w, '
+                '&http.Cookie{Name: "s"})\n'
+                'func h() {}',
+                0,
+            ),
+            (
+                'func main() { '
+                'srv := &http . Server'
+                '{Addr: "127.0.0.1:8080"}\n'
+                '_ = srv }',
+                0,
+            ),
+            (
+                'func main() { addr :=\n'
+                '"localhost:8080"\n'
+                'http.ListenAndServe(addr, nil) }',
+                0,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'addr =\n"127.0.0.1:8080"\n'
+                'http.ListenAndServe(addr, nil) }',
+                0,
+            ),
+            (
+                'func main() { addr := ":8080"\n'
+                'net.Listen(\n"unix", addr) }',
+                0,
+            ),
+            (
+                'func main() { '
+                '// addr := ":8080"\n'
+                'http.ListenAndServe(addr, nil) }',
+                0,
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
