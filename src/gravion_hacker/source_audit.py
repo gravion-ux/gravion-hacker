@@ -5106,7 +5106,7 @@ _GO_NESTED_ARGS = (
     r"|\((?:[^()]|\([^()]*\))*\))*\))*"
 )
 _GO_HTTP_CLIENT_HELPER_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)"
     r"\.(?:Get|Post|Head|PostForm)\s*\("
 )
@@ -5115,7 +5115,7 @@ _GO_DIALER_FIELD_SINK = re.compile(
     r"\.(DialContext|Dial)\s*\("
 )
 _GO_DIALER_HELPER_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)"
     r"\.(DialContext|Dial)\s*\("
 )
@@ -5126,7 +5126,7 @@ _GO_RESOLVER_FIELD_SINK = re.compile(
     r"|LookupPort)\s*\("
 )
 _GO_RESOLVER_HELPER_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)"
     r"\.(LookupHost|LookupIPAddr|LookupAddr|LookupCNAME"
     r"|LookupMX|LookupNS|LookupTXT|LookupSRV|LookupPort)\s*\("
@@ -5156,7 +5156,7 @@ _GO_HTTP_CLIENT_INLINE_ELEMENT_SINK = re.compile(
     + _GO_INDEX + r"\s*\.(?:Get|Post|Head|PostForm)\s*\("
 )
 _GO_HTTP_CLIENT_HELPER_ELEMENT_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)\s*" + _GO_INDEX
     + r"\s*\.(?:Get|Post|Head|PostForm)\s*\("
 )
@@ -5174,7 +5174,7 @@ _GO_DIALER_INLINE_ELEMENT_SINK = re.compile(
     + _GO_INDEX + r"\s*\.(DialContext|Dial)\s*\("
 )
 _GO_DIALER_HELPER_ELEMENT_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)\s*" + _GO_INDEX
     + r"\s*\.(DialContext|Dial)\s*\("
 )
@@ -5200,7 +5200,7 @@ _GO_RESOLVER_INLINE_ELEMENT_SINK = re.compile(
     r"|LookupPort)\s*\("
 )
 _GO_RESOLVER_HELPER_ELEMENT_SINK = re.compile(
-    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\("
+    r"\b(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\("
     + _GO_NESTED_ARGS + r"\)\s*" + _GO_INDEX
     + r"\s*\.(LookupHost|LookupIPAddr|LookupAddr"
     r"|LookupCNAME|LookupMX|LookupNS|LookupTXT|LookupSRV"
@@ -6898,7 +6898,10 @@ def _go_unnamed_nested_expr_kinds(
 def _go_helper_call_name(rhs: str) -> str | None:
     """Name a plain or selector helper call
     invokes, or None when the expression is
-    no such call."""
+    no such call. An explicit instantiation
+    of a generic helper — mk[int]() — invokes
+    the same helper as the inferred spelling,
+    so its type arguments are read past."""
     value = rhs.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         inner = value[1:-1].strip()
@@ -6906,7 +6909,9 @@ def _go_helper_call_name(rhs: str) -> str | None:
             break
         value = inner
     match = re.fullmatch(
-        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+        r"(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
+        r"\s*\(.*\)",
         value,
         re.DOTALL,
     )
@@ -7410,7 +7415,8 @@ def _go_package_received_element_name(rhs):
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
     element = re.fullmatch(
-        r"\(\s*(?:<-\s*)+(.+)\)\s*\[[^\]:]*\]",
+        r"\(\s*(?:<-\s*)+(.+)\)"
+        r"(?:\s*\[[^\]]*:[^\]]*\])*\s*\[[^\]:]*\]",
         value,
         re.DOTALL,
     )
@@ -7443,6 +7449,7 @@ def _go_element_operand(operand):
         return asserted, "asserted"
     helper = re.fullmatch(
         r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+        r"(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
         r"\s*\(.*\)",
         operand,
         re.DOTALL,
@@ -7468,9 +7475,12 @@ def _go_package_element_name(rhs):
     channel itself, so receiving from it
     later hands over the same value as
     receiving from the element in one line.
-    A received collection is no plain
-    element read here; anything else takes
-    no such element."""
+    Slicing the collection first — coll[:]
+    [0] — hands over the same element, so
+    slice expressions on the operand are
+    read past. A received collection is no
+    plain element read here; anything else
+    takes no such element."""
     value = rhs.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         inner = value[1:-1].strip()
@@ -7485,6 +7495,18 @@ def _go_package_element_name(rhs):
     operand = element.group(1).strip()
     if "<-" in operand or "{" in operand:
         return None
+    while True:
+        while operand.startswith("(") and operand.endswith(")"):
+            inner = operand[1:-1].strip()
+            if ".(" in inner:
+                break
+            operand = inner
+        sliced = re.fullmatch(
+            r"(.+)\[[^\]]*:[^\]]*\]", operand, re.DOTALL
+        )
+        if sliced is None:
+            break
+        operand = sliced.group(1).strip()
     return _go_element_operand(operand)
 
 
@@ -11382,7 +11404,7 @@ def _go_package_method_values(
                 asserted, known
             )
         helper_element = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)\s*\[[^\]:]*\]",
             value,
             re.DOTALL,
@@ -12834,7 +12856,7 @@ def _go_helper_method_value_collection_kinds(
                     return None
                 helper_element = re.fullmatch(
                     r"(?:[A-Za-z_]\w*\.)?"
-                    r"([A-Za-z_]\w*)\s*\(.*\)\s*"
+                    r"([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)\s*"
                     + _GO_INDEX,
                     value,
                     re.DOTALL,
@@ -13000,7 +13022,7 @@ def _go_helper_method_value_collection_kinds(
                         return needed, method, False
                 helper = re.fullmatch(
                     r"(?:[A-Za-z_]\w*\.)?"
-                    r"([A-Za-z_]\w*)\s*\(.*\)",
+                    r"([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
                     recv,
                     re.DOTALL,
                 )
@@ -13064,7 +13086,7 @@ def _go_helper_method_value_collection_kinds(
                     return None
                 helper = re.fullmatch(
                     r"(?:[A-Za-z_]\w*\.)?"
-                    r"([A-Za-z_]\w*)\s*\(.*\)",
+                    r"([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
                     value,
                     re.DOTALL,
                 )
@@ -13197,7 +13219,7 @@ def _go_helper_method_value_collection_kinds(
                     )
                 helper = re.fullmatch(
                     r"(?:[A-Za-z_]\w*\.)?"
-                    r"([A-Za-z_]\w*)\s*\(.*\)",
+                    r"([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
                     value,
                     re.DOTALL,
                 )
@@ -13594,7 +13616,7 @@ def _go_network_value_kind(
             )
         return None
     helper_element = re.fullmatch(
-        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)\s*"
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)\s*"
         + _GO_INDEX,
         value,
         re.DOTALL,
@@ -13607,7 +13629,7 @@ def _go_network_value_kind(
             return found[0]
         return None
     helper = re.fullmatch(
-        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
         value,
         re.DOTALL,
     )
@@ -13728,7 +13750,7 @@ def _go_network_collection_kind(
                     return kind
         return None
     helper = re.fullmatch(
-        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+        r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
         value,
         re.DOTALL,
     )
@@ -16127,7 +16149,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 return entry
             return None
         helper_match = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value, re.DOTALL,
         )
@@ -17544,7 +17566,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 sliced.group(1)
             )
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -17628,7 +17650,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 reconcile,
             )
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -17757,7 +17779,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 sliced.group(1)
             )
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -17843,7 +17865,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 reconcile,
             )
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -17956,7 +17978,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if found is not None:
                 return found
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -18040,7 +18062,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 method_value_channel_type_map,
             )
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -18127,7 +18149,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if asserted is not None:
             return parse_type(asserted)
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value, re.DOTALL,
         )
@@ -18216,7 +18238,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             if found is not None:
                 return found
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value, re.DOTALL,
         )
@@ -18766,7 +18788,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) or re.match(
             r"make\s*\(\s*([A-Za-z_]\w*)\b", value
         ) or re.match(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(",
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(",
             value,
         )
         if named is not None:
@@ -18866,7 +18888,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) or re.match(
             r"make\s*\(\s*([A-Za-z_]\w*)\b", value
         ) or re.match(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(",
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(",
             value,
         )
         if named is not None:
@@ -19057,7 +19079,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 (collection if sliced else scalar).update(found)
             return scalar, collection
         helper_element = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)\s*"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)\s*"
             + _GO_INDEX,
             value,
             re.DOTALL,
@@ -19070,7 +19092,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 scalar.update(found[0])
             return scalar, collection
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
             value,
             re.DOTALL,
         )
@@ -19203,7 +19225,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if value in method_value_fields:
             return method_value_fields[value]
         helper_element = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)\s*" + _GO_INDEX,
             value,
             re.DOTALL,
@@ -19448,7 +19470,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                         return found[0], True
             return None
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)"
             r"(\s*" + _GO_INDEX + r")?",
             value,
             re.DOTALL,
@@ -19570,7 +19592,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                     return entry[0], entry[1], False
             return None
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)",
             value,
             re.DOTALL,
@@ -20347,7 +20369,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         if len(names) < 2:
             return
         helper = re.fullmatch(
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(.*\)",
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?\s*\(.*\)",
             rhs.strip(),
             re.DOTALL,
         )
@@ -23504,7 +23526,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         helper_collection_range = re.match(
             r"^\s*(?:[A-Za-z_]\w*\s*:\s*)?for\s+[A-Za-z_]\w*\s*,\s*"
             r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
-            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+            r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
             r"\s*\(.*\)(?:\s*\{.*)?$",
             line,
         )
@@ -26958,7 +26980,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
             # theirs to their own name.
             if len(parts) == 1:
                 helper = re.fullmatch(
-                    r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)"
+                    r"(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\s*\[(?:[^\[\]]|\[[^\]]*\])*\])?"
                     r"\s*\(.*\)",
                     parts[0].strip(),
                     re.DOTALL,

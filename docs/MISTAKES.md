@@ -5305,3 +5305,79 @@ stripped the pointer.
 Rule: who chooses the target decides the
 finding, not whether the channel was
 reached through a pointer.
+
+## 2026-12-13 — Package slice element audited clean
+
+A channel taken as an element of a sliced
+channel collection, then held in a
+package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the same
+element held locally, the unsliced package
+element, and a package var holding the
+slice itself flagged; the package element
+reading never read past a slice expression
+on its operand.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with
+  `var mid = coll[:][0]` and `grid := <-mid`
+  and ranging `grid` then its row and
+  `cl.Get(v)` after a request read reported
+  nothing; the bounded, three-index,
+  repeated and parenthesised slices, field,
+  helper, asserted, named, array, dialer,
+  interface, comma-ok, copy, receive-only
+  and received-collection spellings seeded
+  nothing the same way.
+- Corrected: slicing hands over the same
+  elements either way, so each spelling
+  flags while a send-only element channel,
+  another package's element, an unknown
+  collection, field or helper, a fixed
+  target, a shadow and clean reassignments
+  stay clean. Pinned by
+  `test_source_go_package_slice_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+sliced before its element channel was held
+in a package-level var.
+
+## 2026-12-13 — Generic helper instantiation audited clean
+
+An explicit instantiation of a generic
+helper seeded nothing, so a channel,
+collection, nested collection or client it
+handed back reached a request-named target
+clean, while the inferred spelling and the
+plain helper flagged; no helper-call
+reading read past the type arguments,
+though the helper declarations themselves
+were already read with their type
+parameters.
+
+- Rejected: `func mkc[T any]() []chan
+  [][]*http.Client` with
+  `var mid = mkc[int]()[0]` and
+  `grid := <-mid` and ranging `grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; the local element,
+  nested and multiple type arguments,
+  channel, collection, grid, client,
+  dialer and interface results, a field of
+  the result, a sliced result and direct
+  sink spellings seeded nothing the same
+  way.
+- Corrected: instantiating invokes the
+  same helper either way, so each spelling
+  flags while an unknown helper, a
+  send-only element channel, another
+  package's element, a fixed target and
+  clean reassignments stay clean. Pinned
+  by `test_source_go_generic_helper_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper's type
+arguments were spelled out at the call.
