@@ -3,6 +3,73 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Spaced selector audited clean
+
+Whitespace riding around a selector dot
+seeded and sank nothing, so receiving from
+a held element reached a request-named
+target clean, while the tight spelling
+flagged; every selector pattern spelled
+the dot tight.
+
+- Rejected: `cl . Get(v)` after a request
+  read reported nothing; a tab before the
+  dot, `cl. Get(v)`, `r . FormValue`, the
+  chained `r . URL . Query() . Get`, the
+  type `*http . Client` and the field
+  `s . CC` seeded and sank nothing the
+  same way.
+- Corrected: whitespace around a selector
+  dot is tightened outside literals, so
+  each spelling flags while a send-only
+  element channel, another package's
+  spaced type, a fixed target, a shadow
+  and an unknown receiver stay clean, and
+  a dot inside a string stays literal.
+  Pinned by
+  `test_source_go_spaced_selector_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether whitespace rides
+around the selector dot.
+
+## 2026-12-14 — Split package declaration audited clean
+
+A package declaration split across lines
+seeded nothing, so ranging the received
+nested collection reached a request-named
+target clean, while the same declaration
+on one line and the split local assignment
+flagged; the package seeding read one line
+at a time while the body walk joined its
+continuations, so the two halves of the
+audit disagreed on what a split
+declaration is.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with `var mid =` and
+  `coll[0]` on the next line, and ranging
+  the received nested collection, reported
+  nothing; a grouped entry split the same
+  way, a type split after `chan`, `[]` or
+  `map[string]`, an index, append or
+  helper call split inside its brackets
+  and a literal split inside its braces
+  seeded nothing the same way.
+- Corrected: a split declaration is joined
+  before seeding, line count kept, so each
+  spelling flags while a send-only element
+  channel, another package's element, a
+  fixed target, a shadow, a clean
+  reassignment and an unknown operand stay
+  clean. Pinned by
+  `test_source_go_split_package_declaration_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the declaration that
+holds the element channel is split across
+lines.
+
 ## 2026-12-13 — Nested collection element audited clean
 
 A channel taken as an element of a nested

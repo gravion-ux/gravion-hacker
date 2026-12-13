@@ -5961,6 +5961,156 @@ def _go_strip_all_comments(text: str) -> str:
     return "\n".join(lines)
 
 
+def _go_tighten_spaced_selectors(text: str) -> str:
+    """Tighten whitespace riding around a
+    selector dot — cl . Get(v), r . FormValue,
+    *http . Client, s . CC[0] — so the spaced
+    spelling seeds and sinks exactly as the
+    tight spelling does; whitespace around the
+    dot changes nothing about who chooses the
+    target. Only a dot between a name, ) or ]
+    and a following name tightens, outside
+    string, raw-string and rune literals, so a
+    decimal point, an ellipsis and a
+    concatenation dot stay exactly as written."""
+    pattern = re.compile(
+        r"(?<!\$)([\w)\]])[ \t]*\.[ \t]*"
+        r"(?=[A-Za-z_])"
+    )
+
+    def tighten(segment: str) -> str:
+        return pattern.sub(r"\1.", segment)
+
+    out: list[str] = []
+    index = 0
+    start = 0
+    while index < len(text):
+        char = text[index]
+        if char not in "\"'`":
+            index += 1
+            continue
+        out.append(tighten(text[start:index]))
+        end = index + 1
+        while end < len(text):
+            if char != "`" and text[end] == "\\":
+                end += 2
+                continue
+            if text[end] == char:
+                end += 1
+                break
+            if char != "`" and text[end] == "\n":
+                break
+            end += 1
+        out.append(text[index:end])
+        index = end
+        start = end
+    out.append(tighten(text[start:]))
+    return "".join(out)
+
+
+def _go_join_split_declarations(text: str) -> str:
+    """Join a declaration split across lines —
+    var mid = / coll[0] at package level, a
+    grouped entry split the same way, a type
+    split after chan, [] or map[string], an
+    index or call split inside its brackets, a
+    package literal split inside its braces —
+    so the split spelling seeds exactly as the
+    one-line spelling does; the package
+    seeding read one line at a time while the
+    body walk joined its continuations, so the
+    two halves of the audit disagreed on what
+    a split declaration is. The joined lines
+    leave blank lines behind them, so line
+    count and finding line numbers are
+    unchanged, and a struct, interface or func
+    brace keeps its own lines, so its fields
+    and body stay separate."""
+    lines = text.split("\n")
+    out: list[str] = []
+    index = 0
+    depth = 0
+    in_var_block = False
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        start_depth = depth
+        joined = 0
+        while index < len(lines):
+            masked = _GO_STRING_LITERAL.sub('""', line)
+            stripped = masked.rstrip()
+            if not stripped or "`" in masked:
+                break
+            paren = stripped.count("(") - stripped.count(")")
+            bracket = stripped.count("[") - stripped.count("]")
+            brace = stripped.count("{") - stripped.count("}")
+            incomplete = (
+                bracket > 0
+                or (
+                    paren > 0
+                    and start_depth == 0
+                    and not re.match(
+                        r"\s*(?:var|type|const|import)\s*\(",
+                        stripped,
+                    )
+                )
+                or re.search(
+                    r"(?<![=!<>+\-*/%&|^])=$", stripped
+                )
+                or stripped.endswith("<-")
+                or re.search(r"\bchan$", stripped)
+                or (
+                    "=" not in stripped
+                    and re.search(
+                        r"map\[[^\]]*\]$", stripped
+                    )
+                )
+                or (
+                    "=" not in stripped
+                    and not stripped.lstrip().startswith(
+                        "return"
+                    )
+                    and re.search(
+                        r"(?:^|\s)\[\d*\]$|\*$|\.\.\.$",
+                        stripped,
+                    )
+                )
+                or re.search(r"(?<!&)&$", stripped)
+                or re.search(r"(?<!\.)\.$", stripped)
+                or (
+                    brace > 0
+                    and start_depth == 0
+                    and (
+                        stripped.lstrip().startswith("var")
+                        or in_var_block
+                    )
+                    and not re.search(
+                        r"\b(?:struct|interface|func)\b",
+                        stripped,
+                    )
+                )
+            )
+            if not incomplete:
+                break
+            line = (
+                line.rstrip() + " " + lines[index].strip()
+            )
+            index += 1
+            joined += 1
+        out.append(line)
+        out.extend([""] * joined)
+        masked = _GO_STRING_LITERAL.sub('""', line)
+        depth = max(
+            0, depth + masked.count("{") - masked.count("}")
+        )
+        if start_depth == 0:
+            if re.fullmatch(r"var\s*\(", masked.strip()):
+                in_var_block = True
+            elif in_var_block and masked.strip() == ")":
+                in_var_block = False
+    return "\n".join(out)
+
+
 def _go_statements(line: str) -> list[str]:
     """Split a Go line into `;`-separated statements, keeping
     semicolons inside string, raw-string and rune literals
@@ -14768,6 +14918,8 @@ def _go_collapse_collection_elements(text: str) -> str:
 
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_strip_all_comments(text)
+    text = _go_join_split_declarations(text)
+    text = _go_tighten_spaced_selectors(text)
     text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)
     findings: list[Finding] = []
