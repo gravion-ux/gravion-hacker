@@ -29184,6 +29184,482 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_helper_param_taint_flagged(self):
+        # Request data handed to a helper as an
+        # argument — use(mid, v), use(cl, v),
+        # s.use(mid, v), a closure called the
+        # same way — seeded nothing in the
+        # helper, so the sink inside it reached
+        # a request-named target clean, while
+        # the same sink in the caller and a
+        # helper reading the request itself
+        # flagged; the parameter was never
+        # tainted by its call site. A parameter
+        # a call site fills with request data
+        # holds that data for the whole body,
+        # direct, concatenated, chained,
+        # generic, variadic, grouped, go and
+        # defer spellings included; a fixed or
+        # cleaned argument, a shadow, a
+        # reassigned parameter, a fixed target,
+        # another package's call, an unknown
+        # helper and another package's client
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        coll_decl = (
+            'var coll []chan [][]*http.Client\n'
+            'var mid = coll[0]\n'
+        )
+        use_decl = (
+            'func use(mid chan [][]*http.Client, '
+            'v string) { grid := <-mid\n'
+            '    ' + ranged('grid') + ' }\n'
+        )
+        for code, count in (
+            (handler(
+                'use(mid, v)', coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'cl := <-mid\n    use(cl, v)',
+                'var ch chan *http.Client\n'
+                'var mid = ch\n'
+                'func use(cl *http.Client, '
+                'v string) { cl.Get(v) }\n',
+            ), 1),
+            (handler(
+                'use(v)',
+                'var cl *http.Client\n'
+                'func use(v string) { cl.Get(v) }\n',
+            ), 1),
+            (handler(
+                'grid := <-mid\n    use(grid, v)',
+                coll_decl
+                + 'func use(grid [][]*http.Client, '
+                'v string) { '
+                + ranged('grid') + ' }\n',
+            ), 1),
+            (handler(
+                'use(mid, r.FormValue("u"))',
+                coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'use(mid, v+"x")',
+                coll_decl + use_decl,
+            ), 1),
+            (handler(
+                's.use(mid, v)',
+                coll_decl
+                + 'type S struct{}\n'
+                'func (s S) use('
+                'mid chan [][]*http.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n'
+                'var s S\n',
+            ), 1),
+            (handler(
+                'use := func(u string) '
+                '{ cl.Get(u) }\n    use(v)',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'use := func(u string) {\n'
+                '        cl.Get(u)\n'
+                '    }\n    use(v)',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'use(mid, v)',
+                coll_decl
+                + 'func use('
+                'mid chan [][]*http.Client, '
+                'v string) { use2(mid, v) }\n'
+                'func use2('
+                'mid chan [][]*http.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n',
+            ), 1),
+            (handler(
+                'use(mid, v)',
+                coll_decl
+                + 'func use[T any]('
+                'mid chan [][]*http.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n',
+            ), 1),
+            (handler(
+                'go use(mid, v)', coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'defer use(mid, v)',
+                coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'use(mid, v)',
+                coll_decl
+                + 'func use('
+                'mid chan [][]*http.Client, '
+                'vs ...string) { v := vs[0]\n'
+                '    grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n',
+            ), 1),
+            (handler(
+                'use(v, v)',
+                'var cl *http.Client\n'
+                'func use(a, v string) '
+                '{ cl.Get(v) }\n',
+            ), 1),
+            (handler(
+                'u, x := v, 1\n    _ = x\n'
+                '    use(mid, u)',
+                coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'u := v\n    use(mid, u)',
+                coll_decl + use_decl,
+            ), 1),
+            (handler(
+                'use(mid, "https://example.com")',
+                coll_decl + use_decl,
+            ), 0),
+            (handler(
+                'u := "https://example.com"\n'
+                '    use(mid, u)',
+                coll_decl + use_decl,
+            ), 0),
+            (handler(
+                'v := "https://example.com"\n'
+                '    use(mid, v)',
+                coll_decl + use_decl,
+            ), 0),
+            (handler(
+                'v = "https://example.com"\n'
+                '    use(mid, v)',
+                coll_decl + use_decl,
+            ), 0),
+            (handler(
+                'use(mid, v)',
+                coll_decl
+                + 'func use('
+                'mid chan [][]*http.Client, '
+                'v string) { '
+                'v = "https://example.com"\n'
+                '    grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n',
+            ), 0),
+            (handler(
+                'use(mid, v)',
+                coll_decl
+                + 'func use('
+                'mid chan [][]*http.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged(
+                    'grid',
+                    'cl.Get("https://example.com")',
+                ) + ' }\n',
+            ), 0),
+            (handler(
+                'other.use(mid, v)',
+                coll_decl + use_decl,
+            ), 0),
+            (handler('use(mid, v)', coll_decl), 0),
+            (handler(
+                'use(mid, v)',
+                'var coll []chan [][]*other.Client\n'
+                'var mid = coll[0]\n'
+                'func use(mid chan [][]*other.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n',
+            ), 0),
+            (handler(
+                'use(mid, "v")', coll_decl + use_decl,
+            ), 0),
+            (handler(
+                'use := func(u string) '
+                '{ cl.Get(u) }\n'
+                '    use("https://example.com")',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                's.use(mid, "https://example.com")',
+                coll_decl
+                + 'type S struct{}\n'
+                'func (s S) use('
+                'mid chan [][]*http.Client, '
+                'v string) { grid := <-mid\n'
+                '    ' + ranged('grid') + ' }\n'
+                'var s S\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_struct_literal_field_flagged(self):
+        # A field read straight off a struct
+        # literal — S{CC: cc}.CC[0][0] held
+        # locally, received from directly, or
+        # through a pointer literal — seeded
+        # nothing, so ranging the received
+        # nested collection reached a
+        # request-named target clean, while
+        # holding the literal in a variable, a
+        # helper result, an asserted spelling
+        # and the package-level literal element
+        # flagged; the literal operand was never
+        # read through to the value it sets.
+        # The field read is that value either
+        # way, so each spelling flags, positional,
+        # grouped, named-type, literal-value,
+        # single-collection, client-field,
+        # nested-grid, anonymous, nested-literal,
+        # multiline, embedded, generic, helper,
+        # field and appended values included; an
+        # unknown or unset field value, a
+        # send-only element channel, another
+        # package's element or literal, a fixed
+        # target, a shadow and clean
+        # reassignments stay clean, and assigning
+        # to the literal's field clears nothing
+        # the value itself holds.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        s_decl = (
+            'type S struct { CC [][]chan '
+            '[][]*http.Client }\n'
+            'var cc [][]chan [][]*http.Client\n'
+        )
+        for code, count in (
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 1),
+            (handler(
+                'mid := (&S{CC: cc}).CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 1),
+            (handler(
+                'grid := <-S{CC: cc}.CC[0][0]\n    '
+                + ranged('grid'),
+                s_decl,
+            ), 1),
+            (handler(
+                'mid := S{cc}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 1),
+            (handler(
+                'mid := S{"x", cc}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct {\n'
+                '    Name string\n'
+                '    CC [][]chan [][]*http.Client\n'
+                '}\n'
+                'var cc [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct { CC, DD [][]chan '
+                '[][]*http.Client }\n'
+                'var cc [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{F: cc}.F[0][0]\n    '
+                + recv_mid,
+                'type CC [][]chan [][]*http.Client\n'
+                'type S struct { F CC }\n'
+                'var cc CC\n',
+            ), 1),
+            (handler(
+                'mid := S{CC: [][]chan '
+                '[][]*http.Client{{ch}}}.CC[0][0]\n'
+                '    ' + recv_mid,
+                'type S struct { CC [][]chan '
+                '[][]*http.Client }\n'
+                'var ch chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{Coll: coll}.Coll[0]\n    '
+                + recv_mid,
+                'type S struct { Coll []chan '
+                '[][]*http.Client }\n'
+                'var coll []chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'S{Cl: cl}.Cl.Get(v)',
+                'type S struct { Cl *http.Client }\n'
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                ranged('S{Grid: grid}.Grid'),
+                'type S struct { Grid '
+                '[][]*http.Client }\n'
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := struct{ CC [][]chan '
+                '[][]*http.Client }'
+                '{CC: cc}.CC[0][0]\n    ' + recv_mid,
+                'var cc [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{Inner: T{CC: cc}}'
+                '.Inner.CC[0][0]\n    ' + recv_mid,
+                'type T struct { CC [][]chan '
+                '[][]*http.Client }\n'
+                'type S struct { Inner T }\n'
+                'var cc [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{\n        CC: cc,\n'
+                '    }.CC[0][0]\n    ' + recv_mid,
+                s_decl,
+            ), 1),
+            (handler(
+                'mid := S{Coll: coll}.Coll[0]\n    '
+                + recv_mid,
+                'type Coll []chan [][]*http.Client\n'
+                'type S struct { Coll }\n'
+                'var coll Coll\n',
+            ), 1),
+            (handler(
+                'mid := S[string]{CC: cc}.CC[0][0]\n'
+                '    ' + recv_mid,
+                'type S[T any] struct { CC [][]chan '
+                '[][]*http.Client }\n'
+                'var cc [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'mid := S{CC: mkcc()}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct { CC [][]chan '
+                '[][]*http.Client }\n'
+                'func mkcc() [][]chan '
+                '[][]*http.Client { return nil }\n',
+            ), 1),
+            (handler(
+                'mid := S{CC: t.CC}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl
+                + 'type T struct { CC [][]chan '
+                '[][]*http.Client }\nvar t T\n',
+            ), 1),
+            (handler(
+                'mid := S{CC: append(cc, x)}'
+                '.CC[0][0]\n    ' + recv_mid,
+                s_decl
+                + 'var x []chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'S{CC: cc}.CC = nil\n'
+                '    mid := cc[0][0]\n    ' + recv_mid,
+                s_decl,
+            ), 1),
+            (handler(
+                'mid := S{CC: mystery}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 0),
+            (handler(
+                'mid := S{}.CC[0][0]\n    ' + recv_mid,
+                s_decl,
+            ), 0),
+            (handler(
+                'mid := S{Name: "x"}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct {\n'
+                '    Name string\n'
+                '    CC [][]chan [][]*http.Client\n'
+                '}\n'
+                'var cc [][]chan [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct { CC [][]chan<- '
+                '[][]*http.Client }\n'
+                'var cc [][]chan<- [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                'type S struct { CC [][]chan '
+                '[][]*other.Client }\n'
+                'var cc [][]chan [][]*other.Client\n',
+            ), 0),
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n'
+                '    grid := <-mid\n    '
+                + ranged(
+                    'grid',
+                    'cl.Get("https://example.com")',
+                ),
+                s_decl,
+            ), 0),
+            (handler(
+                'cc := "x"\n'
+                '    mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 0),
+            (handler(
+                'cc = nil\n'
+                '    mid := S{CC: cc}.CC[0][0]\n    '
+                + recv_mid,
+                s_decl,
+            ), 0),
+            (handler(
+                'mid := S{CC: cc}.CC[0][0]\n'
+                '    mid = nil\n    ' + recv_mid,
+                s_decl,
+            ), 0),
+            (handler(
+                'mid := Mystery{CC: cc}.CC[0][0]\n'
+                '    ' + recv_mid,
+                'var cc [][]chan [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'mid := other.S{CC: cc}.CC[0][0]\n'
+                '    ' + recv_mid,
+                s_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

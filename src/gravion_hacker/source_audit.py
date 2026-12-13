@@ -15019,12 +15019,538 @@ def _go_collapse_collection_elements(text: str) -> str:
     return text
 
 
+def _go_struct_field_order(body: str) -> list[str]:
+    """Field names of a struct body in order:
+    grouped names share their declaration, and
+    an embedded type is its own field name."""
+    fields: list[str] = []
+    for declaration in _go_top_level_declarations(body):
+        grouped = re.match(
+            r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+            r"\s+(.+)$",
+            declaration,
+            re.DOTALL,
+        )
+        if grouped is not None and grouped.group(
+            1
+        ).split(",")[0].strip() not in (
+            "chan", "func", "interface", "map", "struct",
+        ):
+            fields.extend(
+                name.strip()
+                for name in grouped.group(1).split(",")
+            )
+            continue
+        embedded = re.fullmatch(
+            r"\*?\s*(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)",
+            declaration,
+        )
+        if embedded is not None:
+            fields.append(embedded.group(1))
+    return fields
+
+
+def _go_collapse_struct_literal_fields(text: str) -> str:
+    """Read a field straight off a struct literal
+    as the value the literal sets it to:
+    S{CC: cc}.CC[0][0] reads as cc[0][0], and
+    (&S{Cl: cl}).Cl.Get(v) as cl.Get(v). Holding
+    the literal in a variable first, a helper
+    result and an asserted spelling already seed
+    that way, and a package-level literal element
+    flags, so the local literal read was the odd
+    one out. Only a locally declared struct type
+    or an anonymous struct literal collapses, a
+    field the literal never sets stays exactly
+    as written, and a value whose reading would
+    change under the suffix that follows — a
+    receive, an address, a dereference or a
+    binary expression — is left alone, as is a
+    field read that is assigned to."""
+    for _pass in range(8):
+        fields_by_type: dict[str, list[str]] = {}
+        conflicted: set[str] = set()
+        for name, body in _go_struct_bodies(text):
+            if name is None:
+                continue
+            fields = _go_struct_field_order(body)
+            if (
+                name in fields_by_type
+                and fields_by_type[name] != fields
+            ):
+                conflicted.add(name)
+            else:
+                fields_by_type[name] = fields
+        for name in conflicted:
+            fields_by_type.pop(name, None)
+        candidates: list[tuple[int, int, list[str]]] = []
+        if fields_by_type:
+            named = re.compile(
+                r"(?<![\w.])("
+                + "|".join(
+                    re.escape(name)
+                    for name in sorted(fields_by_type)
+                )
+                + r")\b\s*(?:\[[^\]]*\])?\s*\{"
+            )
+            for match in named.finditer(text):
+                candidates.append((
+                    match.start(),
+                    match.end() - 1,
+                    fields_by_type[match.group(1)],
+                ))
+        for match in re.finditer(r"\bstruct\s*\{", text):
+            balanced = _go_balanced_braces(
+                text, match.end()
+            )
+            if balanced is None:
+                continue
+            probe = balanced[1]
+            while probe < len(text) and text[probe] in " \t":
+                probe += 1
+            if probe < len(text) and text[probe] == "{":
+                candidates.append((
+                    match.start(),
+                    probe,
+                    _go_struct_field_order(balanced[0]),
+                ))
+        if not candidates:
+            break
+        candidates.sort()
+        out: list[str] = []
+        pos = 0
+        rewrote = False
+        for start, brace, fields in candidates:
+            if start < pos:
+                continue
+            span = _go_balanced(text, brace, "{", "}")
+            if not span.endswith("}"):
+                continue
+            end = brace + len(span)
+            before = text[:start].rstrip()
+            effective = start
+            probe = end
+            while probe < len(text) and text[probe] in " \t":
+                probe += 1
+            if probe < len(text) and text[probe] == ")":
+                if before.endswith("(&"):
+                    effective = len(before) - 2
+                elif before.endswith("("):
+                    effective = len(before) - 1
+                else:
+                    continue
+                probe += 1
+                while (
+                    probe < len(text)
+                    and text[probe] in " \t"
+                ):
+                    probe += 1
+            elif before.endswith("&"):
+                continue
+            field_match = re.match(
+                r"\.\s*([A-Za-z_]\w*)", text[probe:]
+            )
+            if field_match is None:
+                continue
+            field = field_match.group(1)
+            field_end = probe + field_match.end()
+            if re.match(
+                r"\s*(?:\[[^\]]*\]\s*)*"
+                r"(?:\+=|-=|\*=|/=(?!=)|=(?!=))",
+                text[field_end:],
+            ):
+                continue
+            entries = [
+                entry.strip()
+                for entry in _go_split_args(span[1:-1])
+                if entry.strip()
+            ]
+            if not entries:
+                continue
+            keyed: dict[str, str] = {}
+            positional: list[str] = []
+            for entry in entries:
+                key = re.match(
+                    r"^([A-Za-z_]\w*)\s*:(?!=)\s*(.+)$",
+                    entry,
+                    re.DOTALL,
+                )
+                if key is not None:
+                    keyed[key.group(1)] = key.group(2)
+                else:
+                    positional.append(entry)
+            if keyed:
+                value = keyed.get(field)
+            elif field in fields:
+                index = fields.index(field)
+                value = (
+                    positional[index]
+                    if index < len(positional)
+                    else None
+                )
+            else:
+                value = None
+            if value is None:
+                continue
+            value = value.strip()
+            if value.startswith(
+                ("<-", "&", "*", "!", "-", "+")
+            ):
+                continue
+            depth = 0
+            quote: str | None = None
+            binary = False
+            index = 0
+            while index < len(value):
+                char = value[index]
+                if quote is not None:
+                    if char == "\\" and quote != "`":
+                        index += 1
+                    elif char == quote:
+                        quote = None
+                elif char in "\"'`":
+                    quote = char
+                elif char in "([{":
+                    depth += 1
+                elif char in ")]}":
+                    depth -= 1
+                elif depth == 0 and (
+                    char in "+/%"
+                    or (
+                        char == "-"
+                        and (index == 0 or value[index - 1] != "<")
+                    )
+                ):
+                    binary = True
+                    break
+                index += 1
+            if binary:
+                continue
+            out.append(text[pos:effective])
+            out.append(value)
+            pos = field_end
+            rewrote = True
+        out.append(text[pos:])
+        text = "".join(out)
+        if not rewrote:
+            break
+    return text
+
+
+def _go_helper_param_taint(
+    text: str,
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Helper parameters that a call site fills
+    with request data, by helper name, split
+    into declared helpers and closures. A target
+    chosen by the request and handed to a helper
+    — use(mid, v), use(cl, v), s.use(mid, v) —
+    reaches the sink inside the helper exactly
+    as it would in the caller, while the same
+    sink spelled in the caller flags; the
+    parameter seeded nothing, so the helper body
+    audited clean. Only a string-shaped parameter
+    seeds, a fixed or cleaned argument seeds
+    nothing, and a name declared with conflicting
+    parameters is dropped rather than guessed.
+    The scan repeats so a helper handing its own
+    tainted parameter on to another helper seeds
+    that parameter too."""
+    def parse_params(
+        inner: str,
+    ) -> list[tuple[str | None, str]]:
+        params: list[tuple[str | None, str]] = []
+        pending: list[str] = []
+        for part in _go_split_args(inner):
+            part = part.strip()
+            if not part:
+                continue
+            if re.fullmatch(r"[A-Za-z_]\w*", part):
+                pending.append(part)
+                continue
+            typed = re.match(
+                r"^([A-Za-z_]\w*)\s+(.+)$",
+                part,
+                re.DOTALL,
+            )
+            if typed is not None and typed.group(1) not in (
+                "chan", "func", "interface", "map",
+                "struct",
+            ):
+                for name in pending:
+                    params.append((name, typed.group(2)))
+                pending = []
+                params.append(
+                    (typed.group(1), typed.group(2))
+                )
+                continue
+            for name in pending:
+                params.append((None, name))
+            pending = []
+            params.append((None, part))
+        for name in pending:
+            params.append((None, name))
+        return params
+
+    helpers: dict[
+        str, tuple[str, tuple[tuple[str | None, str], ...]]
+    ] = {}
+    conflicted: set[str] = set()
+
+    def register(name: str, kind: str, inner: str) -> None:
+        entry = (kind, tuple(parse_params(inner)))
+        if name in helpers and helpers[name] != entry:
+            conflicted.add(name)
+        else:
+            helpers[name] = entry
+
+    for match in re.finditer(
+        r"\bfunc\s+(?:\(([^)]*)\)\s*)?"
+        r"([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        register(
+            match.group(2),
+            "method" if match.group(1) is not None
+            else "plain",
+            balanced[0],
+        )
+    for match in re.finditer(
+        r"(?<![\w.])([A-Za-z_]\w*)\s*(?::=|=)\s*"
+        r"func\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(text, match.end())
+        if balanced is None:
+            continue
+        register(match.group(1), "closure", balanced[0])
+    for name in conflicted:
+        helpers.pop(name, None)
+    if not helpers:
+        return {}, {}
+
+    def seedable(type_text: str) -> bool:
+        type_text = type_text.strip()
+        if type_text.startswith("..."):
+            type_text = type_text[3:].strip()
+        return bool(re.fullmatch(
+            r"string|\[\]byte|\[\]string|any"
+            r"|interface\s*\{\s*\}"
+            r"|\*?\s*(?:url\.URL|[A-Za-z_]\w*"
+            r"(?:\.[A-Za-z_]\w*)?)",
+            type_text,
+        ))
+
+    stripped = _GO_STRING_LITERAL.sub(
+        lambda match: '""' + "\n" * match.group(0).count(
+            "\n"
+        ),
+        text,
+    )
+    seeded: dict[str, set[str]] = {
+        name: set() for name in helpers
+    }
+    for _round in range(3):
+        tainted: set[str] = set()
+        grew = False
+        for line in stripped.splitlines():
+            for statement in _go_statements(line):
+                stmt = statement.strip().lstrip("{}").strip()
+                if not stmt:
+                    continue
+                decl = re.match(
+                    r"func\s+(?:\([^)]*\)\s*)?"
+                    r"([A-Za-z_]\w*)\s*"
+                    r"(?:\[[^\]]*\])?\s*\(",
+                    stmt,
+                )
+                if decl is not None:
+                    tainted = set(
+                        seeded.get(decl.group(1), ())
+                    )
+                    brace = _go_body_brace_index(stmt)
+                    if brace < 0:
+                        continue
+                    stmt = stmt[brace + 1:].strip()
+                    if not stmt:
+                        continue
+                closure = re.match(
+                    r"([A-Za-z_]\w*)\s*(?::=|=)\s*func\s*\(",
+                    stmt,
+                )
+                if closure is not None:
+                    tainted |= seeded.get(
+                        closure.group(1), ()
+                    )
+                for name, (kind, params) in helpers.items():
+                    if name not in stmt or not params:
+                        continue
+                    if kind == "method":
+                        pattern = (
+                            r"\.\s*" + re.escape(name)
+                            + r"\s*(?:\[[^\]]*\])?\s*\("
+                        )
+                    else:
+                        pattern = (
+                            r"(?<![\w.])" + re.escape(name)
+                            + r"\s*(?:\[[^\]]*\])?\s*\("
+                        )
+                    for call in re.finditer(pattern, stmt):
+                        balanced = _go_balanced_parens(
+                            stmt, call.end()
+                        )
+                        if balanced is None:
+                            continue
+                        args = [
+                            arg.strip()
+                            for arg in _go_split_args(
+                                balanced[0]
+                            )
+                            if arg.strip()
+                        ]
+                        variadic = params[-1][1].strip(
+                        ).startswith("...")
+                        for index, arg in enumerate(args):
+                            slot = index
+                            if slot >= len(params):
+                                if not variadic:
+                                    continue
+                                slot = len(params) - 1
+                            param_name, param_type = (
+                                params[slot]
+                            )
+                            if (
+                                param_name is None
+                                or param_name == "_"
+                                or not seedable(param_type)
+                            ):
+                                continue
+                            if _go_rhs_taint(
+                                arg, tainted, set()
+                            )[0] and param_name not in (
+                                seeded[name]
+                            ):
+                                seeded[name].add(param_name)
+                                grew = True
+                ranged = re.match(
+                    r"for\s+([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)?)\s*"
+                    r":?=\s*range\s+(.+)$",
+                    stmt,
+                )
+                if ranged is not None:
+                    names = [
+                        name.strip()
+                        for name in ranged.group(1).split(
+                            ","
+                        )
+                    ]
+                    if _go_rhs_taint(
+                        ranged.group(2), tainted, set()
+                    )[0]:
+                        tainted.add(names[-1])
+                    else:
+                        for name in names:
+                            tainted.discard(name)
+                    continue
+                body = re.sub(
+                    r"^(?:if|for|switch)\s+", "", stmt
+                )
+                assign = re.match(
+                    r"^(?:var\s+)?([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)\s*"
+                    r"(?::=|=(?!=))\s*(.+)$",
+                    body,
+                    re.DOTALL,
+                )
+                if assign is None and body.startswith("var "):
+                    assign = re.match(
+                        r"^var\s+([A-Za-z_]\w*"
+                        r"(?:\s*,\s*[A-Za-z_]\w*)*)\s+"
+                        r"[^=]+?=\s*(.+)$",
+                        body,
+                        re.DOTALL,
+                    )
+                    if assign is None:
+                        declared = re.match(
+                            r"^var\s+([A-Za-z_]\w*"
+                            r"(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+                            body,
+                        )
+                        if declared is not None:
+                            for name in declared.group(
+                                1
+                            ).split(","):
+                                tainted.discard(
+                                    name.strip()
+                                )
+                        continue
+                if assign is None:
+                    continue
+                names = [
+                    name.strip()
+                    for name in assign.group(1).split(",")
+                ]
+                rhs = assign.group(2)
+                parts = [
+                    part.strip()
+                    for part in _go_split_args(rhs)
+                ]
+                if len(parts) == len(names):
+                    pairs = list(zip(names, parts, strict=True))
+                elif len(parts) == 1 and len(names) > 1:
+                    pairs = [(names[0], rhs)] + [
+                        (name, "") for name in names[1:]
+                    ]
+                else:
+                    pairs = [(name, rhs) for name in names]
+                for name, part in pairs:
+                    if name == "_":
+                        continue
+                    if part and _go_rhs_taint(
+                        part, tainted, set()
+                    )[0]:
+                        tainted.add(name)
+                    else:
+                        tainted.discard(name)
+        if not grew:
+            break
+    declared = {
+        name: names
+        for name, names in seeded.items()
+        if names and helpers[name][0] != "closure"
+    }
+    closures = {
+        name: names
+        for name, names in seeded.items()
+        if names and helpers[name][0] == "closure"
+    }
+    return declared, closures
+
+
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_strip_all_comments(text)
     text = _go_join_split_declarations(text)
     text = _go_tighten_spaced_selectors(text)
+    text = _go_collapse_struct_literal_fields(text)
     text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)
+    helper_param_taint, closure_param_taint = (
+        _go_helper_param_taint(text)
+    )
+    closure_assign = None
+    if closure_param_taint:
+        closure_assign = re.compile(
+            r"(?<![\w.])("
+            + "|".join(
+                re.escape(name)
+                for name in sorted(closure_param_taint)
+            )
+            + r")\s*(?::=|=)\s*func\s*\("
+        )
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
     tainted: set[str] = set()
@@ -21901,6 +22427,22 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) and not _go_is_closure_literal_start(line):
             tainted = set()
             url_tainted = set()
+            decl_match = re.match(
+                r"^\s*func\s+(?:\([^)]*\)\s*)?"
+                r"([A-Za-z_]\w*)",
+                line,
+            )
+            if decl_match is not None:
+                # A helper handed request data at
+                # its call site holds that data in
+                # its parameter for the whole body,
+                # so the sink inside it flags
+                # exactly as the caller's would.
+                for param_name in helper_param_taint.get(
+                    decl_match.group(1), ()
+                ):
+                    tainted.add(param_name)
+                    url_tainted.add(param_name)
             decoder_vars = set()
             reader_vars = set()
             template_vars = set()
@@ -22669,6 +23211,21 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 clear_name(name)
                 tainted.discard(name)
                 url_tainted.discard(name)
+        if closure_assign is not None:
+            closure_match = closure_assign.search(line)
+            if closure_match is not None:
+                # A closure handed request data at
+                # its call site holds that data in
+                # its parameter for the whole body,
+                # exactly as a declared helper does;
+                # seeding rides after the bound-name
+                # clearing above, which would
+                # otherwise drop the parameter again.
+                for param_name in closure_param_taint[
+                    closure_match.group(1)
+                ]:
+                    tainted.add(param_name)
+                    url_tainted.add(param_name)
         for param_name, param_kind, param_coll in (
             _go_closure_network_kinds(
                     line, alias_kinds, embedded_type_map,

@@ -3,6 +3,79 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Helper parameter taint audited clean
+
+Request data handed to a helper as an
+argument seeded nothing in the helper, so
+the sink inside it reached a
+request-named target clean, while the
+same sink in the caller and a helper
+reading the request itself flagged; the
+parameter was never tainted by its call
+site.
+
+- Rejected: `use(mid, v)` with `v` read
+  from the request and `grid := <-mid`
+  ranged inside `use` reported nothing;
+  `use(cl, v)`, `use(v)`, `s.use(mid, v)`
+  and a closure called the same way
+  seeded nothing the same way.
+- Corrected: a string-shaped parameter a
+  call site fills with request data holds
+  that data for the whole body, direct,
+  concatenated, chained, generic,
+  variadic, grouped, go and defer
+  spellings included, so each spelling
+  flags while a fixed or cleaned
+  argument, a shadow, a reassigned
+  parameter, a fixed target, another
+  package's call, an unknown helper and
+  another package's client stay clean.
+  Pinned by
+  `test_source_go_helper_param_taint_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the request data
+crossed a helper boundary before it
+reached the sink.
+
+## 2026-12-14 — Struct literal field audited clean
+
+A field read straight off a struct
+literal, held locally or received from
+directly, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while
+holding the literal in a variable, a
+helper result, an asserted spelling and
+the package-level literal element
+flagged; the literal operand was never
+read through to the value it sets.
+
+- Rejected: `mid := S{CC: cc}.CC[0][0]`
+  and ranging the received nested
+  collection reported nothing; the
+  pointer literal, direct receive,
+  positional, anonymous and nested
+  literal spellings seeded nothing the
+  same way.
+- Corrected: the field read is the value
+  the literal sets either way, so each
+  spelling flags while an unknown or
+  unset field value, a send-only element
+  channel, another package's element or
+  literal, a fixed target, a shadow and
+  clean reassignments stay clean, and
+  assigning to the literal's field clears
+  nothing the value itself holds. Pinned
+  by
+  `test_source_go_struct_literal_field_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+read off a struct literal before its
+element channel was held.
+
 ## 2026-12-14 — Package make element audited clean
 
 A channel taken as an element of a made
