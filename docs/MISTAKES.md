@@ -5232,3 +5232,76 @@ Rule: who chooses the target decides the
 finding, not whether the nested
 collection was received or ranged out of
 its channel.
+
+## 2026-12-13 — Package collection element audited clean
+
+A channel taken as an element of a
+channel collection, then held in a
+package-level var and received from in a
+body, seeded nothing, so ranging the
+received nested collection reached a
+request-named target clean, while the
+same element held locally, and an element
+of a received collection held in a
+package var, flagged; only the plain
+channel families read a bare package
+collection element, and no family read
+the field, helper or asserted spellings.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with
+  `var mid = coll[0]` and `grid := <-mid`
+  and ranging `grid` then its row and
+  `cl.Get(v)` after a request read
+  reported nothing; the field, helper,
+  asserted, named, map, array, dialer,
+  interface, comma-ok, copy, embedded and
+  receive-only spellings seeded nothing
+  the same way.
+- Corrected: taking the element hands
+  over the channel itself either way, so
+  each spelling flags while a send-only
+  element channel, another package's
+  element, an unknown collection, field
+  or helper, a fixed target, a shadow and
+  clean reassignments stay clean. Pinned
+  by
+  `test_source_go_package_collection_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element channel
+was held in a package-level var before it
+was received from.
+
+## 2026-12-13 — Pointer to a channel audited clean
+
+A pointer to a channel seeded nothing,
+so receiving from the dereferenced
+pointer, ranging it, or holding the
+dereferenced channel reached a
+request-named target clean, while the
+plain channel spelling flagged; no
+channel type or expression reading
+stripped the pointer.
+
+- Rejected: `var pch *chan
+  [][]*http.Client` with `grid := <-*pch`
+  and ranging `grid` then its row and
+  `cl.Get(v)` after a request read
+  reported nothing; the field, helper,
+  asserted, named, map, dialer, interface,
+  copy, receive-only, double-pointer and
+  pointer-to-collection spellings seeded
+  nothing the same way.
+- Corrected: dereferencing hands over the
+  channel itself either way, so each
+  spelling flags while a send-only
+  channel, another package's element, an
+  unknown pointer, a fixed target, a
+  shadow and clean reassignments stay
+  clean. Pinned by
+  `test_source_go_pointer_channel_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel was
+reached through a pointer.

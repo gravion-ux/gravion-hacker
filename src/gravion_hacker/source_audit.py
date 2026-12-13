@@ -7416,7 +7416,22 @@ def _go_package_received_element_name(rhs):
     )
     if element is None:
         return None
-    operand = element.group(1).strip()
+    return _go_element_operand(element.group(1))
+
+
+def _go_element_operand(operand):
+    """Collection operand an element read takes
+    from, as (name, spelling): a plain name, a
+    field path, a helper call, a field of a
+    helper result or asserted value, or an
+    asserted collection type. Anything else
+    names no remembered collection."""
+    operand = operand.strip()
+    while operand.startswith("(") and operand.endswith(")"):
+        inner = operand[1:-1].strip()
+        if ".(" in inner:
+            break
+        operand = inner
     if re.fullmatch(
         r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*", operand
     ):
@@ -7442,6 +7457,35 @@ def _go_package_received_element_name(rhs):
     ):
         return field.group(1), "field"
     return None
+
+
+def _go_package_element_name(rhs):
+    """Channel a package initializer takes as
+    an element of a channel collection, as
+    (name, spelling): coll[0], s.Coll[0],
+    mkc()[0], mk().Coll[0] and the asserted
+    spellings alike hand over the element
+    channel itself, so receiving from it
+    later hands over the same value as
+    receiving from the element in one line.
+    A received collection is no plain
+    element read here; anything else takes
+    no such element."""
+    value = rhs.strip().rstrip(",").strip()
+    while value.startswith("(") and value.endswith(")"):
+        inner = value[1:-1].strip()
+        if ".(" in inner:
+            break
+        value = inner
+    element = re.fullmatch(
+        r"(.+)\[[^\]:]*\]", value, re.DOTALL
+    )
+    if element is None:
+        return None
+    operand = element.group(1).strip()
+    if "<-" in operand or "{" in operand:
+        return None
+    return _go_element_operand(operand)
 
 
 def _go_scalar_expr_entry(
@@ -7782,6 +7826,9 @@ def _go_package_channel_vars(
     collection: bool = False,
     element=None,
     cross_element=None,
+    cross_element_field=None,
+    cross_element_helper=None,
+    cross_element_parse=None,
     cross_receive=None,
     cross_receive2=None,
     cross_receive2_element=None,
@@ -7835,7 +7882,7 @@ def _go_package_channel_vars(
         asserted = _go_asserted_type(value)
         if asserted is not None:
             return settled(parse(asserted))
-        bare = value.lstrip("&").strip()
+        bare = value.lstrip("&*").strip()
         if re.fullmatch(r"[A-Za-z_]\w*", bare):
             return known.get(bare)
         # The operand of a receive, element read
@@ -7915,15 +7962,39 @@ def _go_package_channel_vars(
                     return cross_received_element.get(
                         recv_name
                     )
-        if index == 0 and cross_element:
-            element_read = re.fullmatch(
-                operand + r"\s*\[[^\]:]*\]", bare
-            )
+        if index == 0 and (
+            cross_element or cross_element_field
+            or cross_element_helper
+            or cross_element_parse
+        ):
+            # An element of a channel collection
+            # held in a package var — var mid =
+            # coll[0], s.Coll[0], mkc()[0] or an
+            # asserted collection's element — is
+            # the channel itself, so it binds the
+            # pair of the collection it was taken
+            # from, plain, field, helper or
+            # asserted alike.
+            element_read = _go_package_element_name(bare)
             if element_read is not None:
-                return cross_element.get(
-                    element_read.group(1)
-                    or element_read.group(2)
-                )
+                elem_name, elem_spelling = element_read
+                if elem_spelling == "field":
+                    if cross_element_field:
+                        return cross_element_field.get(
+                            elem_name
+                        )
+                elif elem_spelling == "helper":
+                    if cross_element_helper:
+                        return cross_element_helper.get(
+                            elem_name
+                        )
+                elif elem_spelling == "asserted":
+                    if cross_element_parse:
+                        return settled(
+                            cross_element_parse(elem_name)
+                        )
+                elif cross_element:
+                    return cross_element.get(elem_name)
         if is_collection:
             sliced = re.fullmatch(
                 operand + r"\s*\[[^\]]*:[^\]]*\]",
@@ -9405,6 +9476,7 @@ def _go_channel_element_kinds(
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
+    value = value.lstrip("*").strip()
     named = (channel_type_map or {}).get(value)
     if named is not None:
         return named
@@ -9511,6 +9583,7 @@ def _go_channel_collection_element_kinds(
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
+    value = value.lstrip("*").strip()
     named = (collection_type_map or {}).get(value)
     if named is not None:
         return named
@@ -11735,6 +11808,7 @@ def _go_channel_method_value(
         if inner.startswith("func"):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (channel_type_map or {}).get(value)
     if named is not None:
         return named
@@ -11813,6 +11887,7 @@ def _go_channel_collection_method_value(
         if inner.startswith("func"):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (collection_type_map or {}).get(value)
     if named is not None:
         return named
@@ -11942,6 +12017,7 @@ def _go_channel_channel_inner(typ, outer_type_map):
         if inner.startswith(("func", "interface", "struct")):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (outer_type_map or {}).get(value)
     if named is not None:
         return named
@@ -12028,6 +12104,7 @@ def _go_deep_channel_collection_type(
         if inner.startswith(("func", "interface", "struct")):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (collection_type_map or {}).get(value)
     if named is not None:
         return named
@@ -12332,6 +12409,7 @@ def _go_channel_interface_methods(
         if inner.startswith(("interface", "struct")):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (channel_type_map or {}).get(value)
     if named is not None:
         return named
@@ -12417,6 +12495,7 @@ def _go_channel_collection_interface_methods(
         if inner.startswith(("interface", "struct")):
             break
         value = inner
+    value = value.lstrip("*").strip()
     named = (collection_type_map or {}).get(value)
     if named is not None:
         return named
@@ -12508,6 +12587,7 @@ def _go_channel_channel_collection_element_kinds(
     value = typ.strip().rstrip(",").strip()
     while value.startswith("(") and value.endswith(")"):
         value = value[1:-1].strip()
+    value = value.lstrip("*").strip()
     named = (collection_type_map or {}).get(value)
     if named is not None:
         return named
@@ -15555,14 +15635,75 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     # A package channel var may itself be
     # received from a package outer channel
     # holding one, double-received through a
-    # package triple outer, or received as a
+    # package triple outer, received as a
     # collection from a package channel
-    # holding one.
+    # holding one, or taken as an element of
+    # a channel collection, plain, field,
+    # helper or asserted alike.
+    def element_helper(helper_map):
+        return {
+            name: (entry[0], entry[1])
+            for name, entry in helper_map.items()
+            if entry[2] == 0
+        }
+
+    package_nested_channel_channel_channel_vars = (
+        _go_package_channel_vars(
+            text,
+            lambda typ: (
+                parse_nested_channel_channel_channel(typ)
+            ),
+            helper_nested_channel_channel_channel_kinds,
+            cross_element=(
+                package_nested_channel_channel_channel_collection_vars
+            ),
+            cross_element_field=(
+                nested_channel_channel_channel_collection_field_name_kinds
+            ),
+            cross_element_helper=element_helper(
+                helper_nested_channel_channel_channel_collection_kinds
+            ),
+            cross_element_parse=(
+                parse_nested_channel_channel_channel_collection
+            ),
+        )
+    )
+    package_nested_chan_collection_vars = (
+        _go_package_channel_vars(
+            text,
+            lambda typ: parse_nested_chan_collection(typ),
+            helper_nested_chan_collection_kinds,
+            cross_element=(
+                package_nested_chan_collection_collection_vars
+            ),
+            cross_element_field=(
+                nested_chan_collection_collection_field_name_kinds
+            ),
+            cross_element_helper=element_helper(
+                helper_nested_chan_collection_collection_kinds
+            ),
+            cross_element_parse=(
+                parse_nested_chan_collection_collection
+            ),
+        )
+    )
     package_nested_channel_channel_vars = (
         _go_package_channel_vars(
             text,
             lambda typ: parse_nested_channel_channel(typ),
             helper_nested_channel_channel_kinds,
+            cross_element=(
+                package_nested_channel_channel_collection_vars
+            ),
+            cross_element_field=(
+                nested_channel_channel_collection_field_name_kinds
+            ),
+            cross_element_helper=element_helper(
+                helper_nested_channel_channel_collection_kinds
+            ),
+            cross_element_parse=(
+                parse_nested_channel_channel_collection
+            ),
             cross_receive=(
                 package_nested_channel_channel_channel_vars
             ),
@@ -15574,6 +15715,18 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     package_nested_channel_vars = _go_package_channel_vars(
         text, lambda typ: parse_nested_channel(typ),
         helper_nested_channel_kinds,
+        cross_element=(
+            package_nested_channel_collection_vars
+        ),
+        cross_element_field=(
+            nested_channel_collection_field_name_kinds
+        ),
+        cross_element_helper=element_helper(
+            helper_nested_channel_collection_kinds
+        ),
+        cross_element_parse=(
+            parse_nested_channel_collection
+        ),
         cross_receive=package_nested_channel_channel_vars,
         cross_receive2=(
             package_nested_channel_channel_channel_vars
@@ -15600,13 +15753,9 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         cross_received_element_field=(
             nested_chan_collection_field_name_kinds
         ),
-        cross_received_element_helper={
-            name: (entry[0], entry[1])
-            for name, entry in (
-                helper_nested_chan_collection_kinds.items()
-            )
-            if entry[2] == 0
-        },
+        cross_received_element_helper=element_helper(
+            helper_nested_chan_collection_kinds
+        ),
         cross_received_element_parse=(
             parse_nested_chan_collection
         ),
@@ -15836,6 +15985,20 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         receive_fn=None, coll_expr_fn=None,
         gate_fallback=False,
     ):
+        # Dereferencing a pointer to a channel
+        # hands over the channel itself, so
+        # *pch, *s.Pch and *mk() classify as
+        # the channel they point at.
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return deep_channel_expr(
+                deref.lstrip("*").strip(), scan, gates,
+                coll_scan, coll_gates, field_map,
+                coll_field_map, parse, type_map,
+                helper, coll_parse, coll_type_map,
+                coll_helper, receive_fn, coll_expr_fn,
+                gate_fallback=gate_fallback,
+            )
         value = expr.strip().rstrip(",").strip()
         value = value.rstrip("{:").strip()
         while value.startswith("(") and value.endswith(")"):
@@ -16337,6 +16500,52 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         0: 12, 2: 16, 4: 20,
         6: 24, 8: 26, 10: 28,
     }
+    cross_element_field_source = {
+        0: channel_collection_field_name_kinds,
+        2: interface_channel_collection_field_name_methods,
+        4: method_value_channel_collection_field_name_kinds,
+        6: channel_channel_collection_field_name_kinds,
+        8: (
+            interface_channel_channel_collection_field_name_methods
+        ),
+        10: (
+            method_value_channel_channel_collection_field_name_kinds
+        ),
+        12: triple_channel_collection_field_name_kinds,
+        14: chan_collection_collection_field_name_kinds,
+        16: (
+            interface_triple_channel_collection_field_name_methods
+        ),
+        18: (
+            interface_chan_collection_collection_field_name_methods
+        ),
+        20: (
+            method_value_triple_channel_collection_field_name_kinds
+        ),
+        22: (
+            method_value_chan_collection_collection_field_name_kinds
+        ),
+        24: quad_channel_collection_field_name_kinds,
+        26: (
+            interface_quad_channel_collection_field_name_methods
+        ),
+        28: (
+            method_value_quad_channel_collection_field_name_kinds
+        ),
+    }
+    # Only a package element read can seed a
+    # cross-store element var, so settling a
+    # spec with no matching read is skipped.
+    package_element_reads = set()
+    for _names, _type, decl_rhs in (
+        _go_package_var_declarations(text)
+    ):
+        for part in _go_split_args(decl_rhs):
+            read = _go_package_element_name(part)
+            if read is not None:
+                package_element_reads.add(
+                    (read[1], read[0])
+                )
     for _ in range(len(channel_var_specs) + 1):
         changed = False
         for spec_index, (
@@ -16344,6 +16553,23 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         ) in enumerate(channel_var_specs):
             cross_element = (
                 package_channel_vars[spec_index + 1]
+                if spec_index % 2 == 0
+                else None
+            )
+            cross_element_field = (
+                cross_element_field_source.get(spec_index)
+            )
+            cross_element_helper = (
+                element_helper(
+                    channel_var_specs[spec_index + 1][1]
+                )
+                if spec_index % 2 == 0
+                else None
+            )
+            cross_element_parse = (
+                channel_type_parser(
+                    channel_var_specs[spec_index + 1][0]
+                )
                 if spec_index % 2 == 0
                 else None
             )
@@ -16368,8 +16594,33 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 if receive2_source is not None
                 else None
             )
+            cross_relevant = any(
+                (
+                    spelling == "plain"
+                    and cross_element
+                    and name in cross_element
+                )
+                or (
+                    spelling == "field"
+                    and cross_element_field
+                    and name in cross_element_field
+                )
+                or (
+                    spelling == "helper"
+                    and cross_element_helper
+                    and name in cross_element_helper
+                )
+                or (
+                    spelling == "asserted"
+                    and cross_element_parse
+                )
+                for spelling, name in (
+                    package_element_reads
+                )
+            )
             if not (
-                cross_element or cross_receive
+                cross_relevant
+                or cross_receive
                 or cross_receive2
                 or cross_receive2_element
             ):
@@ -16390,6 +16641,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
                 collection=is_collection,
                 element=element,
                 cross_element=cross_element,
+                cross_element_field=cross_element_field,
+                cross_element_helper=(
+                    cross_element_helper
+                ),
+                cross_element_parse=cross_element_parse,
                 cross_receive=cross_receive,
                 cross_receive2=cross_receive2,
                 cross_receive2_element=(
@@ -17193,6 +17449,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         append onto one or of a channel, a slice
         of one, or a conversion to a collection
         type name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return channel_collection_expr_kinds(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17306,6 +17567,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         channel type, a helper returning a channel,
         an asserted channel, or a conversion to a
         channel type name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return channel_expr_kinds(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17382,6 +17648,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         """Interface methods an element channel of
         a collection-of-channels expression
         receives, if it is one."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return interface_channel_collection_expr_methods(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17516,6 +17787,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         returning a channel, an asserted channel,
         an element of a collection of channels, or
         a conversion to a channel type name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return interface_channel_expr_methods(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17592,6 +17868,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         a helper returning one, an append onto one
         or of a channel, a slice of one, or a
         conversion to a collection type name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return method_value_channel_collection_expr(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17707,6 +17988,11 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         channel, an asserted channel, an element of
         a collection of channels, or a conversion
         to a channel type name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return method_value_channel_expr(
+                deref.lstrip("*").strip()
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17799,6 +18085,14 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         outer type, a helper returning one,
         or a conversion to an outer type
         name."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return _outer_channel_expr(
+                deref.lstrip("*").strip(), var_store,
+                field_store, field_name_map,
+                collection_fn, parse_type, type_map,
+                helper_map,
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
@@ -17853,6 +18147,13 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
         """Pair an element outer channel of a
         collection-of-outer-channels
         expression receives, if it is one."""
+        deref = expr.strip()
+        if deref.startswith("*"):
+            return _outer_channel_collection_expr(
+                deref.lstrip("*").strip(), var_store,
+                field_store, field_name_map, outer_fn,
+                parse_type, type_map, helper_map,
+            )
         value = expr.strip().rstrip(",").strip()
         while value.startswith("(") and value.endswith(")"):
             inner = value[1:-1].strip()
