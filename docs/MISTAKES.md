@@ -5454,3 +5454,83 @@ Rule: who chooses the target decides the
 finding, not whether the collection was
 spelled as a literal before its element
 channel was held in a package-level var.
+
+## 2026-12-13 — Package pointer element audited clean
+
+A channel taken as an element of a
+dereferenced pointer to a channel
+collection, then held in a package-level
+var and received from in a body, seeded
+nothing, so ranging the received nested
+collection reached a request-named target
+clean, while the same element held locally
+from a package pointer and the unpointed
+package element flagged; the package
+element reading never read past the
+leading * or & on the operand.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with
+  `var pcoll = &coll` and
+  `var mid = (*pcoll)[0]` and
+  `grid := <-mid` and ranging `grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; the double
+  pointer, array address, slice, field and
+  literal address, helper result, sliced
+  and appended spellings seeded nothing
+  the same way.
+- Corrected: dereferencing a pointer to
+  the collection, or taking an array's
+  address, hands over the same elements
+  either way, so each spelling flags while
+  an unknown pointer, a send-only element
+  channel, another package's element, a
+  fixed target, a shadow and clean
+  reassignments stay clean. Pinned by
+  `test_source_go_package_pointer_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection was
+reached through a pointer before its
+element channel was held in a
+package-level var.
+
+## 2026-12-13 — Commented package element audited clean
+
+A comment riding inside the package
+declaration that holds a channel
+collection element seeded nothing, so
+ranging the received nested collection
+reached a request-named target clean,
+while the same element held locally and
+the uncommented package element flagged;
+the package seeding read the raw text
+while the body walk stripped comments, so
+the two halves of the audit disagreed on
+what a comment is.
+
+- Rejected: `var coll []chan
+  [][]*http.Client` with
+  `/* held */ var mid = coll[0]` and
+  `grid := <-mid` and ranging `grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; a comment between
+  the var name and =, between the
+  collection and its index, and inside the
+  collection type seeded nothing the same
+  way.
+- Corrected: comments are stripped once
+  for the whole pass, line count kept, so
+  each spelling flags while a declaration
+  or sink written inside a comment, a
+  send-only element channel, another
+  package's element, a fixed target and a
+  shadow stay clean, and comment markers
+  inside a string stay literal. Pinned by
+  `test_source_go_commented_package_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a comment rides
+inside the declaration that holds the
+element channel.

@@ -5936,6 +5936,31 @@ def _go_strip_comments(
     return "".join(out), False, quote == "`"
 
 
+def _go_strip_all_comments(text: str) -> str:
+    """Remove comments from a whole Go source,
+    line by line with block-comment and
+    raw-string state carried across lines, so
+    a comment riding inside a package
+    declaration — /* held */ var mid =
+    coll[0], var mid /*x*/ = coll[0], a
+    comment inside the collection type —
+    seeds exactly as the uncommented
+    spelling does, and a sink written inside
+    a comment flags nothing. Line count is
+    preserved, so finding line numbers are
+    unchanged; comment markers inside string,
+    raw-string and rune literals stay intact."""
+    lines = []
+    in_block = False
+    in_raw = False
+    for raw_line in text.split("\n"):
+        code, in_block, in_raw = _go_strip_comments(
+            raw_line, in_block, in_raw
+        )
+        lines.append(code)
+    return "\n".join(lines)
+
+
 def _go_statements(line: str) -> list[str]:
     """Split a Go line into `;`-separated statements, keeping
     semicolons inside string, raw-string and rune literals
@@ -7436,8 +7461,14 @@ def _go_element_operand(operand):
     collection first hands over the same
     elements, so slice expressions and append
     calls on the operand are read past to the
-    collection they build on. Anything else
-    names no remembered collection."""
+    collection they build on. Dereferencing a
+    pointer to the collection — (*pcoll)[0],
+    (*mkp())[0] — or taking the address of an
+    array — (&arr)[0] — hands over the same
+    elements too, so a leading * or & on the
+    operand is read past the same way.
+    Anything else names no remembered
+    collection."""
     operand = operand.strip()
     while True:
         while operand.startswith("(") and operand.endswith(")"):
@@ -7445,6 +7476,9 @@ def _go_element_operand(operand):
             if ".(" in inner:
                 break
             operand = inner
+        if operand[:1] in ("*", "&"):
+            operand = operand[1:].strip()
+            continue
         append = re.match(r"append\s*\(\s*", operand)
         if append is not None and operand.endswith(")"):
             parts = _go_split_args(operand[append.end():])
@@ -14004,6 +14038,7 @@ def _go_collapse_deep_nested_channels(text: str) -> str:
 
 
 def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
+    text = _go_strip_all_comments(text)
     text = _go_collapse_deep_nested_channels(text)
     findings: list[Finding] = []
     seen: set[tuple[str, int]] = set()
