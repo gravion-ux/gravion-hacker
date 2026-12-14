@@ -3,6 +3,93 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-15 — Assigned element field audited clean
+
+A field off one element of a second
+field of a helper result seeded
+nothing once assigned, so
+row := mk().P.Q[0].R reached a
+request-named target clean, while the
+chain straight at the sink flagged;
+the assigned-chain shapes read a
+field, a field and an index, but not
+a field off that element.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q[0].R` then
+  `row.Get(v)` after a request read
+  reported nothing; the held-base,
+  pointer, dereferenced, method,
+  generic, argument, anonymous-struct,
+  map, array, client, dialer,
+  named-collection, pointer-field,
+  pointer-element, slice-ahead,
+  closure, var, named-result,
+  parameter, multiline and semicolon
+  spellings seeded nothing the same
+  way.
+- Corrected: the element hands over
+  that field either way, so each
+  spelling flags while an unknown,
+  shadowed or conflicting helper, a
+  scalar, conflicting or missing
+  field, another package's field, a
+  clean reassignment, a wrong-family
+  method, a fixed target,
+  dereferencing a plain result and a
+  sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_assigned_element_field_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the field
+sits one element deeper in the
+assigned chain.
+
+## 2026-12-15 — Assigned third-field element audited clean
+
+One element off a third field of a
+helper result seeded nothing once
+assigned, so row := mk().P.Q.R[0]
+reached a request-named target
+clean, while the chain straight at
+the sink and the same element off a
+held base flagged; the assigned-chain
+shapes read a field, a field and an
+index, but not a third field ahead
+of the index.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q.R[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the pointer,
+  dereferenced, method, generic,
+  argument, anonymous-struct, map,
+  array, client, dialer,
+  named-collection, pointer-field,
+  slice-ahead, closure, var,
+  named-result, parameter, multiline
+  and semicolon spellings seeded
+  nothing the same way.
+- Corrected: the third field hands
+  over that element either way, so
+  each spelling flags while an
+  unknown, shadowed or conflicting
+  helper, a scalar, conflicting or
+  missing field, another package's
+  element, a clean reassignment, a
+  wrong-family method, a fixed
+  target, dereferencing a plain
+  result and a sink spelled in a
+  comment or a string stay clean.
+  Pinned by
+  `test_source_go_assigned_third_field_element_flagged`.
+
+Rule: who chooses the target decides
+the finding, not how many fields the
+assigned chain reads before its
+index.
+
 ## 2026-12-14 — Deep sink in a call argument audited clean
 
 A deep collection element reached at the

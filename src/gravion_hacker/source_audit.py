@@ -17277,7 +17277,17 @@ def _go_collapse_assigned_field_chain(
     reads the same: the chain straight at
     the sink and the same element off a held
     base already seed, so the assigned
-    helper element was the odd one out."""
+    helper element was the odd one out.
+    A field off that element — row :=
+    mk().P.Q[0].R with R Getter on the
+    element struct, off a held base too —
+    and one element off a third field —
+    row := mk().P.Q.R[0] with R []Getter
+    on the doubly nested struct —
+    dereferenced or not, read the same:
+    both chains straight at the sink
+    already seed, so the assigned
+    spellings were the odd ones out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17316,6 +17326,18 @@ def _go_collapse_assigned_field_chain(
             and segments[0].startswith(".")
             and segments[1].startswith(".")
             and segments[2].startswith("[")
+        ) or (
+            len(segments) == 4
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith("[")
+            and segments[3].startswith(".")
+        ) or (
+            len(segments) == 4
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith(".")
+            and segments[3].startswith("[")
         )
     for match in assign_re.finditer(text):
         segments = re.findall(
@@ -17352,8 +17374,10 @@ def _go_collapse_assigned_field_chain(
     # A helper result reads through the
     # banked chain shape, the bare field
     # alone, one element off that field, a
-    # second field off it or one element
-    # off that second field, dereferenced
+    # second field off it, one element
+    # off that second field, a field off
+    # that element or one element off a
+    # third field, dereferenced
     # or not, with a slice segment set
     # aside the same way; any other segment
     # shape stays as written. The element
