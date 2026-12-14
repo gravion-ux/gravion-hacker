@@ -17271,7 +17271,13 @@ def _go_collapse_assigned_field_chain(
     body actually declares reads this way; a
     missing or conflicting field or helper
     and dereferencing a plain result stay
-    clean."""
+    clean. One element off a second field —
+    row := mk().P.Q[0] with Q []Getter on
+    the nested struct, dereferenced or not —
+    reads the same: the chain straight at
+    the sink and the same element off a held
+    base already seed, so the assigned
+    helper element was the odd one out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17305,6 +17311,11 @@ def _go_collapse_assigned_field_chain(
             and segments[0].startswith(".")
             and segments[1].startswith("[")
             and segments[2].startswith(".")
+        ) or (
+            len(segments) == 3
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith("[")
         )
     for match in assign_re.finditer(text):
         segments = re.findall(
@@ -17340,8 +17351,9 @@ def _go_collapse_assigned_field_chain(
         )
     # A helper result reads through the
     # banked chain shape, the bare field
-    # alone, one element off that field or
-    # a second field off it, dereferenced
+    # alone, one element off that field, a
+    # second field off it or one element
+    # off that second field, dereferenced
     # or not, with a slice segment set
     # aside the same way; any other segment
     # shape stays as written. The element
@@ -17744,7 +17756,6 @@ def _go_collapse_assigned_field_chain(
             if returned_fields is None:
                 continue
             if segments[0][1:] not in returned_fields:
-                continue
                 continue
             if receiver is not None and (
                 re.search(
@@ -18215,7 +18226,15 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     one segment shorter: assigning the field
     chain first and indexing that name already
     seeds, so the chain straight at the sink
-    was the odd one out."""
+    was the odd one out. A bare field off a
+    helper result straight at the sink —
+    mk().Q.Get(v) with Q Getter, and the
+    nested mk().P.Q.Get(v) — peels the same
+    way with no index tail at all: the same
+    field off a held base and assigning it
+    first already seed, so the helper field
+    straight at the sink was the odd one
+    out."""
     if ".Get(" not in text and ".Dial" not in text \
             and ".Lookup" not in text \
             and ".Post" not in text \
@@ -18243,7 +18262,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         + r"|[ \t]*" + call_args + r")?)"
         r"(?P<baseclose>[ \t]*\)[ \t]*)?"
         r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){2,}"
-        r"|(?:[ \t]*(?:\.[A-Za-z_]\w*"
+        r"|(?:\s*(?:\.[A-Za-z_]\w*"
         r"|\[[^\]]*\]))+?)"
         r"(?P<close>[ \t]*\)?[ \t]*)"
         r"\.(?P<method>Get|Post|Head|PostForm"
@@ -18553,7 +18572,12 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         # of a deep chain, or the single last
         # index of a field chain: everything
         # ahead of that tail is the peeled
-        # operand, typed segment by segment.
+        # operand, typed segment by segment. A
+        # bare field off a helper result reads
+        # with no index tail: the whole chain
+        # is the peeled operand, typed the
+        # same way, and the sink method reads
+        # straight off the peeled name.
         if len(segments) >= 2 and all(
             segment.startswith("[")
             for segment in segments[-2:]
@@ -18562,6 +18586,10 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         elif field_chain and len(segments) >= 2 \
                 and segments[-1].startswith("["):
             tail = 1
+        elif field_chain \
+                and segments[-1].startswith(".") \
+                and "(" in match.group("base"):
+            tail = 0
         else:
             continue
         base = match.group("base")
@@ -18672,7 +18700,9 @@ def _go_collapse_deep_index_sink(text: str) -> str:
                 break
         if insertion is None:
             continue
-        peel = base + "".join(segments[:-tail])
+        peel = base + "".join(
+            segments[:len(segments) - tail]
+        )
 
         def chain_peeled_type(
             initial: str,
@@ -18688,7 +18718,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             # declared with conflicting types
             # hands over nothing.
             typ: str | None = initial
-            for segment in chain[:-tail]:
+            for segment in chain[:len(chain) - tail]:
                 if typ is None:
                     return None
                 if segment.startswith("."):
@@ -18792,7 +18822,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             match.end(),
             opening
             + peeled
-            + "".join(groups[-tail:])
+            + "".join(groups[len(groups) - tail:])
             + match.group("close")
             + "."
             + match.group("method")

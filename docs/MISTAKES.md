@@ -7301,3 +7301,76 @@ Rule: who chooses the target decides the
 finding, not whether the collection is
 sliced before its element is indexed at
 the sink.
+
+## 2026-12-15 — Helper bare field sink audited clean
+
+A bare field off a helper result seeded
+nothing straight at the sink, so
+`mk().Q.Get(v)` reached a request-named
+target clean, while the same field off a
+held base and assigning it first flagged;
+the deep-index peel only read a chain
+ending in an index, so the bare field was
+the odd one out.
+
+- Rejected: `mk().Q.Get(v)` after a
+  request read reported nothing; the
+  nested, pointer, method, generic,
+  argument, anonymous-struct, client,
+  dialer, argument-position,
+  parenthesised, named-result, parameter,
+  multiline and semicolon spellings seeded
+  nothing the same way.
+- Corrected: the chain peels with no index
+  tail, typed segment by segment from the
+  helper result, so each spelling flags
+  while an unknown, shadowed or
+  conflicting helper, a scalar,
+  conflicting or missing field, another
+  package's field, a reassigned field, a
+  wrong-family method, a fixed target and
+  a sink spelled in a comment or a string
+  stay clean. Pinned by
+  `test_source_go_helper_bare_field_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper's field is
+held in a name before it reaches the sink.
+
+## 2026-12-15 — Assigned field-chain element audited clean
+
+One element off a second field of a helper
+result seeded nothing once assigned, so
+`row := mk().P.Q[0]` then `row.Get(v)`
+reached a request-named target clean,
+while the chain straight at the sink and
+the same element off a held base flagged;
+the assigned-chain shapes read a field, an
+index and a field, but not a field, a field
+and an index.
+
+- Rejected: `row := mk().P.Q[0]` with
+  `row.Get(v)` after a request read
+  reported nothing; the pointer,
+  dereferenced, method, generic, argument,
+  anonymous-struct, map, array, client,
+  dialer, named-collection, pointer-field,
+  slice-ahead, closure, var, parameter and
+  semicolon spellings seeded nothing the
+  same way.
+- Corrected: the field, field and index
+  shape peels segment by segment, typed by
+  each field type the struct declares, so
+  each spelling flags while an unknown,
+  shadowed or conflicting helper, a
+  scalar, conflicting or missing field,
+  another package's element, a clean
+  reassignment of the name, a wrong-family
+  method, a fixed target and a sink
+  spelled in a comment stay clean. Pinned
+  by
+  `test_source_go_assigned_field_chain_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element is held in
+a name before it reaches the sink.
