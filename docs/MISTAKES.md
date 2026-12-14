@@ -3,6 +3,73 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Variadic nested parameter audited clean
+
+A variadic nested-collection parameter —
+`ccs ...CC` in a signature, `ccs[0][0][0]`
+received from in the body — seeded
+nothing, so the received nested
+collection reached a request-named target
+clean, while the same collection handed
+over as a slice parameter, held in a
+variable and spelled unnamed flagged; the
+variadic spelling was never read as the
+slice it holds in the body.
+
+- Rejected: `type CC [][]chan
+  [][]*http.Client` with `ccs ...CC` and
+  `mid := ccs[0][0][0]` and ranging the
+  received nested collection reported
+  nothing; the grouped, method, closure,
+  ranged and copied spellings seeded
+  nothing the same way.
+- Corrected: the parameter holds that
+  slice either way, so each spelling flags
+  while a send-only element channel,
+  another package's value, an unknown
+  type, a fixed target, a shadow and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_variadic_nested_param_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested
+collection arrived as a variadic
+parameter before its element channel was
+read.
+
+## 2026-12-14 — Package var indexed element audited clean
+
+A package-level var holding an indexed
+element — `var row = grid[0]` with `grid`
+a `Grid`, `row` ranged in a body — seeded
+nothing, so the element reached a
+request-named target clean, while the
+same element held in a local var and the
+typed package spelling flagged; the
+untyped package spelling was never read
+for the element type it holds.
+
+- Rejected: `type Grid [][]*http.Client`
+  with `var grid Grid` and
+  `var row = grid[0]` and ranging `row`
+  then `cl.Get(v)` after a request read
+  reported nothing; the grouped, pointed,
+  map, array, copied and declared-after
+  spellings seeded nothing the same way.
+- Corrected: the var holds that element
+  type either way, so each spelling flags
+  while a send-only element channel,
+  another package's value, an unknown or
+  conflicting base type, a fixed target, a
+  shadow and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_package_var_indexed_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element was held
+in an untyped package-level var before it
+was ranged.
+
 ## 2026-12-14 — Struct field nested collection audited clean
 
 A struct field holding a nested collection
