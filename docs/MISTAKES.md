@@ -6536,3 +6536,78 @@ the peeled assignment alone.
 Rule: who chooses the target decides the
 finding, not whether the element carries
 its sink method through an interface.
+
+## 2026-12-14 — Interface triple ranged audited clean
+
+Ranging an interface triple seeded
+nothing, so ranging a [][][]Getter plane
+by plane reached a request-named target
+clean, while ranging the same triple of
+clients and the double interface
+collection flagged; an element read off
+an interface collection is never
+remembered through the range alone, and
+reading the element type through its
+declaration left the bare interface
+keyword, which seeds nothing.
+
+- Rejected: `var gs [][][]Getter` with
+  `for _, plane := range gs` and
+  `plane[0][0].Get(v)` after a request
+  read reported nothing; the nested,
+  indexed, local, grouped, multi-name,
+  parameter, variadic, field, named, row,
+  map, array, quad, alias, embedded,
+  dialer, resolver, poster, copied, made,
+  received and slice spellings seeded
+  nothing the same way.
+- Corrected: the range variable carries
+  the element type the base declares, so
+  each spelling flags while another
+  package's element, an unknown base or
+  element, a fixed target, a wrong-family
+  method, a shadow, a clean reassignment,
+  a conflicting declaration, a send-only
+  element, a pointer to the interface and
+  a sink spelled in a comment stay clean.
+  Pinned by
+  `test_source_go_interface_triple_ranged_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element is
+reached by ranging its collection.
+
+## 2026-12-14 — Interface triple element assignment audited clean
+
+An interface element read into a name
+seeded nothing, so `g := gs[0][0][0]` on
+a [][][]Getter reached a request-named
+target clean, while the same read off a
+client cube, the double index and the
+typed spelling flagged; an element read
+off an interface collection is never
+remembered through the assignment alone.
+
+- Rejected: `var gs [][][]Getter` with
+  `g := gs[0][0][0]` and `g.Get(v)` after
+  a request read reported nothing; the
+  plane, row, local, grouped, multi-name,
+  parameter, variadic, field, named, row,
+  map, array, quad, alias, embedded,
+  dialer, resolver, poster and copied
+  spellings seeded nothing the same way.
+- Corrected: the name carries the element
+  type the base declares, so each
+  spelling flags while another package's
+  element, an unknown base or element, a
+  fixed target, a wrong-family method, a
+  shadow, a clean reassignment, a
+  conflicting declaration, a send-only
+  element, a pointer to the interface and
+  a sink spelled in a comment stay clean.
+  Pinned by
+  `test_source_go_interface_triple_assign_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element is
+named before it fetches.

@@ -32739,6 +32739,562 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_interface_triple_ranged_flagged(self):
+        # Ranging an interface triple seeded
+        # nothing, so ranging a [][][]Getter
+        # plane by plane reached a
+        # request-named target clean, while
+        # ranging the same triple of clients
+        # and the double interface collection
+        # flagged; an element read off an
+        # interface collection is never
+        # remembered through the range alone.
+        # The range variable holds the element
+        # type the base declares either way, so
+        # each spelling flags, local, package,
+        # grouped, multi-name, parameter,
+        # variadic, field, named, row, map,
+        # array, quad, alias, embedded,
+        # dialer, resolver, poster, copied,
+        # made, received, indexed and
+        # slice spellings included; another
+        # package's element, an unknown base
+        # or element, a fixed target, a
+        # wrong-family method, a shadow, a
+        # clean reassignment, a conflicting
+        # declaration, a send-only element, a
+        # pointer to the interface and a sink
+        # spelled in a comment stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        cube = getter + "var gs [][][]Getter\n"
+        ranged = (
+            "for _, plane := range gs {\n"
+            "        plane[0][0].Get(v)\n    }"
+        )
+        for code, count in (
+            (handler(
+                "for _, plane := range gs {\n"
+                "        for _, row := range plane {\n"
+                "            for _, g := range row {\n"
+                "                g.Get(v)\n"
+                "            }\n        }\n    }",
+                cube,
+            ), 1),
+            (handler(ranged, cube), 1),
+            (handler(
+                "var gs [][][]Getter\n    " + ranged,
+                getter,
+            ), 1),
+            (handler(
+                "for _, row := range gs[0] {\n"
+                "        row[0].Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(
+                "for _, g := range gs[0][0] {\n"
+                "        g.Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(ranged, getter + (
+                "var (\n    gs [][][]Getter\n"
+                "    hs []Getter\n)\n"
+            )), 1),
+            (handler(
+                ranged,
+                getter + "var gs, hs [][][]Getter\n",
+            ), 1),
+            (handler(ranged, getter, "gs [][][]Getter"), 1),
+            (handler(
+                ranged, getter, "gs, hs [][][]Getter",
+            ), 1),
+            (handler(ranged, getter, "gs ...[][]Getter"), 1),
+            (handler(
+                "for _, c := range gs {\n"
+                "        c[0][0][0].Get(v)\n    }",
+                getter
+                + "type Cube [][][]Getter\n",
+                "gs ...Cube",
+            ), 1),
+            (handler(
+                "for _, plane := range s.GS {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(ranged, getter + (
+                "type Cube [][][]Getter\nvar gs Cube\n"
+            )), 1),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        for _, row := range plane {\n"
+                "            for _, g := range row {\n"
+                "                g.Get(v)\n"
+                "            }\n        }\n    }",
+                getter
+                + "type Row []Getter\nvar gs [][]Row\n",
+            ), 1),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter
+                + "var gs map[string][][]Getter\n",
+            ), 1),
+            (handler(ranged, getter + (
+                "var gs [2][2][2]Getter\n"
+            )), 1),
+            (handler(
+                "for _, c := range gs {\n"
+                "        c[0][0][0].Get(v)\n    }",
+                getter + "var gs [][][][]Getter\n",
+            ), 1),
+            (handler(ranged, getter + (
+                "type MyGetter = Getter\n"
+                "var gs [][][]MyGetter\n"
+            )), 1),
+            (handler(ranged, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]S\n"
+            )), 1),
+            (handler(ranged, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]*S\n"
+            )), 1),
+            (handler(
+                "for _, plane := range ds {\n"
+                '        plane[0][0].Dial("tcp", v)\n'
+                "    }",
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "var ds [][][]Dialer\n",
+            ), 1),
+            (handler(
+                "for _, plane := range rs {\n"
+                "        plane[0][0].LookupHost(nil, v)\n"
+                "    }",
+                "type Resolver interface { "
+                "LookupHost(context.Context, string) "
+                "([]string, error) }\n"
+                "var rs [][][]Resolver\n",
+            ), 1),
+            (handler(
+                "for _, plane := range gs {\n"
+                '        plane[0][0].Post(v, '
+                '"text/plain", nil)\n    }',
+                "type Poster interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Poster\n",
+            ), 1),
+            (handler(
+                "t2 := gs\n"
+                "    for _, plane := range t2 {\n"
+                "        plane[0][0].Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(
+                "gs := make([][][]Getter, 1)\n"
+                "    " + ranged,
+                getter,
+            ), 1),
+            (handler(
+                "gs := [][][]Getter{{{nil}}}\n"
+                "    " + ranged,
+                getter,
+            ), 1),
+            (handler(
+                "gs := <-c\n    " + ranged,
+                getter
+                + "type Cube [][][]Getter\n"
+                "var c chan Cube\n",
+            ), 1),
+            (handler(
+                "for _, plane := range gs[:] {\n"
+                "        plane[0][0].Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(
+                "var plane [][]Getter\n"
+                "    for _, plane = range gs {\n"
+                "        plane[0][0].Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(
+                ranged, "var gs [][][]other.Getter\n",
+            ), 0),
+            (handler(ranged, getter), 0),
+            (handler(
+                ranged, "var gs [][][]Mystery\n",
+            ), 0),
+            (handler(
+                "for _, plane := range gs {\n"
+                '        plane[0][0].Get('
+                '"https://example.com")\n    }',
+                cube,
+            ), 0),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        plane[0][0].Post(v)\n    }",
+                cube,
+            ), 0),
+            (handler(
+                'gs := "x"\n    _ = gs\n    ' + ranged,
+                cube,
+            ), 0),
+            (handler(
+                "gs := [][][]other.Getter{}\n"
+                "    " + ranged,
+                cube,
+            ), 0),
+            (handler("gs = nil\n    " + ranged, cube), 0),
+            (handler(
+                "s.GS = nil\n"
+                "    for _, plane := range s.GS {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(
+                "s = S{}\n"
+                "    for _, plane := range s.GS {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(ranged, cube + (
+                "var gs [][][]other.Getter\n"
+            )), 0),
+            (handler(
+                "for _, plane := range s.GS {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "type T struct { GS "
+                "[][][]other.Getter }\nvar s S\n",
+            ), 0),
+            (handler(
+                ranged,
+                getter
+                + "var gs [][][]chan<- Getter\n",
+            ), 0),
+            (handler(ranged, (
+                "type Getter interface { Get(int) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Getter\n"
+            )), 0),
+            (handler(ranged, cube + (
+                "type Getter interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+            )), 0),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        // plane[0][0].Get(v)\n"
+                "        _ = plane\n    }",
+                cube,
+            ), 0),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        plane = nil\n"
+                "        plane[0][0].Get(v)\n    }",
+                cube,
+            ), 0),
+            (handler(
+                "for _, plane := range gs {\n"
+                "        plane := 1\n"
+                "        _ = plane\n"
+                "        plane[0][0].Get(v)\n    }",
+                cube,
+            ), 0),
+            (handler(
+                ranged,
+                getter + "var gs [][][]*Getter\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_interface_triple_assign_element_flagged(self):
+        # An interface element read into a name
+        # seeded nothing, so g := gs[0][0][0]
+        # on a [][][]Getter reached a
+        # request-named target clean, while the
+        # same read off a client cube, the
+        # double index and the typed spelling
+        # flagged; an element read off an
+        # interface collection is never
+        # remembered through the assignment
+        # alone. The name holds the element
+        # type the base declares either way, so
+        # each spelling flags, local, package,
+        # grouped, multi-name, parameter,
+        # variadic, field, named, row, map,
+        # array, quad, alias, embedded,
+        # dialer, resolver, poster, plane, row
+        # and copied spellings included;
+        # another package's element, an unknown
+        # base or element, a fixed target, a
+        # wrong-family method, a shadow, a
+        # clean reassignment, a conflicting
+        # declaration, a send-only element, a
+        # pointer to the interface and a sink
+        # spelled in a comment stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        cube = getter + "var gs [][][]Getter\n"
+        assign = "g := gs[0][0][0]\n    g.Get(v)"
+        for code, count in (
+            (handler(assign, cube), 1),
+            (handler(
+                "var gs [][][]Getter\n    " + assign,
+                getter,
+            ), 1),
+            (handler(
+                "var g = gs[0][0][0]\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var g Getter\n"
+                "    g = gs[0][0][0]\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "g, ok := gs[0][0][0], true\n"
+                "    _ = ok\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "plane := gs[0]\n"
+                "    plane[0][0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "row := gs[0][0]\n    row[0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "row := gs[0][0]\n"
+                "    for _, g := range row {\n"
+                "        g.Get(v)\n    }",
+                cube,
+            ), 1),
+            (handler(assign, getter + (
+                "var (\n    gs [][][]Getter\n"
+                "    hs []Getter\n)\n"
+            )), 1),
+            (handler(
+                assign,
+                getter + "var gs, hs [][][]Getter\n",
+            ), 1),
+            (handler(assign, getter, "gs [][][]Getter"), 1),
+            (handler(
+                "plane := gs[0]\n"
+                "    plane[0][0].Get(v)",
+                getter, "gs ...[][]Getter",
+            ), 1),
+            (handler(
+                "g := s.GS[0][0][0]\n    g.Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(assign, getter + (
+                "type Cube [][][]Getter\nvar gs Cube\n"
+            )), 1),
+            (handler(assign, getter + (
+                "type Row []Getter\nvar gs [][]Row\n"
+            )), 1),
+            (handler(
+                "plane := gs[0]\n"
+                "    plane[0][0].Get(v)",
+                getter
+                + "type Row []Getter\nvar gs [][]Row\n",
+            ), 1),
+            (handler(
+                'g := gs["k"][0][0]\n    g.Get(v)',
+                getter
+                + "var gs map[string][][]Getter\n",
+            ), 1),
+            (handler(assign, getter + (
+                "var gs [2][2][2]Getter\n"
+            )), 1),
+            (handler(
+                "g := gs[0][0][0][0]\n    g.Get(v)",
+                getter + "var gs [][][][]Getter\n",
+            ), 1),
+            (handler(
+                "plane := gs[0][0]\n"
+                "    plane[0][0].Get(v)",
+                getter + "var gs [][][][]Getter\n",
+            ), 1),
+            (handler(assign, getter + (
+                "type MyGetter = Getter\n"
+                "var gs [][][]MyGetter\n"
+            )), 1),
+            (handler(assign, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]S\n"
+            )), 1),
+            (handler(assign, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]*S\n"
+            )), 1),
+            (handler(
+                'd := ds[0][0][0]\n'
+                '    d.Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "var ds [][][]Dialer\n",
+            ), 1),
+            (handler(
+                "r2 := rs[0][0][0]\n"
+                "    r2.LookupHost(nil, v)",
+                "type Resolver interface { "
+                "LookupHost(context.Context, string) "
+                "([]string, error) }\n"
+                "var rs [][][]Resolver\n",
+            ), 1),
+            (handler(
+                "g := gs[0][0][0]\n"
+                '    g.Post(v, "text/plain", nil)',
+                "type Poster interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Poster\n",
+            ), 1),
+            (handler(
+                "g := gs[0][0][0]\n"
+                "    g2 := g\n    g2.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                assign, "var gs [][][]other.Getter\n",
+            ), 0),
+            (handler(assign, getter), 0),
+            (handler(
+                assign, "var gs [][][]Mystery\n",
+            ), 0),
+            (handler(
+                "g := gs[0][0][0]\n"
+                '    g.Get("https://example.com")',
+                cube,
+            ), 0),
+            (handler(
+                "g := gs[0][0][0]\n    g.Post(v)",
+                cube,
+            ), 0),
+            (handler(
+                'gs := "x"\n    _ = gs\n    ' + assign,
+                cube,
+            ), 0),
+            (handler(
+                "gs := [][][]other.Getter{}\n"
+                "    " + assign,
+                cube,
+            ), 0),
+            (handler("gs = nil\n    " + assign, cube), 0),
+            (handler(
+                "s.GS = nil\n"
+                "    g := s.GS[0][0][0]\n    g.Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(
+                "s = S{}\n"
+                "    g := s.GS[0][0][0]\n    g.Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(assign, cube + (
+                "var gs [][][]other.Getter\n"
+            )), 0),
+            (handler(
+                "g := s.GS[0][0][0]\n    g.Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "type T struct { GS "
+                "[][][]other.Getter }\nvar s S\n",
+            ), 0),
+            (handler(
+                assign,
+                getter
+                + "var gs [][][]chan<- Getter\n",
+            ), 0),
+            (handler(assign, (
+                "type Getter interface { Get(int) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Getter\n"
+            )), 0),
+            (handler(assign, cube + (
+                "type Getter interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+            )), 0),
+            (handler(
+                "g := gs[0][0][0]\n"
+                "    // g.Get(v)\n    _ = g",
+                cube,
+            ), 0),
+            (handler(
+                "g := gs[0][0][0]\n"
+                "    g = nil\n    g.Get(v)",
+                cube,
+            ), 0),
+            (handler(
+                "g := gs[0][0][0]\n"
+                "    g = other.Getter{}\n"
+                "    g.Get(v)",
+                cube,
+            ), 0),
+            (handler(
+                assign,
+                getter + "var gs [][][]*Getter\n",
+            ), 0),
+            (handler(
+                "mk := func() [][][]other.Getter "
+                "{ return nil }\n"
+                "    g := mk()[0][0][0]\n"
+                "    g.Get(v)",
+                getter + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_func_literal_shadow_helper_no_crash(self):
         # A func literal shadowing a declared
         # helper crashed the audit outright:

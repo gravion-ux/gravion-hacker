@@ -15113,6 +15113,55 @@ def _go_seedable_layers(
     return None
 
 
+def _go_interface_layers(
+    typ: str,
+    type_rhs: dict[str, str],
+    interface_map: dict[str, tuple],
+    seen: frozenset[str] = frozenset(),
+) -> int | None:
+    """Collection layers wrapping an interface
+    element in a type spelling, or None when
+    the spelling does not seed: a send-only
+    channel at any depth, another package's
+    element, an unknown name and a pointer to
+    an interface stay unseeded, exactly as the
+    shallower spellings do. A named collection
+    of interface elements counts as the one
+    layer it declares."""
+    typ = typ.strip().rstrip(",").strip()
+    if not typ or "chan<-" in typ:
+        return None
+    if typ.startswith("..."):
+        typ = "[]" + typ[3:].strip()
+    coll = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
+        typ,
+    )
+    if coll is not None:
+        inner = _go_interface_layers(
+            typ[coll.end():], type_rhs,
+            interface_map, seen,
+        )
+        return None if inner is None else inner + 1
+    named = re.fullmatch(r"(\*?)\s*([A-Za-z_]\w*)", typ)
+    if named is None:
+        return None
+    entry = interface_map.get(named.group(2))
+    if entry is not None:
+        if named.group(1) and (
+            entry[1] or not entry[3]
+        ):
+            return None
+        return 1 if entry[1] else 0
+    name = named.group(2)
+    if name in seen or name not in type_rhs:
+        return None
+    return _go_interface_layers(
+        type_rhs[name], type_rhs,
+        interface_map, seen | {name},
+    )
+
+
 def _go_element_type(
     typ: str, type_rhs: dict[str, str]
 ) -> str | None:
@@ -17194,35 +17243,8 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     def interface_layers(
         typ: str, seen: frozenset[str] = frozenset(),
     ) -> int | None:
-        typ = typ.strip().rstrip(",").strip()
-        if typ.startswith("..."):
-            typ = "[]" + typ[3:].strip()
-        coll = re.match(
-            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
-            typ,
-        )
-        if coll is not None:
-            inner = interface_layers(
-                typ[coll.end():], seen
-            )
-            return None if inner is None else inner + 1
-        named = re.fullmatch(
-            r"(\*?)\s*([A-Za-z_]\w*)", typ
-        )
-        if named is None:
-            return None
-        entry = interface_map.get(named.group(2))
-        if entry is not None:
-            if named.group(1) and (
-                entry[1] or not entry[3]
-            ):
-                return None
-            return 1 if entry[1] else 0
-        name = named.group(2)
-        if name in seen or name not in type_rhs:
-            return None
-        return interface_layers(
-            type_rhs[name], seen | {name}
+        return _go_interface_layers(
+            typ, type_rhs, interface_map, seen
         )
 
     type_spelling = (
@@ -17572,7 +17594,14 @@ def _go_collapse_range_deep_var(text: str) -> str:
     while the literal and the double
     collection spellings flagged. An element
     read off such a variable seeds the same
-    way. Only a seedable element seeds this
+    way. An interface element — [][][]Getter
+    ranged plane by plane, or read straight
+    into a name — seeds the same way, typed
+    by the collection the base declares,
+    because an element read off an interface
+    collection is never remembered through
+    the assignment or the range alone. Only a
+    seedable or interface element seeds this
     way; a send-only element channel, another
     package's value, an unknown or
     conflicting type, a shadowed or cleanly
@@ -17581,19 +17610,89 @@ def _go_collapse_range_deep_var(text: str) -> str:
     element stay exactly as clean as
     written."""
 
-    def normalize(
-        typ: str, type_rhs: dict[str, str]
-    ) -> str:
-        typ = typ.strip().rstrip(",").strip()
-        if typ.startswith("*"):
-            return "*" + normalize(typ[1:], type_rhs)
-        expanded = _go_expand_named(typ, type_rhs)
-        if expanded != typ:
-            return normalize(expanded, type_rhs)
-        return typ
-
     for _round in range(6):
         type_rhs = _go_type_rhs(text)
+        interface_map = _go_interface_type_map(text)
+
+        def normalize(
+            typ: str,
+            type_rhs: dict[str, str] = type_rhs,
+            interface_map: dict = interface_map,
+            seen: frozenset[str] = frozenset(),
+            expand: bool = True,
+        ) -> str:
+            typ = typ.strip().rstrip(",").strip()
+            if typ.startswith("*"):
+                return "*" + normalize(
+                    typ[1:], type_rhs,
+                    interface_map, seen,
+                )
+            if typ.startswith("..."):
+                # A variadic parameter holds a
+                # slice of its element type in
+                # the body, so it reads as that
+                # slice spelling.
+                return "[]" + normalize(
+                    typ[3:], type_rhs,
+                    interface_map, seen, False,
+                )
+            coll = re.match(
+                r"(?:\[\s*\d*\s*\]"
+                r"|map\s*\[[^\]]*\])\s*",
+                typ,
+            )
+            if coll is not None:
+                return typ[:coll.end()] + normalize(
+                    typ[coll.end():], type_rhs,
+                    interface_map, seen, False,
+                )
+            chan = re.match(
+                r"(?:<-\s*)?chan\s+", typ
+            )
+            if chan is not None:
+                return typ[:chan.end()] + normalize(
+                    typ[chan.end():], type_rhs,
+                    interface_map, seen, False,
+                )
+            if re.fullmatch(r"[A-Za-z_]\w*", typ):
+                entry = interface_map.get(typ)
+                # An interface element keeps its
+                # name: reading it through its
+                # declaration would leave the bare
+                # interface keyword, which seeds
+                # nothing. A named collection
+                # keeps its name as an element —
+                # [][]Row holds Row values, not
+                # the extra layer its declaration
+                # spells — and reads through only
+                # standing alone, so the layers
+                # it declares are seen there.
+                if entry is not None \
+                        and not entry[1]:
+                    return typ
+                if not expand:
+                    rhs = type_rhs.get(typ, "")
+                    if re.match(
+                        r"(?:\[\s*\d*\s*\]"
+                        r"|map\s*\[[^\]]*\]"
+                        r"|(?:<-\s*)?chan\s)",
+                        rhs.strip(),
+                    ) or (
+                        re.fullmatch(
+                            r"[A-Za-z_]\w*",
+                            rhs.strip(),
+                        )
+                        and rhs.strip() in type_rhs
+                    ):
+                        return typ
+                if typ in seen \
+                        or typ not in type_rhs:
+                    return typ
+                return normalize(
+                    type_rhs[typ], type_rhs,
+                    interface_map, seen | {typ},
+                )
+            return typ
         var_types: dict[str, set[str]] = {}
         field_types: dict[str, set[str]] = {}
 
@@ -17931,12 +18030,60 @@ def _go_collapse_range_deep_var(text: str) -> str:
                     continue
                 if expr_type(rhs) is None:
                     return True
+            if "." in name:
+                # Replacing the whole struct with
+                # a fresh literal that never sets
+                # the field — s = S{} — leaves the
+                # field empty exactly as clearing
+                # the field itself does, so the
+                # element read off it seeds
+                # nothing. A literal setting the
+                # field, a positional literal and
+                # any other replacement keep the
+                # field as written.
+                root, field = name.split(".", 1)
+                field = field.split(".", 1)[0]
+                root_pattern = re.compile(
+                    r"(?<![\w.])"
+                    + re.escape(root)
+                    + r"\s*(:=|=(?!=))\s*([^\n;]+)"
+                )
+                for match in root_pattern.finditer(
+                    text, 0, pos
+                ):
+                    rhs = match.group(2).strip()
+                    if rhs == "nil":
+                        return True
+                    literal = re.match(
+                        r"&?[A-Za-z_][\w.]*\s*"
+                        r"\{(.*)\}\s*$",
+                        rhs,
+                        re.DOTALL,
+                    )
+                    if literal is None:
+                        continue
+                    body = literal.group(1).strip()
+                    if re.search(
+                        r"\b" + re.escape(field)
+                        + r"\s*:\s*nil\b",
+                        body,
+                    ):
+                        return True
+                    if body and ":" not in body:
+                        continue
+                    if not re.search(
+                        r"\b" + re.escape(field)
+                        + r"\s*:",
+                        body,
+                    ):
+                        return True
             return False
 
         def element_seed(
             operand_type: str | None,
             indexed: bool,
             type_rhs: dict[str, str] = type_rhs,
+            interface_map: dict = interface_map,
         ) -> str | None:
             if operand_type is None:
                 return None
@@ -17946,13 +18093,30 @@ def _go_collapse_range_deep_var(text: str) -> str:
             element = _go_element_type(current, type_rhs)
             if element is None:
                 return None
+            named_element = re.fullmatch(
+                r"[A-Za-z_]\w*", element.strip()
+            ) is not None
             element = normalize(element, type_rhs)
             layers = _go_seedable_layers(
                 element, type_rhs
             )
             if layers is None:
+                layers = _go_interface_layers(
+                    element, type_rhs, interface_map
+                )
+            if layers is None:
                 return None
-            if layers < 2 and not indexed:
+            if layers < 2 and not indexed and not (
+                layers == 1 and named_element
+            ):
+                # A named single collection — a
+                # Row of interface or network
+                # elements ranged off a double
+                # collection — still seeds: the
+                # range variable holds that named
+                # row, and ranging it reaches the
+                # same element the unnamed double
+                # collection reaches.
                 return None
             return element
 
@@ -18027,6 +18191,10 @@ def _go_collapse_range_deep_var(text: str) -> str:
             layers = _go_seedable_layers(
                 base_type, type_rhs
             )
+            if layers is None:
+                layers = _go_interface_layers(
+                    base_type, type_rhs, interface_map
+                )
             if layers is None or layers < 3:
                 continue
             assigned = expr_type(operand)
@@ -18036,6 +18204,9 @@ def _go_collapse_range_deep_var(text: str) -> str:
             if (
                 _go_seedable_layers(assigned, type_rhs)
                 is None
+                and _go_interface_layers(
+                    assigned, type_rhs, interface_map
+                ) is None
             ):
                 continue
             if operand_clean(operand, match.start()):
