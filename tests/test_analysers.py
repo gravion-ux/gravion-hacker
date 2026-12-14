@@ -30024,6 +30024,248 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_parenthesised_flagged(self):
+        # A parenthesised primary expression —
+        # (cc)[0][0] received from in a body,
+        # (cl).Get(v) at the sink — seeded and
+        # flagged nothing, so the received nested
+        # collection reached a request-named
+        # target clean, while the
+        # unparenthesised spellings flagged; the
+        # parentheses were never read through.
+        # The value inside the parentheses is the
+        # value either way, so each spelling
+        # flags, doubled parentheses, a field
+        # read and a direct index included; a
+        # send-only element channel, another
+        # package's value, an unknown name, a
+        # fixed target, a shadow and a string
+        # literal stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        cc_decl = (
+            'type CC [][]chan [][]*http.Client\n'
+            'var cc CC\n'
+        )
+        recv = 'grid := <-mid\n    ' + ranged('grid')
+        for code, count in (
+            (handler(
+                'mid := (cc)[0][0]\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'mid := ((cc))[0][0]\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'mid := (cc[0])[0]\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                ranged(
+                    'grid', '(cl).Get(v)'
+                ),
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                ranged(
+                    'grid', '((cl)).Get(v)'
+                ),
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                '(grid)[0][0].Get(v)',
+                'var grid [][]*http.Client\n',
+            ), 1),
+            (handler(
+                '(s.Cl).Get(v)',
+                'type S struct { Cl *http.Client }\n'
+                'var s S\n',
+            ), 1),
+            (handler(
+                'mid := (cc)[0][0]\n    ' + recv,
+                'type CC [][]chan<- '
+                '[][]*http.Client\nvar cc CC\n',
+            ), 0),
+            (handler(
+                'mid := (cc)[0][0]\n    ' + recv,
+                'type CC [][]chan '
+                '[][]*other.Client\nvar cc CC\n',
+            ), 0),
+            (handler(
+                'mid := (zz)[0][0]\n    ' + recv,
+            ), 0),
+            (handler(
+                ranged(
+                    'grid',
+                    '(cl).Get('
+                    '"https://example.com")',
+                ),
+                'var grid [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'for _, row := range grid { '
+                'for _, cl := range row { '
+                'v := "x"\n    (cl).Get(v) } }',
+                'var grid [][]*http.Client\n',
+            ), 0),
+            (handler(
+                's := "(cl).Get(v)"\n    _ = s',
+                'var cl *http.Client\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_multi_assign_flagged(self):
+        # A multi-name declaration — a, p := 1,
+        # &cc, the var spelling, a paired nested
+        # literal or receive — seeded nothing,
+        # so the received nested collection
+        # reached a request-named target clean,
+        # while the single declaration flagged;
+        # the pairing was never read name by
+        # name. Each name holds its paired value
+        # either way, so each spelling flags,
+        # blank, triple, unnamed-pointer and
+        # package-level spellings included; a
+        # send-only element channel, another
+        # package's value, an unknown name, a
+        # paired call result, a fixed target, a
+        # shadow and a clean reassignment stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        cc_decl = (
+            'type CC [][]chan [][]*http.Client\n'
+            'var cc CC\n'
+        )
+        recv = (
+            'mid := (*p)[0][0]\n    '
+            'grid := <-mid\n    '
+            + ranged('grid')
+        )
+        for code, count in (
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'p, a := &cc, 1\n    _ = a\n    '
+                + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'var a, p = 1, &cc\n    _ = a\n    '
+                + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                '_, p := 1, &cc\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'a, p, b := 1, &cc, 2\n    '
+                '_, _ = a, b\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                'a, p := 1, &g2\n    _ = a\n    '
+                + recv,
+                'var g2 [][]chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                recv,
+                cc_decl + 'var a, p = 1, &cc\n',
+            ), 1),
+            (handler(
+                'a, grid := 1, '
+                '[][]*http.Client{{c0}}\n    '
+                '_ = a\n    ' + ranged('grid'),
+                'var c0 *http.Client\n',
+            ), 1),
+            (handler(
+                'a, grid := 1, <-c\n    _ = a\n    '
+                + ranged('grid'),
+                'var c chan [][]*http.Client\n',
+            ), 1),
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                + recv,
+                'type CC [][]chan<- '
+                '[][]*http.Client\nvar cc CC\n',
+            ), 0),
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                + recv,
+                'type CC [][]chan '
+                '[][]*other.Client\nvar cc CC\n',
+            ), 0),
+            (handler(
+                'a, p := 1, &zz\n    _ = a\n    '
+                + recv,
+            ), 0),
+            (handler(
+                'a, p := pair()\n    _ = a\n    '
+                + recv,
+                cc_decl,
+            ), 0),
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                'mid := (*p)[0][0]\n    '
+                'grid := <-mid\n    '
+                + ranged(
+                    'grid',
+                    'cl.Get('
+                    '"https://example.com")',
+                ),
+                cc_decl,
+            ), 0),
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                'v := "x"\n    ' + recv,
+                cc_decl,
+            ), 0),
+            (handler(
+                'a, p := 1, &cc\n    _ = a\n    '
+                'p = nil\n    ' + recv,
+                cc_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

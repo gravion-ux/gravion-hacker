@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Parenthesised primary audited clean
+
+A parenthesised primary expression —
+`(cc)[0][0]` received from in a body,
+`(cl).Get(v)` at the sink — seeded and
+flagged nothing, so the received nested
+collection reached a request-named target
+clean, while the unparenthesised spellings
+flagged; the parentheses were never read
+through.
+
+- Rejected: `mid := (cc)[0][0]` and ranging
+  the received nested collection reported
+  nothing; the doubled parentheses, direct
+  index and field-read spellings seeded
+  nothing the same way.
+- Corrected: the value inside the
+  parentheses is the value either way, so
+  each spelling flags while a send-only
+  element channel, another package's value,
+  an unknown name, a fixed target, a shadow
+  and a string literal stay clean. Pinned by
+  `test_source_go_parenthesised_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the value was spelled
+inside parentheses before it was read.
+
+## 2026-12-14 — Multi-name declaration audited clean
+
+A multi-name declaration — `a, p := 1, &cc`,
+the `var` spelling, a paired nested literal
+or receive — seeded nothing, so the received
+nested collection reached a request-named
+target clean, while the single declaration
+flagged; the pairing was never read name by
+name.
+
+- Rejected: `a, p := 1, &cc` with
+  `mid := (*p)[0][0]` and ranging the
+  received nested collection reported
+  nothing; the reversed, blank, triple,
+  unnamed-pointer and package-level
+  spellings seeded nothing the same way.
+- Corrected: each name holds its paired
+  value either way, so each spelling flags
+  while a send-only element channel, another
+  package's value, an unknown name, a paired
+  call result, a fixed target, a shadow and
+  a clean reassignment stay clean. Pinned by
+  `test_source_go_multi_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the declaration was
+spelled with a paired name beside it.
+
 ## 2026-12-14 — Range nested literal audited clean
 
 Ranging a nested or channelled literal — a

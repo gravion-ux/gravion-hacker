@@ -15588,6 +15588,196 @@ def _go_collapse_struct_literal_fields(text: str) -> str:
     return text
 
 
+def _go_collapse_parenthesised(text: str) -> str:
+    """Read a parenthesised primary expression
+    as the value inside it: (cc)[0][0] reads as
+    cc[0][0] and (cl).Get(v) as cl.Get(v). The
+    unparenthesised spellings seed and flag, so
+    the parenthesised one was the odd one out:
+    its element channel seeded nothing and the
+    received nested collection reached a
+    request-named target clean. Only a span
+    followed by a selector or an index unwraps,
+    and a span whose reading would change
+    without the parentheses — a dereference, an
+    address, a receive or another unary form —
+    is left exactly as written, as is anything
+    inside a string literal."""
+    for _pass in range(8):
+        out: list[str] = []
+        pos = 0
+        index = 0
+        quote: str | None = None
+        escaped = False
+        rewrote = False
+        while index < len(text):
+            char = text[index]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\" and quote != "`":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char in "\"'`":
+                quote = char
+                index += 1
+                continue
+            if char != "(":
+                index += 1
+                continue
+            span = _go_balanced(text, index, "(", ")")
+            if not span.endswith(")"):
+                break
+            end = index + len(span)
+            probe = end
+            while probe < len(text) and text[probe] in " \t":
+                probe += 1
+            inner = span[1:-1].strip()
+            before = text[max(0, index - 64):index]
+            gap = len(before) - len(before.rstrip(" \t"))
+            before = before.rstrip(" \t")
+            word = re.search(r"([A-Za-z_]\w*)$", before)
+            call_args = bool(before) and (
+                (
+                    before[-1] in "])"
+                    and gap == 0
+                )
+                or (
+                    word is not None
+                    and word.group(1)
+                    not in (
+                        "return",
+                        "case",
+                        "range",
+                        "if",
+                        "for",
+                        "switch",
+                        "select",
+                        "else",
+                    )
+                )
+            )
+            if (
+                not call_args
+                and probe < len(text)
+                and text[probe] in ".["
+                and inner
+                and not inner.startswith(
+                    ("*", "&", "<-", "!", "-", "+", "^")
+                )
+                and ";" not in inner
+            ):
+                out.append(text[pos:index])
+                out.append(inner)
+                pos = end
+                index = end
+                rewrote = True
+            else:
+                index += 1
+        if not rewrote:
+            return text
+        out.append(text[pos:])
+        text = "".join(out)
+    return text
+
+
+def _go_collapse_multi_assign(text: str) -> str:
+    """Read a multi-name declaration as the
+    single declarations it pairs up: a, p :=
+    1, &cc reads as a := 1 and p := &cc, and
+    the var spelling the same way. The single
+    declaration seeds — a local pointer to a
+    nested collection, a nested literal, a
+    received collection — so the paired
+    spelling was the odd one out: its pointer
+    seeded nothing and the received nested
+    collection reached a request-named target
+    clean. Only a statement whose names and
+    values pair up one for one splits, a value
+    reading one of the names being declared is
+    left exactly as written (the pairing is
+    simultaneous), and a blank name drops its
+    pair."""
+    header = re.compile(
+        r"(^|[;{\n])(\s*)(var\s+)?"
+        r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)"
+        r"\s*(:=|=)\s*"
+    )
+    out: list[str] = []
+    pos = 0
+    for match in header.finditer(text):
+        if match.start() < pos:
+            continue
+        start = match.end()
+        depth = 0
+        quote: str | None = None
+        escaped = False
+        end = start
+        while end < len(text):
+            char = text[end]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\" and quote != "`":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+            elif char in "\"'`":
+                quote = char
+            elif char in "([{":
+                depth += 1
+            elif char in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and char in ";\n":
+                break
+            end += 1
+        names = [
+            name.strip()
+            for name in match.group(4).split(",")
+        ]
+        values = [
+            value.strip()
+            for value in _go_split_args(text[start:end])
+        ]
+        if (
+            len(values) != len(names)
+            or not all(values)
+            or any(
+                re.search(
+                    r"(?<![\w.])" + re.escape(name) + r"\b",
+                    value,
+                )
+                for name in names
+                if name != "_"
+                for value in values
+            )
+        ):
+            continue
+        prefix = "var " if match.group(3) else ""
+        op = match.group(5)
+        pieces = [
+            f"{prefix}{name} {op} {value}"
+            for name, value in zip(names, values)
+            if name != "_"
+        ]
+        if not pieces:
+            continue
+        out.append(text[pos:match.start()])
+        out.append(
+            match.group(1)
+            + match.group(2)
+            + "; ".join(pieces)
+        )
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _go_helper_param_taint(
     text: str,
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -15886,6 +16076,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_strip_all_comments(text)
     text = _go_join_split_declarations(text)
     text = _go_tighten_spaced_selectors(text)
+    text = _go_collapse_parenthesised(text)
+    text = _go_collapse_multi_assign(text)
     text = _go_collapse_struct_literal_fields(text)
     text = _go_collapse_range_nested_literals(text)
     text = _go_collapse_pointer_named_nested(text)
