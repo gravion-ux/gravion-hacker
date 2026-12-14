@@ -17189,7 +17189,19 @@ def _go_collapse_assigned_field_chain(
     on the nested struct — read the same,
     dereferenced or not: both spellings off
     a held base already seed, so the helper
-    spellings were the odd ones out."""
+    spellings were the odd ones out. A slice read
+    ahead of the index — row := mk().P[0:1][0].Q
+    and row := s.P[0:1][0].Q off a held base —
+    reads the same, because a slice hands back
+    the collection it slices; only the slice
+    spelling audited clean. The bare field,
+    element and second field off a dereferenced
+    held base — row := (*sp).P with sp declared
+    a pointer — read the same as off the plain
+    base and the dereferenced chain; only a
+    deref of a base declared a pointer reads
+    this way, dereferencing a plain base stays
+    clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17198,37 +17210,18 @@ def _go_collapse_assigned_field_chain(
         r"(?:\(\s*\*\s*([A-Za-z_]\w*)\s*\)"
         r"|([A-Za-z_]\w*))"
         r"((?:\s*\.\s*[A-Za-z_]\w*"
-        r"|\s*\[[^\]]*\]){3,})"
+        r"|\s*\[[^\]]*\]){1,})"
         r"\s*(?=[\n;}]|$)"
     )
     candidates = []
-    for match in assign_re.finditer(text):
-        segments = re.findall(
-            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
-            match.group(5),
-        )
-        # Only the banked chain shape reads
-        # this way: a field, an index into it,
-        # then a field off the element, with
-        # any further reads peeling the same.
-        if len(segments) < 3 or not (
-            segments[0].startswith(".")
-            and segments[1].startswith("[")
-            and segments[2].startswith(".")
-        ):
-            continue
-        candidates.append(
-            (match, segments, None, False)
-        )
-    # A helper result reads through the
-    # banked chain shape, the bare field
-    # alone, one element off that field or
-    # a second field off it, dereferenced
-    # or not; any other segment shape
-    # stays as written. The element and
-    # field-field spellings off a held
-    # base already seed, so the helper
-    # spellings were the odd ones out.
+
+    def is_slice(segment):
+        return re.fullmatch(
+            r"\[\s*[^:\[\]{}]*:[^:\[\]{}]*"
+            r"(?::[^:\[\]{}]*)?\]",
+            segment,
+        ) is not None
+
     def helper_shape(segments):
         return (
             len(segments) == 1
@@ -17243,6 +17236,48 @@ def _go_collapse_assigned_field_chain(
             and segments[1].startswith("[")
             and segments[2].startswith(".")
         )
+    for match in assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        # Only the banked chain shape reads
+        # this way: a field, an index into it,
+        # then a field off the element, with
+        # any further reads peeling the same.
+        # A slice ahead of that index hands
+        # back the collection it slices, so
+        # the shape reads with slice segments
+        # set aside; the bare field, element
+        # and second field off a dereferenced
+        # held base read the same way.
+        core = [
+            segment for segment in segments
+            if not is_slice(segment)
+        ]
+        deref_held = match.group(3) is not None
+        if not (
+            helper_shape(core)
+            and (
+                len(core) >= 3
+                or len(core) != len(segments)
+                or deref_held
+            )
+        ):
+            continue
+        candidates.append(
+            (match, segments, None, deref_held)
+        )
+    # A helper result reads through the
+    # banked chain shape, the bare field
+    # alone, one element off that field or
+    # a second field off it, dereferenced
+    # or not, with a slice segment set
+    # aside the same way; any other segment
+    # shape stays as written. The element
+    # and field-field spellings off a held
+    # base already seed, so the helper
+    # spellings were the odd ones out.
 
     helper_assign_re = re.compile(
         r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
@@ -17260,7 +17295,10 @@ def _go_collapse_assigned_field_chain(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
             match.group(5),
         )
-        if not helper_shape(segments):
+        if not helper_shape([
+            segment for segment in segments
+            if not is_slice(segment)
+        ]):
             continue
         candidates.append((
             match, segments,
@@ -17285,7 +17323,10 @@ def _go_collapse_assigned_field_chain(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
             match.group(5),
         )
-        if not helper_shape(segments):
+        if not helper_shape([
+            segment for segment in segments
+            if not is_slice(segment)
+        ]):
             continue
         candidates.append((
             match, segments,
@@ -17624,6 +17665,69 @@ def _go_collapse_assigned_field_chain(
             text,
         ):
             continue
+        # Only a deref of a base declared a
+        # pointer — a pointer alias included
+        # — reads this way; dereferencing a
+        # plain base, or a name declared both
+        # ways, stays clean. The banked chain
+        # off a dereferenced base already
+        # seeds as written, so the check
+        # binds only the bare, element and
+        # second-field spellings.
+        if (
+            helper is None and deref
+            and len([
+                segment for segment in segments
+                if not is_slice(segment)
+            ]) < 3
+        ):
+            declared_types: set[str] = set()
+            type_token = (
+                r"((?:\[\s*\d*\s*\]|\*+\s*"
+                r"|map\s*\[[^\]]*\]\s*)*"
+                r"[A-Za-z_][\w.]*)"
+            )
+            for pattern in (
+                r"(?<![\w.])var\s+(?:\(\s*)?"
+                r"(?:[A-Za-z_]\w*\s*,\s*)*"
+                + re.escape(base)
+                + r"(?:\s*,\s*[A-Za-z_]\w*)*"
+                r"\s+" + type_token,
+                r"[(,]\s*" + re.escape(base)
+                + r"\s+" + type_token,
+                r"(?m:^[ \t]*" + re.escape(base)
+                + r"\s+" + type_token
+                + r"\s*(?:$|[\n;)]))",
+            ):
+                declared_types.update(
+                    re.sub(r"\s+", "", found)
+                    for found in re.findall(
+                        pattern, text
+                    )
+                )
+
+            def is_pointer(typ: str) -> bool:
+                for _round in range(8):
+                    if typ.startswith("*"):
+                        return True
+                    expanded = type_rhs.get(
+                        typ, ""
+                    ).strip()
+                    expanded = re.sub(
+                        r"\s+", "", expanded
+                    )
+                    if not expanded or (
+                        expanded == typ
+                    ):
+                        return False
+                    typ = expanded
+                return typ.startswith("*")
+
+            if not declared_types or not all(
+                is_pointer(typ)
+                for typ in declared_types
+            ):
+                continue
         fields = [
             segment[1:]
             for segment in segments

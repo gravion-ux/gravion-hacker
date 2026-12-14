@@ -7059,3 +7059,89 @@ Rule: who chooses the target decides the
 finding, not whether a second field is
 read off a helper result before it is
 held in a name and indexed.
+
+## 2026-12-15 — Slice-ahead assigned chain audited clean
+
+A slice read ahead of the index in an
+assigned chain seeded nothing, so
+`row := mk().P[0:1][0].Q` and the held
+`row := s.P[0:1][0].Q` reached a
+request-named target clean, while the
+unsliced chain flagged; the assigned-chain
+pass only read the field, index and field
+shape exactly as spelled, so the slice
+segment was the odd one out even though a
+slice hands back the collection it slices.
+
+- Rejected: `func mk() S` with
+  `row := mk().P[0:1][0].Q` and
+  `row[0][0].Get(v)` after a request read
+  reported nothing; the held base, open,
+  full and three-index slice, array field,
+  package, grouped, method, dereferenced
+  helper and held base, network, client,
+  multi-name, var-assign, parameter and
+  pointer base, generic, closure,
+  argument, named-result, func-typed,
+  field-call, named-collection and copy
+  spellings seeded nothing the same way.
+- Corrected: the chain reads with slice
+  segments set aside, typed by each field
+  type the structs declare and each index
+  it reads, so each spelling flags while
+  another package's element or result, an
+  unknown or shadowed helper or base, a
+  missing, conflicting or scalar field, a
+  map field sliced, a plain result
+  dereferenced, a source field reassigned
+  before the copy, a fixed target, a sink
+  spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_slice_chain_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection is
+sliced before it is indexed, held in a
+name and read again.
+
+## 2026-12-15 — Dereferenced held bare field audited clean
+
+A name assigned the bare field, one
+element or a second field off a
+dereferenced held base seeded nothing, so
+`row := (*sp).P` with sp declared a
+pointer reached a request-named target
+clean, while the plain base and the
+dereferenced chain flagged; the
+assigned-chain pass only read a held base
+through a field, an index and another
+field, so the shorter dereferenced
+spellings were the odd ones out.
+
+- Rejected: `var sp *S` with
+  `row := (*sp).P` and `row[0][0].Get(v)`
+  after a request read reported nothing;
+  the element, second field, parameter,
+  package, grouped, double-pointer,
+  pointer-alias, network, client, map,
+  array, named-collection, multi-name,
+  var-assign and copy spellings seeded
+  nothing the same way.
+- Corrected: the shorter spellings read
+  as the typed name they hold, typed by
+  each field type the structs declare,
+  only where the base stands declared a
+  pointer, so each spelling flags while
+  another package's element, an unknown,
+  shadowed or plain base, a name declared
+  both ways, a missing, conflicting or
+  scalar field, a source field reassigned
+  before the copy, a fixed target, a sink
+  spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_deref_held_bare_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a pointer base is
+dereferenced before its field is held in
+a name and indexed.

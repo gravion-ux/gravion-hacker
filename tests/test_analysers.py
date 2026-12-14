@@ -36537,6 +36537,551 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_slice_chain_assign_flagged(self):
+        # A slice read ahead of the index in
+        # an assigned chain seeded nothing, so
+        # row := mk().P[0:1][0].Q and the held
+        # row := s.P[0:1][0].Q reached a
+        # request-named target clean, while the
+        # unsliced chain flagged; a slice hands
+        # back the collection it slices. The
+        # sliced chain now reads as the typed
+        # name it holds, open, full and
+        # three-index slices, array field,
+        # package, grouped, method,
+        # dereferenced helper and held base,
+        # network, client, multi-name,
+        # var-assign, parameter and pointer
+        # base, generic, closure, argument,
+        # named-result, func-typed, field-call,
+        # named-collection and copy spellings
+        # included; another package's element
+        # or result, an unknown or shadowed
+        # helper or base, a missing,
+        # conflicting or scalar field, a map
+        # field sliced, a plain result
+        # dereferenced, a source field
+        # reassigned before the copy, a fixed
+        # target, a sink spelled in a comment
+        # and a clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        nested = (
+            getter
+            + "type T struct{ Q [][]Getter }\n"
+            "type S struct{ P []T }\n"
+            "func mk() S { return S{} }\n"
+            "var s S\n"
+        )
+        chain = "row := mk().P[0:1][0].Q\n    "
+        sink = "row[0][0].Get(v)"
+        for code, count in (
+            (handler(chain + sink, nested), 1),
+            (handler(
+                "row := s.P[0:1][0].Q\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                "row := mk().P[:1][0].Q\n    "
+                + sink,
+                nested,
+            ), 1),
+            (handler(
+                "row := mk().P[:][0].Q\n    "
+                + sink,
+                nested,
+            ), 1),
+            (handler(
+                "row := mk().P[0:1:1][0].Q\n    "
+                + sink,
+                nested,
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P [2]T }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                sink,
+                nested
+                + "var row = mk().P[0:1][0].Q\n",
+            ), 1),
+            (handler(
+                sink,
+                nested
+                + "var row = s.P[0:1][0].Q\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        row = mk().P[0:1][0].Q\n"
+                "    )\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                "row := s.mk().P[0:1][0].Q\n    "
+                + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "type H struct{}\n"
+                "func (h H) mk() S "
+                "{ return S{} }\nvar s H\n",
+            ), 1),
+            (handler(
+                "row := (*mk()).P[0:1][0].Q\n    "
+                + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk() *S { return nil }\n",
+            ), 1),
+            (handler(
+                "row := (*sp).P[0:1][0].Q\n    "
+                + sink,
+                nested + "var sp *S\n",
+            ), 1),
+            (handler(
+                chain
+                + 'row[0][0].Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "type T struct{ Q [][]Dialer }\n"
+                "type S struct{ P []T }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                "type T struct{ Q "
+                "[][]*http.Client }\n"
+                "type S struct{ P []T }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                "row, other := "
+                "mk().P[0:1][0].Q, 1\n"
+                "    _ = other\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                "var row [][]Getter\n"
+                "    row = mk().P[0:1][0].Q\n"
+                "    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                "row := s.P[0:1][0].Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n",
+            ).replace(
+                "func h(w", "func h(s S, w"
+            ), 1),
+            (handler(
+                "row := sp.P[0:1][0].Q\n    "
+                + sink,
+                nested + "var sp *S\n",
+            ), 1),
+            (handler(
+                "row := mk[int]().P[0:1][0].Q\n"
+                "    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk[T2 any]() S "
+                "{ return S{} }\n",
+            ), 1),
+            (handler(
+                "mk := func() S { return S{} }\n"
+                "    " + chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n",
+            ), 1),
+            (handler(
+                'row := mk("x").P[0:1][0].Q\n'
+                "    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk(x string) S "
+                "{ return S{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk() (out S) "
+                "{ return S{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "var mk func() S\n",
+            ), 1),
+            (handler(
+                "row := s.MK().P[0:1][0].Q\n    "
+                + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "type H struct{ MK func() S }\n"
+                "var s H\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type Row [][]Getter\n"
+                "type T struct{ Q Row }\n"
+                "type S struct{ P []T }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                chain
+                + "row2 := row\n"
+                "    row2[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q "
+                "[][]other.Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk() S { return S{} }\n",
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n",
+            ), 0),
+            (handler(
+                'mk := "x"\n    _ = mk\n    '
+                + chain + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain
+                + 'row[0][0].Get('
+                '"https://example.com")',
+                nested,
+            ), 0),
+            (handler(
+                "row := mk().P[0:1][0].Z\n    "
+                + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                nested
+                + "type U struct{ Q []string }\n",
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "func mk() other.S "
+                "{ return other.S{} }\n",
+            ), 0),
+            (handler(
+                "row := (*mk()).P[0:1][0].Q\n"
+                "    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + "// " + sink + "\n"
+                "    _ = row",
+                nested,
+            ), 0),
+            (handler(
+                chain + "row = nil\n    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q []string }\n"
+                "type S struct{ P []T }\n"
+                "func mk() S { return S{} }\n",
+            ), 0),
+            (handler(
+                "row := zz.P[0:1][0].Q\n    "
+                + sink,
+                nested,
+            ), 0),
+            (handler(
+                "s := S{}\n"
+                "    row := s.P[0:1][0].Q\n"
+                "    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                "s.P = nil\n"
+                "    row := s.P[0:1][0].Q\n"
+                "    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P "
+                "map[string]T }\n"
+                "func mk() S { return S{} }\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_deref_held_bare_assign_flagged(self):
+        # A name assigned the bare field, one
+        # element or a second field off a
+        # dereferenced held base seeded
+        # nothing, so row := (*sp).P with sp
+        # declared a pointer reached a
+        # request-named target clean, while the
+        # plain base and the dereferenced chain
+        # flagged. Those spellings now read as
+        # the typed name they hold, parameter,
+        # package, grouped, double-pointer,
+        # pointer-alias, network, client, map,
+        # array, named-collection, multi-name,
+        # var-assign and copy spellings
+        # included; another package's element,
+        # an unknown, shadowed or plain base,
+        # a name declared both ways, a missing,
+        # conflicting or scalar field, a source
+        # field reassigned before the copy, a
+        # fixed target, a sink spelled in a
+        # comment and a clean reassignment
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        nested = (
+            getter
+            + "type S struct{ P [][]Getter }\n"
+            "var s S\nvar sp *S\n"
+        )
+        chain = "row := (*sp).P\n    "
+        sink = "row[0][0].Get(v)"
+        for code, count in (
+            (handler(chain + sink, nested), 1),
+            (handler(
+                "row := (*sp).P[0]\n"
+                "    row[0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row := (*sp).P.Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P T }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n",
+            ).replace(
+                "func h(w", "func h(sp *S, w"
+            ), 1),
+            (handler(
+                sink,
+                nested + "var row = (*sp).P\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        row = (*sp).P\n"
+                "    )\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "var (\n    sp *S\n)\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "var sp **S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "type SP *S\nvar sp SP\n",
+            ), 1),
+            (handler(
+                chain
+                + 'row[0][0].Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "type S struct{ P [][]Dialer }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                "type S struct{ P "
+                "[][]*http.Client }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                'row := (*sp).P["k"]\n'
+                "    row[0].Get(v)",
+                getter
+                + "type S struct{ P "
+                "map[string][]Getter }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [2][]Getter }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type Row [][]Getter\n"
+                "type S struct{ P Row }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                "row, other := (*sp).P, 1\n"
+                "    _ = other\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                "var row [][]Getter\n"
+                "    row = (*sp).P\n    " + sink,
+                nested,
+            ), 1),
+            (handler(
+                chain
+                + "row2 := row\n"
+                "    row2[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "var sp, other *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "var other, sp *S\n",
+            ), 1),
+            (handler(
+                "row := (*sp).P[0]\n"
+                "    row[0].Get(v)",
+                "type S struct{ P "
+                "[][]*http.Client }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P "
+                "[][]other.Getter }\n"
+                "var sp *S\n",
+            ), 0),
+            (handler(
+                "row := (*zz).P\n    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                "sp := &S{}\n    " + chain + sink,
+                nested,
+            ), 0),
+            (handler(
+                "row := (*s).P\n    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                nested,
+            ).replace(
+                "func h(w", "func h(sp S, w"
+            ), 0),
+            (handler(
+                chain
+                + 'row[0][0].Get('
+                '"https://example.com")',
+                nested,
+            ), 0),
+            (handler(
+                "row := (*sp).Z\n    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                nested
+                + "type U struct{ P []string }\n",
+            ), 0),
+            (handler(
+                chain + "// " + sink + "\n"
+                "    _ = row",
+                nested,
+            ), 0),
+            (handler(
+                chain + "row = nil\n    " + sink,
+                nested,
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type S struct{ P []string }\n"
+                "var sp *S\n",
+            ), 0),
+            (handler(
+                "sp.P = nil\n    " + chain + sink,
+                nested,
+            ), 0),
+            (handler(
+                "row := (*s).P[0:1]\n    " + sink,
+                nested,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
