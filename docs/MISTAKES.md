@@ -6611,3 +6611,77 @@ remembered through the assignment alone.
 Rule: who chooses the target decides the
 finding, not whether the element is
 named before it fetches.
+
+## 2026-12-14 — Helper result ranged and assigned audited clean
+
+A helper result seeded nothing through
+the range or the assignment, so ranging
+mk() plane by plane, reading
+mk()[0][0][0] into a name or holding
+the returned cube first reached a
+request-named target clean, while the
+direct mk()[0][0][0] sink and the same
+reads off a declared cube flagged; the
+result type a helper declares was never
+read, so the element had no type to
+seed from.
+
+- Rejected: `func mk() [][][]Getter`
+  with `for _, plane := range mk()` and
+  `plane[0][0].Get(v)` after a request
+  read reported nothing; the nested,
+  indexed, plane, row, cube-copy, pair,
+  named-result, method, closure,
+  func-typed, generic, map, array, quad,
+  alias, embedded, dialer, resolver,
+  poster, client, field-result and
+  aliased spellings seeded nothing the
+  same way.
+- Corrected: the range variable and the
+  name carry the element type the helper
+  declares, so each spelling flags while
+  another package's element, an unknown
+  or conflicting helper, a fixed target,
+  a wrong-family method, a shadow, a
+  clean reassignment, a send-only
+  element, a pointer to the interface
+  and a sink spelled in a comment stay
+  clean. Pinned by
+  `test_source_go_helper_result_range_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection is
+handed over by a helper.
+
+## 2026-12-14 — Parenthesised and grouped element read audited clean
+
+A parenthesised element read and a
+grouped var entry read seeded nothing,
+so `g := (gs[0][0][0])` and a grouped
+`g = gs[0][0][0]` on a [][][]Getter
+reached a request-named target clean,
+while the plain read, the parenthesised
+base and the typed grouped entry
+flagged; the read pattern never matched
+the parenthesised operand, and a grouped
+entry could not carry the seeded
+declaration inside the group.
+
+- Rejected: `var gs [][][]Getter` with
+  `g := (gs[0][0][0])` and `g.Get(v)`
+  after a request read reported nothing;
+  the double-parenthesised, plane, row,
+  var, reassigned, multi-name, helper,
+  package and grouped spellings seeded
+  nothing the same way.
+- Corrected: the name carries the element
+  type the base declares either way, so
+  each spelling flags while another
+  package's element, an unknown base, a
+  fixed target, a wrong-family method
+  and a shadow stay clean. Pinned by
+  `test_source_go_parenthesised_grouped_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element read is
+parenthesised or grouped.

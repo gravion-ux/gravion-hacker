@@ -33295,6 +33295,498 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_helper_result_range_assign_flagged(self):
+        # A helper result seeded nothing through
+        # the range or the assignment, so ranging
+        # mk() plane by plane, reading
+        # mk()[0][0][0] into a name or holding
+        # the returned cube first reached a
+        # request-named target clean, while the
+        # direct mk()[0][0][0] sink and the same
+        # reads off a declared cube flagged; the
+        # result type a helper declares was never
+        # read. The range variable and the name
+        # now carry the element type the helper,
+        # method, closure or func-typed name
+        # declares, pair, named-result, generic,
+        # map, array, quad, alias, embedded,
+        # dialer, resolver, poster, client,
+        # field-result and aliased spellings
+        # included; another package's element,
+        # an unknown or conflicting helper, a
+        # fixed target, a wrong-family method, a
+        # shadow, a clean reassignment, a
+        # send-only element, a pointer to the
+        # interface and a sink spelled in a
+        # comment stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        mk = getter + (
+            "func mk() [][][]Getter "
+            "{ return nil }\n"
+        )
+        ranged = (
+            "for _, plane := range mk() {\n"
+            "        plane[0][0].Get(v)\n    }"
+        )
+        assign = "g := mk()[0][0][0]\n    g.Get(v)"
+        for code, count in (
+            (handler(ranged, mk), 1),
+            (handler(
+                "for _, plane := range mk() {\n"
+                "        for _, row := range plane {\n"
+                "            for _, g := range row {\n"
+                "                g.Get(v)\n"
+                "            }\n        }\n    }",
+                mk,
+            ), 1),
+            (handler(
+                "for _, row := range mk()[0] {\n"
+                "        row[0].Get(v)\n    }",
+                mk,
+            ), 1),
+            (handler(
+                "for _, g := range mk()[0][0] {\n"
+                "        g.Get(v)\n    }",
+                mk,
+            ), 1),
+            (handler(
+                "for _, plane := range (mk()) {\n"
+                "        plane[0][0].Get(v)\n    }",
+                mk,
+            ), 1),
+            (handler(assign, mk), 1),
+            (handler(
+                "plane := mk()[0]\n"
+                "    plane[0][0].Get(v)",
+                mk,
+            ), 1),
+            (handler(
+                "row := mk()[0][0]\n    row[0].Get(v)",
+                mk,
+            ), 1),
+            (handler(
+                "t2 := mk()\n    t2[0][0][0].Get(v)",
+                mk,
+            ), 1),
+            (handler(
+                "t2, err := mk()\n    _ = err\n"
+                "    t2[0][0][0].Get(v)",
+                getter + "func mk() "
+                "([][][]Getter, error) "
+                "{ return nil, nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "func mk() "
+                "(out [][][]Getter) "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "g := s.mk()[0][0][0]\n    g.Get(v)",
+                getter + "type S struct{}\n"
+                "func (s S) mk() [][][]Getter "
+                "{ return nil }\nvar s S\n",
+            ), 1),
+            (handler(
+                "for _, plane := range s.mk() {\n"
+                "        plane[0][0].Get(v)\n    }",
+                getter + "type S struct{}\n"
+                "func (s S) mk() [][][]Getter "
+                "{ return nil }\nvar s S\n",
+            ), 1),
+            (handler(
+                "mk := func() [][][]Getter "
+                "{ return nil }\n    " + assign,
+                getter,
+            ), 1),
+            (handler(
+                "mk := func() [][][]Getter "
+                "{ return nil }\n    " + ranged,
+                getter,
+            ), 1),
+            (handler(
+                assign,
+                getter
+                + "var mk func() [][][]Getter\n",
+            ), 1),
+            (handler(
+                assign, getter,
+                "mk func() [][][]Getter",
+            ), 1),
+            (handler(
+                "g := s.MK()[0][0][0]\n    g.Get(v)",
+                getter + "type S struct { "
+                "MK func() [][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "f := mk\n"
+                "    g := f()[0][0][0]\n    g.Get(v)",
+                mk,
+            ), 1),
+            (handler(
+                assign,
+                getter + "type Cube [][][]Getter\n"
+                "func mk() Cube { return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "type Cube [][][]Getter\n"
+                "func mk() *Cube { return nil }\n",
+            ), 1),
+            (handler(
+                'g := mk("x")[0][0][0]\n    g.Get(v)',
+                getter + "func mk(s string) "
+                "[][][]Getter { return nil }\n",
+            ), 1),
+            (handler(
+                "g := mk[int]()[0][0][0]\n"
+                "    g.Get(v)",
+                getter + "func mk[T any]() "
+                "[][][]Getter { return nil }\n",
+            ), 1),
+            (handler(
+                'g := mk()["k"][0][0]\n    g.Get(v)',
+                getter + "func mk() "
+                "map[string][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "func mk() [2][2][2]Getter "
+                "{ return [2][2][2]Getter{} }\n",
+            ), 1),
+            (handler(
+                "g := mk()[0][0][0][0]\n    g.Get(v)",
+                getter + "func mk() [][][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "type MyGetter = Getter\n"
+                "func mk() [][][]MyGetter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "type S struct { Getter }\n"
+                "func mk() [][][]S { return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                getter + "type Row []Getter\n"
+                "func mk() [][]Row { return nil }\n",
+            ), 1),
+            (handler(
+                'd := mk()[0][0][0]\n'
+                '    d.Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "func mk() [][][]Dialer "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "r2 := mk()[0][0][0]\n"
+                "    r2.LookupHost(nil, v)",
+                "type Resolver interface { "
+                "LookupHost(context.Context, string) "
+                "([]string, error) }\n"
+                "func mk() [][][]Resolver "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "g := mk()[0][0][0]\n"
+                '    g.Post(v, "text/plain", nil)',
+                "type Poster interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+                "func mk() [][][]Poster "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                assign,
+                "func mk() [][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                ranged,
+                "func mk() [][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "g := mk().P[0][0][0]\n    g.Get(v)",
+                getter + "type S struct { "
+                "P [][][]Getter }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                "row := mk().P[0][0]\n"
+                "    row[0].Get(v)",
+                getter + "type S struct { "
+                "P [][][]Getter }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                "mk := func() [][][]Getter "
+                "{ return nil }\n"
+                "    mk = func() [][][]Getter "
+                "{ return nil }\n    " + assign,
+                getter,
+            ), 1),
+            (handler(
+                assign,
+                getter + "func mk() "
+                "[][][]other.Getter "
+                "{ return nil }\n",
+            ), 0),
+            (handler(assign, getter), 0),
+            (handler(
+                "mk := func() [][][]other.Getter "
+                "{ return nil }\n    " + assign,
+                mk,
+            ), 0),
+            (handler(
+                'mk := "x"\n    _ = mk\n    ' + assign,
+                mk,
+            ), 0),
+            (handler(
+                'mk := "x"\n    _ = mk\n    ' + ranged,
+                mk,
+            ), 0),
+            (handler(
+                "mk := func() [][][]Getter "
+                "{ return nil }\n"
+                "    mk = nil\n    " + assign,
+                getter,
+            ), 0),
+            (handler(
+                assign,
+                mk + "func mk() [][][]other.Getter "
+                "{ return nil }\n",
+            ), 0),
+            (handler(assign, mk, "mk string"), 0),
+            (handler(
+                'g := mk()[0][0][0]\n'
+                '    g.Get("https://example.com")',
+                mk,
+            ), 0),
+            (handler(
+                "g := mk()[0][0][0]\n    g.Post(v)",
+                mk,
+            ), 0),
+            (handler(
+                "g := mk()[0][0][0]\n"
+                "    // g.Get(v)\n    _ = g",
+                mk,
+            ), 0),
+            (handler(
+                "g := mk()[0][0][0]\n"
+                "    g = nil\n    g.Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                assign,
+                getter + "func mk() [][][]*Getter "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                assign,
+                getter + "func mk() "
+                "[][][]chan<- Getter "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                assign,
+                "type Getter interface { Get(int) "
+                "(*http.Response, error) }\n"
+                "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_parenthesised_grouped_assign_flagged(self):
+        # A parenthesised element read and a
+        # grouped var entry read seeded nothing,
+        # so g := (gs[0][0][0]) and a grouped
+        # g = gs[0][0][0] on a [][][]Getter
+        # reached a request-named target clean,
+        # while the plain read, the parenthesised
+        # base and the typed grouped entry
+        # flagged. The name now carries the
+        # element type the base declares either
+        # way, double-parenthesised, plane, row,
+        # var, reassigned, multi-name, helper,
+        # package and grouped spellings
+        # included; another package's element,
+        # an unknown base, a fixed target, a
+        # wrong-family method and a shadow stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        cube = getter + "var gs [][][]Getter\n"
+        for code, count in (
+            (handler(
+                "g := (gs[0][0][0])\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "g := ((gs[0][0][0]))\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "plane := (gs[0])\n"
+                "    plane[0][0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "row := (gs[0][0])\n    row[0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "t2 := (gs)\n    t2[0][0][0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var g = (gs[0][0][0])\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var g Getter\n"
+                "    g = (gs[0][0][0])\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "g, ok := (gs[0][0][0]), true\n"
+                "    _ = ok\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "g := (mk()[0][0][0])\n    g.Get(v)",
+                getter + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        g = gs[0][0][0]\n"
+                "    )\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "g.Get(v)",
+                cube + "var (\n"
+                "    g = gs[0][0][0]\n)\n",
+            ), 1),
+            (handler(
+                "g.Get(v)",
+                cube + "var g = gs[0][0][0]\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        plane = gs[0]\n"
+                "    )\n    plane[0][0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        row = gs[0][0]\n"
+                "    )\n    row[0].Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        g = (gs[0][0][0])\n"
+                "    )\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        g = mk()[0][0][0]\n"
+                "    )\n    g.Get(v)",
+                getter + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        n = 1\n"
+                "        g = gs[0][0][0]\n"
+                '        s2 = "x"\n'
+                "    )\n    _ = n\n    _ = s2\n"
+                "    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                'gs := "x"\n    _ = gs\n'
+                "    g := (gs[0][0][0])\n    g.Get(v)",
+                cube,
+            ), 0),
+            (handler(
+                'gs := "x"\n    _ = gs\n'
+                "    var (\n"
+                "        g = gs[0][0][0]\n"
+                "    )\n    g.Get(v)",
+                cube,
+            ), 0),
+            (handler(
+                "var (\n"
+                "        g = gs[0][0][0]\n"
+                "    )\n    g.Get(v)",
+                "var gs [][][]other.Getter\n",
+            ), 0),
+            (handler(
+                "var (\n"
+                "        g = gs[0][0][0]\n"
+                "    )\n    g.Get(v)",
+                getter,
+            ), 0),
+            (handler(
+                'g := (gs[0][0][0])\n'
+                '    g.Get("https://example.com")',
+                cube,
+            ), 0),
+            (handler(
+                "var (\n"
+                "        g = gs[0][0][0]\n"
+                "    )\n"
+                '    g.Get("https://example.com")',
+                cube,
+            ), 0),
+            (handler(
+                "g := (gs[0][0][0])\n    g.Post(v)",
+                cube,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_func_literal_shadow_helper_no_crash(self):
         # A func literal shadowing a declared
         # helper crashed the audit outright:

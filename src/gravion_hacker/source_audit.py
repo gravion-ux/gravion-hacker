@@ -17600,7 +17600,18 @@ def _go_collapse_range_deep_var(text: str) -> str:
     by the collection the base declares,
     because an element read off an interface
     collection is never remembered through
-    the assignment or the range alone. Only a
+    the assignment or the range alone. A
+    helper result seeds the same way —
+    ranging mk(), reading mk()[0][0][0] into
+    a name or holding the returned cube
+    first — typed by the result the helper,
+    method, closure or func-typed name
+    declares, because the direct
+    mk()[0][0][0] sink already flags while
+    the ranged and assigned spellings seeded
+    nothing. A parenthesised element read
+    and a grouped var entry read seed the
+    same way. Only a
     seedable or interface element seeds this
     way; a send-only element channel, another
     package's value, an unknown or
@@ -17719,11 +17730,83 @@ def _go_collapse_range_deep_var(text: str) -> str:
                 return None
             return next(iter(known))
 
+        # Result types by helper name, filled
+        # once the declarations are read: a
+        # declared helper or method, a closure
+        # held in a name and a func-typed name
+        # all hand back the result they declare.
+        # A name declared with conflicting
+        # results, or shadowed by a same-named
+        # variable, parameter, field or plain
+        # assignment, keeps every spelling so
+        # the lookup drops it rather than
+        # guessing; the empty spelling marks a
+        # result that is not a value at all.
+        helper_types: dict[str, set[str]] = {}
+
+        def result_type(signature: str) -> str | None:
+            signature = signature.strip()
+            if not signature:
+                return None
+            if signature.startswith("("):
+                span = _go_balanced(
+                    signature, 0, "(", ")"
+                )
+                if len(span) != len(signature):
+                    return None
+                slots = [
+                    slot.strip()
+                    for slot in _go_split_args(
+                        signature[1:-1]
+                    )
+                    if slot.strip()
+                ]
+                if not slots:
+                    return None
+                for slot in slots:
+                    named = re.match(
+                        r"([A-Za-z_]\w*)\s+(\S.*)$",
+                        slot,
+                        re.DOTALL,
+                    )
+                    if named is not None and (
+                        named.group(1)
+                        not in (
+                            "chan",
+                            "map",
+                            "func",
+                            "struct",
+                            "interface",
+                        )
+                    ):
+                        return named.group(2).strip()
+                return slots[0]
+            return signature
+
+        def func_result_type(typ: str) -> str | None:
+            match = re.match(
+                r"func\s*(?:\[[^\]]*\])?\s*\(",
+                typ.strip(),
+            )
+            if match is None:
+                return None
+            balanced = _go_balanced_parens(
+                typ.strip(), match.end()
+            )
+            if balanced is None:
+                return None
+            return result_type(
+                typ.strip()[balanced[1]:]
+            )
+
         def expr_type(
             expr: str,
             type_rhs: dict[str, str] = type_rhs,
             var_types: dict[str, set[str]] = var_types,
             field_types: dict[str, set[str]] = field_types,
+            helper_types: dict[
+                str, set[str]
+            ] = helper_types,
         ) -> str | None:
             expr = expr.strip().rstrip(",").strip()
             if expr.endswith(":") and not expr.endswith(
@@ -17776,32 +17859,12 @@ def _go_collapse_range_deep_var(text: str) -> str:
                     spelled,
                 ):
                     return spelled
-                return None
-            indexed = re.fullmatch(
-                r"(\*?\s*[A-Za-z_]\w*"
-                r"(?:\.[A-Za-z_]\w*)*)"
-                r"((?:\s*\[[^\]]*\])+)",
-                expr,
-            )
-            if indexed is not None:
-                base = expr_type(indexed.group(1))
-                if base is None:
+                if "(" not in spelled:
                     return None
-                current = normalize(base, type_rhs)
-                if current.startswith("*"):
-                    current = current[1:].strip()
-                for group in re.finditer(
-                    r"\[([^\]]*)\]", indexed.group(2)
-                ):
-                    if ":" in group.group(1):
-                        continue
-                    element = _go_element_type(
-                        current, type_rhs
-                    )
-                    if element is None:
-                        return None
-                    current = normalize(element, type_rhs)
-                return current
+                # A brace inside call arguments or
+                # a closure body is not a literal
+                # spelling; the chain below reads
+                # the call for its declared result.
             if expr.startswith("*"):
                 inner = expr_type(expr[1:])
                 if inner is None:
@@ -17815,25 +17878,148 @@ def _go_collapse_range_deep_var(text: str) -> str:
             if expr.startswith("&"):
                 inner = expr_type(expr[1:])
                 return "*" + inner if inner else None
-            conversion = re.fullmatch(
-                r"([A-Za-z_]\w*)\s*\(.*\)", expr
-            )
-            if (
-                conversion is not None
-                and conversion.group(1) in type_rhs
-            ):
-                return conversion.group(1)
-            if re.fullmatch(r"[A-Za-z_]\w*", expr):
-                return lookup(var_types, expr)
-            selector = re.fullmatch(
-                r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", expr
-            )
-            if selector is not None:
-                return lookup(
-                    field_types,
-                    expr.rsplit(".", 1)[-1],
-                )
-            return None
+            # A primary read through its field,
+            # index and call segments in order:
+            # gs[0][0][0], s.GS[0], mk()[0],
+            # mk().P[0] and s.P[0].Q[0] each carry
+            # the type the segment before declares,
+            # a helper call carrying its declared
+            # result and a field the type its
+            # declaration spells. A segment whose
+            # type is unknown or conflicting ends
+            # the read with nothing.
+            primary = re.match(r"[A-Za-z_]\w*", expr)
+            if primary is not None:
+                last_name: str | None = primary.group(0)
+                current = lookup(var_types, last_name)
+                if current is None:
+                    helper = lookup(
+                        helper_types, last_name
+                    )
+                    if helper:
+                        current = "func() " + helper
+                pos = primary.end()
+            elif expr.startswith("("):
+                span = _go_balanced(expr, 0, "(", ")")
+                if not span.endswith(")") or len(
+                    span
+                ) == len(expr):
+                    return None
+                current = expr_type(span[1:-1])
+                last_name = None
+                pos = len(span)
+            else:
+                return None
+            while pos < len(expr):
+                while pos < len(expr) and expr[pos] in (
+                    " \t"
+                ):
+                    pos += 1
+                if pos >= len(expr):
+                    break
+                char = expr[pos]
+                if char == ".":
+                    field = re.match(
+                        r"\.\s*([A-Za-z_]\w*)",
+                        expr[pos:],
+                    )
+                    if field is None:
+                        return None
+                    last_name = field.group(1)
+                    current = lookup(
+                        field_types, last_name
+                    )
+                    pos += field.end()
+                elif char == "[":
+                    depth = 0
+                    end = pos
+                    while end < len(expr):
+                        if expr[end] == "[":
+                            depth += 1
+                        elif expr[end] == "]":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        end += 1
+                    if end >= len(expr):
+                        return None
+                    probe = end + 1
+                    while probe < len(expr) and expr[
+                        probe
+                    ] in " \t":
+                        probe += 1
+                    if (
+                        probe < len(expr)
+                        and expr[probe] == "("
+                        and last_name is not None
+                        and (
+                            last_name in helper_types
+                            or last_name in type_rhs
+                        )
+                    ):
+                        # Type arguments on a helper
+                        # or conversion call, not an
+                        # index into its result.
+                        pos = end + 1
+                        continue
+                    if current is None:
+                        return None
+                    current = normalize(
+                        current, type_rhs
+                    )
+                    if current.startswith("*"):
+                        current = current[1:].strip()
+                    if ":" not in expr[pos + 1:end]:
+                        element = _go_element_type(
+                            current, type_rhs
+                        )
+                        if element is None:
+                            return None
+                        current = normalize(
+                            element, type_rhs
+                        )
+                    last_name = None
+                    pos = end + 1
+                elif char == "(":
+                    span = _go_balanced(
+                        expr, pos, "(", ")"
+                    )
+                    if not span.endswith(")"):
+                        return None
+                    helper = (
+                        lookup(helper_types, last_name)
+                        if last_name is not None
+                        else None
+                    )
+                    if helper:
+                        current = helper
+                    elif current is not None and (
+                        func_result_type(
+                            type_rhs.get(
+                                current.strip(),
+                                current,
+                            )
+                        )
+                        is not None
+                    ):
+                        current = func_result_type(
+                            type_rhs.get(
+                                current.strip(),
+                                current,
+                            )
+                        )
+                    elif (
+                        last_name is not None
+                        and last_name in type_rhs
+                    ):
+                        current = last_name
+                    else:
+                        return None
+                    last_name = None
+                    pos += len(span)
+                else:
+                    return None
+            return current
 
         segments: list[str] = []
         for match in re.finditer(r"\bvar\s*\(", text):
@@ -17955,6 +18141,98 @@ def _go_collapse_range_deep_var(text: str) -> str:
             r"(?<![\w.])([A-Za-z_]\w*)\s*,\s*"
             r"([A-Za-z_]\w*)\s*:=\s*([^\n;}]+)"
         )
+
+        def record_helper(
+            name: str,
+            typ: str | None,
+            helper_types: dict[
+                str, set[str]
+            ] = helper_types,
+        ) -> None:
+            if name == "_":
+                return
+            helper_types.setdefault(name, set()).add(
+                normalize(typ) if typ else ""
+            )
+
+        def signature_result(rest: str) -> str | None:
+            brace = _go_body_brace_index(rest)
+            if brace >= 0:
+                signature = rest[:brace]
+            else:
+                lines = rest.splitlines()
+                signature = lines[0] if lines else ""
+            return result_type(signature)
+
+        for match in re.finditer(
+            r"\bfunc\s+(?:\([^)]*\)\s*)?"
+            r"([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(",
+            text,
+        ):
+            balanced = _go_balanced_parens(
+                text, match.end()
+            )
+            if balanced is None:
+                continue
+            record_helper(
+                match.group(1),
+                signature_result(
+                    text[balanced[1]:balanced[1] + 600]
+                ),
+            )
+        for match in re.finditer(
+            r"(?<![\w.])([A-Za-z_]\w*)\s*"
+            r"(?::=|=(?!=))\s*func\s*"
+            r"(?:\[[^\]]*\])?\s*\(",
+            text,
+        ):
+            balanced = _go_balanced_parens(
+                text, match.end()
+            )
+            if balanced is None:
+                continue
+            record_helper(
+                match.group(1),
+                signature_result(
+                    text[balanced[1]:balanced[1] + 600]
+                ),
+            )
+        for store in (var_types, field_types):
+            for name, types in list(store.items()):
+                for typ in types:
+                    resolved = type_rhs.get(
+                        typ.strip(), typ
+                    )
+                    if resolved.strip().startswith(
+                        "func"
+                    ):
+                        record_helper(
+                            name,
+                            func_result_type(resolved),
+                        )
+                    elif name in helper_types:
+                        record_helper(name, None)
+        for match in assign_pattern.finditer(text):
+            name = match.group(1)
+            if name not in helper_types:
+                continue
+            rhs = match.group(3).strip()
+            if rhs.startswith("range ") or re.match(
+                r"func\s*(?:\[[^\]]*\])?\s*\(", rhs
+            ):
+                continue
+            if (
+                re.fullmatch(r"[A-Za-z_]\w*", rhs)
+                and rhs in helper_types
+            ):
+                for typ in list(helper_types[rhs]):
+                    record_helper(name, typ or None)
+                continue
+            record_helper(name, None)
+        for match in comma_pattern.finditer(text):
+            for name in (match.group(1), match.group(2)):
+                if name in helper_types:
+                    record_helper(name, None)
         for _learn in range(8):
             grew = False
             for names, typ, initializer in declarations:
@@ -18006,7 +18284,12 @@ def _go_collapse_range_deep_var(text: str) -> str:
                 break
 
         def operand_clean(
-            operand: str, pos: int, text: str = text
+            operand: str,
+            pos: int,
+            text: str = text,
+            helper_types: dict[
+                str, set[str]
+            ] = helper_types,
         ) -> bool:
             stripped = operand.strip().lstrip("*(").strip()
             base = re.match(
@@ -18024,9 +18307,62 @@ def _go_collapse_range_deep_var(text: str) -> str:
                 + re.escape(name)
                 + r"\s*(:=|=(?!=))\s*([^\n;}]+)"
             )
+            helper_name = name.rsplit(".", 1)[-1]
             for match in pattern.finditer(text, 0, pos):
                 rhs = match.group(2).strip()
                 if rhs.startswith("range "):
+                    continue
+                if helper_name in helper_types:
+                    # The operand is a helper call:
+                    # only an assignment handing the
+                    # name the same declared result —
+                    # the closure spelling, another
+                    # helper of the same result or a
+                    # value of that type — keeps it
+                    # seeding; nil, a closure of
+                    # another result or any other
+                    # replacement clears it.
+                    sole = lookup(
+                        helper_types, helper_name
+                    )
+                    if not sole:
+                        return True
+                    closure = re.match(
+                        r"func\s*(?:\[[^\]]*\])?\s*\(",
+                        rhs,
+                    )
+                    if closure is not None:
+                        balanced = _go_balanced_parens(
+                            rhs, closure.end()
+                        )
+                        result = (
+                            signature_result(
+                                rhs[balanced[1]:]
+                            )
+                            if balanced is not None
+                            else None
+                        )
+                        if (
+                            result is None
+                            or normalize(result) != sole
+                        ):
+                            return True
+                        continue
+                    if (
+                        re.fullmatch(
+                            r"[A-Za-z_]\w*", rhs
+                        )
+                        and rhs in helper_types
+                    ):
+                        if helper_types[rhs] != {sole}:
+                            return True
+                        continue
+                    resolved = expr_type(rhs)
+                    if (
+                        resolved is None
+                        or normalize(resolved) != sole
+                    ):
+                        return True
                     continue
                 if expr_type(rhs) is None:
                     return True
@@ -18146,7 +18482,7 @@ def _go_collapse_range_deep_var(text: str) -> str:
             if brace is None:
                 continue
             operand = text[start:brace].strip()
-            if not operand or "{" in operand:
+            if not operand:
                 continue
             if (
                 re.fullmatch(r"[A-Za-z_]\w*", operand)
@@ -18169,47 +18505,100 @@ def _go_collapse_range_deep_var(text: str) -> str:
         read_pattern = re.compile(
             r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
             r"\s*(:=|=(?!=))\s*"
-            r"(\*?\s*[A-Za-z_]\w*"
-            r"(?:\.[A-Za-z_]\w*)*"
-            r"(?:\s*\[[^\]]*\])+)\s*(?=[\n;}]|$)"
+            r"((?:\([ \t]*)*\*?[ \t]*[A-Za-z_]\w*"
+            r"(?:[ \t]*(?:\.[A-Za-z_]\w*"
+            r"|\[[^\]\n]*\]"
+            r"|\([^()\n]*\)))*"
+            r"(?:[ \t]*\))*)[ \t]*(?=[\n;}]|$)"
         )
+        group_spans: list[tuple[int, int]] = []
+        for group in re.finditer(r"\bvar\s*\(", text):
+            span = _go_balanced(
+                text, group.end() - 1, "(", ")"
+            )
+            if span.endswith(")"):
+                group_spans.append((
+                    group.start(),
+                    group.end() - 1 + len(span),
+                ))
         for match in read_pattern.finditer(text):
             name, operand = match.group(1), match.group(3)
-            base_expr = re.match(
-                r"\*?\s*[A-Za-z_]\w*"
-                r"(?:\.[A-Za-z_]\w*)*",
-                operand,
-            )
-            if base_expr is None:
+            line_start = text.rfind(
+                "\n", 0, match.start()
+            ) + 1
+            prefix = text[line_start:match.start()].strip()
+            if prefix and not prefix.endswith(
+                (";", "{", "}", ",", "(")
+            ) and prefix.split()[-1] not in (
+                "if",
+                "for",
+                "switch",
+                "case",
+                "return",
+                "else",
+            ):
+                # The type spelling of a typed
+                # declaration — var g Getter =
+                # gs[0][0][0] — is not a name
+                # being assigned.
                 continue
-            base_type = expr_type(base_expr.group(0))
-            if base_type is None:
-                continue
-            base_type = normalize(base_type, type_rhs)
-            if base_type.startswith("*"):
-                base_type = base_type[1:].strip()
-            layers = _go_seedable_layers(
-                base_type, type_rhs
-            )
-            if layers is None:
-                layers = _go_interface_layers(
-                    base_type, type_rhs, interface_map
-                )
-            if layers is None or layers < 3:
+            core = operand.strip()
+            while core.startswith("(") and core.endswith(
+                ")"
+            ):
+                span = _go_balanced(core, 0, "(", ")")
+                if len(span) != len(core):
+                    break
+                core = core[1:-1].strip()
+            if not core.endswith("]") or "[" not in core:
                 continue
             assigned = expr_type(operand)
             if assigned is None:
                 continue
             assigned = normalize(assigned, type_rhs)
-            if (
-                _go_seedable_layers(assigned, type_rhs)
-                is None
-                and _go_interface_layers(
+            layers = _go_seedable_layers(
+                assigned, type_rhs
+            )
+            if layers is None:
+                layers = _go_interface_layers(
                     assigned, type_rhs, interface_map
-                ) is None
-            ):
+                )
+            if layers is None:
+                continue
+            if layers + core.count("[") < 3:
+                # A shallow read already seeds as
+                # written; only a read at least
+                # three layers deep — the cube
+                # element, the plane or row read
+                # off it, a field element read
+                # through an index — needs the
+                # declared type spelled out.
                 continue
             if operand_clean(operand, match.start()):
+                continue
+            grouped = any(
+                group_start < match.start() < group_end
+                for group_start, group_end in group_spans
+            )
+            if grouped or "var" in text[
+                match.start():match.start(1)
+            ]:
+                # A var entry carries the type on
+                # the entry itself — var g Getter
+                # = gs[0][0][0], grouped spelling
+                # included — because a second
+                # declaration of the same package
+                # name reads as a conflict and
+                # seeds nothing.
+                if re.match(
+                    r"[ \t]+" + re.escape(assigned)
+                    + r"(?![\w.])",
+                    text[match.end(1):],
+                ):
+                    continue
+                injections.append((
+                    match.end(1), f" {assigned}",
+                ))
                 continue
             injection = f"; var {name} {assigned}"
             if text[match.end():].startswith(injection):
