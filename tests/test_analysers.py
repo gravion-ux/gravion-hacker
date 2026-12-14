@@ -30630,6 +30630,442 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_struct_field_nested_flagged(self):
+        # A struct field holding a nested
+        # collection — P CC or P *CC in the
+        # declaration, s.P[0][0] or (*s.P)[0][0]
+        # received from in a body — seeded
+        # nothing, so the received nested
+        # collection reached a request-named
+        # target clean, while the same collection
+        # spelled unnamed in the field, held in a
+        # variable and handed over as a parameter
+        # flagged; the named and pointed field
+        # spellings were never read through to
+        # the collection they hold. The field
+        # holds that collection either way, so
+        # each spelling flags, grouped, embedded,
+        # anonymous, tagged, double-pointer,
+        # named-pointer, copied and ranged
+        # spellings included; a send-only element
+        # channel, another package's value, an
+        # unknown type, a conflicting field name,
+        # a fixed target, a shadow and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        recv = (
+            'mid := s.P[0][0]\n    '
+            'grid := <-mid\n    ' + ranged('grid')
+        )
+        recv_ptr = (
+            'mid := (*s.P)[0][0]\n    '
+            'grid := <-mid\n    ' + ranged('grid')
+        )
+        cc_decl = 'type CC [][]chan [][]*http.Client\n'
+        for code, count in (
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                recv_ptr,
+                cc_decl
+                + 'type S struct { P *CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P *CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'var s S\n    ' + recv,
+                cc_decl + 'type S struct { P CC }\n',
+            ), 1),
+            (handler(
+                ranged('(*s.P)'),
+                'type Grid [][]*http.Client\n'
+                'type S struct { P *Grid }\nvar s S\n',
+            ), 1),
+            (handler(
+                'mid := s.Q[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P, Q CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'mid := s.CC[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'mid := (*s.CC)[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { *CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'var s struct { P CC }\n    ' + recv,
+                cc_decl,
+            ), 1),
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P CC '
+                '`json:"p"` }\nvar s S\n',
+            ), 1),
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P CC; Q int }\n'
+                'var s S\n',
+            ), 1),
+            (handler(
+                'mid := (**s.P)[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P **CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                recv_ptr,
+                cc_decl + 'type Ptr *CC\n'
+                'type S struct { P Ptr }\nvar s S\n',
+            ), 1),
+            (handler(
+                'cc := s.P\n    '
+                'mid := cc[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'p := s.P\n    '
+                'mid := (*p)[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P *CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'var cc CC = s.P\n    '
+                'mid := cc[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'for _, row := range s.P { '
+                'mid := row[0]; grid := <-mid; '
+                + ranged('grid') + ' }',
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                'for _, row := range *s.P { '
+                'mid := row[0]; grid := <-mid; '
+                + ranged('grid') + ' }',
+                cc_decl
+                + 'type S struct { P *CC }\nvar s S\n',
+            ), 1),
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P CC }\nvar s *S\n',
+            ), 1),
+            (
+                cc_decl
+                + 'type S struct { P CC }\n'
+                'func (s S) h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n    '
+                + recv + '\n}',
+                1,
+            ),
+            (handler(
+                recv,
+                'type CC [][]chan<- [][]*http.Client\n'
+                'type S struct { P CC }\nvar s S\n',
+            ), 0),
+            (handler(
+                recv,
+                'type CC [][]chan [][]*other.Client\n'
+                'type S struct { P CC }\nvar s S\n',
+            ), 0),
+            (handler(
+                recv,
+                'type S struct { P Mystery }\nvar s S\n',
+            ), 0),
+            (handler(
+                recv,
+                cc_decl
+                + 'type S struct { P CC }\n'
+                'type T struct { P int }\nvar s S\n',
+            ), 0),
+            (handler(
+                'mid := s.P[0][0]\n    '
+                'grid := <-mid\n    '
+                + ranged(
+                    'grid',
+                    'cl.Get("https://example.com")',
+                ),
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 0),
+            (handler(
+                'mid := s.P[0][0]\n    '
+                'grid := <-mid\n    grid = nil\n    '
+                + ranged('grid'),
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 0),
+            (handler(
+                'cc := s.P\n    cc = nil\n    '
+                'mid := cc[0][0]\n    '
+                'grid := <-mid\n    ' + ranged('grid'),
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 0),
+            (handler(
+                'mid := s.P[0][0]\n    '
+                'grid := <-mid\n    '
+                '{ grid := 1; _ = grid; '
+                + ranged('grid') + ' }',
+                cc_decl
+                + 'type S struct { P CC }\nvar s S\n',
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_range_triple_var_flagged(self):
+        # Ranging a triple collection held in a
+        # variable — for _, plane := range triple
+        # with triple a [][][]*http.Client —
+        # seeded nothing, so the element grid
+        # reached a request-named target clean,
+        # while ranging the same collection
+        # spelled as a literal and the double
+        # collection held in a variable flagged;
+        # the variable operand was never read for
+        # its element type. The range variable
+        # holds that element type either way, so
+        # each spelling flags, named, grouped,
+        # multi-name, quadruple, parameter, field,
+        # copied, made, received, indexed and
+        # element-read spellings included; another
+        # package's value, an unknown type, a
+        # variadic spelling, a fixed target, a
+        # shadowed or cleanly reassigned operand
+        # and a shadow or clean reassignment of
+        # the element stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        def ranged_triple(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, plane := range {expr} {{ '
+                + ranged('plane', sink) + ' }'
+            )
+
+        triple_decl = 'var triple [][][]*http.Client\n'
+        cube_decl = 'type Cube [][][]*http.Client\n'
+        for code, count in (
+            (handler(
+                ranged_triple('triple'), triple_decl,
+            ), 1),
+            (handler(
+                'var triple [][][]*http.Client\n    '
+                + ranged_triple('triple'),
+            ), 1),
+            (handler(
+                ranged_triple('triple'),
+                cube_decl + 'var triple Cube\n',
+            ), 1),
+            (handler(
+                ranged_triple('triple'),
+                'var (\n'
+                '    triple [][][]*http.Client\n'
+                ')\n',
+            ), 1),
+            (handler(
+                ranged_triple('triple'),
+                'var a, triple [][][]*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, cube := range quad { '
+                + ranged_triple('cube') + ' }',
+                'var quad [][][][]*http.Client\n',
+            ), 1),
+            (
+                'func h(w http.ResponseWriter, '
+                'r *http.Request, '
+                'triple [][][]*http.Client) {\n'
+                '    v := r.FormValue("u")\n    '
+                + ranged_triple('triple') + '\n}',
+                1,
+            ),
+            (
+                cube_decl
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request, triple Cube) {\n'
+                '    v := r.FormValue("u")\n    '
+                + ranged_triple('triple') + '\n}',
+                1,
+            ),
+            (handler(
+                ranged_triple('s.P'),
+                'type S struct { '
+                'P [][][]*http.Client }\nvar s S\n',
+            ), 1),
+            (handler(
+                ranged_triple('s.P'),
+                cube_decl
+                + 'type S struct { P Cube }\nvar s S\n',
+            ), 1),
+            (handler(
+                ranged_triple('*s.P'),
+                cube_decl
+                + 'type S struct { P *Cube }\nvar s S\n',
+            ), 1),
+            (handler(
+                't2 := triple\n    '
+                + ranged_triple('t2'),
+                triple_decl,
+            ), 1),
+            (handler(
+                'triple := make([][][]*http.Client, 1)\n'
+                '    ' + ranged_triple('triple'),
+            ), 1),
+            (handler(
+                'triple := [][][]*http.Client{{{nil}}}\n'
+                '    ' + ranged_triple('triple'),
+            ), 1),
+            (handler(
+                'cube := <-c\n    '
+                + ranged_triple('cube'),
+                cube_decl + 'var c chan Cube\n',
+            ), 1),
+            (handler(
+                'for _, row := range triple[0] { '
+                'for _, cl := range row { '
+                'cl.Get(v) } }',
+                triple_decl,
+            ), 1),
+            (handler(
+                ranged_triple('triple[:]'),
+                triple_decl,
+            ), 1),
+            (handler(
+                'plane := triple[0]\n    '
+                + ranged('plane'),
+                triple_decl,
+            ), 1),
+            (handler(
+                'cl := triple[0][0][0]\n    cl.Get(v)',
+                triple_decl,
+            ), 1),
+            (handler(
+                'for _, c := range coll { '
+                'mid := c[0][0]; grid := <-mid; '
+                + ranged('grid') + ' }',
+                'type CC [][]chan [][]*http.Client\n'
+                'var coll []CC\n',
+            ), 1),
+            (handler(
+                'for _, cube := range m { '
+                + ranged_triple('cube') + ' }',
+                cube_decl + 'var m map[string]Cube\n',
+            ), 1),
+            (handler(
+                'var plane [][]*http.Client\n    '
+                'for _, plane = range triple { '
+                + ranged('plane') + ' }',
+                triple_decl,
+            ), 1),
+            (handler(
+                ranged_triple('triple'),
+                'var triple [][][]*other.Client\n',
+            ), 0),
+            (handler(ranged_triple('triple')), 0),
+            (
+                cube_decl
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request, cubes ...Cube) {\n'
+                '    v := r.FormValue("u")\n'
+                '    for _, cube := range cubes { '
+                + ranged_triple('cube') + ' }\n}',
+                0,
+            ),
+            (handler(
+                ranged_triple(
+                    'triple',
+                    'cl.Get("https://example.com")',
+                ),
+                triple_decl,
+            ), 0),
+            (handler(
+                'triple := 1\n    _ = triple\n    '
+                + ranged_triple('triple'),
+                triple_decl,
+            ), 0),
+            (handler(
+                'triple = nil\n    '
+                + ranged_triple('triple'),
+                triple_decl,
+            ), 0),
+            (handler(
+                'for _, plane := range triple { '
+                'plane = nil; ' + ranged('plane')
+                + ' }',
+                triple_decl,
+            ), 0),
+            (handler(
+                'for _, plane := range triple { '
+                'plane := 1; _ = plane; '
+                + ranged('plane') + ' }',
+                triple_decl,
+            ), 0),
+            (handler(
+                'for plane := range triple { '
+                '_ = plane; ' + ranged('plane')
+                + ' }',
+                triple_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

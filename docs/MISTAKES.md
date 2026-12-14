@@ -3,6 +3,78 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Struct field nested collection audited clean
+
+A struct field holding a nested collection
+— `P CC` or `P *CC` in the declaration,
+`s.P[0][0]` or `(*s.P)[0][0]` received
+from in a body — seeded nothing, so the
+received nested collection reached a
+request-named target clean, while the same
+collection spelled unnamed in the field,
+held in a variable and handed over as a
+parameter flagged; the named and pointed
+field spellings were never read through to
+the collection they hold.
+
+- Rejected: `type CC [][]chan
+  [][]*http.Client` with `type S struct {
+  P CC }` and `mid := s.P[0][0]` and ranging
+  the received nested collection reported
+  nothing; the pointed, grouped, embedded,
+  anonymous, tagged, double-pointer,
+  named-pointer, copied and ranged spellings
+  seeded nothing the same way.
+- Corrected: the field holds that
+  collection either way, so each spelling
+  flags while a send-only element channel,
+  another package's value, an unknown type,
+  a conflicting field name, a fixed target,
+  a shadow and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_struct_field_nested_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+was held in a named or pointed struct field
+before its element channel was read.
+
+## 2026-12-14 — Range over triple variable audited clean
+
+Ranging a triple collection held in a
+variable — `for _, plane := range triple`
+with `triple` a `[][][]*http.Client`, the
+element grid ranged in the body — seeded
+nothing, so the element reached a
+request-named target clean, while ranging
+the same collection spelled as a literal
+and the double collection held in a
+variable flagged; the variable operand was
+never read for its element type.
+
+- Rejected: `var triple
+  [][][]*http.Client` with ranging `triple`
+  then its plane and row and `cl.Get(v)`
+  after a request read reported nothing;
+  the named, grouped, multi-name,
+  quadruple, parameter, field, copied, made,
+  received, indexed and element-read
+  spellings seeded nothing the same way.
+- Corrected: the range variable holds that
+  element type either way, so each spelling
+  flags while another package's value, an
+  unknown type, a variadic spelling, a fixed
+  target, a shadowed or cleanly reassigned
+  operand and a shadow or clean
+  reassignment of the element stay clean.
+  Pinned by
+  `test_source_go_range_triple_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the triple collection
+was held in a variable before it was
+ranged.
+
 ## 2026-12-14 — Chan-of-nested receive audited clean
 
 A nested collection received from a channel
