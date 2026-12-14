@@ -17287,6 +17287,17 @@ def _go_collapse_assigned_field_chain(
     dereferenced or not, read the same:
     both chains straight at the sink
     already seed, so the assigned
+    spellings were the odd ones out.
+    A second element off that element —
+    row := mk().P.Q[0][0] with Q
+    [][]Getter on the nested struct —
+    and a second field off the element's
+    field — row := mk().P.Q[0].R.S with
+    S Getter on the doubly nested
+    struct, off a held base too —
+    dereferenced or not, read the same:
+    both chains straight at the sink
+    already seed, so the assigned
     spellings were the odd ones out."""
     if "." not in text or "=" not in text:
         return text
@@ -17338,6 +17349,19 @@ def _go_collapse_assigned_field_chain(
             and segments[1].startswith(".")
             and segments[2].startswith(".")
             and segments[3].startswith("[")
+        ) or (
+            len(segments) == 4
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith("[")
+            and segments[3].startswith("[")
+        ) or (
+            len(segments) == 5
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith("[")
+            and segments[3].startswith(".")
+            and segments[4].startswith(".")
         )
     for match in assign_re.finditer(text):
         segments = re.findall(
@@ -17376,8 +17400,10 @@ def _go_collapse_assigned_field_chain(
     # alone, one element off that field, a
     # second field off it, one element
     # off that second field, a field off
-    # that element or one element off a
-    # third field, dereferenced
+    # that element, one element off a
+    # third field, a second element off
+    # that element or a second field off
+    # the element's field, dereferenced
     # or not, with a slice segment set
     # aside the same way; any other segment
     # shape stays as written. The element

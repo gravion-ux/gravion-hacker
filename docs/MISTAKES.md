@@ -3,6 +3,94 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-15 — Assigned double element audited clean
+
+A second element off one element of a
+second field of a helper result seeded
+nothing once assigned, so
+row := mk().P.Q[0][0] reached a
+request-named target clean, while the
+chain straight at the sink and the
+same element off a held base flagged;
+the assigned-chain shapes read a
+field, a field and an index, but not
+a second index off that element.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q[0][0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the held-base,
+  pointer, dereferenced, method,
+  generic, argument, anonymous-struct,
+  map, array, client, dialer,
+  named-collection, pointer-field,
+  pointer-element, slice-ahead,
+  closure, var, named-result,
+  parameter, multiline and semicolon
+  spellings seeded nothing the same
+  way.
+- Corrected: the element hands over
+  its own element either way, so each
+  spelling flags while an unknown,
+  shadowed or conflicting helper, a
+  scalar, conflicting or missing
+  field, another package's element, a
+  clean reassignment, a wrong-family
+  method, a fixed target,
+  dereferencing a plain result and a
+  sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_assigned_double_element_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the element
+is indexed once or twice in the
+assigned chain.
+
+## 2026-12-15 — Assigned element field field audited clean
+
+A second field off the field of one
+element of a second field of a helper
+result seeded nothing once assigned,
+so row := mk().P.Q[0].R.S reached a
+request-named target clean, while the
+chain straight at the sink flagged;
+the assigned-chain shapes read a
+field, a field, an index and a field,
+but not a second field off that
+field.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q[0].R.S` then
+  `row.Get(v)` after a request read
+  reported nothing; the held-base,
+  pointer, dereferenced, method,
+  generic, argument, anonymous-struct,
+  map, array, client, dialer,
+  named-collection, pointer-field,
+  pointer-element, pointer-mid-field,
+  slice-ahead, closure, var,
+  named-result, parameter, multiline
+  and semicolon spellings seeded
+  nothing the same way.
+- Corrected: the element's field hands
+  over its own field either way, so
+  each spelling flags while an
+  unknown, shadowed or conflicting
+  helper, a scalar, conflicting or
+  missing field, another package's
+  field, a clean reassignment, a
+  wrong-family method, a fixed
+  target, dereferencing a plain
+  result and a sink spelled in a
+  comment or a string stay clean.
+  Pinned by
+  `test_source_go_assigned_element_field_field_flagged`.
+
+Rule: who chooses the target decides
+the finding, not how many fields the
+assigned chain reads past its index.
+
 ## 2026-12-15 — Assigned element field audited clean
 
 A field off one element of a second
