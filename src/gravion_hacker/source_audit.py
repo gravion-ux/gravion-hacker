@@ -17182,7 +17182,14 @@ def _go_collapse_assigned_field_chain(
     spellings were the odd ones out. Only
     a deref of a helper declared returning
     a pointer reads this way; dereferencing
-    a plain result stays clean."""
+    a plain result stays clean. One element
+    off the field — row := mk().P[0] with
+    P [][]Getter — and a second field off
+    it — row := mk().P.Q with Q [][]Getter
+    on the nested struct — read the same,
+    dereferenced or not: both spellings off
+    a held base already seed, so the helper
+    spellings were the odd ones out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17214,13 +17221,22 @@ def _go_collapse_assigned_field_chain(
             (match, segments, None, False)
         )
     # A helper result reads through the
-    # banked chain shape or the bare field
-    # alone, dereferenced or not; any other
-    # segment shape stays as written.
+    # banked chain shape, the bare field
+    # alone, one element off that field or
+    # a second field off it, dereferenced
+    # or not; any other segment shape
+    # stays as written. The element and
+    # field-field spellings off a held
+    # base already seed, so the helper
+    # spellings were the odd ones out.
     def helper_shape(segments):
         return (
             len(segments) == 1
             and segments[0].startswith(".")
+        ) or (
+            len(segments) == 2
+            and segments[0].startswith(".")
+            and segments[1][:1] in ("[", ".")
         ) or (
             len(segments) >= 3
             and segments[0].startswith(".")

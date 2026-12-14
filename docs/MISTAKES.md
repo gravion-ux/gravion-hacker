@@ -6976,3 +6976,86 @@ Rule: who chooses the target decides the
 finding, not whether the helper result
 is dereferenced before its chain is held
 in a name and indexed.
+
+## 2026-12-14 — Helper-result element assignment audited clean
+
+A name assigned one element off a helper
+result's field seeded nothing, so
+`row := mk().P[0]` with P [][]Getter
+reached a request-named target clean,
+while the element off a held base and
+the bare field off the helper flagged;
+the assigned-chain pass only read a
+helper result through the bare field or
+a field, an index and another field, so
+the single element was the odd one out.
+
+- Rejected: `func mk() S` with
+  `row := mk().P[0]` and `row[0].Get(v)`
+  after a request read reported nothing;
+  the package, grouped, multi-name, map,
+  array, pointer and dereferenced
+  result, method, closure, func-typed,
+  field-call, generic, argument,
+  named-result, named-collection and
+  network spellings seeded nothing the
+  same way.
+- Corrected: the element reads as the
+  typed name it holds, typed by the
+  field type the struct declares and the
+  index it reads, so each spelling flags
+  while another package's element or
+  result, an unknown, shadowed or
+  conflicting helper, a result carrying
+  no such field, a conflicting or scalar
+  field, a plain result dereferenced, a
+  fixed target, a sink spelled in a
+  comment and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_helper_result_element_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether one element is read
+off a helper result's field before it is
+held in a name and indexed.
+
+## 2026-12-14 — Helper-result field-field assignment audited clean
+
+A name assigned a second field off a
+helper result seeded nothing, so
+`row := mk().P.Q` with Q [][]Getter on
+the nested struct reached a
+request-named target clean, while the
+field-field chain off a held base and
+the helper chain through an index
+flagged; the assigned-chain pass only
+read a helper result through the bare
+field or a field, an index and another
+field, so the second field was the odd
+one out.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q` and
+  `row[0][0].Get(v)` after a request
+  read reported nothing; the package,
+  grouped, multi-name, map, pointer
+  field, pointer and dereferenced
+  result, method, closure, generic and
+  network spellings seeded nothing the
+  same way.
+- Corrected: the second field reads as
+  the typed name it holds, typed by each
+  field type the structs declare, so
+  each spelling flags while another
+  package's element, an unknown or
+  shadowed helper, a missing or
+  conflicting field, a plain result
+  dereferenced, a fixed target, a sink
+  spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_helper_result_field_field_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a second field is
+read off a helper result before it is
+held in a name and indexed.
