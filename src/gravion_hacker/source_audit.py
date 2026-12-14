@@ -17031,13 +17031,27 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     over: the outer element reads into a name
     first and the double index on that name
     fetches exactly as assigning the element
-    first does. Only the direct deep index was
-    unseen, so it audited clean while the
-    double index and the assignment flagged.
-    The peeled name seeds only where the same
-    assignment seeds, so an unknown or
-    shadowed base, another package's element,
-    a wrong-family method and a fixed target
+    first does. The same element riding inside
+    a call argument — foo(cube[0][0][0].Get(v)),
+    nested, second-argument, wrapped and
+    multi-line spellings included — and the
+    same element handed back by a helper —
+    mk()[0][0][0].Get(v), a named, map, array,
+    quad, method and argument spelling
+    included — read the same way: the peeled
+    name binds at the head of the enclosing
+    statement, typed by the helper's declared
+    result where the helper hands the
+    collection back, so the double index on
+    that name fetches exactly as assigning
+    the element first does. Only the deep
+    index in those positions was unseen, so
+    it audited clean while the double index
+    and the assignment flagged. The peeled
+    name seeds only where the same assignment
+    seeds, so an unknown or shadowed base or
+    helper, another package's element, a
+    wrong-family method and a fixed target
     stay exactly as clean as written."""
     if ".Get(" not in text and ".Dial" not in text \
             and ".Lookup" not in text \
@@ -17045,64 +17059,272 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             and ".Head(" not in text:
         return text
     pattern = re.compile(
-        r"(?<![\w.])(\(?[ \t]*)"
-        r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
-        r"((?:[ \t]*\[[^\]]*\]){3,})"
-        r"([ \t]*\)?[ \t]*)"
-        r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+        r"(?<![\w.])(?P<open>\(?[ \t]*)"
+        r"(?P<base>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+        r"(?:[ \t]*\([^()]*\))?)"
+        r"(?P<baseclose>[ \t]*\)[ \t]*)?"
+        r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){3,})"
+        r"(?P<close>[ \t]*\)?[ \t]*)"
+        r"\.(?P<method>Get|Post|Head|PostForm"
+        r"|DialContext|Dial"
         r"|LookupHost|LookupIPAddr|LookupAddr"
         r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
         r"|LookupSRV|LookupPort)\s*\("
     )
-    prefix_re = re.compile(
-        r"^\s*(?:return\s+|if\s+|for\s+"
-        r"|else\s+if\s+|case\s+[^:]*:\s*"
-        r"|[^;{}]*[:=]\s*)?\(?\s*$"
-    )
+    type_rhs = _go_type_rhs(text)
+    # Helpers by the result type they declare; a
+    # name declared with conflicting results is
+    # dropped rather than guessed, and a helper
+    # name shadowed by a local, a package var or
+    # a parameter is not the declared helper.
+    helper_returns: dict[str, set[str]] = {}
+    for decl in re.finditer(
+        r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
+        r"\s*(?:\[[^\]]*\])?\s*\(",
+        text,
+    ):
+        balanced = _go_balanced_parens(
+            text, decl.end()
+        )
+        if balanced is None:
+            continue
+        rest = text[balanced[1]:balanced[1] + 300]
+        brace = _go_body_brace_index(rest)
+        signature = (
+            rest[:brace] if brace >= 0 else rest
+        ).strip()
+        if "func" in signature or not signature:
+            continue
+        if signature.startswith("(") \
+                and signature.endswith(")"):
+            slots = _go_typed_list_raw_slots(
+                signature[1:-1]
+            )
+            if not slots:
+                continue
+            result = slots[0][1].strip()
+        else:
+            result = signature
+        helper_returns.setdefault(
+            decl.group(1), set()
+        ).add(" ".join(result.split()))
+    helpers = {
+        name: next(iter(results))
+        for name, results in helper_returns.items()
+        if len(results) == 1
+    }
+    shadowed_helpers: set[str] = set()
+    for name in helpers:
+        if re.search(
+            r"(?<![\w.])" + re.escape(name)
+            + r"\s*:=|(?<![\w.])var\s+"
+            + re.escape(name) + r"\b",
+            text,
+        ):
+            shadowed_helpers.add(name)
+    for start, end in _go_func_param_lists(text):
+        for names, _typ, _t0, _t1 in (
+            _go_param_groups(text, start, end)
+        ):
+            shadowed_helpers.update(
+                name for name in names
+                if name in helpers
+            )
+
+    def stripped(segment: str) -> str:
+        segment = re.sub(
+            r"//[^\n]*|/\*.*?\*/", "", segment,
+            flags=re.DOTALL,
+        )
+        return re.sub(
+            r'"(?:\\.|[^"\\])*"'
+            r"|'(?:\\.|[^'\\])'"
+            r"|`[^`]*`",
+            '""',
+            segment,
+        )
+
+    def declares(segment: str, name: str) -> bool:
+        quoted = re.escape(name)
+        return re.search(
+            r"(?<![\w.])" + quoted + r"\s*:=|"
+            r"(?<![\w.])" + quoted
+            + r"\s*,[^=\n]*:=|"
+            r"(?<![\w.])var\s+(?:\(\s*)?"
+            + quoted + r"\b|"
+            r"(?<![\w.])" + quoted
+            + r"\s*[+\-*/%&|^]?=(?![=>])|"
+            r"\bfunc\s*\([^)]*\b" + quoted + r"\b",
+            segment,
+        ) is not None
+
     rewrites: list[tuple[int, int, str]] = []
     counter = 0
     for match in pattern.finditer(text):
         groups = re.findall(
-            r"\[[^\]]*\]", match.group(3)
+            r"\[[^\]]*\]", match.group("indexes")
         )
         if any(":" in group for group in groups):
             continue
+        base = match.group("base")
+        helper = None
+        if "(" in base:
+            helper = re.search(
+                r"([A-Za-z_]\w*)\s*\(", base
+            ).group(1)
+            if helper in shadowed_helpers \
+                    or helper not in helpers:
+                continue
+        # A sink spelled inside a string or a
+        # comment is not a sink.
         line_start = text.rfind(
             "\n", 0, match.start()
         ) + 1
-        # A sink riding inside a call argument or
-        # another expression spanning the line
-        # stays as written: the peeled name can
-        # only bind at a statement head.
-        if prefix_re.match(
-            text[line_start:match.start()]
-        ) is None:
+        prefix = text[line_start:match.start()]
+        quote = None
+        escaped = False
+        commented = False
+        index = 0
+        while index < len(prefix):
+            char = prefix[index]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\" and quote != "`":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+            elif char in "\"'`":
+                quote = char
+            elif char == "/" \
+                    and prefix[index:index + 2] == "//":
+                commented = True
+                break
+            index += 1
+        if quote is not None or commented:
             continue
+        before = text[:match.start()]
+        if before.count("`") % 2:
+            continue
+        if before.rfind("/*") > before.rfind("*/"):
+            continue
+        # The peeled name binds at the head of
+        # the enclosing statement: walk back over
+        # the lines the unclosed call, index and
+        # composite-literal brackets span, so a
+        # sink riding in an argument binds before
+        # the statement that carries it, never
+        # inside the argument list itself.
+        needed = max(0, sum(
+            1 if char in "(["
+            else -1 if char in ")]" else 0
+            for char in stripped(before)
+        ))
+        candidates = [line_start]
+        start = line_start
+        for _step in range(60):
+            segment = stripped(text[start:match.start()])
+            depth = sum(
+                1 if char in "(["
+                else -1 if char in ")]" else 0
+                for char in segment
+            )
+            previous_end = start - 1
+            if previous_end <= 0:
+                break
+            previous = text.rfind(
+                "\n", 0, previous_end
+            ) + 1
+            previous_line = text[previous:previous_end]
+            composite = re.search(
+                r"(?::=|(?<![=!<>])=(?!=)|\breturn\b"
+                r"|[,(])[^=]*\{\s*$",
+                previous_line,
+            ) is not None and not re.match(
+                r"\s*(?:if|for|else|switch|select)\b",
+                previous_line,
+            )
+            if depth >= needed and not composite:
+                break
+            start = previous
+            candidates.append(start)
+        name = re.match(
+            r"[A-Za-z_]\w*", base
+        ).group(0)
+        if helper is not None:
+            name = helper
+        insertion = None
+        for candidate in reversed(candidates):
+            if not declares(
+                text[candidate:match.start()], name
+            ):
+                insertion = candidate
+                break
+        if insertion is None:
+            continue
+        peel = base + "".join(groups[:-2])
+        if helper is not None:
+            # Assigning a helper element seeds
+            # nothing on its own, so the peeled
+            # name carries the element type the
+            # helper's declared result hands
+            # over; only a result peeling to the
+            # double collection the sink indexes
+            # is read this way.
+            peeled_type = helpers[helper]
+            for _layer in range(len(groups) - 2):
+                peeled_type = _go_element_type(
+                    peeled_type, type_rhs
+                )
+                if peeled_type is None:
+                    break
+            if peeled_type is None \
+                    or _go_seedable_layers(
+                        peeled_type, type_rhs
+                    ) != 2:
+                continue
+            declaration = (
+                "var {name} " + peeled_type
+                + " = " + peel
+            )
+        else:
+            declaration = "{name} := " + peel
         while True:
-            name = f"deepSink{counter}"
+            peeled = f"deepSink{counter}"
             counter += 1
             if re.search(
-                r"\b" + name + r"\b", text
+                r"\b" + peeled + r"\b", text
             ) is None:
                 break
-        peel = match.group(2) + "".join(groups[:-2])
+        declaration = declaration.replace(
+            "{name}", peeled, 1
+        )
         indent = re.match(
-            r"\s*", text[line_start:match.start()]
+            r"[ \t]*", text[insertion:]
         ).group(0)
         rewrites.append((
-            line_start,
-            line_start,
-            f"{indent}{name} := {peel}\n",
+            insertion,
+            insertion,
+            indent
+            + declaration
+            + "\n",
         ))
+        opening = match.group("open")
+        if match.group("baseclose"):
+            # The parenthesis that wrapped the
+            # helper call closed before the
+            # indexes, so it does not wrap the
+            # peeled name.
+            opening = ""
         rewrites.append((
             match.start(),
             match.end(),
-            match.group(1)
-            + name
+            opening
+            + peeled
             + "".join(groups[-2:])
-            + match.group(4)
+            + match.group("close")
             + "."
-            + match.group(5)
+            + match.group("method")
             + "(",
         ))
     for start, end, replacement in sorted(

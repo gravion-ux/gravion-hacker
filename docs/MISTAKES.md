@@ -3,6 +3,73 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Deep sink in a call argument audited clean
+
+A deep collection element reached at the
+sink inside a call argument seeded
+nothing, so wrapping the sink in a call
+reached a request-named target clean,
+while the same sink at a statement head
+and the double index in an argument
+flagged; the peeled element could only
+bind at a statement head, so a sink
+riding in an argument was never read.
+
+- Rejected: `var cube [][][]*http.Client`
+  with `foo(cube[0][0][0].Get(v))` after a
+  request read reported nothing; the quad,
+  named, field, map, array, parameter,
+  variadic, dialer, resolver, nested,
+  second-argument, wrapped, multi-line,
+  composite-literal, block and closure
+  spellings seeded nothing the same way.
+- Corrected: the element hands over the
+  same value either way, so each spelling
+  flags while another package's element,
+  an unknown cube, a fixed target, a
+  wrong-family method, a shadow, a clean
+  reassignment and a sink spelled in a
+  string or comment stay clean. Pinned by
+  `test_source_go_call_arg_deep_index_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the deep sink rides
+inside a call argument.
+
+## 2026-12-14 — Helper-return triple audited clean
+
+A deep collection handed back by a helper
+seeded nothing at the sink, so indexing
+the helper result three deep reached a
+request-named target clean, while the
+double index on the same result and a
+typed variable holding the element
+flagged; assigning a helper element
+seeded nothing, so the triple index was
+never read through to the element type
+the declared result hands over.
+
+- Rejected: `func mk() [][][]*http.Client`
+  with `mk()[0][0][0].Get(v)` after a
+  request read reported nothing; the quad,
+  named, map, array, argument, method,
+  named-result, multi-result, dialer,
+  resolver, parenthesised and
+  call-argument spellings seeded nothing
+  the same way.
+- Corrected: the helper hands back that
+  collection either way, so each spelling
+  flags while another package's element,
+  an unknown or scalar helper, a
+  conflicting declaration, a fixed target,
+  a wrong-family method and a shadowed
+  helper name stay clean. Pinned by
+  `test_source_go_helper_return_triple_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the deep collection
+arrived as a helper result.
+
 ## 2026-12-14 — Variadic pointer CC audited clean
 
 A variadic pointer nested-collection

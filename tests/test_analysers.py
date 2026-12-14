@@ -31930,6 +31930,326 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_call_arg_deep_index_sink_flagged(self):
+        # A deep collection element reached at
+        # the sink inside a call argument audited
+        # clean, so foo(cube[0][0][0].Get(v))
+        # reached a request-named target while
+        # the same sink at a statement head, and
+        # the double index in an argument,
+        # flagged; the peeled element could only
+        # bind at a statement head, so the sink
+        # riding in an argument was never read.
+        # The element hands over the same value
+        # either way, so each spelling flags,
+        # quad, named, field, map, array,
+        # parameter, variadic, dialer, resolver,
+        # nested, second-argument, wrapped,
+        # multi-line, composite-literal, block
+        # and closure spellings included; another
+        # package's element, an unknown cube, a
+        # fixed target, a wrong-family method, a
+        # shadow, a clean reassignment and a
+        # sink spelled in a string or comment
+        # stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        cube = "var cube [][][]*http.Client\n"
+        for code, count in (
+            (handler("foo(cube[0][0][0].Get(v))", cube), 1),
+            (handler(
+                "foo(quad[0][0][0][0].Get(v))",
+                "var quad [][][][]*http.Client\n",
+            ), 1),
+            (handler(
+                "foo(cube[0][0][0].Get(v))",
+                "type Cube [][][]*http.Client\n"
+                "var cube Cube\n",
+            ), 1),
+            (handler(
+                "foo(s.Cube[0][0][0].Get(v))",
+                "type S struct{ Cube [][][]*http.Client }"
+                "\nvar s S\n",
+            ), 1),
+            (handler(
+                'foo(m["a"]["b"]["c"].Get(v))',
+                "var m map[string]map[string]"
+                "map[string]*http.Client\n",
+            ), 1),
+            (handler(
+                "foo(cube[0][0][0].Get(v))",
+                "var cube [2][2][2]*http.Client\n",
+            ), 1),
+            (handler(
+                "foo(cube[0][0][0].Get(v))", "",
+                "cube [][][]*http.Client",
+            ), 1),
+            (handler(
+                "foo(cubes[0][0][0][0].Get(v))",
+                "type Cube [][][]*http.Client\n",
+                "cubes ...Cube",
+            ), 1),
+            (handler(
+                'foo(cube[0][0][0].Dial("tcp", v))',
+                "var cube [][][]*net.Dialer\n",
+            ), 1),
+            (handler(
+                "foo(cube[0][0][0].LookupHost(nil, v))",
+                "var cube [][][]*net.Resolver\n",
+            ), 1),
+            (handler(
+                "foo(bar(cube[0][0][0].Get(v)))", cube,
+            ), 1),
+            (handler(
+                "foo(1, cube[0][0][0].Get(v))", cube,
+            ), 1),
+            (handler(
+                "x := foo(cube[0][0][0].Get(v))\n"
+                "    _ = x",
+                cube,
+            ), 1),
+            (handler(
+                "return foo(cube[0][0][0].Get(v))", cube,
+            ), 1),
+            (handler(
+                "if foo(cube[0][0][0].Get(v)) == nil { }",
+                cube,
+            ), 1),
+            (handler(
+                "defer foo(cube[0][0][0].Get(v))", cube,
+            ), 1),
+            (handler(
+                "foo(\n"
+                "        cube[0][0][0].Get(v),\n"
+                "    )",
+                cube,
+            ), 1),
+            (handler(
+                "x := []any{\n"
+                "        cube[0][0][0].Get(v),\n"
+                "    }\n"
+                "    _ = x",
+                cube,
+            ), 1),
+            (handler(
+                "if true { cube[0][0][0].Get(v) }", cube,
+            ), 1),
+            (handler(
+                "x := 1; foo(cube[0][0][0].Get(v)); "
+                "_ = x",
+                cube,
+            ), 1),
+            (handler(
+                "f := func() { "
+                "foo(cube[0][0][0].Get(v)) }\n"
+                "    f()",
+                cube,
+            ), 1),
+            (handler(
+                "foo(cube[0][0][0].Get(v))",
+                "var cube [][][]*other.Client\n",
+            ), 0),
+            (handler("foo(cube[0][0][0].Get(v))"), 0),
+            (handler(
+                'foo(cube[0][0][0].Get('
+                '"https://example.com"))',
+                cube,
+            ), 0),
+            (handler(
+                "foo(cube[0][0][0].Get(v))",
+                "var cube [][][]*net.Dialer\n",
+            ), 0),
+            (handler(
+                'cube := "x"\n'
+                "    foo(cube[0][0][0].Get(v))",
+                cube,
+            ), 0),
+            (handler(
+                'cube := "x"; '
+                "foo(cube[0][0][0].Get(v))",
+                cube,
+            ), 0),
+            (handler(
+                "cube = nil\n"
+                "    foo(cube[0][0][0].Get(v))",
+                cube,
+            ), 0),
+            (handler(
+                "f := func(cube string) { "
+                "foo(cube[0][0][0].Get(v)) }\n"
+                "    _ = f",
+                cube,
+            ), 0),
+            (handler(
+                's := "foo(cube[0][0][0].Get(v))"\n'
+                "    _ = s",
+                cube,
+            ), 0),
+            (handler(
+                "// foo(cube[0][0][0].Get(v))", cube,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_helper_return_triple_flagged(self):
+        # A deep collection handed back by a
+        # helper audited clean at the sink, so
+        # mk()[0][0][0].Get(v) reached a
+        # request-named target while the double
+        # index on the same helper result, and a
+        # typed variable holding the element,
+        # flagged; assigning a helper element
+        # seeded nothing, so the triple index
+        # was never read through to the element
+        # type the declared result hands over.
+        # The helper hands back that collection
+        # either way, so each spelling flags,
+        # quad, named, map, array, argument,
+        # method, named-result, multi-result,
+        # dialer, resolver, parenthesised and
+        # call-argument spellings included;
+        # another package's element, an unknown
+        # or scalar helper, a conflicting
+        # declaration, a fixed target, a
+        # wrong-family method and a shadowed
+        # helper name stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        mk = (
+            "func mk() [][][]*http.Client "
+            "{ return nil }\n"
+        )
+        for code, count in (
+            (handler("mk()[0][0][0].Get(v)", mk), 1),
+            (handler(
+                "mk()[0][0][0][0].Get(v)",
+                "func mk() [][][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "type Cube [][][]*http.Client\n"
+                "func mk() Cube { return nil }\n",
+            ), 1),
+            (handler(
+                'mk()["a"]["b"]["c"].Get(v)',
+                "func mk() map[string]map[string]"
+                "map[string]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() [2][2][2]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk(1)[0][0][0].Get(v)",
+                "func mk(n int) [][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "s.Mk()[0][0][0].Get(v)",
+                "type S struct{}\n"
+                "func (s S) Mk() [][][]*http.Client "
+                "{ return nil }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() (cube [][][]*http.Client) "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() ([][][]*http.Client, error) "
+                "{ return nil, nil }\n",
+            ), 1),
+            (handler(
+                'mk()[0][0][0].Dial("tcp", v)',
+                "func mk() [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].LookupHost(nil, v)",
+                "func mk() [][][]*net.Resolver "
+                "{ return nil }\n",
+            ), 1),
+            (handler("(mk())[0][0][0].Get(v)", mk), 1),
+            (handler(
+                "foo(mk()[0][0][0].Get(v))", mk,
+            ), 1),
+            (handler(
+                "foo(\n"
+                "        mk()[0][0][0].Get(v),\n"
+                "    )",
+                mk,
+            ), 1),
+            (handler(
+                "return mk()[0][0][0].Get(v)", mk,
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() [][][]*other.Client "
+                "{ return nil }\n",
+            ), 0),
+            (handler("mk()[0][0][0].Get(v)"), 0),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() [][][]int { return nil }\n",
+            ), 0),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                mk
+                + "func mk() [][]*http.Client "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                'mk()[0][0][0].Get('
+                '"https://example.com")',
+                mk,
+            ), 0),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                "func mk() [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk := other\n"
+                "    mk()[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "var mk = other\n"
+                "    mk()[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "mk()[0][0][0].Get(v)", mk,
+                "mk func() [][][]*http.Client",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_chan_pointer_receive_flagged(self):
         # A pointer received from a channel —
         # grid := <-c with c a chan *Grid, *grid
