@@ -3,6 +3,74 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Chan-of-nested receive audited clean
+
+A nested collection received from a channel
+of nested collections — `grid := <-c`,
+`grid[0][0]` received from in a body —
+seeded nothing, so the received nested
+collection reached a request-named target
+clean, while the same element channel read
+from a collection element and the
+single-collection channel spelling flagged;
+the chan-of-nested spelling was never read
+through to its element channel.
+
+- Rejected: `var c chan [][]chan
+  [][]*http.Client` with `grid := <-c` and
+  `mid := grid[0][0]` and ranging the
+  received nested collection reported
+  nothing; the named, receive-only, grouped,
+  made, copied, ranged, selected and direct
+  spellings seeded nothing the same way.
+- Corrected: the received value holds that
+  element channel either way, so each
+  spelling flags while a send-only element
+  channel, another package's value, an
+  unknown channel, a fixed target, a shadow
+  and a clean reassignment stay clean. Pinned
+  by `test_source_go_chan_nested_receive_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+was received from a channel before its
+element channel was read.
+
+## 2026-12-14 — Nested-collection parameter audited clean
+
+A nested-collection parameter — `cc CC` or
+`p *CC` in a signature, `(*p)[0][0]`
+received from in the body — seeded nothing,
+so the received nested collection reached a
+request-named target clean, while the same
+collection held in a variable, spelled
+unnamed in the signature and pointed at by
+a typed var flagged; the named and pointed
+parameter spellings were never read through
+to the collection they hold.
+
+- Rejected: `type CC [][]chan
+  [][]*http.Client` with a handler taking
+  `cc CC` and ranging the received nested
+  collection reported nothing; the pointed,
+  double-pointer, named-pointer, grouped,
+  method, closure and helper spellings
+  seeded nothing the same way.
+- Corrected: the parameter holds that
+  collection either way, so each spelling
+  flags while a send-only element channel,
+  another package's value, an unknown type,
+  a variadic spelling, a fixed target, a
+  shadow and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_nested_param_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+was handed over as a named or pointed
+parameter before its element channel was
+held.
+
 ## 2026-12-14 — Parenthesised primary audited clean
 
 A parenthesised primary expression —

@@ -15401,6 +15401,637 @@ def _go_collapse_pointer_named_nested(
     return "".join(out)
 
 
+def _go_func_param_lists(
+    text: str,
+) -> list[tuple[int, int]]:
+    """Parameter list spans of function and
+    closure declarations with a body, as
+    (inner_start, inner_end); a receiver list
+    and a bodyless function type are not
+    parameter lists a body can seed from."""
+    lists: list[tuple[int, int]] = []
+    name_re = re.compile(r"[A-Za-z_]\w*")
+
+    def skip_space(index: int) -> int:
+        while index < len(text) and text[index] in " \t":
+            index += 1
+        return index
+
+    def after_name(index: int) -> int | None:
+        index = skip_space(index)
+        if index < len(text) and text[index] == "[":
+            span = _go_balanced(text, index, "[", "]")
+            if not span.endswith("]"):
+                return None
+            index = skip_space(index + len(span))
+        return index
+
+    for match in re.finditer(r"\bfunc\b", text):
+        index = skip_space(match.end())
+        params: tuple[int, int] | None = None
+        if index < len(text) and text[index] == "(":
+            span = _go_balanced(text, index, "(", ")")
+            if not span.endswith(")"):
+                continue
+            end = index + len(span)
+            probe = skip_space(end)
+            named = name_re.match(text, probe)
+            if named is None:
+                params = (index, end)
+            else:
+                probe = after_name(named.end())
+                if (
+                    probe is not None
+                    and probe < len(text)
+                    and text[probe] == "("
+                ):
+                    span = _go_balanced(
+                        text, probe, "(", ")"
+                    )
+                    if span.endswith(")"):
+                        params = (probe, probe + len(span))
+        else:
+            named = name_re.match(text, index)
+            if named is None:
+                continue
+            probe = after_name(named.end())
+            if (
+                probe is not None
+                and probe < len(text)
+                and text[probe] == "("
+            ):
+                span = _go_balanced(text, probe, "(", ")")
+                if span.endswith(")"):
+                    params = (probe, probe + len(span))
+        if params is None:
+            continue
+        tail = text[params[1]:params[1] + 120]
+        brace = tail.find("{")
+        if brace < 0:
+            continue
+        before = tail[:brace]
+        if (
+            "\n" in before
+            or re.search(r"[;=}]|\bfunc\b", before)
+        ):
+            continue
+        lists.append((params[0] + 1, params[1] - 1))
+    return lists
+
+
+def _go_param_groups(
+    text: str, start: int, end: int
+) -> list[tuple[list[str], str, int, int]]:
+    """Parameter groups in a parameter list, as
+    (names, type, type_start, type_end); a
+    grouped spelling a, cc CC is one group
+    sharing its type, and an unnamed parameter
+    carries no names."""
+    segments: list[tuple[int, int]] = []
+    depth = 0
+    seg_start = start
+    for index in range(start, end):
+        char = text[index]
+        if char in "[({":
+            depth += 1
+        elif char in "])}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            segments.append((seg_start, index))
+            seg_start = index + 1
+    segments.append((seg_start, end))
+    groups: list[tuple[list[str], str, int, int]] = []
+    pending: list[str] = []
+    for seg_start, seg_end in segments:
+        segment = text[seg_start:seg_end]
+        stripped = segment.strip()
+        if not stripped:
+            continue
+        lead = len(segment) - len(segment.lstrip())
+        base = seg_start + lead
+        if re.fullmatch(r"[A-Za-z_]\w*", stripped):
+            pending.append(stripped)
+            continue
+        named = re.match(
+            r"([A-Za-z_]\w*)\s+(.+)$",
+            stripped,
+            re.DOTALL,
+        )
+        if (
+            named is not None
+            and named.group(1)
+            not in (
+                "chan",
+                "map",
+                "func",
+                "struct",
+                "interface",
+            )
+            and not stripped.startswith("<-")
+        ):
+            typ = named.group(2).strip()
+            type_start = base + named.start(2)
+            groups.append((
+                pending + [named.group(1)],
+                typ,
+                type_start,
+                type_start + len(typ),
+            ))
+        else:
+            groups.append((
+                pending,
+                stripped,
+                base,
+                base + len(stripped),
+            ))
+        pending = []
+    return groups
+
+
+def _go_collapse_chan_nested_receive(
+    text: str,
+) -> str:
+    """Read a nested collection received from a
+    channel of nested collections — grid :=
+    <-c with c a chan [][]chan [][]*http.Client,
+    grid[0][0] received from in a body — as
+    the shallower spelling the audit already
+    seeds: the channel holds []chan
+    [][]*http.Client and the double index
+    reads grid[0]. Receiving the same element
+    channel from a collection element, and the
+    single-collection channel spelling, already
+    seed that way, so the chan-of-nested
+    spelling was the odd one out: its element
+    channel seeded nothing and the received
+    nested collection reached a request-named
+    target clean. Only a received type that is
+    a nested collection of channels collapses;
+    a send-only element channel, another
+    package's value and an unknown channel stay
+    exactly as clean as written, and a clean
+    reassignment or a shadow still clears the
+    name."""
+    if "<-" not in text and "range" not in text:
+        return text
+    type_rhs = _go_type_rhs(text)
+    coll_re = re.compile(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*"
+    )
+
+    def collapsed_type(typ: str) -> str | None:
+        expanded = _go_expand_named(typ, type_rhs)
+        chan = re.match(r"(?:<-\s*)?chan\s+", expanded)
+        if chan is None:
+            return None
+        received = expanded[chan.end():]
+        first = coll_re.match(received)
+        if first is None:
+            return None
+        rest = received[first.end():]
+        second = coll_re.match(rest)
+        if second is None:
+            return None
+        if not re.match(
+            r"(?:<-\s*)?chan\s+", rest[second.end():]
+        ):
+            return None
+        if (
+            _go_seedable_layers(received, type_rhs)
+            is None
+        ):
+            return None
+        return expanded[:chan.end()] + rest
+
+    def collapsed_received(typ: str) -> str | None:
+        expanded = _go_expand_named(typ, type_rhs)
+        first = coll_re.match(expanded)
+        if first is None:
+            return None
+        rest = expanded[first.end():]
+        second = coll_re.match(rest)
+        if second is None:
+            return None
+        if not re.match(
+            r"(?:<-\s*)?chan\s+", rest[second.end():]
+        ):
+            return None
+        if (
+            _go_seedable_layers(expanded, type_rhs)
+            is None
+        ):
+            return None
+        return rest
+
+    rewrites: list[tuple[int, int, str]] = []
+    chan_names: set[str] = set()
+
+    def read_declaration(segment, offset, collapse):
+        decl = re.match(
+            r"(\s*)([A-Za-z_]\w*"
+            r"(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+            segment,
+        )
+        if decl is None:
+            return None
+        rest = segment[decl.end():]
+        depth = 0
+        split = len(rest)
+        for index, char in enumerate(rest):
+            if char in "[(":
+                depth += 1
+            elif char in "])":
+                depth -= 1
+            elif depth == 0 and char in "=;\n":
+                split = index
+                break
+        typ = rest[:split].strip()
+        collapsed = collapse(typ)
+        if collapsed is None:
+            return None
+        names = [
+            name.strip()
+            for name in decl.group(2).split(",")
+        ]
+        return names, (
+            offset + decl.end(),
+            offset + decl.end() + split,
+            collapsed + " ",
+        )
+
+    def var_segments(source):
+        segments = []
+        for match in re.finditer(r"\bvar\s*\(", source):
+            span = _go_balanced(
+                source, match.end() - 1, "(", ")"
+            )
+            if not span.endswith(")"):
+                continue
+            offset = match.end()
+            for line in span[1:-1].splitlines(True):
+                segments.append(
+                    (line.rstrip("\n"), offset)
+                )
+                offset += len(line)
+        for match in re.finditer(r"\bvar\s+", source):
+            if source[match.end():].lstrip().startswith(
+                "("
+            ):
+                continue
+            end = match.end()
+            depth = 0
+            while end < len(source):
+                char = source[end]
+                if char in "[(":
+                    depth += 1
+                elif char in "])":
+                    depth -= 1
+                elif depth == 0 and char in "\n;":
+                    break
+                end += 1
+            segments.append((
+                source[match.end():end],
+                match.end(),
+            ))
+        return segments
+
+    for segment, offset in var_segments(text):
+        found = read_declaration(
+            segment, offset, collapsed_type
+        )
+        if found is not None:
+            chan_names.update(found[0])
+            rewrites.append(found[1])
+    for match in re.finditer(
+        r"\btype\s+[A-Za-z_]\w*\s*=?\s*([^\n;{]+)",
+        text,
+    ):
+        collapsed = collapsed_type(match.group(1))
+        if collapsed is not None:
+            rewrites.append((
+                match.start(1),
+                match.end(1),
+                collapsed,
+            ))
+    for match in re.finditer(
+        r"(?<![\w.])([A-Za-z_]\w*)\s*:?=\s*"
+        r"make\s*\(",
+        text,
+    ):
+        open_at = match.end() - 1
+        span = _go_balanced(text, open_at, "(", ")")
+        if not span.endswith(")"):
+            continue
+        inner = span[1:-1]
+        depth = 0
+        split = len(inner)
+        for index, char in enumerate(inner):
+            if char in "[(":
+                depth += 1
+            elif char in "])":
+                depth -= 1
+            elif depth == 0 and char == ",":
+                split = index
+                break
+        typ = inner[:split].strip()
+        collapsed = collapsed_type(typ)
+        if collapsed is None:
+            continue
+        lead = len(inner) - len(inner.lstrip())
+        chan_names.add(match.group(1))
+        rewrites.append((
+            open_at + 1 + lead,
+            open_at + 1 + lead + len(typ),
+            collapsed,
+        ))
+    for start, end in _go_func_param_lists(text):
+        for names, typ, t_start, t_end in (
+            _go_param_groups(text, start, end)
+        ):
+            collapsed = collapsed_type(typ)
+            if collapsed is None or not names:
+                continue
+            chan_names.update(names)
+            rewrites.append((t_start, t_end, collapsed))
+    if not rewrites:
+        return text
+    for start, end, replacement in sorted(
+        rewrites, reverse=True
+    ):
+        text = text[:start] + replacement + text[end:]
+
+    for _round in range(8):
+        copies = {
+            match.group(1)
+            for match in re.finditer(
+                r"(?<![\w.])([A-Za-z_]\w*)\s*:?=\s*"
+                r"([A-Za-z_]\w*)\s*(?:\n|;|})",
+                text,
+            )
+            if match.group(2) in chan_names
+        }
+        if copies <= chan_names:
+            break
+        chan_names |= copies
+    alt = "|".join(
+        re.escape(name) for name in sorted(chan_names)
+    )
+    grid_names: set[str] = set()
+    for pattern in (
+        r"(?<![\w.])([A-Za-z_]\w*)\s*(?::=|=)\s*"
+        r"\(?\s*<-\s*\(?\s*(?:" + alt + r")\b",
+        r"(?<![\w.])([A-Za-z_]\w*)\s*,\s*"
+        r"[A-Za-z_]\w*\s*:=\s*<-\s*\(?\s*(?:"
+        + alt + r")\b",
+        r"\bfor\s+([A-Za-z_]\w*)\s*:?=\s*range\s+"
+        r"(?:" + alt + r")\b",
+    ):
+        for match in re.finditer(pattern, text):
+            if match.group(1) != "_":
+                grid_names.add(match.group(1))
+    if grid_names:
+        decl_rewrites = []
+        for segment, offset in var_segments(text):
+            found = read_declaration(
+                segment, offset, collapsed_received
+            )
+            if found is not None and (
+                set(found[0]) & grid_names
+            ):
+                decl_rewrites.append(found[1])
+        for start, end in _go_func_param_lists(text):
+            for names, typ, t_start, t_end in (
+                _go_param_groups(text, start, end)
+            ):
+                if not set(names) & grid_names:
+                    continue
+                collapsed = collapsed_received(typ)
+                if collapsed is not None:
+                    decl_rewrites.append(
+                        (t_start, t_end, collapsed)
+                    )
+        for start, end, replacement in sorted(
+            decl_rewrites, reverse=True
+        ):
+            text = (
+                text[:start] + replacement + text[end:]
+            )
+
+    def index_groups(
+        start: int,
+    ) -> list[tuple[int, int, str]]:
+        groups: list[tuple[int, int, str]] = []
+        pos = start
+        while pos < len(text) and text[pos] == "[":
+            span = _go_balanced(text, pos, "[", "]")
+            if not span.endswith("]"):
+                break
+            groups.append((
+                pos,
+                pos + len(span),
+                span[1:-1],
+            ))
+            pos += len(span)
+            while pos < len(text) and text[pos] in " \t":
+                pos += 1
+        return groups
+
+    def type_spelling(
+        groups: list[tuple[int, int, str]],
+    ) -> bool:
+        if any(not inner.strip() for _, _, inner in groups):
+            return True
+        if not all(
+            re.fullmatch(r"\s*\d+\s*", inner)
+            for _, _, inner in groups
+        ):
+            return False
+        rest = text[groups[-1][1]:].lstrip()
+        return bool(
+            re.match(
+                r"(?:<-\s*)?chan\b|map\s*\[|\*"
+                r"|[A-Za-z_]\w*\s*(?:[,)=]|\n)",
+                rest,
+            )
+        )
+
+    drops: list[tuple[int, int]] = []
+    if grid_names:
+        grid_alt = "|".join(
+            re.escape(name)
+            for name in sorted(grid_names)
+        )
+        row_names: set[str] = set()
+        for pattern in (
+            r"(?<![\w.])([A-Za-z_]\w*)\s*:?=\s*"
+            r"(?:" + grid_alt + r")\s*\[[^\]]*\]"
+            r"\s*(?:\n|;|})",
+            r"\bfor\s+[A-Za-z_]\w*\s*,\s*"
+            r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
+            r"(?:" + grid_alt + r")\b",
+        ):
+            for match in re.finditer(pattern, text):
+                if match.group(1) != "_":
+                    row_names.add(match.group(1))
+        for match in re.finditer(
+            r"(?<![\w.])(?:" + grid_alt + r")\b",
+            text,
+        ):
+            pos = match.end()
+            while pos < len(text) and text[pos] in " \t":
+                pos += 1
+            if pos >= len(text) or text[pos] != "[":
+                continue
+            groups = index_groups(pos)
+            if len(groups) < 2:
+                continue
+            if ":" in groups[1][2]:
+                continue
+            if type_spelling(groups[:2]):
+                continue
+            drops.append((groups[0][0], groups[0][1]))
+        for name in sorted(row_names - grid_names):
+            for match in re.finditer(
+                r"(?<![\w.])" + re.escape(name) + r"\b",
+                text,
+            ):
+                pos = match.end()
+                while (
+                    pos < len(text)
+                    and text[pos] in " \t"
+                ):
+                    pos += 1
+                if pos >= len(text) or text[pos] != "[":
+                    continue
+                groups = index_groups(pos)
+                if len(groups) != 1:
+                    continue
+                inner = groups[0][2]
+                if not inner.strip() or ":" in inner:
+                    continue
+                if type_spelling(groups):
+                    continue
+                drops.append(
+                    (groups[0][0], groups[0][1])
+                )
+    for match in re.finditer(
+        r"\(\s*<-\s*(?:" + alt + r")\s*\)\s*(?=\[)",
+        text,
+    ):
+        groups = index_groups(match.end())
+        if len(groups) >= 2 and ":" not in groups[1][2]:
+            drops.append((groups[0][0], groups[0][1]))
+    for start, end in sorted(set(drops), reverse=True):
+        text = text[:start] + text[end:]
+    return text
+
+
+def _go_collapse_nested_params(text: str) -> str:
+    """Read a nested-collection parameter — cc CC
+    or p *CC in a function signature, (*p)[0][0]
+    received from in the body — as the unnamed
+    nested collection it holds. The same
+    collection held in a variable, spelled
+    unnamed in the signature and pointed at by
+    a typed var already seed that way, so the
+    named and pointed parameter spellings were
+    the odd ones out: their element channel
+    seeded nothing and the received nested
+    collection reached a request-named target
+    clean. Only a parameter whose type is a
+    seedable nested collection, named or
+    pointed at, collapses; a send-only element
+    channel, another package's value and an
+    unknown type stay exactly as clean as
+    written, and a clean reassignment or a
+    shadow still clears the name."""
+    if "func" not in text:
+        return text
+    type_rhs = _go_type_rhs(text)
+
+    def target_type(
+        typ: str,
+    ) -> tuple[str, bool] | None:
+        typ = typ.strip()
+        if typ.startswith("..."):
+            return None
+        expanded = _go_expand_named(typ, type_rhs)
+        pointed = re.match(r"(?:\*\s*)+", expanded)
+        if pointed is not None:
+            target = _go_expand_named(
+                expanded[pointed.end():], type_rhs
+            )
+            is_pointer = True
+        else:
+            target = expanded
+            is_pointer = False
+            if typ == target:
+                return None
+        layers = _go_seedable_layers(target, type_rhs)
+        if layers is None or layers < 2:
+            return None
+        return target, is_pointer
+
+    rewrites: list[tuple[int, int, str]] = []
+    pointer_names: set[str] = set()
+    for start, end in _go_func_param_lists(text):
+        for names, typ, t_start, t_end in (
+            _go_param_groups(text, start, end)
+        ):
+            if not names:
+                continue
+            if typ.startswith(
+                ("func", "struct", "interface")
+            ) or "{" in typ:
+                continue
+            target = target_type(typ)
+            if target is None:
+                continue
+            rewrites.append((t_start, t_end, target[0]))
+            if target[1]:
+                pointer_names.update(names)
+    if not rewrites:
+        return text
+    for start, end, replacement in sorted(
+        rewrites, reverse=True
+    ):
+        text = text[:start] + replacement + text[end:]
+    if not pointer_names:
+        return text
+    alt = "|".join(
+        re.escape(name)
+        for name in sorted(pointer_names)
+    )
+    text = re.sub(
+        r"\(\s*(?:\*\s*)+(" + alt + r")\s*\)",
+        r"\1",
+        text,
+    )
+    bare = re.compile(r"(?:\*\s*)+(" + alt + r")\b")
+    out: list[str] = []
+    pos = 0
+    for match in bare.finditer(text):
+        if match.start() < pos:
+            continue
+        prefix = text[:match.start()].rstrip()
+        word = re.search(r"([A-Za-z_]\w*)$", prefix)
+        if prefix and (
+            (
+                word
+                and word.group(1)
+                not in ("return", "case", "range")
+            )
+            or prefix[-1] in ")]"
+            or prefix[-1].isdigit()
+        ):
+            continue
+        out.append(text[pos:match.start()])
+        out.append(match.group(1))
+        pos = match.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _go_collapse_struct_literal_fields(text: str) -> str:
     """Read a field straight off a struct literal
     as the value the literal sets it to:
@@ -16100,6 +16731,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_collapse_struct_literal_fields(text)
     text = _go_collapse_range_nested_literals(text)
     text = _go_collapse_pointer_named_nested(text)
+    text = _go_collapse_chan_nested_receive(text)
+    text = _go_collapse_nested_params(text)
     text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)
     helper_param_taint, closure_param_taint = (
