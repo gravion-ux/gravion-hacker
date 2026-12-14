@@ -15762,7 +15762,7 @@ def _go_collapse_multi_assign(text: str) -> str:
         op = match.group(5)
         pieces = [
             f"{prefix}{name} {op} {value}"
-            for name, value in zip(names, values)
+            for name, value in zip(names, values, strict=True)
             if name != "_"
         ]
         if not pieces:
