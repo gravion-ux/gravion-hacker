@@ -6894,3 +6894,85 @@ Rule: who chooses the target decides the
 finding, not whether a single-layer
 collection is pointed at before it is
 indexed.
+
+## 2026-12-14 — Helper-result bare field audited clean
+
+A name assigned the bare field off a
+helper result seeded nothing, so `row :=
+mk().P` with P [][]Getter reached a
+request-named target clean, while the
+bare field off a held base and the
+helper chain through an index flagged;
+the assigned-chain pass only read a
+helper result through a field, an index
+and another field, so the bare field
+was the odd one out.
+
+- Rejected: `func mk() S` with
+  `row := mk().P` and `row[0][0].Get(v)`
+  after a request read reported nothing;
+  the package, grouped, multi-name, map,
+  pointer-result, method, closure,
+  func-typed, field-call, generic,
+  argument, named-result,
+  named-collection and network spellings
+  seeded nothing the same way.
+- Corrected: the bare field reads as the
+  typed name it holds, typed by the
+  field type the struct declares, so
+  each spelling flags while another
+  package's element or result, an
+  unknown, shadowed or conflicting
+  helper, a result carrying no such
+  field, a conflicting field, a fixed
+  target, a wrong-family method, a sink
+  spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_helper_result_bare_field_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the field is read
+off a helper result held in a name
+before it is indexed.
+
+## 2026-12-14 — Deref-result assigned chain audited clean
+
+A name assigned a chain off a
+dereferenced helper result seeded
+nothing, so `row := (*mk()).P[0].Q`
+with P []T and Q [][]Getter reached a
+request-named target clean, while the
+same chain straight at the sink and the
+undereferenced assigned chain flagged;
+no pass read the result type a helper
+declares once the result was
+dereferenced before the chain.
+
+- Rejected: `func mk() *S` with
+  `row := (*mk()).P[0].Q` and
+  `row[0][0].Get(v)` after a request
+  read reported nothing; the bare-field,
+  package, grouped, multi-name, map,
+  method, closure, func-typed,
+  field-call, generic, argument,
+  named-result and network spellings
+  seeded nothing the same way.
+- Corrected: the dereferenced result
+  peels segment by segment like the
+  plain result, typed by each field type
+  the struct declares and each index it
+  reads, so each spelling flags while
+  another package's element or result,
+  an unknown, shadowed or conflicting
+  helper, a plain result dereferenced,
+  a conflicting or unknown field, a
+  fixed target, a wrong-family method,
+  a sink spelled in a comment and a
+  clean reassignment stay clean. Pinned
+  by
+  `test_source_go_deref_result_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper result
+is dereferenced before its chain is held
+in a name and indexed.

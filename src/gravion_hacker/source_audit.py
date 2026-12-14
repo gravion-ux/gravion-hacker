@@ -17170,7 +17170,19 @@ def _go_collapse_assigned_field_chain(
     the first field sits on reads this
     way; an unknown, shadowed or
     conflicting helper and another
-    package's result stay clean."""
+    package's result stay clean. The bare
+    field off a helper result — row :=
+    mk().P with P [][]Getter — and the
+    dereferenced result handed either
+    spelling — row := (*mk()).P[0].Q off
+    a pointer result — read the same: the
+    bare field off a held base and the
+    dereferenced chain straight at the
+    sink already seed, so those assigned
+    spellings were the odd ones out. Only
+    a deref of a helper declared returning
+    a pointer reads this way; dereferencing
+    a plain result stays clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17198,7 +17210,24 @@ def _go_collapse_assigned_field_chain(
             and segments[2].startswith(".")
         ):
             continue
-        candidates.append((match, segments, None))
+        candidates.append(
+            (match, segments, None, False)
+        )
+    # A helper result reads through the
+    # banked chain shape or the bare field
+    # alone, dereferenced or not; any other
+    # segment shape stays as written.
+    def helper_shape(segments):
+        return (
+            len(segments) == 1
+            and segments[0].startswith(".")
+        ) or (
+            len(segments) >= 3
+            and segments[0].startswith(".")
+            and segments[1].startswith("[")
+            and segments[2].startswith(".")
+        )
+
     helper_assign_re = re.compile(
         r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
         r"\s*(:=|=(?!=))\s*"
@@ -17207,7 +17236,7 @@ def _go_collapse_assigned_field_chain(
         r"(?:\s*\[[^\]]*\])?"
         r"\s*\((?:[^()]|\([^()]*\))*\)"
         r"((?:\s*\.\s*[A-Za-z_]\w*"
-        r"|\s*\[[^\]]*\]){3,})"
+        r"|\s*\[[^\]]*\]){1,})"
         r"\s*(?=[\n;}]|$)"
     )
     for match in helper_assign_re.finditer(text):
@@ -17215,15 +17244,37 @@ def _go_collapse_assigned_field_chain(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
             match.group(5),
         )
-        if len(segments) < 3 or not (
-            segments[0].startswith(".")
-            and segments[1].startswith("[")
-            and segments[2].startswith(".")
-        ):
+        if not helper_shape(segments):
             continue
         candidates.append((
             match, segments,
             (match.group(3), match.group(4)),
+            False,
+        ))
+    deref_assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"\(\s*\*\s*"
+        r"(?:([A-Za-z_]\w*)\s*\.\s*)?"
+        r"([A-Za-z_]\w*)"
+        r"(?:\s*\[[^\]]*\])?"
+        r"\s*\((?:[^()]|\([^()]*\))*\)"
+        r"\s*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    for match in deref_assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        if not helper_shape(segments):
+            continue
+        candidates.append((
+            match, segments,
+            (match.group(3), match.group(4)),
+            True,
         ))
     if not candidates:
         return text
@@ -17388,6 +17439,7 @@ def _go_collapse_assigned_field_chain(
         receiver: str | None,
         helper: str,
         before: str,
+        require_pointer: bool = False,
     ) -> str | None:
         """The struct type a helper, method,
         closure or func-typed name is declared
@@ -17463,6 +17515,12 @@ def _go_collapse_assigned_field_chain(
                     pattern, text
                 )
             )
+        if require_pointer and any(
+            not re.sub(r"\s+", "", value)
+            .startswith("*")
+            for value in returns
+        ):
+            return None
         cleaned = {
             re.sub(r"\s+", "", value).lstrip("*")
             for value in returns
@@ -17476,7 +17534,7 @@ def _go_collapse_assigned_field_chain(
         return returned
 
     injections: list[tuple[int, str]] = []
-    for match, segments, helper in candidates:
+    for match, segments, helper, deref in candidates:
         name = match.group(1)
         if name == "_":
             continue
@@ -17484,7 +17542,8 @@ def _go_collapse_assigned_field_chain(
         if helper is not None:
             receiver, helper_name = helper
             returned = helper_return_type(
-                receiver, helper_name, before
+                receiver, helper_name, before,
+                require_pointer=deref,
             )
             if returned is None:
                 continue
