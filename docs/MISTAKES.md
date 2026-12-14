@@ -6470,3 +6470,69 @@ Rule: who chooses the target decides the
 finding, not whether the helper that hands
 the collection back takes a call as its
 argument.
+
+## 2026-12-14 — Func-literal shadow of a declared helper crashed the audit
+
+A func literal shadowing a declared
+helper raised TypeError out of the whole
+audit, so the file went unaudited: the
+conflicting name is dropped from the
+seeded map rather than guessed, and
+reading it back with a tuple default
+tried to union a set with that tuple.
+
+- Rejected: `func use(u string)` beside
+  `use := func(u string) { cl.Get(u) }`
+  and `use(v)` after a request read
+  raised instead of reporting; the
+  different-name, different-arity,
+  assignment, method, generic and
+  other-function spellings raised the
+  same way.
+- Corrected: a dropped name reads back
+  as no taint, so each shadow spelling
+  audits clean with neither body guessed
+  at, while a closure or a declared
+  helper standing alone still flags and a
+  closure capturing the request value
+  still flags through the capture. Pinned
+  by
+  `test_source_go_func_literal_shadow_helper_no_crash`.
+
+Rule: a name dropped rather than guessed
+seeds nothing; it never takes the whole
+audit down with it.
+
+## 2026-12-14 — Interface-element triple deep sink audited clean
+
+An interface element reached straight at
+the sink seeded nothing, so indexing a
+[][][]Getter straight to the element
+reached a request-named target clean,
+while the double index and the same
+triple index on a client cube flagged;
+an element read off an interface
+collection is never remembered through
+the peeled assignment alone.
+
+- Rejected: `var gs [][][]Getter` with
+  `gs[0][0][0].Get(v)` after a request
+  read reported nothing; the parameter,
+  field, named, map, array, quad, alias,
+  embedded, dialer, resolver, helper,
+  parenthesised and call-argument
+  spellings seeded nothing the same way.
+- Corrected: the peeled name carries the
+  element type the base declares, so
+  each spelling flags while another
+  package's element, an unknown base, a
+  fixed target, a wrong-family method, a
+  shadow, a clean reassignment, a
+  conflicting declaration and a sink
+  spelled in a string or comment stay
+  clean. Pinned by
+  `test_source_go_interface_triple_deep_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element carries
+its sink method through an interface.

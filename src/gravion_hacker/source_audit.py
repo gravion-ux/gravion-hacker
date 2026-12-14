@@ -17048,7 +17048,16 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     result where the helper hands the
     collection back, so the double index on
     that name fetches exactly as assigning
-    the element first does. Only the deep
+    the element first does. An interface
+    element — [][][]Getter held in a
+    variable, a parameter or a field, a
+    named, map, array, quad, alias,
+    embedded, dialer and helper spelling
+    included — reads the same way, typed by
+    the collection the base declares,
+    because an element read off an interface
+    collection seeds nothing through the
+    peeled assignment alone. Only the deep
     index in those positions was unseen, so
     it audited clean while the double index
     and the assignment flagged. The peeled
@@ -17163,6 +17172,175 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             '""',
             segment,
         )
+
+    # An interface element — [][][]Getter —
+    # seeds nothing through the peeled
+    # assignment alone, because an element read
+    # off an interface collection is never
+    # remembered the way a network element is,
+    # so the triple index audited clean while
+    # the double index on a typed variable
+    # flagged. The peeled name therefore
+    # carries the element type the base
+    # declares, exactly as a helper result
+    # already does, and only where that type
+    # peels to the double interface collection
+    # the sink indexes; a shadowed or
+    # reassigned base, a conflicting
+    # declaration and another package's
+    # element stay as clean as written.
+    interface_map = _go_interface_type_map(text)
+
+    def interface_layers(
+        typ: str, seen: frozenset[str] = frozenset(),
+    ) -> int | None:
+        typ = typ.strip().rstrip(",").strip()
+        if typ.startswith("..."):
+            typ = "[]" + typ[3:].strip()
+        coll = re.match(
+            r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
+            typ,
+        )
+        if coll is not None:
+            inner = interface_layers(
+                typ[coll.end():], seen
+            )
+            return None if inner is None else inner + 1
+        named = re.fullmatch(
+            r"(\*?)\s*([A-Za-z_]\w*)", typ
+        )
+        if named is None:
+            return None
+        entry = interface_map.get(named.group(2))
+        if entry is not None:
+            if named.group(1) and (
+                entry[1] or not entry[3]
+            ):
+                return None
+            return 1 if entry[1] else 0
+        name = named.group(2)
+        if name in seen or name not in type_rhs:
+            return None
+        return interface_layers(
+            type_rhs[name], seen | {name}
+        )
+
+    type_spelling = (
+        r"(?:\.\.\.\s*)?"
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\]\s*)*"
+        r"\*?\s*[A-Za-z_][\w.]*"
+    )
+
+    def base_declared_type(base: str) -> str | None:
+        root = base.split(".")[0].strip()
+        # A shadow or a clean reassignment of
+        # the base (or of the field read off
+        # it) is not the declared collection,
+        # so the typed peel must not seed it.
+        if re.search(
+            r"(?<![\w.])" + re.escape(root)
+            + r"\s*(?:,[^=\n]*)?:="
+            r"|(?<![\w.])" + re.escape(root)
+            + r"\s*=(?!=)"
+            r"|\.\s*" + re.escape(
+                base.rsplit(".", 1)[-1].strip()
+            ) + r"\s*=(?!=)",
+            text,
+        ):
+            return None
+        found: set[str] = set()
+        if "." in base:
+            field = base.rsplit(".", 1)[-1].strip()
+            for struct in re.finditer(
+                r"\bstruct\s*\{", text
+            ):
+                depth = 1
+                index = struct.end()
+                while index < len(text) and depth:
+                    if text[index] == "{":
+                        depth += 1
+                    elif text[index] == "}":
+                        depth -= 1
+                    index += 1
+                body = text[struct.end():index - 1]
+                for declaration in re.split(
+                    r"[;\n]", body
+                ):
+                    field_match = re.match(
+                        r"\s*([A-Za-z_]\w*"
+                        r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                        r"\s+(" + type_spelling + r")",
+                        declaration.strip(),
+                    )
+                    if field_match is None:
+                        continue
+                    names = [
+                        name.strip()
+                        for name in field_match.group(
+                            1
+                        ).split(",")
+                    ]
+                    if field in names:
+                        found.add(" ".join(
+                            field_match.group(2).split()
+                        ))
+        else:
+            for decl in re.finditer(
+                r"\bvar\s+(?:\(\s*)?"
+                r"([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(" + type_spelling + r")",
+                text,
+            ):
+                names = [
+                    name.strip()
+                    for name in decl.group(1).split(",")
+                ]
+                if root in names:
+                    found.add(" ".join(
+                        decl.group(2).split()
+                    ))
+            for grouped in re.finditer(
+                r"\bvar\s*\(", text
+            ):
+                balanced = _go_balanced_parens(
+                    text, grouped.end()
+                )
+                if balanced is None:
+                    continue
+                for declaration in re.split(
+                    r"[;\n]", balanced[0]
+                ):
+                    entry = re.match(
+                        r"\s*([A-Za-z_]\w*"
+                        r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                        r"\s+(" + type_spelling + r")",
+                        declaration.strip(),
+                    )
+                    if entry is None:
+                        continue
+                    names = [
+                        name.strip()
+                        for name in entry.group(1).split(
+                            ","
+                        )
+                    ]
+                    if root in names:
+                        found.add(" ".join(
+                            entry.group(2).split()
+                        ))
+            for start, end in _go_func_param_lists(text):
+                for names, typ, _t0, _t1 in (
+                    _go_param_groups(text, start, end)
+                ):
+                    if root in names:
+                        found.add(" ".join(typ.split()))
+        if len(found) != 1:
+            return None
+        declared = next(iter(found))
+        if declared.startswith("..."):
+            declared = "[]" + declared[3:].strip()
+        return declared
 
     def declares(segment: str, name: str) -> bool:
         quoted = re.escape(name)
@@ -17306,10 +17484,12 @@ def _go_collapse_deep_index_sink(text: str) -> str:
                 )
                 if peeled_type is None:
                     break
-            if peeled_type is None \
-                    or _go_seedable_layers(
-                        peeled_type, type_rhs
-                    ) != 2:
+            if peeled_type is None or (
+                _go_seedable_layers(
+                    peeled_type, type_rhs
+                ) != 2
+                and interface_layers(peeled_type) != 2
+            ):
                 continue
             declaration = (
                 "var {name} " + peeled_type
@@ -17317,6 +17497,23 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             )
         else:
             declaration = "{name} := " + peel
+            declared = base_declared_type(base)
+            if declared is not None:
+                peeled_type = declared
+                for _layer in range(len(groups) - 2):
+                    peeled_type = _go_element_type(
+                        peeled_type, type_rhs
+                    )
+                    if peeled_type is None:
+                        break
+                if peeled_type is not None \
+                        and interface_layers(
+                            peeled_type
+                        ) == 2:
+                    declaration = (
+                        "var {name} " + peeled_type
+                        + " = " + peel
+                    )
         while True:
             peeled = f"deepSink{counter}"
             counter += 1
@@ -18397,9 +18594,15 @@ def _go_helper_param_taint(
                     stmt,
                 )
                 if closure is not None:
-                    tainted |= seeded.get(
+                    # A closure shadowing a declared
+                    # helper conflicts with it, so the
+                    # name was dropped from the seeded
+                    # map rather than guessed; reading
+                    # it back must yield no taint, not
+                    # raise on the missing entry.
+                    tainted.update(seeded.get(
                         closure.group(1), ()
-                    )
+                    ))
                 for name, (kind, params) in helpers.items():
                     if name not in stmt or not params:
                         continue

@@ -32520,6 +32520,330 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_interface_triple_deep_sink_flagged(self):
+        # An interface element reached straight
+        # at the sink audited clean, so
+        # gs[0][0][0].Get(v) on a [][][]Getter
+        # reached a request-named target while
+        # the double index and the same triple
+        # index on a client cube flagged; an
+        # element read off an interface
+        # collection seeded nothing through the
+        # peeled assignment alone. Indexing
+        # deeper hands over the same element
+        # either way, so each spelling flags,
+        # local, package, grouped, multi-name,
+        # parameter, variadic, field, named,
+        # map, array, quad, alias, embedded,
+        # dialer, resolver, poster, helper,
+        # parenthesised and call-argument
+        # spellings included; another package's
+        # element, an unknown base, a fixed
+        # target, a wrong-family method, a
+        # shadow, a clean reassignment, a
+        # conflicting declaration and a sink
+        # spelled in a string or comment stay
+        # clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        cube = getter + "var gs [][][]Getter\n"
+        sink = "gs[0][0][0].Get(v)"
+        for code, count in (
+            (handler(
+                "var gs [][][]Getter\n    " + sink,
+                getter,
+            ), 1),
+            (handler(sink, cube), 1),
+            (handler(sink, getter + (
+                "var (\n    gs [][][]Getter\n"
+                "    hs []Getter\n)\n"
+            )), 1),
+            (handler(
+                sink,
+                getter + "var gs, hs [][][]Getter\n",
+            ), 1),
+            (handler(sink, getter, "gs [][][]Getter"), 1),
+            (handler(
+                sink, getter, "gs, hs [][][]Getter",
+            ), 1),
+            (handler(sink, getter, "gs ...[][]Getter"), 1),
+            (handler(
+                "s.GS[0][0][0].Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "s.GS[0][0][0].Get(v)",
+                getter
+                + "type S struct { GS, HS "
+                "[][][]Getter }\nvar s S\n",
+            ), 1),
+            (handler(sink, getter + (
+                "type Cube [][][]Getter\nvar gs Cube\n"
+            )), 1),
+            (handler(sink, getter + (
+                "type Row []Getter\nvar gs [][]Row\n"
+            )), 1),
+            (handler(
+                'gs["k"][0][0].Get(v)',
+                getter
+                + "var gs map[string][][]Getter\n",
+            ), 1),
+            (handler(
+                sink,
+                getter + "var gs [2][2][2]Getter\n",
+            ), 1),
+            (handler(
+                "gs[0][0][0][0].Get(v)",
+                getter + "var gs [][][][]Getter\n",
+            ), 1),
+            (handler(sink, getter + (
+                "type MyGetter = Getter\n"
+                "var gs [][][]MyGetter\n"
+            )), 1),
+            (handler(sink, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]S\n"
+            )), 1),
+            (handler(sink, getter + (
+                "type S struct { Getter }\n"
+                "var gs [][][]*S\n"
+            )), 1),
+            (handler(
+                'ds[0][0][0].Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "var ds [][][]Dialer\n",
+            ), 1),
+            (handler(
+                "rs[0][0][0].LookupHost(nil, v)",
+                "type Resolver interface { "
+                "LookupHost(context.Context, string) "
+                "([]string, error) }\n"
+                "var rs [][][]Resolver\n",
+            ), 1),
+            (handler(
+                'gs[0][0][0].Post(v, "text/plain", nil)',
+                "type Poster interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Poster\n",
+            ), 1),
+            (handler(
+                "gs[0][0][0].Head(v)",
+                "type Header interface { Head(string) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Header\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0].Get(v)",
+                getter + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk()[0][0][0][0].Get(v)",
+                getter + "func mk() [][][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "s.mk()[0][0][0].Get(v)",
+                getter + "type S struct{}\n"
+                "func (s S) mk() [][][]Getter "
+                "{ return nil }\nvar s S\n",
+            ), 1),
+            (handler("(gs[0][0][0]).Get(v)", cube), 1),
+            (handler(
+                "foo(gs[0][0][0].Get(v))",
+                cube + "func foo(x any) {}\n",
+            ), 1),
+            (handler(
+                "resp, err := gs[0][0][0].Get(v)\n"
+                "    _, _ = resp, err",
+                cube,
+            ), 1),
+            (handler(
+                sink, "var gs [][][]other.Getter\n",
+            ), 0),
+            (handler(sink, getter), 0),
+            (handler(
+                'gs[0][0][0].Get("https://example.com")',
+                cube,
+            ), 0),
+            (handler("gs[0][0][0].Post(v)", cube), 0),
+            (handler(
+                'gs := "x"\n    ' + sink, cube,
+            ), 0),
+            (handler(
+                "gs := [][][]other.Getter{}\n    " + sink,
+                cube,
+            ), 0),
+            (handler("gs = nil\n    " + sink, cube), 0),
+            (handler(
+                "s.GS = nil\n    s.GS[0][0][0].Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(
+                "s = S{}\n    s.GS[0][0][0].Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "var s S\n",
+            ), 0),
+            (handler(sink, cube + (
+                "var gs [][][]other.Getter\n"
+            )), 0),
+            (handler(
+                "s.GS[0][0][0].Get(v)",
+                getter
+                + "type S struct { GS [][][]Getter }\n"
+                "type T struct { GS "
+                "[][][]other.Getter }\nvar s S\n",
+            ), 0),
+            (handler(
+                '_ = "gs[0][0][0].Get(v)"', cube,
+            ), 0),
+            (handler("// gs[0][0][0].Get(v)", cube), 0),
+            (handler(
+                "mk := func() [][][]other.Getter "
+                "{ return nil }\n"
+                "    mk()[0][0][0].Get(v)",
+                getter + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 0),
+            (handler("mk()[0][0][0].Get(v)", getter), 0),
+            (handler(sink, (
+                "type Getter interface { Get(int) "
+                "(*http.Response, error) }\n"
+                "var gs [][][]Getter\n"
+            )), 0),
+            (handler(
+                sink, getter + "var gs [][]Getter\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_func_literal_shadow_helper_no_crash(self):
+        # A func literal shadowing a declared
+        # helper crashed the audit outright:
+        # the conflicting name is dropped from
+        # the seeded map rather than guessed,
+        # and reading it back raised TypeError
+        # instead of yielding no taint, so the
+        # whole file went unaudited. The
+        # shadowed name now seeds nothing —
+        # neither body is guessed at — while a
+        # closure or a declared helper standing
+        # alone still flags, and a closure
+        # capturing the request value itself
+        # still flags through the capture.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        declared = (
+            "var cl *http.Client\n"
+            "func use(u string) { cl.Get(u) }\n"
+        )
+        for code, count in (
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                declared,
+            ), 0),
+            (handler(
+                "use := func(x string) "
+                "{ cl.Get(x) }\n    use(v)",
+                declared,
+            ), 0),
+            (handler(
+                "use := func(x, y string) "
+                "{ cl.Get(x) }\n    use(v, v)",
+                declared,
+            ), 0),
+            (handler(
+                "use := func() { cl.Get(v) }\n"
+                "    use()",
+                declared,
+            ), 1),
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                "var cl *http.Client\n"
+                "func use() { "
+                'cl.Get("https://example.com") }\n',
+            ), 0),
+            (handler(
+                "use = func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                declared,
+            ), 0),
+            (handler(
+                "var use = func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                declared,
+            ), 0),
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                "var cl *http.Client\n"
+                "type S struct{}\n"
+                "func (s S) use(u string) "
+                "{ cl.Get(u) }\n",
+            ), 0),
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                "var cl *http.Client\n"
+                "func use[T any](u string) "
+                "{ cl.Get(u) }\n",
+            ), 0),
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n"
+                '    use("https://example.com")',
+                declared,
+            ), 0),
+            (
+                declared
+                + "func g() { use := func(u string) "
+                "{ cl.Get(u) }; "
+                'use("https://example.com") }\n'
+                + handler("use(v)"),
+                0,
+            ),
+            (handler(
+                "use := func(u string) "
+                "{ cl.Get(u) }\n    use(v)",
+                "var cl *http.Client\n",
+            ), 1),
+            (handler("use(v)", declared), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_chan_pointer_receive_flagged(self):
         # A pointer received from a channel —
         # grid := <-c with c a chan *Grid, *grid
