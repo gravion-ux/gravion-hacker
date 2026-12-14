@@ -30481,9 +30481,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         # and helper spellings included; a
         # send-only element channel, another
         # package's value, an unknown type, a
-        # variadic spelling, a fixed target, a
-        # shadow and a clean reassignment stay
-        # clean.
+        # fixed target, a shadow and a clean
+        # reassignment stay clean.
         def ranged(expr, sink="cl.Get(v)"):
             return (
                 f'for _, row := range {expr} {{ '
@@ -30597,7 +30596,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 'mid := ccs[0][0][0]\n    '
                 'grid := <-mid\n    ' + ranged('grid'),
                 cc_decl,
-            ), 0),
+            ), 1),
             (handler(
                 'p *CC',
                 'mid := (*p)[0][0]\n    '
@@ -30870,8 +30869,8 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         # copied, made, received, indexed and
         # element-read spellings included; another
         # package's value, an unknown type, a
-        # variadic spelling, a fixed target, a
-        # shadowed or cleanly reassigned operand
+        # fixed target, a shadowed or cleanly
+        # reassigned operand
         # and a shadow or clean reassignment of
         # the element stay clean.
         def handler(body, pre=""):
@@ -31023,7 +31022,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 '    v := r.FormValue("u")\n'
                 '    for _, cube := range cubes { '
                 + ranged_triple('cube') + ' }\n}',
-                0,
+                1,
             ),
             (handler(
                 ranged_triple(

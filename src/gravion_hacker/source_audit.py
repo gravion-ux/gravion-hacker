@@ -16199,7 +16199,22 @@ def _go_collapse_package_var_indexed(
                 typ = stripped
                 break
             typ = stripped
-        for _ in range(indexed.group(2).count("[")):
+        for bracket in re.findall(
+            r"\[([^\]]*)\]", indexed.group(2)
+        ):
+            if ":" in bracket:
+                # A slice expression holds the
+                # collection itself, not an
+                # element of it.
+                if re.match(r"\[\s*\d+\s*\]", typ):
+                    typ = re.sub(
+                        r"\[\s*\d+\s*\]", "[]", typ,
+                        count=1,
+                    )
+                elif not typ.startswith("[]"):
+                    typ = ""
+                    break
+                continue
             element = _go_element_type(typ, type_rhs)
             if element is None:
                 typ = ""
