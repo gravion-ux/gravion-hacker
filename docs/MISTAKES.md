@@ -3,6 +3,70 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Variadic pointer CC audited clean
+
+A variadic pointer nested-collection
+parameter seeded nothing, so receiving
+from its element channel reached a
+request-named target clean, while the
+same collection handed over unpointed
+flagged; the pointed variadic spelling
+was never read as the slice of pointers
+it holds in the body.
+
+- Rejected: `type CC [][]chan [][]*http.Client`
+  with `ccs ...*CC` and
+  `mid := (*ccs[0])[0][0]` and
+  `grid := <-mid` then ranging the grid
+  and `cl.Get(v)` after a request read
+  reported nothing; the direct, unnamed,
+  double pointer, named pointer, grouped,
+  method, closure, ranged, copied and
+  helper spellings seeded nothing the
+  same way.
+- Corrected: each element is that pointer
+  either way, so each spelling flags while
+  a send-only element channel, another
+  package's value, an unknown or
+  defined-scalar type, a fixed target, a
+  wrong-family method, a shadow and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_variadic_pointer_cc_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+arrived as variadic pointers.
+
+## 2026-12-14 — Variadic pointer Grid audited clean
+
+A variadic pointer collection parameter
+seeded nothing, so ranging its pointed-at
+element reached a request-named target
+clean, while the same collection handed
+over unpointed flagged; the pointed
+variadic spelling was never read as the
+slice of pointers it holds in the body.
+
+- Rejected: `type Grid [][]*http.Client`
+  with `grids ...*Grid` and ranging `*g`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  direct, unnamed, double pointer, named
+  pointer, grouped, method, closure,
+  copied, row, cube, map and helper
+  spellings seeded nothing the same way.
+- Corrected: each element is that pointer
+  either way, so each spelling flags while
+  another package's value, an unknown or
+  defined-scalar type, a fixed target, a
+  wrong-family method, a shadow and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_variadic_pointer_grid_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection
+arrived as variadic pointers.
+
 ## 2026-12-14 — Channel pointer receive audited clean
 
 A pointer received from a channel seeded

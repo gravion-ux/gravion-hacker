@@ -16102,7 +16102,13 @@ def _go_collapse_nested_params(text: str) -> str:
     spelling of the same collection — ccs
     ...CC — holds a slice of it in the body,
     so it reads as the slice spelling the
-    body already seeds from."""
+    body already seeds from, and a variadic
+    pointer spelling — ccs ...*CC, grids
+    ...*Grid — holds a slice of pointers to
+    it, so each element reads as the value
+    it points at, named pointer, double
+    pointer and unnamed spellings included;
+    a defined scalar element stays clean."""
     if "func" not in text:
         return text
     type_rhs = _go_type_rhs(text)
@@ -16132,6 +16138,7 @@ def _go_collapse_nested_params(text: str) -> str:
 
     rewrites: list[tuple[int, int, str]] = []
     pointer_names: set[str] = set()
+    variadic_pointer_names: set[str] = set()
     for start, end in _go_func_param_lists(text):
         for names, typ, t_start, t_end in (
             _go_param_groups(text, start, end)
@@ -16143,18 +16150,32 @@ def _go_collapse_nested_params(text: str) -> str:
             ) or "{" in typ:
                 continue
             if typ.startswith("..."):
-                rest = typ[3:].strip()
-                layers = (
-                    None
-                    if rest.startswith("*")
-                    else _go_seedable_layers(
-                        rest, type_rhs
+                derefed = typ[3:].strip()
+                pointed = False
+                for _round in range(8):
+                    if derefed.startswith("*"):
+                        pointed = True
+                        derefed = derefed[1:].strip()
+                        continue
+                    expanded = _go_expand_named(
+                        derefed, type_rhs
                     )
+                    if expanded.startswith("*"):
+                        pointed = True
+                        derefed = expanded
+                        continue
+                    break
+                layers = _go_seedable_layers(
+                    derefed, type_rhs
                 )
                 if layers is not None and layers >= 1:
                     rewrites.append((
-                        t_start, t_end, "[]" + rest
+                        t_start, t_end, "[]" + derefed
                     ))
+                    if pointed:
+                        variadic_pointer_names.update(
+                            names
+                        )
                 continue
             target = target_type(typ)
             if target is None:
@@ -16168,6 +16189,113 @@ def _go_collapse_nested_params(text: str) -> str:
         rewrites, reverse=True
     ):
         text = text[:start] + replacement + text[end:]
+    if variadic_pointer_names:
+        # Each element of a variadic pointer
+        # parameter is a pointer, so a ranged,
+        # indexed or copied element reads as
+        # the value it points at: *g ranged,
+        # (*ccs[0])[0][0] received from and
+        # *copy[0] ranged all seed the way
+        # the unpointed element does.
+        slice_names = set(variadic_pointer_names)
+        elem_names: set[str] = set()
+        for _round in range(8):
+            found_slices: set[str] = set()
+            found_elems: set[str] = set()
+            for match in re.finditer(
+                r"\bfor\s+_\s*,\s*"
+                r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
+                r"([A-Za-z_]\w*)\b",
+                text,
+            ):
+                if match.group(2) in slice_names:
+                    found_elems.add(match.group(1))
+            for match in re.finditer(
+                r"(?<![\w.])([A-Za-z_]\w*)\s*"
+                r"(?::=|=)\s*(\(?\s*(?:\*\s*)*)?"
+                r"([A-Za-z_]\w*)"
+                r"(\s*\[[^\]]*\])?\s*\)?"
+                r"\s*(?:\n|;|})",
+                text,
+            ):
+                name, source = (
+                    match.group(1),
+                    match.group(3),
+                )
+                if name == "_":
+                    continue
+                if match.group(4):
+                    if source in slice_names:
+                        found_elems.add(name)
+                elif source in slice_names and not (
+                    match.group(2) or ""
+                ).strip("() "):
+                    found_slices.add(name)
+                elif source in elem_names:
+                    found_elems.add(name)
+            if (
+                found_slices <= slice_names
+                and found_elems <= elem_names
+            ):
+                break
+            slice_names |= found_slices
+            elem_names |= found_elems
+        elem_names.discard("_")
+        indexed_alt = "|".join(
+            re.escape(name)
+            for name in sorted(
+                slice_names | elem_names
+            )
+        )
+        text = re.sub(
+            r"\(\s*(?:\*\s*)+(" + indexed_alt + r")"
+            r"(\s*\[[^\]]*\])?\s*\)",
+            r"\1\2",
+            text,
+        )
+        bare_names = elem_names | slice_names
+        bare_alt = "|".join(
+            re.escape(name)
+            for name in sorted(bare_names)
+        )
+        bare = re.compile(
+            r"(?:\*\s*)+(" + bare_alt + r")\b"
+            r"(\s*\[[^\]]*\])?"
+        )
+        out: list[str] = []
+        pos = 0
+        for match in bare.finditer(text):
+            if match.start() < pos:
+                continue
+            if (
+                match.group(1) in slice_names
+                and match.group(1) not in elem_names
+                and not match.group(2)
+            ):
+                continue
+            prefix = text[:match.start()].rstrip()
+            word = re.search(
+                r"([A-Za-z_]\w*)$", prefix
+            )
+            if prefix and (
+                (
+                    word
+                    and word.group(1)
+                    not in (
+                        "return", "case", "range",
+                    )
+                )
+                or prefix[-1] in ")]"
+                or prefix[-1].isdigit()
+            ):
+                continue
+            out.append(text[pos:match.start()])
+            out.append(match.group(1))
+            if match.group(2):
+                out.append(match.group(2))
+            pos = match.end()
+        out.append(text[pos:])
+        text = "".join(out)
     if not pointer_names:
         return text
     alt = "|".join(
