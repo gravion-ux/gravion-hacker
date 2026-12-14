@@ -31584,6 +31584,507 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_chan_pointer_receive_flagged(self):
+        # A pointer received from a channel —
+        # grid := <-c with c a chan *Grid, *grid
+        # ranged in a body — seeded nothing, so
+        # the element reached a request-named
+        # target clean, while receiving the same
+        # collection unpointed and a typed pointer
+        # var held directly flagged; the channel
+        # spelling was never read through to the
+        # value it points at. The received pointer
+        # holds that value either way, so each
+        # spelling flags, double pointer, unnamed,
+        # named pointer, receive-only, made,
+        # parameter, field, element, helper,
+        # copied, ranged, selected and direct
+        # spellings included; a send-only channel
+        # or element channel, another package's
+        # value, an unknown channel or type, a
+        # fixed target, a wrong-family method, a
+        # shadow and a clean reassignment stay
+        # clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f"for _, row := range {expr} {{ "
+                "for _, cl := range row { "
+                + sink + " } }"
+            )
+
+        grid_decl = "type Grid [][]*http.Client\n"
+        chan_decl = grid_decl + "var c chan *Grid\n"
+        recv = "grid := <-c\n    " + ranged("*grid")
+        for code, count in (
+            (handler(recv, chan_decl), 1),
+            (handler(
+                "grid := <-c\n    " + ranged("grid"),
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    grid[0][0].Get(v)",
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    (*grid)[0][0].Get(v)",
+                chan_decl,
+            ), 1),
+            (handler(
+                "cc := <-c\n    "
+                "mid := (*cc)[0][0]\n    "
+                "grid := <-mid\n    " + ranged("grid"),
+                "type CC [][]chan [][]*http.Client\n"
+                "var c chan *CC\n",
+            ), 1),
+            (handler(
+                "grid := <-c\n    " + ranged("**grid"),
+                grid_decl + "var c chan **Grid\n",
+            ), 1),
+            (handler(
+                recv,
+                "var c chan *[][]*http.Client\n",
+            ), 1),
+            (handler(
+                "row := <-c\n    "
+                "for _, cl := range *row { cl.Get(v) }",
+                "type Row []*http.Client\n"
+                "var c chan *Row\n",
+            ), 1),
+            (handler(
+                "cube := <-c\n    "
+                "for _, plane := range *cube { "
+                + ranged("plane") + " }",
+                "type Cube [][][]*http.Client\n"
+                "var c chan *Cube\n",
+            ), 1),
+            (handler("(<-c)[0][0].Get(v)", chan_decl), 1),
+            (handler(
+                "(*<-c)[0][0].Get(v)", chan_decl,
+            ), 1),
+            (handler(
+                "for grid := range c { "
+                + ranged("*grid") + " }",
+                chan_decl,
+            ), 1),
+            (handler(
+                "select { case grid := <-c: "
+                + ranged("*grid") + " }",
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid, ok := <-c\n    _ = ok\n    "
+                + ranged("*grid"),
+                chan_decl,
+            ), 1),
+            (handler(
+                "c := make(chan *Grid)\n    " + recv,
+                grid_decl,
+            ), 1),
+            (handler(recv, grid_decl, "c chan *Grid"), 1),
+            (handler(
+                "grid := <-s.P\n    " + ranged("*grid"),
+                grid_decl
+                + "type S struct { P chan *Grid }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl
+                + "type C chan *Grid\nvar c C\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl + "var c <-chan *Grid\n",
+            ), 1),
+            (handler(
+                ranged("*grid"),
+                chan_decl + "var grid = <-c\n",
+            ), 1),
+            (handler(
+                "d := c\n    grid := <-d\n    "
+                + ranged("*grid"),
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    g2 := grid\n    "
+                + ranged("*g2"),
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    g2 := *grid\n    "
+                + ranged("g2"),
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    row := grid[0]\n    "
+                "for _, cl := range row { cl.Get(v) }",
+                chan_decl,
+            ), 1),
+            (handler(
+                "grid := <-c\n    "
+                "for _, row := range *grid { "
+                "for _, d := range row { "
+                'd.Dial("tcp", v) } }',
+                "type Grid [][]*net.Dialer\n"
+                "var c chan *Grid\n",
+            ), 1),
+            (handler(
+                "grid := <-c\n    "
+                "for _, row := range *grid { "
+                "for _, d := range row { "
+                "d.LookupHost(nil, v) } }",
+                "type Grid [][]*net.Resolver\n"
+                "var c chan *Grid\n",
+            ), 1),
+            (handler(
+                "mid := coll[0]\n    grid := <-mid\n    "
+                + ranged("*grid"),
+                grid_decl + "var coll []chan *Grid\n",
+            ), 1),
+            (handler(
+                "grid := <-mk()\n    " + ranged("*grid"),
+                grid_decl
+                + "func mk() chan *Grid "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl
+                + "type P *Grid\nvar c chan P\n",
+            ), 1),
+            (handler(
+                'grid := <-m["k"]\n    '
+                + ranged("*grid"),
+                grid_decl
+                + "var m map[string]chan *Grid\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl
+                + "var (\n c chan *Grid\n)\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl + "var a, c chan *Grid\n",
+            ), 1),
+            (handler(
+                "var c chan *Grid\n    " + recv,
+                grid_decl,
+            ), 1),
+            (handler(
+                "if grid := <-c; true { "
+                + ranged("*grid") + " }",
+                chan_decl,
+            ), 1),
+            (handler(
+                "cl := <-c\n    cl.Get(v)",
+                "type MyFetch http.Client\n"
+                "var c chan *MyFetch\n",
+            ), 0),
+            (handler(
+                'm := <-c\n    (*m)["k"].Get(v)',
+                "var c chan *map[string]*http.Client\n",
+            ), 1),
+            (handler(
+                recv,
+                grid_decl + "var c chan<- *Grid\n",
+            ), 0),
+            (handler(
+                "cc := <-c\n    "
+                "mid := (*cc)[0][0]\n    "
+                "grid := <-mid\n    " + ranged("grid"),
+                "type CC [][]chan<- [][]*http.Client\n"
+                "var c chan *CC\n",
+            ), 0),
+            (handler(
+                recv,
+                "type Grid [][]*other.Client\n"
+                "var c chan *Grid\n",
+            ), 0),
+            (handler(recv, "var c chan *Mystery\n"), 0),
+            (handler(recv, grid_decl), 0),
+            (handler(
+                "grid := <-c\n    "
+                + ranged(
+                    "*grid",
+                    'cl.Get("https://example.com")',
+                ),
+                chan_decl,
+            ), 0),
+            (handler(
+                "grid := <-c\n    "
+                "for _, row := range *grid { "
+                "for _, d := range row { d.Get(v) } }",
+                "type Grid [][]*net.Dialer\n"
+                "var c chan *Grid\n",
+            ), 0),
+            (handler(
+                "grid := <-c\n    "
+                "{ grid := 1; _ = grid; "
+                + ranged("*grid") + " }",
+                chan_decl,
+            ), 0),
+            (handler(
+                "grid := <-c\n    grid = nil\n    "
+                + ranged("*grid"),
+                chan_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_package_field_var_flagged(self):
+        # A package-level var holding a struct
+        # field element — var row = s.P[0] with
+        # P a Grid, row ranged in a body — seeded
+        # nothing, so the element reached a
+        # request-named target clean, while the
+        # same element held in a local var and
+        # the plain package base flagged; the
+        # field base was never read through its
+        # field declaration. The var holds that
+        # element type either way, so each
+        # spelling flags, pointed, grouped,
+        # multi-name, embedded, anonymous, tagged,
+        # map, array, sliced, copied, nested and
+        # declared-after spellings included; a
+        # send-only element channel, another
+        # package's value, an unknown or
+        # conflicting field type, a fixed target,
+        # a wrong-family method, a shadow and a
+        # clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f"for _, row := range {expr} {{ "
+                "for _, cl := range row { "
+                + sink + " } }"
+            )
+
+        row_rng = "for _, cl := range row { cl.Get(v) }"
+        grid_decl = (
+            "type Grid [][]*http.Client\n"
+            "type S struct { P Grid }\nvar s S\n"
+        )
+        for code, count in (
+            (handler(
+                row_rng, grid_decl + "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type S struct { P [][]*http.Client }\n"
+                "var s S\nvar row = s.P[0]\n",
+            ), 1),
+            (handler(
+                "cl.Get(v)",
+                grid_decl + "var cl = s.P[0][0]\n",
+            ), 1),
+            (handler(
+                "grid := <-mid\n    " + ranged("grid"),
+                "type CC [][]chan [][]*http.Client\n"
+                "type S struct { P CC }\nvar s S\n"
+                "var mid = s.P[0][0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P *Grid }\nvar s S\n"
+                "var row = (*s.P)[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P *Grid }\nvar s S\n"
+                "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                ranged("grid"),
+                grid_decl + "var grid = s.P\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P Grid }\nvar s *S\n"
+                "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P Grid }\n"
+                "var (\n s S\n row = s.P[0]\n)\n",
+            ), 1),
+            (handler(
+                "for _, cl := range a { cl.Get(v) }",
+                grid_decl
+                + "var (\n a, b = s.P[0], s.P[1]\n)\n",
+            ), 1),
+            (handler(
+                ranged("plane"),
+                "type Cube [][][]*http.Client\n"
+                "type S struct { P Cube }\nvar s S\n"
+                "var plane = s.P[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type S struct { "
+                "P map[string][]*http.Client }\n"
+                "var s S\n"
+                'var row = s.P["k"]\n',
+            ), 1),
+            (handler(
+                ranged("g2"),
+                grid_decl + "var g2 = s.P[:]\n",
+            ), 1),
+            (handler(
+                "for _, cl := range row { cl.Get(v) }",
+                "type Grid [][]*http.Client\n"
+                "type S struct { P, Q Grid }\nvar s S\n"
+                "var row = s.Q[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { Grid }\nvar s S\n"
+                "var row = s.Grid[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { *Grid }\nvar s S\n"
+                "var row = s.Grid[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "var s struct { P Grid }\n"
+                "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                "for _, cl := range copy { cl.Get(v) }",
+                grid_decl
+                + "var row = s.P[0]\nvar copy = row\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type Inner struct { Q Grid }\n"
+                "type S struct { P Inner }\nvar s S\n"
+                "var row = s.P.Q[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "var row = s.P[0]\n" + grid_decl,
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P Grid "
+                '`json:"p"` }\nvar s S\n'
+                "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P Grid; Q int }\n"
+                "var s S\nvar row = s.P[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P **Grid }\nvar s S\n"
+                "var row = (**s.P)[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type Ptr *Grid\n"
+                "type S struct { P Ptr }\nvar s S\n"
+                "var row = (*s.P)[0]\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type S struct { P [2][]*http.Client }\n"
+                "var s S\nvar row = s.P[0]\n",
+            ), 1),
+            (handler(
+                'for _, cl := range row { '
+                'cl.Dial("tcp", v) }',
+                "type Grid [][]*net.Dialer\n"
+                "type S struct { P Grid }\nvar s S\n"
+                "var row = s.P[0]\n",
+            ), 1),
+            (handler(
+                "grid := <-mid\n    " + ranged("grid"),
+                "type CC [][]chan<- [][]*http.Client\n"
+                "type S struct { P CC }\nvar s S\n"
+                "var mid = s.P[0][0]\n",
+            ), 0),
+            (handler(
+                row_rng,
+                "type Grid [][]*other.Client\n"
+                "type S struct { P Grid }\nvar s S\n"
+                "var row = s.P[0]\n",
+            ), 0),
+            (handler(
+                row_rng,
+                "type S struct { P Mystery }\n"
+                "var s S\nvar row = s.P[0]\n",
+            ), 0),
+            (handler(
+                row_rng,
+                grid_decl + "var row = s.Z[0]\n",
+            ), 0),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "type S struct { P Grid }\n"
+                "type T struct { P int }\nvar s S\n"
+                "var row = s.P[0]\n",
+            ), 0),
+            (handler(
+                'for _, cl := range row { '
+                'cl.Get("https://example.com") }',
+                grid_decl + "var row = s.P[0]\n",
+            ), 0),
+            (handler(
+                "cl.Get(v)",
+                "type Grid [][]*net.Dialer\n"
+                "type S struct { P Grid }\nvar s S\n"
+                "var cl = s.P[0][0]\n",
+            ), 0),
+            (handler(
+                "row = nil\n    " + row_rng,
+                grid_decl + "var row = s.P[0]\n",
+            ), 0),
+            (handler(
+                "{ row := 1; _ = row; "
+                + row_rng + " }",
+                grid_decl + "var row = s.P[0]\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

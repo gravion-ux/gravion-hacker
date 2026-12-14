@@ -3,6 +3,75 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Channel pointer receive audited clean
+
+A pointer received from a channel seeded
+nothing, so ranging the pointed-at nested
+collection reached a request-named target
+clean, while receiving the same collection
+unpointed and a typed pointer var held
+directly flagged; the channel spelling was
+never read through to the value it points
+at.
+
+- Rejected: `type Grid [][]*http.Client`
+  with `var c chan *Grid` and
+  `grid := <-c` and ranging `*grid` then
+  its row and `cl.Get(v)` after a request
+  read reported nothing; the double
+  pointer, unnamed, named pointer,
+  receive-only, made, parameter, field,
+  element, helper, copied, ranged, selected
+  and direct spellings seeded nothing the
+  same way.
+- Corrected: receiving a pointer hands over
+  the same value either way, so each
+  spelling flags while a send-only channel
+  or element channel, another package's
+  value, an unknown channel or type, a
+  fixed target, a wrong-family method, a
+  shadow and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_chan_pointer_receive_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection arrived
+as a pointer received from a channel.
+
+## 2026-12-14 — Package field var audited clean
+
+A package-level var holding a struct field
+element seeded nothing, so the element
+reached a request-named target clean, while
+the same element held in a local var and
+the plain package base flagged; the field
+base was never read through its field
+declaration.
+
+- Rejected: `type Grid [][]*http.Client`
+  with `type S struct { P Grid }` and
+  `var s S` and `var row = s.P[0]` and
+  ranging `row` then `cl.Get(v)` after a
+  request read reported nothing; the
+  pointed, grouped, multi-name, embedded,
+  anonymous, tagged, map, array, sliced,
+  copied, nested and declared-after
+  spellings seeded nothing the same way.
+- Corrected: the field declaration carries
+  the element type either way, so each
+  spelling flags while a send-only element
+  channel, another package's value, an
+  unknown or conflicting field type, a
+  fixed target, a wrong-family method, a
+  shadow and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_package_field_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element was read
+off a struct field into a package-level
+var.
+
 ## 2026-12-14 — Grouped multi-name package var audited clean
 
 A grouped package var pairing two names
