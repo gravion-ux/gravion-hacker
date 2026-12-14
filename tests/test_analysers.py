@@ -32250,6 +32250,276 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_generic_helper_deep_sink_flagged(self):
+        # A deep collection handed back by a
+        # generic helper audited clean at the
+        # sink, so mk[int]()[0][0][0].Get(v)
+        # reached a request-named target while
+        # the same helper spelled without type
+        # arguments, and its single index,
+        # flagged; the type arguments read as
+        # the first index, so the call was never
+        # read through to the element type the
+        # declared result hands over. The helper
+        # hands back that collection either way,
+        # so each spelling flags, double, quad,
+        # two type arguments, named, map, array,
+        # dialer, resolver, parenthesised,
+        # call-argument and return spellings
+        # included; another package's element,
+        # an unknown or scalar helper, a
+        # conflicting declaration, a fixed
+        # target, a wrong-family method and a
+        # shadowed helper name stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        mk = (
+            "func mk[T any]() [][][]*http.Client "
+            "{ return nil }\n"
+        )
+        for code, count in (
+            (handler("mk[int]()[0][0][0].Get(v)", mk), 1),
+            (handler(
+                "mk[int]()[0][0].Get(v)",
+                "func mk[T any]() [][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk[int]()[0][0][0][0].Get(v)",
+                "func mk[T any]() [][][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk[int,string]()[0][0][0].Get(v)",
+                "func mk[T,U any]() [][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                "type Cube [][][]*http.Client\n"
+                "func mk[T any]() Cube { return nil }\n",
+            ), 1),
+            (handler(
+                'mk[int]()["a"]["b"]["c"].Get(v)',
+                "func mk[T any]() map[string]map[string]"
+                "map[string]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                "func mk[T any]() [2][2][2]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                'mk[int]()[0][0][0].Dial("tcp", v)',
+                "func mk[T any]() [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk[int]()[0][0][0].LookupHost(nil, v)",
+                "func mk[T any]() [][][]*net.Resolver "
+                "{ return nil }\n",
+            ), 1),
+            (handler("(mk[int]())[0][0][0].Get(v)", mk), 1),
+            (handler(
+                "foo(mk[int]()[0][0][0].Get(v))", mk,
+            ), 1),
+            (handler(
+                "return mk[int]()[0][0][0].Get(v)", mk,
+            ), 1),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                "func mk[T any]() [][][]*other.Client "
+                "{ return nil }\n",
+            ), 0),
+            (handler("mk[int]()[0][0][0].Get(v)"), 0),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                "func mk[T any]() [][][]int "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                mk
+                + "func mk[T any]() [][]*http.Client "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk[int]()[0][0][0].Get("
+                '"https://example.com")',
+                mk,
+            ), 0),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)",
+                "func mk[T any]() [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk := other\n"
+                "    mk[int]()[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "var mk = other\n"
+                "    mk[int]()[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "mk[int]()[0][0][0].Get(v)", mk,
+                "mk func() [][][]*http.Client",
+            ), 0),
+            (handler(
+                's := "mk[int]()[0][0][0].Get(v)"\n'
+                "    _ = s",
+                mk,
+            ), 0),
+            (handler(
+                "// mk[int]()[0][0][0].Get(v)", mk,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_nested_arg_helper_deep_sink_flagged(self):
+        # A deep collection handed back by a
+        # helper whose argument is itself a call
+        # audited clean at the sink, so
+        # mk(foo(1))[0][0][0].Get(v) reached a
+        # request-named target while the same
+        # helper with a plain argument flagged;
+        # the nested call closed the argument
+        # list early, so the helper call was
+        # never read through to the element type
+        # the declared result hands over. The
+        # helper hands back that collection
+        # either way, so each spelling flags,
+        # double, quad, two nested levels, a
+        # string argument, two arguments, named,
+        # map, dialer, parenthesised and
+        # call-argument spellings included;
+        # another package's element, an unknown
+        # or scalar helper, a fixed target, a
+        # wrong-family method and a shadowed
+        # helper name stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        mk = (
+            "func mk(n int) [][][]*http.Client "
+            "{ return nil }\n"
+        )
+        for code, count in (
+            (handler("mk(foo(1))[0][0][0].Get(v)", mk), 1),
+            (handler(
+                "mk(foo(1))[0][0].Get(v)",
+                "func mk(n int) [][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk(foo(1))[0][0][0][0].Get(v)",
+                "func mk(n int) [][][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk(foo(bar(1)))[0][0][0].Get(v)", mk,
+            ), 1),
+            (handler(
+                'mk(len("x"))[0][0][0].Get(v)', mk,
+            ), 1),
+            (handler(
+                "mk(foo(1), 2)[0][0][0].Get(v)",
+                "func mk(a, b int) [][][]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "mk(foo(1))[0][0][0].Get(v)",
+                "type Cube [][][]*http.Client\n"
+                "func mk(n int) Cube { return nil }\n",
+            ), 1),
+            (handler(
+                'mk(foo(1))["a"]["b"]["c"].Get(v)',
+                "func mk(n int) map[string]map[string]"
+                "map[string]*http.Client "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                'mk(foo(1))[0][0][0].Dial("tcp", v)',
+                "func mk(n int) [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "(mk(foo(1)))[0][0][0].Get(v)", mk,
+            ), 1),
+            (handler(
+                "foo(mk(bar(1))[0][0][0].Get(v))", mk,
+            ), 1),
+            (handler(
+                "return mk(foo(1))[0][0][0].Get(v)", mk,
+            ), 1),
+            (handler(
+                "mk(foo(1))[0][0][0].Get(v)",
+                "func mk(n int) [][][]*other.Client "
+                "{ return nil }\n",
+            ), 0),
+            (handler("mk(foo(1))[0][0][0].Get(v)"), 0),
+            (handler(
+                "mk(foo(1))[0][0][0].Get(v)",
+                "func mk(n int) [][][]int "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk(foo(1))[0][0][0].Get("
+                '"https://example.com")',
+                mk,
+            ), 0),
+            (handler(
+                "mk(foo(1))[0][0][0].Get(v)",
+                "func mk(n int) [][][]*net.Dialer "
+                "{ return nil }\n",
+            ), 0),
+            (handler(
+                "mk := other\n"
+                "    mk(foo(1))[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "var mk = other\n"
+                "    mk(foo(1))[0][0][0].Get(v)",
+                mk,
+            ), 0),
+            (handler(
+                "mk(foo(1))[0][0][0].Get(v)", mk,
+                "mk func(int) [][][]*http.Client",
+            ), 0),
+            (handler(
+                's := "mk(foo(1))[0][0][0].Get(v)"\n'
+                "    _ = s",
+                mk,
+            ), 0),
+            (handler(
+                "// mk(foo(1))[0][0][0].Get(v)", mk,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_chan_pointer_receive_flagged(self):
         # A pointer received from a channel —
         # grid := <-c with c a chan *Grid, *grid

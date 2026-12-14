@@ -6398,3 +6398,75 @@ Rule: who chooses the target decides the
 finding, not whether a comment rides
 inside the declaration that holds the
 element channel.
+
+## 2026-12-14 — Generic helper deep sink audited clean
+
+A deep collection handed back by a generic
+helper seeded nothing at the sink, so
+ranging nothing and indexing straight to
+the element reached a request-named target
+clean, while the same helper spelled
+without type arguments and its single
+index flagged; the type arguments read as
+the first index, so the call was never
+read through to the element type its
+declared result hands over.
+
+- Rejected: `func mk[T any]()
+  [][][]*http.Client` with
+  `mk[int]()[0][0][0].Get(v)` after a
+  request read reported nothing; the
+  double, quad, two type arguments, named,
+  map, array, dialer, resolver,
+  parenthesised, call-argument and return
+  spellings seeded nothing the same way.
+- Corrected: type arguments ahead of the
+  call hand over the same declared result
+  either way, so each spelling flags while
+  another package's element, an unknown or
+  scalar helper, a conflicting declaration,
+  a fixed target, a wrong-family method, a
+  shadow and a sink spelled in a string or
+  comment stay clean. Pinned by
+  `test_source_go_generic_helper_deep_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper that hands
+the collection back is spelled with type
+arguments.
+
+## 2026-12-14 — Nested-argument helper deep sink audited clean
+
+A deep collection handed back by a helper
+whose argument is itself a call seeded
+nothing at the sink, so indexing straight
+to the element reached a request-named
+target clean, while the same helper with a
+plain argument flagged; the nested call
+closed the argument list early, so the
+helper call was never read through to the
+element type its declared result hands
+over.
+
+- Rejected: `func mk(n int)
+  [][][]*http.Client` with
+  `mk(foo(1))[0][0][0].Get(v)` after a
+  request read reported nothing; the
+  double, quad, two nested levels, string
+  argument, two arguments, named, map,
+  dialer, parenthesised and call-argument
+  spellings seeded nothing the same way.
+- Corrected: a call inside the arguments
+  hands over the same declared result
+  either way, so each spelling flags while
+  another package's element, an unknown or
+  scalar helper, a fixed target, a
+  wrong-family method, a shadow and a sink
+  spelled in a string or comment stay
+  clean. Pinned by
+  `test_source_go_nested_arg_helper_deep_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper that hands
+the collection back takes a call as its
+argument.

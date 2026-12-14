@@ -17038,8 +17038,12 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     same element handed back by a helper —
     mk()[0][0][0].Get(v), a named, map, array,
     quad, method and argument spelling
-    included — read the same way: the peeled
-    name binds at the head of the enclosing
+    included — and the same helper spelled
+    with type arguments, mk[int]()[0][0][0],
+    or with a call inside its arguments,
+    mk(foo(1))[0][0][0], a helper double
+    index included — read the same way: the
+    peeled name binds at the head of the enclosing
     statement, typed by the helper's declared
     result where the helper hands the
     collection back, so the double index on
@@ -17058,12 +17062,28 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             and ".Post" not in text \
             and ".Head(" not in text:
         return text
+    # The base call may carry type arguments —
+    # mk[int]()[0][0][0] — or an argument that
+    # is itself a call — mk(foo(1))[0][0][0] —
+    # and either spelling hands back the same
+    # declared result, so both read as the
+    # helper call they are. Type arguments bind
+    # only ahead of the call, so a plain deep
+    # index keeps its first index. A helper
+    # double index reads the same way, typed by
+    # the declared result; a plain double index
+    # already seeds as written and stays.
+    call_args = (
+        r"\((?:[^()]|\((?:[^()]"
+        r"|\([^()]*\))*\))*\)"
+    )
     pattern = re.compile(
         r"(?<![\w.])(?P<open>\(?[ \t]*)"
         r"(?P<base>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
-        r"(?:[ \t]*\([^()]*\))?)"
+        r"(?:[ \t]*\[[^\]]*\][ \t]*" + call_args
+        + r"|[ \t]*" + call_args + r")?)"
         r"(?P<baseclose>[ \t]*\)[ \t]*)?"
-        r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){3,})"
+        r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){2,})"
         r"(?P<close>[ \t]*\)?[ \t]*)"
         r"\.(?P<method>Get|Post|Head|PostForm"
         r"|DialContext|Dial"
@@ -17169,12 +17189,20 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         base = match.group("base")
         helper = None
         if "(" in base:
-            helper = re.search(
-                r"([A-Za-z_]\w*)\s*\(", base
-            ).group(1)
+            # The helper name is the last dotted
+            # segment ahead of any type arguments
+            # or the call itself.
+            head = re.split(
+                r"[\[(]", base, maxsplit=1
+            )[0]
+            helper = head.rsplit(
+                ".", 1
+            )[-1].strip()
             if helper in shadowed_helpers \
                     or helper not in helpers:
                 continue
+        if len(groups) < 3 and helper is None:
+            continue
         # A sink spelled inside a string or a
         # comment is not a sink.
         line_start = text.rfind(
