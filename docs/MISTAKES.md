@@ -7225,3 +7225,79 @@ Rule: who chooses the target decides the
 finding, not whether the interface arrives
 pointed through a channel before it is
 held in a name and called.
+
+## 2026-12-15 — Field-chain element sink audited clean
+
+A field chain ending in a single element
+index seeded nothing straight at the sink,
+so `mk().P.Q[0].Get(v)` reached a
+request-named target clean, while assigning
+the chain first and indexing that name, and
+the double index ending, flagged; the
+deep-index peel only read a chain ending in
+two indexes, so the single-index ending was
+the odd one out.
+
+- Rejected: `mk().P.Q[0].Get(v)` after a
+  request read reported nothing; the
+  single-field, indexed-field, pointer,
+  method, generic, argument,
+  anonymous-struct, map, array, network,
+  client, dialer, argument-position,
+  parenthesised, named-collection,
+  pointer-field, parameter, multiline and
+  semicolon spellings seeded nothing the
+  same way.
+- Corrected: the chain peels one segment
+  shorter, typed segment by segment from
+  the helper result or base declaration, so
+  each spelling flags while an unknown,
+  shadowed or conflicting helper, a scalar,
+  conflicting or missing field, another
+  package's element, a reassigned field, a
+  wrong-family method, a fixed target and a
+  sink spelled in a comment or a string
+  stay clean. Pinned by
+  `test_source_go_field_chain_element_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the field chain ends
+in one index or two before it reaches the
+sink.
+
+## 2026-12-15 — Slice chain sink audited clean
+
+A slice of a collection indexed straight at
+the sink seeded nothing, so
+`row[0:1][0].Get(v)` reached a
+request-named target clean, while assigning
+the slice first and indexing that name
+flagged; no pass read the slice segment
+ahead of the index, so the slice spelling
+was the odd one out.
+
+- Rejected: `var row []Getter` with
+  `row[0:1][0].Get(v)` after a request read
+  reported nothing; the open, full, double,
+  parenthesised, field, helper, nested,
+  mid-chain, parameter, local, network,
+  client, dialer, argument-position,
+  named-collection, array, bounds,
+  map-value and semicolon spellings seeded
+  nothing the same way.
+- Corrected: a slice segment followed by an
+  index reads as the collection it slices,
+  whose element type the index fetches, so
+  each spelling flags while an unknown,
+  shadowed or conflicting base, a scalar
+  element, another package's element, a
+  clean reassignment, a wrong-family
+  method, a too-shallow nested element, a
+  fixed target and a sink spelled in a
+  comment or a string stay clean. Pinned by
+  `test_source_go_slice_chain_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection is
+sliced before its element is indexed at
+the sink.

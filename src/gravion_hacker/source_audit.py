@@ -17966,6 +17966,198 @@ def _go_collapse_assigned_field_chain(
     return text
 
 
+def _go_collapse_slice_chain(text: str) -> str:
+    """Read a slice of a collection indexed
+    straight on — row[0:1][0].Get(v),
+    s.P[:][0], mk().P[0:1][0].Q[0] and the
+    full-slice and parenthesised spellings
+    included — as the collection it slices:
+    slicing hands over the same element type
+    the base declares, so the index after the
+    slice fetches exactly as assigning the
+    slice first and indexing that name does.
+    Only a slice segment followed by another
+    index reads this way; a slice handed to a
+    range, a call or a name stays as written,
+    and a slice spelled inside a string stays
+    literal. The shortened chain seeds only
+    where the same chain without the slice
+    seeds, so an unknown or shadowed base,
+    another package's element, a scalar
+    element and a fixed target stay exactly
+    as clean as written. A base declared a
+    map, channel, func, interface or struct
+    cannot be sliced at all, so a slice
+    spelled on one stays as written and
+    clean rather than reading as the index
+    that follows it."""
+    if ":" not in text or "[" not in text:
+        return text
+    type_rhs = _go_type_rhs(text)
+
+    def unsliceable(before: str) -> bool:
+        # The declared types of the value the
+        # slice is spelled on: a field read, a
+        # plain name or a helper result. Only a
+        # value declared with an unsliceable
+        # type blocks the shortening; an
+        # unknown base keeps the reading the
+        # shortened chain already had.
+        found: set[str] = set()
+        field = re.search(r"\.([A-Za-z_]\w*)$", before)
+        if field is not None:
+            for struct in re.finditer(
+                r"\bstruct\s*\{", text
+            ):
+                span = _go_balanced(
+                    text, struct.end() - 1, "{", "}"
+                )
+                if not span.endswith("}"):
+                    continue
+                for declaration in re.split(
+                    r"[;\n]", span[1:-1]
+                ):
+                    entry = re.match(
+                        r"\s*([A-Za-z_]\w*"
+                        r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                        r"\s+(\S.*)$",
+                        declaration.strip(),
+                    )
+                    if entry is None:
+                        continue
+                    names = [
+                        name.strip()
+                        for name in entry.group(1).split(",")
+                    ]
+                    if field.group(1) in names:
+                        found.add(" ".join(
+                            entry.group(2).split()
+                        ))
+        elif before.endswith(")"):
+            helper = re.search(
+                r"([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?"
+                r"\s*\([^()]*\)$",
+                before,
+            )
+            if helper is not None:
+                for decl in re.finditer(
+                    r"\bfunc\s+(?:\([^)]*\)\s*)?"
+                    + re.escape(helper.group(1))
+                    + r"\s*(?:\[[^\]]*\])?\s*\(",
+                    text,
+                ):
+                    balanced = _go_balanced_parens(
+                        text, decl.end()
+                    )
+                    if balanced is None:
+                        continue
+                    rest = text[balanced[1]:balanced[1] + 200]
+                    brace = _go_body_brace_index(rest)
+                    signature = (
+                        rest[:brace] if brace >= 0 else rest
+                    ).strip()
+                    if signature:
+                        found.add(" ".join(signature.split()))
+        else:
+            name = re.search(r"([A-Za-z_]\w*)$", before)
+            if name is not None:
+                for decl in re.finditer(
+                    r"\bvar\s+(?:\(\s*)?"
+                    r"([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                    r"\s+(\S[^\n=;]*)",
+                    text,
+                ):
+                    names = [
+                        item.strip()
+                        for item in decl.group(1).split(",")
+                    ]
+                    if name.group(1) in names:
+                        found.add(" ".join(
+                            decl.group(2).split()
+                        ))
+        for typ in found:
+            expanded = _go_expand_named(
+                typ.strip().lstrip("*").strip(), type_rhs
+            )
+            if re.match(
+                r"(?:map\s*\[|chan\b|<-chan\b|func\b"
+                r"|interface\b|struct\b)",
+                expanded,
+            ):
+                return True
+        return False
+
+    out: list[str] = []
+    index = 0
+    quote: str | None = None
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            out.append(char)
+            if char == "\\" and quote != "`" \
+                    and index + 1 < len(text):
+                out.append(text[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "\"'`":
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if char == "[":
+            # Scan the bracket segment, noting a
+            # colon at its own depth: a slice
+            # bound may itself index or quote.
+            depth = 1
+            scan = index + 1
+            inner_quote: str | None = None
+            colon = False
+            while scan < len(text) and depth:
+                inner = text[scan]
+                if inner_quote is not None:
+                    if inner == "\\" \
+                            and inner_quote != "`":
+                        scan += 1
+                    elif inner == inner_quote:
+                        inner_quote = None
+                elif inner in "\"'`":
+                    inner_quote = inner
+                elif inner == "[":
+                    depth += 1
+                elif inner == "]":
+                    depth -= 1
+                elif inner == ":" and depth == 1:
+                    colon = True
+                scan += 1
+            if colon and depth == 0:
+                before = "".join(out).rstrip()
+                after = text[scan:]
+                followed = re.match(
+                    r"[ \t]*(?:\)[ \t]*)*\[", after
+                )
+                if before and (
+                    before[-1].isalnum()
+                    or before[-1] in "_)]}"
+                ) and followed is not None \
+                        and not unsliceable(before):
+                    # Drop the slice segment; the
+                    # index after it now reads the
+                    # base collection directly.
+                    index = scan
+                    continue
+            out.append(text[index:scan])
+            index = scan
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def _go_collapse_deep_index_sink(text: str) -> str:
     """Read a deep collection element reached
     straight at the sink — cube[0][0][0].Get(v),
@@ -18016,7 +18208,14 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     the helper result or base declaration and
     each field type the struct declares, so an
     unknown, conflicting or reassigned field
-    stays clean the same way."""
+    stays clean the same way. A field chain
+    ending in a single element index —
+    mk().P.Q[0].Get(v), mk().Q[0].Get(v),
+    s.P[0].Q[0].Get(v) — peels the same way
+    one segment shorter: assigning the field
+    chain first and indexing that name already
+    seeds, so the chain straight at the sink
+    was the odd one out."""
     if ".Get(" not in text and ".Dial" not in text \
             and ".Lookup" not in text \
             and ".Post" not in text \
@@ -18346,15 +18545,25 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         ]
         if any(":" in group for group in groups):
             continue
-        if len(segments) < 2 or not all(
-            segment.startswith("[")
-            for segment in segments[-2:]
-        ):
-            continue
         field_chain = any(
             segment.startswith(".")
             for segment in segments
         )
+        # The sink reads the last two indexes
+        # of a deep chain, or the single last
+        # index of a field chain: everything
+        # ahead of that tail is the peeled
+        # operand, typed segment by segment.
+        if len(segments) >= 2 and all(
+            segment.startswith("[")
+            for segment in segments[-2:]
+        ):
+            tail = 2
+        elif field_chain and len(segments) >= 2 \
+                and segments[-1].startswith("["):
+            tail = 1
+        else:
+            continue
         base = match.group("base")
         helper = None
         if "(" in base:
@@ -18373,7 +18582,8 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         if not field_chain and len(groups) < 3 \
                 and helper is None:
             continue
-        if field_chain and len(segments) < 3:
+        if field_chain and tail == 2 \
+                and len(segments) < 3:
             continue
         # A sink spelled inside a string or a
         # comment is not a sink.
@@ -18462,11 +18672,12 @@ def _go_collapse_deep_index_sink(text: str) -> str:
                 break
         if insertion is None:
             continue
-        peel = base + "".join(segments[:-2])
+        peel = base + "".join(segments[:-tail])
 
         def chain_peeled_type(
             initial: str,
             chain: list[str] = segments,
+            tail: int = tail,
         ) -> str | None:
             # Walk the peeled segments the way
             # the declarations read: an index
@@ -18477,7 +18688,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             # declared with conflicting types
             # hands over nothing.
             typ: str | None = initial
-            for segment in chain[:-2]:
+            for segment in chain[:-tail]:
                 if typ is None:
                     return None
                 if segment.startswith("."):
@@ -18522,8 +18733,8 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             if peeled_type is None or (
                 _go_seedable_layers(
                     peeled_type, type_rhs
-                ) != 2
-                and interface_layers(peeled_type) != 2
+                ) != tail
+                and interface_layers(peeled_type) != tail
             ):
                 continue
             declaration = (
@@ -18535,7 +18746,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             declared = base_declared_type(base)
             if declared is not None:
                 peeled_type = declared
-                for _layer in range(len(groups) - 2):
+                for _layer in range(len(groups) - tail):
                     peeled_type = _go_element_type(
                         peeled_type, type_rhs
                     )
@@ -18544,7 +18755,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
                 if peeled_type is not None \
                         and interface_layers(
                             peeled_type
-                        ) == 2:
+                        ) == tail:
                     declaration = (
                         "var {name} " + peeled_type
                         + " = " + peel
@@ -18581,7 +18792,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             match.end(),
             opening
             + peeled
-            + "".join(groups[-2:])
+            + "".join(groups[-tail:])
             + match.group("close")
             + "."
             + match.group("method")
@@ -20361,6 +20572,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_collapse_nested_params(text)
     text = _go_collapse_package_var_indexed(text)
     text = _go_collapse_struct_field_nested(text)
+    text = _go_collapse_slice_chain(text)
     text = _go_collapse_assigned_field_chain(text)
     text = _go_collapse_deep_index_sink(text)
     text = _go_collapse_range_deep_var(text)
