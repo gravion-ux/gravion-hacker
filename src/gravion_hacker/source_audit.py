@@ -15162,6 +15162,28 @@ def _go_interface_layers(
     )
 
 
+def _go_nested_layers(
+    typ: str,
+    type_rhs: dict[str, str],
+    interface_map: dict[str, tuple],
+    minimum: int = 2,
+) -> bool:
+    """Whether a type spelling holds at least
+    ``minimum`` collection layers over a sink:
+    a network value read through the seedable
+    layers, an interface element through the
+    interface layers. Another package's
+    element, a send-only channel and an
+    unknown name hold nothing either way."""
+    layers = _go_seedable_layers(typ, type_rhs)
+    if layers is not None and layers >= minimum:
+        return True
+    layers = _go_interface_layers(
+        typ, type_rhs, interface_map
+    )
+    return layers is not None and layers >= minimum
+
+
 def _go_element_type(
     typ: str, type_rhs: dict[str, str]
 ) -> str | None:
@@ -15191,13 +15213,19 @@ def _go_expand_named(
     """A type spelling with named layers read
     through their declarations, so a local
     declaration seeds the way the unnamed
-    spelling does."""
+    spelling does. An interface or struct
+    name keeps its name: reading Getter
+    through to the bare interface keyword
+    would drop the methods it declares."""
     typ = typ.strip()
     if re.fullmatch(r"[A-Za-z_]\w*", typ):
         if typ in seen or typ not in type_rhs:
             return typ
+        rhs = type_rhs[typ].strip()
+        if rhs.startswith(("interface", "struct")):
+            return typ
         return _go_expand_named(
-            type_rhs[typ], type_rhs, seen | {typ}
+            rhs, type_rhs, seen | {typ}
         )
     coll = re.match(
         r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
@@ -15303,7 +15331,13 @@ def _go_collapse_pointer_named_nested(
     typed pointer declaration was the odd one
     out: its element channel seeded nothing
     and the received nested collection reached
-    a request-named target clean. Only a
+    a request-named target clean. An interface
+    element collection pointed at the same
+    way — var rp *Row with Row [][]Getter,
+    (*rp)[0][0] received from — reads the
+    same: the unpointed Row seeds, so the
+    pointed spelling was the odd one out.
+    Only a
     pointer whose target is a seedable nested
     collection collapses; a send-only element
     channel, another package's value and an
@@ -15313,6 +15347,7 @@ def _go_collapse_pointer_named_nested(
     if "*" not in text:
         return text
     type_rhs = _go_type_rhs(text)
+    interface_map = _go_interface_type_map(text)
 
     def target_type(typ: str) -> str | None:
         typ = typ.strip()
@@ -15327,8 +15362,9 @@ def _go_collapse_pointer_named_nested(
             target = rhs[pointed.end():].strip()
         else:
             return None
-        layers = _go_seedable_layers(target, type_rhs)
-        if layers is None or layers < 2:
+        if not _go_nested_layers(
+            target, type_rhs, interface_map
+        ):
             return None
         return _go_expand_named(target, type_rhs)
 
@@ -16141,7 +16177,11 @@ def _go_collapse_nested_params(text: str) -> str:
     the odd ones out: their element channel
     seeded nothing and the received nested
     collection reached a request-named target
-    clean. Only a parameter whose type is a
+    clean. An interface element collection
+    named or pointed at the same way — rp Row
+    or rp *Row with Row [][]Getter — reads
+    the same, variadic pointer included.
+    Only a parameter whose type is a
     seedable nested collection, named or
     pointed at, collapses; a send-only element
     channel, another package's value and an
@@ -16161,6 +16201,7 @@ def _go_collapse_nested_params(text: str) -> str:
     if "func" not in text:
         return text
     type_rhs = _go_type_rhs(text)
+    interface_map = _go_interface_type_map(text)
 
     def target_type(
         typ: str,
@@ -16180,8 +16221,9 @@ def _go_collapse_nested_params(text: str) -> str:
             is_pointer = False
             if typ == target:
                 return None
-        layers = _go_seedable_layers(target, type_rhs)
-        if layers is None or layers < 2:
+        if not _go_nested_layers(
+            target, type_rhs, interface_map
+        ):
             return None
         return target, is_pointer
 
@@ -16214,10 +16256,10 @@ def _go_collapse_nested_params(text: str) -> str:
                         derefed = expanded
                         continue
                     break
-                layers = _go_seedable_layers(
-                    derefed, type_rhs
-                )
-                if layers is not None and layers >= 1:
+                if _go_nested_layers(
+                    derefed, type_rhs,
+                    interface_map, minimum=1,
+                ):
                     rewrites.append((
                         t_start, t_end, "[]" + derefed
                     ))
@@ -16777,7 +16819,11 @@ def _go_collapse_struct_field_nested(text: str) -> str:
     the odd ones out: their element channel
     seeded nothing and the received nested
     collection reached a request-named target
-    clean. Only a field whose type is a
+    clean. An interface element collection
+    named or pointed at the same way — R Row
+    or R *Row with Row [][]Getter, (*s.R)[0][0]
+    received from — reads the same. Only a
+    field whose type is a
     seedable nested collection, named or
     pointed at, collapses; a send-only
     element channel, another package's value,
@@ -16789,6 +16835,7 @@ def _go_collapse_struct_field_nested(text: str) -> str:
     if "struct" not in text:
         return text
     type_rhs = _go_type_rhs(text)
+    interface_map = _go_interface_type_map(text)
 
     def target_type(
         typ: str,
@@ -16808,8 +16855,9 @@ def _go_collapse_struct_field_nested(text: str) -> str:
                 typ = expanded
                 continue
             break
-        layers = _go_seedable_layers(typ, type_rhs)
-        if layers is None or layers < 2:
+        if not _go_nested_layers(
+            typ, type_rhs, interface_map
+        ):
             return None
         if not pointed and typ == original:
             return None
@@ -17069,6 +17117,300 @@ def _go_collapse_struct_field_nested(text: str) -> str:
                 pos = match.end()
             out.append(text[pos:])
             text = "".join(out)
+    return text
+
+
+def _go_collapse_assigned_field_chain(
+    text: str,
+) -> str:
+    """Read a name assigned a field chain —
+    row := s.P[0].Q with P []T and Q [][]Getter,
+    the package var and grouped spellings
+    included — as the typed name it holds.
+    The same chain straight at the sink and
+    the simple field copy row := s.P already
+    seed, so the assigned chain was the odd
+    one out: its row seeded nothing and the
+    element reached a request-named target
+    clean, network and interface elements
+    alike. The chain peels segment by segment,
+    typed by each field type the struct
+    declares and each index it reads; an
+    unknown or shadowed base, a conflicting
+    or unknown field, another package's
+    element and a source reassigned before
+    the copy stay exactly as clean as
+    written, and a clean reassignment of the
+    name still clears it."""
+    if "." not in text or "=" not in text:
+        return text
+    assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"(?:\(\s*\*\s*([A-Za-z_]\w*)\s*\)"
+        r"|([A-Za-z_]\w*))"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){3,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    candidates = []
+    for match in assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        # Only the banked chain shape reads
+        # this way: a field, an index into it,
+        # then a field off the element, with
+        # any further reads peeling the same.
+        if len(segments) < 3 or not (
+            segments[0].startswith(".")
+            and segments[1].startswith("[")
+            and segments[2].startswith(".")
+        ):
+            continue
+        candidates.append((match, segments))
+    if not candidates:
+        return text
+    type_rhs = _go_type_rhs(text)
+    interface_map = _go_interface_type_map(text)
+
+    def canonical(typ: str) -> str:
+        typ = typ.strip()
+        for _round in range(8):
+            if typ.startswith("*"):
+                typ = typ[1:].strip()
+                continue
+            expanded = _go_expand_named(
+                typ, type_rhs
+            )
+            if expanded != typ:
+                typ = expanded
+                continue
+            break
+        return typ
+
+    field_types: dict[str, set[str]] = {}
+    for struct_match in re.finditer(
+        r"\bstruct\s*\{", text
+    ):
+        span = _go_balanced(
+            text, struct_match.end() - 1,
+            "{", "}",
+        )
+        if not span.endswith("}"):
+            continue
+        body = span[1:-1]
+        declarations: list[str] = []
+        depth = 0
+        start = 0
+        index = 0
+        while index < len(body):
+            char = body[index]
+            if char == "`":
+                closing = body.find(
+                    "`", index + 1
+                )
+                index = (
+                    len(body)
+                    if closing < 0
+                    else closing + 1
+                )
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth = max(0, depth - 1)
+            elif depth == 0 and char in ";\n":
+                declarations.append(
+                    body[start:index]
+                )
+                start = index + 1
+            index += 1
+        declarations.append(body[start:])
+        for raw in declarations:
+            declaration = raw.strip()
+            tag = declaration.find("`")
+            if tag >= 0:
+                declaration = declaration[
+                    :tag
+                ].rstrip()
+            if not declaration:
+                continue
+            embedded = re.fullmatch(
+                r"(\*+)?\s*([A-Za-z_]\w*)",
+                declaration,
+            )
+            if embedded is not None and (
+                embedded.group(2) not in (
+                    "chan", "func", "interface",
+                    "map", "struct",
+                )
+            ):
+                field_types.setdefault(
+                    embedded.group(2), set()
+                ).add(canonical(declaration))
+                continue
+            qualified = re.fullmatch(
+                r"\*?\s*(?:[A-Za-z_]\w*\.)"
+                r"([A-Za-z_]\w*)",
+                declaration,
+            )
+            if qualified is not None:
+                field_types.setdefault(
+                    qualified.group(1), set()
+                ).add(canonical(declaration))
+                continue
+            named = re.match(
+                r"([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+(.+)$",
+                declaration,
+                re.DOTALL,
+            )
+            if named is None or named.group(
+                1
+            ).split(",")[0].strip() in (
+                "chan", "func", "interface",
+                "map", "struct",
+            ):
+                continue
+            typ = named.group(2).strip()
+            for name in named.group(1).split(","):
+                field_types.setdefault(
+                    name.strip(), set()
+                ).add(canonical(typ))
+
+    injections: list[tuple[int, str]] = []
+    for match, segments in candidates:
+        name = match.group(1)
+        if name == "_":
+            continue
+        base = match.group(3) or match.group(4)
+        before = text[:match.start()]
+        # A shadowed or fresh-literal base is
+        # not the declared collection, and a
+        # base or source field reassigned
+        # before the copy no longer holds what
+        # the declaration spells; a reassignment
+        # after the copy leaves the copied row
+        # exactly as it was handed over.
+        if re.search(
+            r"(?<![\w.])" + re.escape(base)
+            + r"\s*(?:,[^=\n]*)?:="
+            r"|(?<![\w.])" + re.escape(base)
+            + r"\s*=(?!=)",
+            before,
+        ):
+            continue
+        # The base must stand declared — a var,
+        # a grouped entry or a parameter — the
+        # way the direct chain reads it; an
+        # unknown base seeds nothing.
+        if not re.search(
+            r"(?<![\w.])var\s+"
+            + re.escape(base) + r"\b"
+            r"|[(,]\s*" + re.escape(base)
+            + r"\s+\*?[A-Za-z_]"
+            r"|(?m:^[ \t]*" + re.escape(base)
+            + r"\s+\*?[A-Za-z_][\w.]*"
+            r"\s*(?:$|[\n;)]))",
+            text,
+        ):
+            continue
+        fields = [
+            segment[1:]
+            for segment in segments
+            if segment.startswith(".")
+        ]
+        if any(
+            re.search(
+                r"\.\s*" + re.escape(field)
+                + r"\s*=(?!=)",
+                before,
+            )
+            for field in fields
+        ):
+            continue
+        typ: str | None = None
+        for segment in segments:
+            if segment.startswith("."):
+                types = field_types.get(
+                    segment[1:], set()
+                )
+                if len(types) != 1:
+                    typ = None
+                    break
+                typ = next(iter(types))
+                continue
+            if typ is None:
+                break
+            typ = canonical(typ)
+            bracket = segment[1:-1]
+            if ":" in bracket:
+                if re.match(
+                    r"\[\s*\d+\s*\]", typ
+                ):
+                    typ = re.sub(
+                        r"\[\s*\d+\s*\]", "[]",
+                        typ, count=1,
+                    )
+                elif not typ.startswith("[]"):
+                    typ = None
+                    break
+                continue
+            element = _go_element_type(
+                typ, type_rhs
+            )
+            if element is None:
+                typ = None
+                break
+            typ = canonical(element)
+        if typ is None:
+            continue
+        typ = canonical(typ)
+        if _go_seedable_layers(
+            typ, type_rhs
+        ) is None and _go_interface_layers(
+            typ, type_rhs, interface_map
+        ) is None:
+            continue
+        # A grouped entry seeds one per line
+        # inside the group, so the typed name
+        # binds after the group closes rather
+        # than inside it.
+        at = match.end()
+        stack: list[int] = []
+        quote = None
+        for offset, char in enumerate(
+            text[:match.start()]
+        ):
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in "\"'`":
+                quote = char
+            elif char == "(":
+                stack.append(offset)
+            elif char == ")" and stack:
+                stack.pop()
+        if stack and re.search(
+            r"(?<![\w.])var\s*$",
+            text[:stack[-1]],
+        ):
+            span = _go_balanced(
+                text, stack[-1], "(", ")"
+            )
+            if span.endswith(")"):
+                at = stack[-1] + len(span)
+        injections.append((
+            at,
+            "; var " + name + " " + typ,
+        ))
+    for start, injection in sorted(
+        injections, reverse=True
+    ):
+        text = text[:start] + injection + text[start:]
     return text
 
 
@@ -19467,6 +19809,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_collapse_nested_params(text)
     text = _go_collapse_package_var_indexed(text)
     text = _go_collapse_struct_field_nested(text)
+    text = _go_collapse_assigned_field_chain(text)
     text = _go_collapse_deep_index_sink(text)
     text = _go_collapse_range_deep_var(text)
     text = _go_collapse_collection_elements(text)

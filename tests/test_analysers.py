@@ -34030,6 +34030,371 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_assigned_field_chain_flagged(self):
+        # A name assigned a field chain seeded
+        # nothing, so row := s.P[0].Q with P []T
+        # and Q [][]Getter reached a
+        # request-named target clean, while the
+        # same chain straight at the sink and
+        # the simple field copy flagged. The
+        # chain now peels segment by segment,
+        # typed by each field type and index,
+        # package, grouped, multi-name, map,
+        # pointer-base and network spellings
+        # included; another package's element,
+        # an unknown or shadowed base, a
+        # conflicting or unknown field, a source
+        # reassigned before the copy, a fixed
+        # target, a wrong-family method and a
+        # clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        nested = (
+            getter
+            + "type T struct{ Q [][]Getter }\n"
+            "type S struct{ P []T }\n"
+            "var s S\n"
+        )
+        for code, count in (
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "var row = s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row[0][0].Get(v)",
+                nested + "var row = s.P[0].Q\n",
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    g := row[0][0]\n"
+                "    g.Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    for _, plane := range row "
+                "{ for _, g := range plane "
+                "{ g.Get(v) } }",
+                nested,
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                "type T struct{ Q "
+                "[][]*http.Client }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "row := sp.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                "row := (*sp).P[0].Q\n"
+                "    row[0][0].Get(v)",
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n"
+                "var sp *S\n",
+            ), 1),
+            (handler(
+                'row := s.P["k"].Q\n'
+                "    row[0][0].Get(v)",
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P map[string]T }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        row = s.P[0].Q\n"
+                "    )\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row, other := s.P[0].Q, 1\n"
+                "    _ = other\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "var row [][]Getter\n"
+                "    row = s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0].Get(v)",
+                getter
+                + "type T struct{ Q []Getter }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row.Get(v)",
+                getter
+                + "type T struct{ Q Getter }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row2 := row\n"
+                "    row2[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    s.P = nil\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 1),
+            (nested
+             + "func h2(w http.ResponseWriter, "
+             "r *http.Request, s S) {\n"
+             '    v := r.FormValue("u")\n'
+             "    row := s.P[0].Q\n"
+             "    row[0][0].Get(v)\n}", 1),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                getter
+                + "type T struct{ Q "
+                "[][]other.Getter }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n",
+            ), 0),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type S struct{ P []T }\n",
+            ), 0),
+            (handler(
+                's := "x"\n    _ = s\n'
+                "    row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 0),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested
+                + "type U struct{ Q []Getter }\n",
+            ), 0),
+            (handler(
+                "row := s.P[0].Z\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 0),
+            (handler(
+                "s.P = nil\n"
+                "    row := s.P[0].Q\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 0),
+            (handler(
+                "row := s.P[0].Q\n"
+                '    row[0][0].Get('
+                '"https://example.com")',
+                nested,
+            ), 0),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row[0][0].Post(v)",
+                nested,
+            ), 0),
+            (handler(
+                "row := s.P[0].Q\n"
+                "    row = nil\n"
+                "    row[0][0].Get(v)",
+                nested,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_pointer_row_deref_flagged(self):
+        # A pointer to a named interface
+        # collection seeded nothing, so var rp
+        # *Row with Row [][]Getter and
+        # (*rp)[0][0].Get(v) reached a
+        # request-named target clean, while the
+        # unpointed Row flagged in every
+        # position. The pointed spelling now
+        # reads as the collection it points at,
+        # variable, parameter, field, unnamed,
+        # grouped and variadic spellings
+        # included; another package's element,
+        # an unknown type, a fixed target, a
+        # wrong-family method, a shadow and a
+        # clean reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        row = getter + "type Row [][]Getter\n"
+        for code, count in (
+            (handler(
+                "(*rp)[0][0].Get(v)",
+                row + "var rp *Row\n",
+            ), 1),
+            (handler(
+                "var rp *Row\n"
+                "    (*rp)[0][0].Get(v)",
+                row,
+            ), 1),
+            (handler(
+                "var rp *Row\n"
+                "    g := (*rp)[0][0]\n"
+                "    g.Get(v)",
+                row,
+            ), 1),
+            (handler(
+                "var rp *Row\n"
+                "    for _, plane := range *rp "
+                "{ for _, g := range plane "
+                "{ g.Get(v) } }",
+                row,
+            ), 1),
+            (getter + row
+             + "func h(w http.ResponseWriter, "
+             "r *http.Request, rp *Row) {\n"
+             '    v := r.FormValue("u")\n'
+             "    (*rp)[0][0].Get(v)\n}", 1),
+            (handler(
+                "(*s.R)[0][0].Get(v)",
+                row
+                + "type S struct{ R *Row }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "(*rp)[0][0].Get(v)",
+                getter + "var rp *[][]Getter\n",
+            ), 1),
+            (handler(
+                "(*s.R)[0][0].Get(v)",
+                getter
+                + "type S struct{ R "
+                "*[][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "(*cp)[0][0][0].Get(v)",
+                getter
+                + "type Cube [][][]Getter\n"
+                "var cp *Cube\n",
+            ), 1),
+            (getter + row
+             + "func h(w http.ResponseWriter, "
+             "r *http.Request, rows ...*Row) {\n"
+             '    v := r.FormValue("u")\n'
+             "    (*rows[0])[0][0].Get(v)\n}",
+             1),
+            (handler(
+                "var rp *Row\n"
+                "    row2 := *rp\n"
+                "    row2[0][0].Get(v)",
+                row,
+            ), 1),
+            (handler(
+                "(*rp)[0][0].Get(v)",
+                row + "var (\n    rp *Row\n)\n",
+            ), 1),
+            (handler(
+                "(*s.GS)[0][0].Get(v)",
+                getter
+                + "type S struct{ GS "
+                "*[][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "g := (*s.GS)[0][0][0]\n"
+                "    g.Get(v)",
+                getter
+                + "type S struct{ GS "
+                "*[][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "row := (*s.GS)[0]\n"
+                "    row[0][0].Get(v)",
+                getter
+                + "type S struct{ GS "
+                "*[][][]Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "(*rp)[0][0].Get(v)",
+                "type Row [][]other.Getter\n"
+                "var rp *Row\n",
+            ), 0),
+            (handler(
+                "(*rp)[0][0].Get(v)",
+                "var rp *Row\n",
+            ), 0),
+            (handler(
+                "var rp *Row\n"
+                '    (*rp)[0][0].Get('
+                '"https://example.com")',
+                row,
+            ), 0),
+            (handler(
+                "var rp *Row\n"
+                "    (*rp)[0][0].Post(v)",
+                row,
+            ), 0),
+            (handler(
+                'rp := "x"\n    _ = rp\n'
+                "    (*rp)[0][0].Get(v)",
+                row + "var rp *Row\n",
+            ), 0),
+            (handler(
+                "var rp *Row\n"
+                "    rp = nil\n"
+                "    (*rp)[0][0].Get(v)",
+                row,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_func_literal_shadow_helper_no_crash(self):
         # A func literal shadowing a declared
         # helper crashed the audit outright:

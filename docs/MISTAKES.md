@@ -6748,3 +6748,67 @@ included.
 Rule: who chooses the target decides the
 finding, not whether the paired names sit
 inside a var group.
+
+## 2026-12-14 — Assigned field chain audited clean
+
+A name assigned a field chain seeded
+nothing, so `row := s.P[0].Q` with P []T
+and Q [][]Getter reached a request-named
+target clean, while the same chain
+straight at the sink and the simple field
+copy flagged; no pass typed the assigned
+name by the chain it was handed.
+
+- Rejected: `var s S` with
+  `row := s.P[0].Q` and `row[0][0].Get(v)`
+  after a request read reported nothing;
+  the package, grouped, multi-name, map,
+  pointer-base and network spellings
+  seeded nothing the same way.
+- Corrected: the chain peels segment by
+  segment, typed by each field type the
+  struct declares and each index it reads,
+  so each spelling flags while another
+  package's element, an unknown or
+  shadowed base, a conflicting or unknown
+  field, a source reassigned before the
+  copy, a fixed target, a wrong-family
+  method and a clean reassignment stay
+  clean. Pinned by
+  `test_source_go_assigned_field_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the chain is held in
+a name before it is indexed.
+
+## 2026-12-14 — Pointer Row deref audited clean
+
+A pointer to a named interface collection
+seeded nothing, so `var rp *Row` with
+Row [][]Getter and `(*rp)[0][0].Get(v)`
+reached a request-named target clean,
+while the unpointed Row flagged in every
+position; the pointer passes counted only
+network layers, and expanding the named
+collection dropped the interface name to
+the bare keyword.
+
+- Rejected: `type Row [][]Getter` with
+  `var rp *Row` and `(*rp)[0][0].Get(v)`
+  after a request read reported nothing;
+  the parameter, field, unnamed, grouped
+  and variadic spellings seeded nothing
+  the same way.
+- Corrected: the pointed spelling reads
+  as the collection it points at, counted
+  through the interface layers with the
+  interface name kept, so each spelling
+  flags while another package's element,
+  an unknown type, a fixed target, a
+  wrong-family method, a shadow and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_pointer_row_deref_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the collection is
+pointed at before it is indexed.
