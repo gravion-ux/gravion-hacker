@@ -37082,6 +37082,479 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_anon_struct_helper_assign_flagged(self):
+        # A helper declared returning an
+        # anonymous struct seeded nothing when
+        # its chain was assigned, so
+        # row := mk().P[0].Q off
+        # func mk() struct{ P []T } reached a
+        # request-named target clean, while the
+        # same chain straight at the sink and
+        # the named-struct helper flagged; the
+        # assigned-chain pass only read a helper
+        # declared returning a named struct. The
+        # anonymous result now reads through its
+        # declared fields, pointer, dereferenced
+        # pointer, method, closure, func-typed,
+        # field-call, argument, generic,
+        # named-result, parenthesised,
+        # multiline, package, grouped, bare,
+        # element, second-field, slice,
+        # multi-name, var-assign, copy, network,
+        # client and semicolon spellings
+        # included; a missing or conflicting
+        # field or helper, an unknown or
+        # shadowed helper, a scalar field,
+        # another package's element, a plain
+        # result dereferenced, a fixed target, a
+        # sink spelled in a comment and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        anon = (
+            getter
+            + "type T struct{ Q [][]Getter }\n"
+            "func mk() struct{ P []T } "
+            "{ return struct{ P []T }{} }\n"
+        )
+        chain = "row := mk().P[0].Q\n    "
+        sink = "row[0][0].Get(v)"
+        for code, count in (
+            (handler(chain + sink, anon), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() *struct{ P []T } "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "row := (*mk()).P[0].Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() *struct{ P []T } "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "row := s.mk().P[0].Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type H struct{}\n"
+                "func (h H) mk() struct{ P []T } "
+                "{ return struct{ P []T }{} }\n"
+                "var s H\n",
+            ), 1),
+            (handler(
+                "mk := func() struct{ P []T } "
+                "{ return struct{ P []T }{} }\n"
+                "    " + chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "var mk func() struct{ P []T }\n",
+            ), 1),
+            (handler(
+                "row := s.mk().P[0].Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "type H struct{ mk func() "
+                "struct{ P []T } }\nvar s H\n",
+            ), 1),
+            (
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func h(r *http.Request, "
+                "mk func() struct{ P []T }) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + chain + sink + "\n}",
+                1,
+            ),
+            (handler(
+                "row := mk[int]().P[0].Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk[X any]() struct{ P []T } "
+                "{ return struct{ P []T }{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() (out struct{ P []T }) "
+                "{ return }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() (struct{ P []T }) "
+                "{ return struct{ P []T }{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() struct {\n P []T\n} "
+                "{ return struct{ P []T }{} }\n",
+            ), 1),
+            (handler(
+                sink,
+                anon + "var row = mk().P[0].Q\n",
+            ), 1),
+            (handler(
+                "var (\n"
+                "        row = mk().P[0].Q\n"
+                "    )\n    " + sink,
+                anon,
+            ), 1),
+            (handler(
+                "row := mk().P\n    " + sink,
+                getter
+                + "func mk() struct{ P [][]Getter } "
+                "{ return struct{ P [][]Getter }{} }\n",
+            ), 1),
+            (handler(
+                "row := mk().P[0]\n    row[0].Get(v)",
+                getter
+                + "func mk() struct{ P [][]Getter } "
+                "{ return struct{ P [][]Getter }{} }\n",
+            ), 1),
+            (handler(
+                "row := mk().P.Q\n    " + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() struct{ P T } "
+                "{ return struct{ P T }{} }\n",
+            ), 1),
+            (handler(
+                "row := mk().P[0:1][0].Q\n    " + sink,
+                anon,
+            ), 1),
+            (handler(
+                "row, other := mk().P[0].Q, 1\n"
+                "    _ = other\n    " + sink,
+                anon,
+            ), 1),
+            (handler(
+                "var row [][]Getter\n"
+                "    row = mk().P[0].Q\n    " + sink,
+                anon,
+            ), 1),
+            (handler(
+                chain + "cp := row\n"
+                "    cp[0][0].Get(v)",
+                anon,
+            ), 1),
+            (handler(
+                chain
+                + 'row[0][0].Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "type T struct{ Q [][]Dialer }\n"
+                "func mk() struct{ P []T } "
+                "{ return struct{ P []T }{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                "type T struct{ Q "
+                "[][]*http.Client }\n"
+                "func mk() struct{ P []T } "
+                "{ return struct{ P []T }{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() struct{ Z int; P []T } "
+                "{ return struct{ Z int; P []T }{} }\n",
+            ), 1),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() struct{ Z []T } "
+                "{ return struct{ Z []T }{} }\n",
+            ), 0),
+            (handler(
+                chain + sink,
+                anon
+                + "func mk() struct{ P []string } "
+                "{ return struct{ P []string }{} }\n",
+            ), 0),
+            (handler(
+                chain + sink,
+                anon + "type U struct{ P []string }\n",
+            ), 0),
+            (handler(
+                "mk := 1\n    _ = mk\n    "
+                + chain + sink,
+                anon,
+            ), 0),
+            (handler(
+                "row := zz().P[0].Q\n    " + sink,
+                anon,
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "type T struct{ Q [][]Getter }\n"
+                "func mk() struct{ P string } "
+                "{ return struct{ P string }{} }\n",
+            ), 0),
+            (handler(
+                chain + sink,
+                getter
+                + "func mk() struct{ P []other.T } "
+                "{ return struct{ P []other.T }{} }\n",
+            ), 0),
+            (handler(
+                "row := (*mk()).P[0].Q\n    " + sink,
+                anon,
+            ), 0),
+            (handler(
+                chain
+                + 'row[0][0].Get("https://example.com")',
+                anon,
+            ), 0),
+            (handler(
+                chain + "// " + sink + "\n"
+                "    _ = row",
+                anon,
+            ), 0),
+            (handler(
+                chain + "row = nil\n    " + sink,
+                anon,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_pointer_element_flagged(self):
+        # A pointer received from a channel
+        # seeded nothing when the element was an
+        # interface, so cl := <-ch with ch a
+        # chan *Getter reached a request-named
+        # target clean, while receiving the
+        # interface unpointed and a pointer to a
+        # network collection flagged; the
+        # channel collapse only read a pointer
+        # to a seedable network value. The
+        # pointed element now reads as the
+        # interface it points at, collection of
+        # pointers, pointer to the collection,
+        # double pointer, named, anonymous,
+        # parameter, made, grouped, field,
+        # helper, direct, dereferenced, outer
+        # channel, select, range, multi-name
+        # and copy spellings included; a
+        # send-only channel, another package's
+        # or a conflicting or unknown interface,
+        # a shadowed channel, a fixed target, a
+        # sink spelled in a comment and a clean
+        # reassignment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        recv = "cl := <-ch\n    cl.Get(v)"
+        for code, count in (
+            (handler(recv, getter + "var ch chan *Getter\n"), 1),
+            (
+                getter
+                + "func h(r *http.Request, "
+                "ch chan *Getter) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + recv + "\n}",
+                1,
+            ),
+            (handler(
+                "ch := make(chan *Getter)\n    " + recv,
+                getter,
+            ), 1),
+            (handler(
+                recv,
+                getter + "var (\n ch chan *Getter\n)\n",
+            ), 1),
+            (handler(
+                "cl := <-s.ch\n    cl.Get(v)",
+                getter
+                + "type S struct{ ch chan *Getter }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "cl := <-getCh()\n    cl.Get(v)",
+                getter
+                + "func getCh() chan *Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "(<-ch).Get(v)",
+                getter + "var ch chan *Getter\n",
+            ), 1),
+            (handler(
+                "cl := <-ch\n    (*cl).Get(v)",
+                getter + "var ch chan **Getter\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    (*row)[0].Get(v)",
+                getter + "var ch chan *[]Getter\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    row[0].Get(v)",
+                getter + "var ch chan []*Getter\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    (*row[0]).Get(v)",
+                getter + "var ch chan []*Getter\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    row[0][0].Get(v)",
+                getter + "var ch chan [][]*Getter\n",
+            ), 1),
+            (handler(
+                'row := <-ch\n    row["k"].Get(v)',
+                getter
+                + "var ch chan map[string]*Getter\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    row[0].Get(v)",
+                getter
+                + "type Row []*Getter\n"
+                "var ch chan Row\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    (*row)[0].Get(v)",
+                getter
+                + "type Row []*Getter\n"
+                "var ch chan *Row\n",
+            ), 1),
+            (handler(
+                "row := <-ch\n    row[0][0].Get(v)",
+                getter
+                + "type Grid [][]Getter\n"
+                "var ch chan *Grid\n",
+            ), 1),
+            (handler(
+                recv,
+                getter
+                + "type MyFetch Getter\n"
+                "var ch chan *MyFetch\n",
+            ), 1),
+            (handler(
+                'cl := <-ch\n    cl.Dial("tcp", v)',
+                "type Dialer interface { "
+                "Dial(string, string) "
+                "(net.Conn, error) }\n"
+                "var ch chan *Dialer\n",
+            ), 1),
+            (handler(
+                recv,
+                "var ch chan *interface{ "
+                "Get(string) "
+                "(*http.Response, error) }\n",
+            ), 1),
+            (handler(
+                "cl := <-<-outer\n    cl.Get(v)",
+                getter
+                + "var outer chan chan *Getter\n",
+            ), 1),
+            (handler(
+                "cl := <-(<-outer)[0]\n    cl.Get(v)",
+                getter
+                + "var outer chan []chan *Getter\n",
+            ), 1),
+            (handler(
+                "select { case cl := <-ch: "
+                "cl.Get(v) }",
+                getter + "var ch chan *Getter\n",
+            ), 1),
+            (handler(
+                "for cl := range ch {\n"
+                "    cl.Get(v)\n    }",
+                getter + "var ch chan *Getter\n",
+            ), 1),
+            (handler(
+                "cl, ok := <-ch\n    _ = ok\n"
+                "    cl.Get(v)",
+                getter + "var ch chan *Getter\n",
+            ), 1),
+            (handler(
+                "cl := <-ch\n    cp := cl\n"
+                "    cp.Get(v)",
+                getter + "var ch chan *Getter\n",
+            ), 1),
+            (handler(
+                recv,
+                getter + "var ch <-chan *Getter\n",
+            ), 1),
+            (handler(
+                recv,
+                getter + "var ch chan<- *Getter\n",
+            ), 0),
+            (handler(
+                recv, "var ch chan *other.Getter\n"
+            ), 0),
+            (handler(
+                recv, "var ch chan *Unknown\n"
+            ), 0),
+            (handler(
+                recv,
+                getter
+                + "type Getter interface { "
+                "Post(string, string, io.Reader) "
+                "(*http.Response, error) }\n"
+                "var ch chan *Getter\n",
+            ), 0),
+            (handler(
+                "ch := 1\n    _ = ch\n    " + recv,
+                getter + "var ch chan *Getter\n",
+            ), 0),
+            (handler(
+                'cl := <-ch\n'
+                '    cl.Get("https://example.com")',
+                getter + "var ch chan *Getter\n",
+            ), 0),
+            (handler(
+                "cl := <-ch\n    // cl.Get(v)\n"
+                "    _ = cl",
+                getter + "var ch chan *Getter\n",
+            ), 0),
+            (handler(
+                "cl := <-ch\n    cl = nil\n"
+                "    cl.Get(v)",
+                getter + "var ch chan *Getter\n",
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

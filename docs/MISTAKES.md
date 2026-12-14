@@ -7145,3 +7145,83 @@ Rule: who chooses the target decides the
 finding, not whether a pointer base is
 dereferenced before its field is held in
 a name and indexed.
+
+## 2026-12-15 — Anonymous-struct helper assigned chain audited clean
+
+A helper declared returning an anonymous
+struct seeded nothing when its chain was
+assigned, so `row := mk().P[0].Q` off
+`func mk() struct{ P []T }` reached a
+request-named target clean, while the same
+chain straight at the sink and the
+named-struct helper flagged; the
+assigned-chain pass only read a helper
+declared returning a named struct, so the
+anonymous result was the odd one out.
+
+- Rejected: `func mk() struct{ P []T }`
+  with `row := mk().P[0].Q` and
+  `row[0][0].Get(v)` after a request read
+  reported nothing; the pointer,
+  dereferenced pointer, method, closure,
+  func-typed, field-call, argument,
+  generic, named-result, parenthesised,
+  multiline, package, grouped, bare,
+  element, second-field, slice, multi-name,
+  var-assign, copy, network, client and
+  semicolon spellings seeded nothing the
+  same way.
+- Corrected: the anonymous result reads
+  through the fields its body declares,
+  typed by each field type the structs
+  declare, so each spelling flags while a
+  missing or conflicting field or helper,
+  an unknown or shadowed helper, a scalar
+  field, another package's element, a plain
+  result dereferenced, a fixed target, a
+  sink spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_anon_struct_helper_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the helper's struct
+result carries a name before its field is
+held in a name and indexed.
+
+## 2026-12-15 — Channel pointer-element receive audited clean
+
+A pointer received from a channel seeded
+nothing when the element was an interface,
+so `cl := <-ch` with ch a `chan *Getter`
+reached a request-named target clean,
+while receiving the interface unpointed
+and a pointer to a network collection
+flagged; the channel collapse only read a
+pointer to a seedable network value, so
+the pointed interface element was the odd
+one out.
+
+- Rejected: `var ch chan *Getter` with
+  `cl := <-ch` and `cl.Get(v)` after a
+  request read reported nothing; the
+  collection of pointers, pointer to the
+  collection, double pointer, named,
+  anonymous, parameter, made, grouped,
+  field, helper, direct, dereferenced,
+  outer channel, select, range, multi-name
+  and copy spellings seeded nothing the
+  same way.
+- Corrected: the pointed element reads as
+  the interface it points at, so each
+  spelling flags while a send-only channel,
+  another package's or a conflicting or
+  unknown interface, a shadowed channel, a
+  fixed target, a sink spelled in a comment
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_chan_pointer_element_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the interface arrives
+pointed through a channel before it is
+held in a name and called.

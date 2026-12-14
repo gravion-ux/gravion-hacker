@@ -16040,10 +16040,45 @@ def _go_collapse_chan_pointer_receive(
     element channel, another package's value
     and an unknown type stay exactly as clean
     as written, and a clean reassignment or a
-    shadow still clears the received name."""
+    shadow still clears the received name. A
+    pointer to an interface element — cl :=
+    <-c with c a chan *Getter, a collection
+    of such pointers, a pointer to the
+    collection and the named, anonymous and
+    outer-channel spellings included — reads
+    the same: receiving the interface
+    unpointed already seeds, so the pointed
+    element was the odd one out. Another
+    package's or a conflicting or unknown
+    interface, a send-only channel, a fixed
+    target and a clean reassignment stay
+    clean."""
     if "chan" not in text:
         return text
     type_rhs = _go_type_rhs(text)
+
+    interface_map = _go_interface_type_map(text)
+
+    def depoint(typ: str) -> tuple[str, bool]:
+        typ = typ.strip()
+        if typ.startswith("*"):
+            inner, _changed = depoint(typ[1:])
+            return inner, True
+        coll = re.match(
+            r"(?:\[\s*\d*\s*\]"
+            r"|map\s*\[[^\]]*\])\s*",
+            typ,
+        )
+        if coll is not None:
+            inner, changed = depoint(typ[coll.end():])
+            return typ[:coll.end()] + inner, changed
+        if re.fullmatch(r"[A-Za-z_]\w*", typ):
+            expanded = _go_expand_named(typ, type_rhs)
+            if expanded != typ:
+                inner, changed = depoint(expanded)
+                if changed:
+                    return inner, True
+        return typ, False
 
     def target_type(typ: str) -> str | None:
         typ = typ.strip()
@@ -16058,18 +16093,26 @@ def _go_collapse_chan_pointer_receive(
                 typ = expanded
                 continue
             break
-        if not pointed:
-            return None
         layers = _go_seedable_layers(typ, type_rhs)
-        if layers is None or layers < 1:
+        if pointed and layers is not None and layers >= 1:
+            return typ
+        bare, inner_pointed = depoint(typ)
+        if not pointed and not inner_pointed:
             return None
-        return typ
+        if _go_interface_layers(
+            bare, type_rhs, interface_map
+        ) is not None or _go_interface_type_entry(
+            bare, interface_map
+        ) is not None:
+            return bare
+        return None
 
     rewrites: list[tuple[int, int, str]] = []
     for match in re.finditer(r"\bchan\s+", text):
         start = match.end()
         depth = 0
         end = start
+        brace_depth = 0
         while end < len(text):
             char = text[end]
             if char in "[(":
@@ -16078,7 +16121,21 @@ def _go_collapse_chan_pointer_receive(
                 if depth == 0:
                     break
                 depth -= 1
-            elif depth == 0 and char in ",;\n}={`":
+            elif char == "{":
+                if brace_depth == 0 and not re.search(
+                    r"\b(?:struct|interface)\s*$",
+                    text[start:end],
+                ):
+                    break
+                brace_depth += 1
+            elif char == "}":
+                if brace_depth == 0:
+                    break
+                brace_depth -= 1
+            elif (
+                depth == 0 and brace_depth == 0
+                and char in ",;\n}=`"
+            ):
                 break
             end += 1
         typ = text[start:end].strip()
@@ -16122,7 +16179,8 @@ def _go_collapse_chan_pointer_receive(
             re.escape(name) for name in sorted(names)
         )
         source = re.sub(
-            r"\(\s*(?:\*\s*)+(" + alt + r")\s*\)",
+            r"\(\s*(?:\*\s*)+(" + alt
+            + r"(?:\[[^\]]*\]|\.[A-Za-z_]\w*)*)\s*\)",
             r"\1",
             source,
         )
@@ -17201,6 +17259,18 @@ def _go_collapse_assigned_field_chain(
     base and the dereferenced chain; only a
     deref of a base declared a pointer reads
     this way, dereferencing a plain base stays
+    clean. A helper declared
+    returning an anonymous struct — row :=
+    mk().P[0].Q off func mk() struct{ P []T },
+    the pointer, method, closure, func-typed,
+    generic and named-result spellings
+    included — reads the same: the chain
+    straight at the sink already seeds, so
+    the assigned spelling was the odd one
+    out. Only a first field the anonymous
+    body actually declares reads this way; a
+    missing or conflicting field or helper
+    and dereferencing a plain result stay
     clean."""
     if "." not in text or "=" not in text:
         return text
@@ -17448,6 +17518,37 @@ def _go_collapse_assigned_field_chain(
     # declares them, so a helper result is
     # only read through a first field its
     # own return type actually carries.
+    def field_names(body: str) -> set[str]:
+        names: set[str] = set()
+        lines = [
+            part
+            for raw in body.splitlines()
+            for part in (
+                raw.split(";") if "`" not in raw else [raw]
+            )
+        ]
+        for line in lines:
+            declaration = line.strip()
+            tag = declaration.find("`")
+            if tag >= 0:
+                declaration = declaration[:tag].rstrip()
+            named = re.match(
+                r"([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+\S",
+                declaration,
+            )
+            if named is not None:
+                names.update(
+                    name.strip()
+                    for name in named.group(1).split(",")
+                )
+            elif re.fullmatch(
+                r"\*?[A-Za-z_]\w*", declaration
+            ):
+                names.add(declaration.lstrip("*"))
+        return names
+
     struct_fields: dict[str, set[str]] = {}
     for type_match in re.finditer(
         r"\btype\s+([A-Za-z_]\w*)\s*=?\s*"
@@ -17460,34 +17561,7 @@ def _go_collapse_assigned_field_chain(
         )
         if not span.endswith("}"):
             continue
-        names: set[str] = set()
-        for line in span[1:-1].splitlines():
-            declaration = line.strip()
-            tag = declaration.find("`")
-            if tag >= 0:
-                declaration = declaration[
-                    :tag
-                ].rstrip()
-            named = re.match(
-                r"([A-Za-z_]\w*"
-                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
-                r"\s+\S",
-                declaration,
-            )
-            if named is not None:
-                names.update(
-                    name.strip()
-                    for name in named.group(
-                        1
-                    ).split(",")
-                )
-            elif re.fullmatch(
-                r"\*?[A-Za-z_]\w*",
-                declaration,
-            ):
-                names.add(
-                    declaration.lstrip("*")
-                )
+        names = field_names(span[1:-1])
         struct_fields.setdefault(
             type_match.group(1), set()
         ).update(names)
@@ -17497,8 +17571,8 @@ def _go_collapse_assigned_field_chain(
         helper: str,
         before: str,
         require_pointer: bool = False,
-    ) -> str | None:
-        """The struct type a helper, method,
+    ) -> set[str] | None:
+        """The fields of the struct a helper, method,
         closure or func-typed name is declared
         returning, or None when it is unknown,
         shadowed, conflicting or returns
@@ -17572,6 +17646,65 @@ def _go_collapse_assigned_field_chain(
                     pattern, text
                 )
             )
+        returns = {
+            value for value in returns
+            if re.sub(r"\s+", "", value).lstrip("*")
+            not in ("chan", "func", "interface", "map", "struct")
+        }
+        def anon_result(pos: int) -> str | None:
+            match = re.match(
+                r"\s*(\()?\s*"
+                r"(?:[A-Za-z_]\w*\s+)?"
+                r"(\*?)\s*struct\s*\{",
+                text[pos:],
+            )
+            if match is None:
+                return None
+            brace = pos + match.end() - 1
+            span = _go_balanced(text, brace, "{", "}")
+            if not span.endswith("}"):
+                return None
+            after = text[brace + len(span):]
+            if match.group(1):
+                if not re.match(r"\s*\)", after):
+                    return None
+                after = re.sub(r"^\s*\)", "", after)
+            if after and not re.match(
+                r"\s*(?:\{|$|[\n;)}])", after
+            ):
+                return None
+            return match.group(2) + "struct" + " ".join(
+                span.split()
+            )
+
+        if receiver is None:
+            prefixes = (
+                r"\bfunc\s+" + re.escape(helper)
+                + r"\s*(?:\[[^\]]*\])?\s*" + params,
+                r"(?<![\w.])" + re.escape(helper)
+                + r"\s+func\s*" + params,
+            )
+            closure_prefix = (
+                r"(?<![\w.])" + re.escape(helper)
+                + r"\s*(?::=|=(?!=))\s*func\s*"
+                + params
+            )
+            for match in re.finditer(closure_prefix, before):
+                value = anon_result(match.end())
+                if value is not None:
+                    returns.add(value)
+        else:
+            prefixes = (
+                r"\bfunc\s*\([^()]*\)\s*"
+                + re.escape(helper) + r"\s*" + params,
+                r"(?<![\w.])" + re.escape(helper)
+                + r"\s+func\s*" + params,
+            )
+        for prefix in prefixes:
+            for match in re.finditer(prefix, text):
+                value = anon_result(match.end())
+                if value is not None:
+                    returns.add(value)
         if require_pointer and any(
             not re.sub(r"\s+", "", value)
             .startswith("*")
@@ -17579,16 +17712,22 @@ def _go_collapse_assigned_field_chain(
         ):
             return None
         cleaned = {
-            re.sub(r"\s+", "", value).lstrip("*")
+            value.lstrip("*").strip()
+            if re.match(r"\*?\s*struct\s*\{", value)
+            else re.sub(r"\s+", "", value).lstrip("*")
             for value in returns
         }
         if len(cleaned) != 1:
             return None
         returned = next(iter(cleaned))
+        if returned.startswith("struct"):
+            return field_names(
+                returned[len("struct"):].strip()[1:-1]
+            )
         rhs = type_rhs.get(returned, "")
         if not rhs.startswith("struct"):
             return None
-        return returned
+        return struct_fields.get(returned, set())
 
     injections: list[tuple[int, str]] = []
     for match, segments, helper, deref in candidates:
@@ -17598,15 +17737,14 @@ def _go_collapse_assigned_field_chain(
         before = text[:match.start()]
         if helper is not None:
             receiver, helper_name = helper
-            returned = helper_return_type(
+            returned_fields = helper_return_type(
                 receiver, helper_name, before,
                 require_pointer=deref,
             )
-            if returned is None:
+            if returned_fields is None:
                 continue
-            if segments[0][1:] not in (
-                struct_fields.get(returned, set())
-            ):
+            if segments[0][1:] not in returned_fields:
+                continue
                 continue
             if receiver is not None and (
                 re.search(
