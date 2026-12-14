@@ -15337,7 +15337,14 @@ def _go_collapse_pointer_named_nested(
     (*rp)[0][0] received from — reads the
     same: the unpointed Row seeds, so the
     pointed spelling was the odd one out.
-    Only a
+    A single layer pointed at the same way
+    — var op *One with One []Getter,
+    (*op)[0] read from, the unnamed,
+    grouped, map, array, double-pointer
+    and network spellings included — reads
+    the same: the unpointed One seeds in
+    every position, so the pointed single
+    layer was the odd one out. Only a
     pointer whose target is a seedable nested
     collection collapses; a send-only element
     channel, another package's value and an
@@ -15363,7 +15370,8 @@ def _go_collapse_pointer_named_nested(
         else:
             return None
         if not _go_nested_layers(
-            target, type_rhs, interface_map
+            target, type_rhs, interface_map,
+            minimum=1,
         ):
             return None
         return _go_expand_named(target, type_rhs)
@@ -16180,9 +16188,12 @@ def _go_collapse_nested_params(text: str) -> str:
     clean. An interface element collection
     named or pointed at the same way — rp Row
     or rp *Row with Row [][]Getter — reads
-    the same, variadic pointer included.
-    Only a parameter whose type is a
-    seedable nested collection, named or
+    the same, variadic pointer included. A
+    single layer named or pointed at the
+    same way — op One or op *One with
+    One []Getter — reads the same. Only a
+    parameter whose type is a seedable
+    nested collection, named or
     pointed at, collapses; a send-only element
     channel, another package's value and an
     unknown type stay exactly as clean as
@@ -16222,7 +16233,8 @@ def _go_collapse_nested_params(text: str) -> str:
             if typ == target:
                 return None
         if not _go_nested_layers(
-            target, type_rhs, interface_map
+            target, type_rhs, interface_map,
+            minimum=1,
         ):
             return None
         return target, is_pointer
@@ -16822,9 +16834,13 @@ def _go_collapse_struct_field_nested(text: str) -> str:
     clean. An interface element collection
     named or pointed at the same way — R Row
     or R *Row with Row [][]Getter, (*s.R)[0][0]
-    received from — reads the same. Only a
-    field whose type is a
-    seedable nested collection, named or
+    received from — reads the same. A
+    single layer named or pointed at the
+    same way — R One or R *One with
+    One []Getter, (*s.R)[0] read from —
+    reads the same. Only a field whose
+    type is a seedable nested collection,
+    named or
     pointed at, collapses; a send-only
     element channel, another package's value,
     an unknown type and a field name declared
@@ -16856,7 +16872,8 @@ def _go_collapse_struct_field_nested(text: str) -> str:
                 continue
             break
         if not _go_nested_layers(
-            typ, type_rhs, interface_map
+            typ, type_rhs, interface_map,
+            minimum=1,
         ):
             return None
         if not pointed and typ == original:
@@ -17141,7 +17158,19 @@ def _go_collapse_assigned_field_chain(
     element and a source reassigned before
     the copy stay exactly as clean as
     written, and a clean reassignment of the
-    name still clears it."""
+    name still clears it. A helper result
+    handed the same chain — row :=
+    mk().P[0].Q, the method, closure and
+    func-typed spellings included — reads
+    the same: the chain straight at the
+    sink and the element read off it
+    already seed, so the assigned helper
+    chain was the odd one out. Only a
+    helper declared returning the struct
+    the first field sits on reads this
+    way; an unknown, shadowed or
+    conflicting helper and another
+    package's result stay clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17169,7 +17198,33 @@ def _go_collapse_assigned_field_chain(
             and segments[2].startswith(".")
         ):
             continue
-        candidates.append((match, segments))
+        candidates.append((match, segments, None))
+    helper_assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"(?:([A-Za-z_]\w*)\s*\.\s*)?"
+        r"([A-Za-z_]\w*)"
+        r"(?:\s*\[[^\]]*\])?"
+        r"\s*\((?:[^()]|\([^()]*\))*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){3,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    for match in helper_assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        if len(segments) < 3 or not (
+            segments[0].startswith(".")
+            and segments[1].startswith("[")
+            and segments[2].startswith(".")
+        ):
+            continue
+        candidates.append((
+            match, segments,
+            (match.group(3), match.group(4)),
+        ))
     if not candidates:
         return text
     type_rhs = _go_type_rhs(text)
@@ -17281,13 +17336,189 @@ def _go_collapse_assigned_field_chain(
                     name.strip(), set()
                 ).add(canonical(typ))
 
+    # Field names by the struct type that
+    # declares them, so a helper result is
+    # only read through a first field its
+    # own return type actually carries.
+    struct_fields: dict[str, set[str]] = {}
+    for type_match in re.finditer(
+        r"\btype\s+([A-Za-z_]\w*)\s*=?\s*"
+        r"struct\s*\{",
+        text,
+    ):
+        span = _go_balanced(
+            text, type_match.end() - 1,
+            "{", "}",
+        )
+        if not span.endswith("}"):
+            continue
+        names: set[str] = set()
+        for line in span[1:-1].splitlines():
+            declaration = line.strip()
+            tag = declaration.find("`")
+            if tag >= 0:
+                declaration = declaration[
+                    :tag
+                ].rstrip()
+            named = re.match(
+                r"([A-Za-z_]\w*"
+                r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                r"\s+\S",
+                declaration,
+            )
+            if named is not None:
+                names.update(
+                    name.strip()
+                    for name in named.group(
+                        1
+                    ).split(",")
+                )
+            elif re.fullmatch(
+                r"\*?[A-Za-z_]\w*",
+                declaration,
+            ):
+                names.add(
+                    declaration.lstrip("*")
+                )
+        struct_fields.setdefault(
+            type_match.group(1), set()
+        ).update(names)
+
+    def helper_return_type(
+        receiver: str | None,
+        helper: str,
+        before: str,
+    ) -> str | None:
+        """The struct type a helper, method,
+        closure or func-typed name is declared
+        returning, or None when it is unknown,
+        shadowed, conflicting or returns
+        another package's or a non-struct
+        value."""
+        # A fresh literal or a clean
+        # reassignment shadowing the name is
+        # not the declared helper; a closure
+        # spelled the same way is.
+        for shadow in re.finditer(
+            r"(?<![\w.])" + re.escape(helper)
+            + r"\s*(?::=|=(?!=))\s*(\S+)",
+            before,
+        ):
+            if not shadow.group(1).startswith(
+                "func"
+            ):
+                return None
+        if re.search(
+            r"[(,]\s*" + re.escape(helper)
+            + r"\s+(?!func\b)[*\[A-Za-z_]",
+            text,
+        ):
+            return None
+        params = (
+            r"\((?:[^()]|\([^()]*\))*\)"
+        )
+        result = (
+            r"\s*(?:(\*?\s*[A-Za-z_][\w.]*)"
+            r"\s*(?:\{|$|[\n;)}])"
+            r"|\(\s*(?:[A-Za-z_]\w*\s+)?"
+            r"(\*?\s*[A-Za-z_][\w.]*)\s*\))"
+        )
+        returns: set[str] = set()
+        if receiver is None:
+            patterns = (
+                r"\bfunc\s+"
+                + re.escape(helper)
+                + r"\s*(?:\[[^\]]*\])?\s*"
+                + params + result,
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s+func\s*" + params
+                + result,
+            )
+            closure = re.finditer(
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s*(?::=|=(?!=))\s*func\s*"
+                + params + result,
+                before,
+            )
+            returns.update(
+                match.group(1) or match.group(2)
+                for match in closure
+            )
+        else:
+            patterns = (
+                r"\bfunc\s*\([^()]*\)\s*"
+                + re.escape(helper)
+                + r"\s*" + params + result,
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s+func\s*" + params
+                + result,
+            )
+        for pattern in patterns:
+            returns.update(
+                match.group(1) or match.group(2)
+                for match in re.finditer(
+                    pattern, text
+                )
+            )
+        cleaned = {
+            re.sub(r"\s+", "", value).lstrip("*")
+            for value in returns
+        }
+        if len(cleaned) != 1:
+            return None
+        returned = next(iter(cleaned))
+        rhs = type_rhs.get(returned, "")
+        if not rhs.startswith("struct"):
+            return None
+        return returned
+
     injections: list[tuple[int, str]] = []
-    for match, segments in candidates:
+    for match, segments, helper in candidates:
         name = match.group(1)
         if name == "_":
             continue
-        base = match.group(3) or match.group(4)
         before = text[:match.start()]
+        if helper is not None:
+            receiver, helper_name = helper
+            returned = helper_return_type(
+                receiver, helper_name, before
+            )
+            if returned is None:
+                continue
+            if segments[0][1:] not in (
+                struct_fields.get(returned, set())
+            ):
+                continue
+            if receiver is not None and (
+                re.search(
+                    r"(?<![\w.])"
+                    + re.escape(receiver)
+                    + r"\s*(?:,[^=\n]*)?:="
+                    r"|(?<![\w.])"
+                    + re.escape(receiver)
+                    + r"\s*=(?!=)",
+                    before,
+                )
+                or not re.search(
+                    r"(?<![\w.])var\s+"
+                    + re.escape(receiver) + r"\b"
+                    r"|[(,]\s*"
+                    + re.escape(receiver)
+                    + r"\s+\*?[A-Za-z_]"
+                    r"|(?m:^[ \t]*"
+                    + re.escape(receiver)
+                    + r"\s+\*?[A-Za-z_][\w.]*"
+                    r"\s*(?:$|[\n;)]))",
+                    text,
+                )
+            ):
+                continue
+            base = None
+        else:
+            base = match.group(3) or match.group(4)
         # A shadowed or fresh-literal base is
         # not the declared collection, and a
         # base or source field reassigned
@@ -17295,7 +17526,7 @@ def _go_collapse_assigned_field_chain(
         # the declaration spells; a reassignment
         # after the copy leaves the copied row
         # exactly as it was handed over.
-        if re.search(
+        if base is not None and re.search(
             r"(?<![\w.])" + re.escape(base)
             + r"\s*(?:,[^=\n]*)?:="
             r"|(?<![\w.])" + re.escape(base)
@@ -17307,7 +17538,7 @@ def _go_collapse_assigned_field_chain(
         # a grouped entry or a parameter — the
         # way the direct chain reads it; an
         # unknown base seeds nothing.
-        if not re.search(
+        if base is not None and not re.search(
             r"(?<![\w.])var\s+"
             + re.escape(base) + r"\b"
             r"|[(,]\s*" + re.escape(base)
@@ -17323,7 +17554,11 @@ def _go_collapse_assigned_field_chain(
             for segment in segments
             if segment.startswith(".")
         ]
-        if any(
+        # A helper result is handed over
+        # fresh, so a source field reassigned
+        # before the call does not clear it
+        # the way it clears a held base.
+        if base is not None and any(
             re.search(
                 r"\.\s*" + re.escape(field)
                 + r"\s*=(?!=)",

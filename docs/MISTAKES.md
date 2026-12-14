@@ -6812,3 +6812,85 @@ the bare keyword.
 Rule: who chooses the target decides the
 finding, not whether the collection is
 pointed at before it is indexed.
+
+## 2026-12-14 — Helper-result assigned chain audited clean
+
+A name assigned a helper-result field
+chain seeded nothing, so `row :=
+mk().P[0].Q` with P []T and Q
+[][]Getter reached a request-named
+target clean, while the same chain
+straight at the sink, the element read
+off it and the held-base chain flagged;
+no pass read the result type a helper
+declares for the assigned chain.
+
+- Rejected: `func mk() S` with
+  `row := mk().P[0].Q` and
+  `row[0][0].Get(v)` after a request
+  read reported nothing; the package,
+  grouped, multi-name, map,
+  pointer-result, method, closure,
+  func-typed, field-call, generic,
+  argument, named-result and network
+  spellings seeded nothing the same
+  way.
+- Corrected: the helper result peels
+  segment by segment like the held
+  base, typed by each field type the
+  struct declares and each index it
+  reads, so each spelling flags while
+  another package's element or result,
+  an unknown, shadowed or conflicting
+  helper, a result carrying no such
+  field, a conflicting or unknown
+  field, a fixed target, a
+  wrong-family method, a sink spelled
+  in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_helper_result_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the chain starts at
+a helper result held in a name before it
+is indexed.
+
+## 2026-12-14 — Pointer One deref audited clean
+
+A pointer to a single-layer named
+collection seeded nothing, so `var op
+*One` with One []Getter and
+`(*op)[0].Get(v)` reached a
+request-named target clean, while the
+unpointed One flagged in every position
+and the pointed double layer flagged;
+the pointer passes counted only nested
+layers, so the single layer pointed at
+was the odd one out.
+
+- Rejected: `type One []Getter` with
+  `var op *One` and `(*op)[0].Get(v)`
+  after a request read reported
+  nothing; the parameter, field,
+  unnamed, grouped, map, array,
+  double-pointer and network spellings
+  seeded nothing the same way.
+- Corrected: the pointed single layer
+  reads as the collection it points at,
+  counted through the interface layers
+  with the interface name kept, so each
+  spelling flags while another
+  package's element, an unknown type, a
+  wrong signature, a conflicting field,
+  a pointer to the interface or to a
+  slice of pointers to it, a send-only
+  element, a fixed target, a
+  wrong-family method, a shadow, a sink
+  spelled in a comment and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_pointer_one_deref_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a single-layer
+collection is pointed at before it is
+indexed.
