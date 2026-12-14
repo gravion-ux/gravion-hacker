@@ -16061,15 +16061,16 @@ def _go_collapse_package_var_indexed(
     the untyped package spelling was the odd
     one out: its row seeded nothing and the
     element reached a request-named target
-    clean. Only a single-name package var
-    whose base carries a declared seedable
-    collection type collapses, grouped block
-    included; another package's value, an
-    unknown or conflicting base type and a
-    multi-name spelling stay exactly as
-    clean as written, and a clean
-    reassignment or a shadow still clears
-    the name."""
+    clean. Only a package var whose base
+    carries a declared seedable collection
+    type collapses, grouped block and a
+    grouped multi-name entry included —
+    the entry reads as the single entries
+    it pairs up; another package's value
+    and an unknown or conflicting base
+    type stay exactly as clean as written,
+    and a clean reassignment or a shadow
+    still clears the name."""
     if "var" not in text:
         return text
     type_rhs = _go_type_rhs(text)
@@ -16096,6 +16097,9 @@ def _go_collapse_package_var_indexed(
     declared: dict[str, str] = {}
     conflicts: set[str] = set()
     candidates: list[tuple[str, int, str]] = []
+    multi: list[
+        tuple[int, int, list[tuple[str, str]]]
+    ] = []
 
     def record(name: str, typ: str) -> None:
         typ = typ.strip().rstrip(";").strip()
@@ -16145,6 +16149,67 @@ def _go_collapse_package_var_indexed(
                         plain.group(2),
                     )
                     continue
+                paired = re.fullmatch(
+                    r"([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)+)"
+                    r"\s*=\s*(.+)",
+                    piece,
+                )
+                if paired is not None:
+                    names = [
+                        name.strip()
+                        for name in paired.group(
+                            1
+                        ).split(",")
+                    ]
+                    values = [
+                        value.strip()
+                        for value in _go_split_args(
+                            paired.group(2)
+                        )
+                    ]
+                    # The pairing is simultaneous:
+                    # a value reading one of the
+                    # names being declared stays
+                    # exactly as written.
+                    if len(values) == len(names) and (
+                        all(values)
+                    ) and not any(
+                        re.search(
+                            r"(?<![\w.])"
+                            + re.escape(name)
+                            + r"\b",
+                            value,
+                        )
+                        for name in names
+                        if name != "_"
+                        for value in values
+                    ):
+                        multi.append((
+                            at,
+                            at + len(piece),
+                            list(zip(
+                                names, values,
+                                strict=True,
+                            )),
+                        ))
+                    continue
+                typed_multi = re.fullmatch(
+                    r"([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)+)"
+                    r"\s+([^\n;=,]+?)"
+                    r"\s*(?:=.*)?$",
+                    piece,
+                )
+                if typed_multi is not None:
+                    for name in typed_multi.group(
+                        1
+                    ).split(","):
+                        record(
+                            name.strip(),
+                            typed_multi.group(2),
+                        )
+                    continue
                 typed = typed_re.fullmatch(piece)
                 if typed is not None:
                     record(
@@ -16170,25 +16235,22 @@ def _go_collapse_package_var_indexed(
         )
         if typed is not None:
             record(typed.group(1), typed.group(2))
-    if not candidates:
+    if not candidates and not multi:
         return text
     index_re = re.compile(
         r"\(?\s*(?:\*\s*)*([A-Za-z_]\w*)\s*\)?"
         r"\s*((?:\[[^\]]*\]\s*)+)"
     )
-    rewrites: list[tuple[int, str]] = []
-    for name, name_end, expr in candidates:
-        if name in declared:
-            continue
+    def resolve(expr: str) -> str | None:
         indexed = index_re.fullmatch(expr.strip())
         if indexed is None:
-            continue
+            return None
         base_name = indexed.group(1)
         if (
             base_name in conflicts
             or base_name not in declared
         ):
-            continue
+            return None
         typ = declared[base_name]
         for _ in range(8):
             expanded = _go_expand_named(typ, type_rhs)
@@ -16212,23 +16274,49 @@ def _go_collapse_package_var_indexed(
                         count=1,
                     )
                 elif not typ.startswith("[]"):
-                    typ = ""
-                    break
+                    return None
                 continue
             element = _go_element_type(typ, type_rhs)
             if element is None:
-                typ = ""
-                break
+                return None
             typ = _go_expand_named(element, type_rhs)
         if not typ or _go_seedable_layers(
             typ, type_rhs
         ) is None:
+            return None
+        return typ
+
+    rewrites: list[tuple[int, int, str]] = []
+    for name, name_end, expr in candidates:
+        if name in declared:
             continue
-        rewrites.append((name_end, " " + typ))
-    for at, insertion in sorted(
+        typ = resolve(expr)
+        if typ is not None:
+            rewrites.append(
+                (name_end, name_end, " " + typ)
+            )
+    for start, end, pairs in multi:
+        pieces = []
+        changed = False
+        for name, expr in pairs:
+            typ = (
+                None
+                if name == "_" or name in declared
+                else resolve(expr)
+            )
+            if typ is None:
+                pieces.append(f"{name} = {expr}")
+            else:
+                pieces.append(f"{name} {typ} = {expr}")
+                changed = True
+        if changed:
+            rewrites.append((
+                start, end, "; ".join(pieces)
+            ))
+    for start, end, replacement in sorted(
         rewrites, reverse=True
     ):
-        text = text[:at] + insertion + text[at:]
+        text = text[:start] + replacement + text[end:]
     return text
 
 
@@ -16537,6 +16625,95 @@ def _go_collapse_struct_field_nested(text: str) -> str:
                 pos = match.end()
             out.append(text[pos:])
             text = "".join(out)
+    return text
+
+
+def _go_collapse_deep_index_sink(text: str) -> str:
+    """Read a deep collection element reached
+    straight at the sink — cube[0][0][0].Get(v),
+    a quad, a field, a map and a variadic cube
+    included — as the nested element it hands
+    over: the outer element reads into a name
+    first and the double index on that name
+    fetches exactly as assigning the element
+    first does. Only the direct deep index was
+    unseen, so it audited clean while the
+    double index and the assignment flagged.
+    The peeled name seeds only where the same
+    assignment seeds, so an unknown or
+    shadowed base, another package's element,
+    a wrong-family method and a fixed target
+    stay exactly as clean as written."""
+    if ".Get(" not in text and ".Dial" not in text \
+            and ".Lookup" not in text \
+            and ".Post" not in text \
+            and ".Head(" not in text:
+        return text
+    pattern = re.compile(
+        r"(?<![\w.])(\(?[ \t]*)"
+        r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
+        r"((?:[ \t]*\[[^\]]*\]){3,})"
+        r"([ \t]*\)?[ \t]*)"
+        r"\.(Get|Post|Head|PostForm|DialContext|Dial"
+        r"|LookupHost|LookupIPAddr|LookupAddr"
+        r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+        r"|LookupSRV|LookupPort)\s*\("
+    )
+    prefix_re = re.compile(
+        r"^\s*(?:return\s+|if\s+|for\s+"
+        r"|else\s+if\s+|case\s+[^:]*:\s*"
+        r"|[^;{}]*[:=]\s*)?\(?\s*$"
+    )
+    rewrites: list[tuple[int, int, str]] = []
+    counter = 0
+    for match in pattern.finditer(text):
+        groups = re.findall(
+            r"\[[^\]]*\]", match.group(3)
+        )
+        if any(":" in group for group in groups):
+            continue
+        line_start = text.rfind(
+            "\n", 0, match.start()
+        ) + 1
+        # A sink riding inside a call argument or
+        # another expression spanning the line
+        # stays as written: the peeled name can
+        # only bind at a statement head.
+        if prefix_re.match(
+            text[line_start:match.start()]
+        ) is None:
+            continue
+        while True:
+            name = f"deepSink{counter}"
+            counter += 1
+            if re.search(
+                r"\b" + name + r"\b", text
+            ) is None:
+                break
+        peel = match.group(2) + "".join(groups[:-2])
+        indent = re.match(
+            r"\s*", text[line_start:match.start()]
+        ).group(0)
+        rewrites.append((
+            line_start,
+            line_start,
+            f"{indent}{name} := {peel}\n",
+        ))
+        rewrites.append((
+            match.start(),
+            match.end(),
+            match.group(1)
+            + name
+            + "".join(groups[-2:])
+            + match.group(4)
+            + "."
+            + match.group(5)
+            + "(",
+        ))
+    for start, end, replacement in sorted(
+        rewrites, reverse=True
+    ):
+        text = text[:start] + replacement + text[end:]
     return text
 
 
@@ -17737,6 +17914,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_collapse_nested_params(text)
     text = _go_collapse_package_var_indexed(text)
     text = _go_collapse_struct_field_nested(text)
+    text = _go_collapse_deep_index_sink(text)
     text = _go_collapse_range_deep_var(text)
     text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)

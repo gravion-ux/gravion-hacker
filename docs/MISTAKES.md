@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Grouped multi-name package var audited clean
+
+A grouped package var pairing two names
+with two indexed elements seeded nothing,
+so the element reached a request-named
+target clean, while the grouped single
+entry, the plain multi-name var and the
+local grouped spelling flagged; the
+grouped entry was never read as the
+single entries it pairs up.
+
+- Rejected: `var grid Grid` with
+  `var (a, b = grid[0], grid[1])` and
+  ranging `a` then `cl.Get(v)` after a
+  request read reported nothing; the
+  mixed, three-name, blank, map, sliced,
+  pointed, one-line and declared-after
+  spellings seeded nothing the same way.
+- Corrected: each paired name holds its
+  element type either way, so each
+  spelling flags while a send-only element
+  channel, another package's value, an
+  unknown or conflicting base type, a
+  fixed target, a shadow and a clean
+  reassignment stay clean. Pinned by
+  `test_source_go_grouped_multi_package_var_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the element was
+paired with a second name inside a
+grouped package var.
+
+## 2026-12-14 — Direct deep index sink audited clean
+
+A deep collection element reached
+straight at the sink seeded nothing, so
+it reached a request-named target clean,
+while assigning the element first and
+the direct double index flagged; only
+the double index at the sink was read.
+
+- Rejected: `var cube [][][]*http.Client`
+  with `cube[0][0][0].Get(v)` after a
+  request read reported nothing; the
+  quad, field, map, array, parameter,
+  variadic, dialer and resolver spellings
+  seeded nothing the same way.
+- Corrected: indexing deeper hands over
+  the same element either way, so each
+  spelling flags while another package's
+  element, an unknown cube, a fixed
+  target, a wrong-family method, a shadow
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_direct_deep_index_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many indexes stand
+between the collection and the sink.
+
 ## 2026-12-14 — Variadic nested parameter audited clean
 
 A variadic nested-collection parameter —

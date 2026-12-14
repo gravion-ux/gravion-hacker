@@ -31339,6 +31339,251 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             )
 
 
+    def test_source_go_grouped_multi_package_var_flagged(self):
+        # A grouped package var pairing two
+        # names with two indexed elements — var
+        # (a, b = grid[0], grid[1]) — seeded
+        # nothing, so the element reached a
+        # request-named target clean, while the
+        # grouped single entry, the plain
+        # multi-name var and the local grouped
+        # spelling flagged; the grouped entry
+        # was never read as the single entries
+        # it pairs up. Each paired name holds
+        # its element type either way, so each
+        # spelling flags, mixed, three-name,
+        # blank, map, sliced, pointed, one-line
+        # and declared-after spellings included;
+        # a send-only element channel, another
+        # package's value, an unknown or
+        # conflicting base type, a fixed target,
+        # a shadow and a clean reassignment stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        row_rng = "for _, cl := range a { cl.Get(v) }"
+        grid_decl = (
+            "type Grid [][]*http.Client\nvar grid Grid\n"
+        )
+        grouped = (
+            "var (\n a, b = grid[0], grid[1]\n)\n"
+        )
+        for code, count in (
+            (handler(row_rng, grid_decl + grouped), 1),
+            (handler(
+                "for _, cl := range b { cl.Get(v) }",
+                grid_decl + grouped,
+            ), 1),
+            (handler(
+                "for _, cl := range b { cl.Get(v) }",
+                grid_decl
+                + "var cube [][][]*http.Client\n"
+                "var (\n a, b = cube[0], grid[0]\n)\n",
+            ), 1),
+            (handler(
+                "for _, cl := range c { cl.Get(v) }",
+                grid_decl
+                + "var (\n a, b, c = grid[0], "
+                "grid[1], grid[2]\n)\n",
+            ), 1),
+            (handler(
+                "for _, cl := range b { cl.Get(v) }",
+                grid_decl
+                + "var (\n _, b = grid[0], grid[1]\n)\n",
+            ), 1),
+            (handler(
+                row_rng,
+                'var m map[string][]*http.Client\n'
+                'var (\n a, b = m["k"], m["j"]\n)\n',
+            ), 1),
+            (handler(
+                "for _, row := range a { "
+                "for _, cl := range row { cl.Get(v) } }",
+                grid_decl
+                + "var (\n a, b = grid[:], grid[0]\n)\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "var gridp *Grid\n"
+                "var (\n a, b = (*gridp)[0], "
+                "(*gridp)[1]\n)\n",
+            ), 1),
+            (handler(
+                row_rng,
+                grid_decl
+                + "var (a, b = grid[0], grid[1])\n",
+            ), 1),
+            (handler(
+                row_rng,
+                grid_decl
+                + "var (x int; a, b = grid[0], "
+                "grid[1])\n",
+            ), 1),
+            (handler(
+                row_rng,
+                "type Grid [][]*http.Client\n"
+                "var (\n a, b = grid[0], grid[1]\n)\n"
+                "var grid Grid\n",
+            ), 1),
+            (handler(
+                "for _, cl := range row { cl.Get(v) }",
+                "type Grid [][]*http.Client\n"
+                "var (\n grid, other Grid\n"
+                " row = grid[0]\n)\n",
+            ), 1),
+            (handler(
+                "grid := <-mid\n    "
+                "for _, row := range grid { "
+                "for _, cl := range row { cl.Get(v) } }",
+                "type CC [][]chan<- [][]*http.Client\n"
+                "var cc CC\n"
+                "var (\n mid, other = cc[0][0], "
+                "cc[0][1]\n)\n",
+            ), 0),
+            (handler(
+                row_rng,
+                "type Grid [][]*other.Client\n"
+                "var grid Grid\n" + grouped,
+            ), 0),
+            (handler(row_rng, grouped), 0),
+            (handler(
+                row_rng,
+                grid_decl + "var grid int\n" + grouped,
+            ), 0),
+            (handler(
+                'for _, cl := range a { '
+                'cl.Get("https://example.com") }',
+                grid_decl + grouped,
+            ), 0),
+            (handler(
+                "a = nil\n    " + row_rng,
+                grid_decl + grouped,
+            ), 0),
+            (handler(
+                "{ a := 1; _ = a; " + row_rng + " }",
+                grid_decl + grouped,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_direct_deep_index_sink_flagged(self):
+        # A deep collection element reached
+        # straight at the sink audited clean, so
+        # cube[0][0][0].Get(v) reached a
+        # request-named target while assigning
+        # the element first, and the double
+        # index, flagged. Indexing deeper hands
+        # over the same element either way, so
+        # each spelling flags, quad, field, map,
+        # array, parameter, variadic, dialer
+        # and resolver spellings included;
+        # another package's element, an unknown
+        # cube, a fixed target, a wrong-family
+        # method, a shadow and a clean
+        # reassignment stay clean.
+        def handler(body, pre="", params=""):
+            extra = (", " + params) if params else ""
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request" + extra + ") {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        cube = "var cube [][][]*http.Client\n"
+        for code, count in (
+            (handler("cube[0][0][0].Get(v)", cube), 1),
+            (handler(
+                "quad[0][0][0][0].Get(v)",
+                "var quad [][][][]*http.Client\n",
+            ), 1),
+            (handler(
+                "cube[0][0][0].Get(v)",
+                "type Cube [][][]*http.Client\n"
+                "var cube Cube\n",
+            ), 1),
+            (handler(
+                "s.Cube[0][0][0].Get(v)",
+                "type S struct{ Cube [][][]*http.Client }"
+                "\nvar s S\n",
+            ), 1),
+            (handler(
+                'm["a"]["b"]["c"].Get(v)',
+                "var m map[string]map[string]"
+                "map[string]*http.Client\n",
+            ), 1),
+            (handler(
+                "cube[0][0][0].Get(v)",
+                "var cube [2][2][2]*http.Client\n",
+            ), 1),
+            (handler(
+                "cube[0][0][0].Get(v)", "",
+                "cube [][][]*http.Client",
+            ), 1),
+            (handler(
+                "cubes[0][0][0][0].Get(v)",
+                "type Cube [][][]*http.Client\n",
+                "cubes ...Cube",
+            ), 1),
+            (handler(
+                "var cube [][][]*http.Client\n    "
+                "cube[0][0][0].Get(v)",
+            ), 1),
+            (handler(
+                'cube[0][0][0].Dial("tcp", v)',
+                "var cube [][][]*net.Dialer\n",
+            ), 1),
+            (handler(
+                "cube[0][0][0].LookupHost(nil, v)",
+                "var cube [][][]*net.Resolver\n",
+            ), 1),
+            (handler(
+                "return cube[0][0][0].Get(v)", cube,
+            ), 1),
+            (handler(
+                "resp, err := cube[0][0][0].Get(v)\n"
+                "    _, _ = resp, err",
+                cube,
+            ), 1),
+            (handler("(cube[0][0][0]).Get(v)", cube), 1),
+            (handler(
+                "cube[0][0][0].Get(v)",
+                "var cube [][][]*other.Client\n",
+            ), 0),
+            (handler("cube[0][0][0].Get(v)"), 0),
+            (handler(
+                'cube[0][0][0].Get('
+                '"https://example.com")',
+                cube,
+            ), 0),
+            (handler(
+                "cube[0][0][0].Get(v)",
+                "var cube [][][]*net.Dialer\n",
+            ), 0),
+            (handler(
+                'cube := "x"\n    cube[0][0][0].Get(v)',
+                cube,
+            ), 0),
+            (handler(
+                "cube = nil\n    cube[0][0][0].Get(v)",
+                cube,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))
