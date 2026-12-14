@@ -33787,6 +33787,249 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_field_chain_deep_sink_flagged(self):
+        # A deep element reached through a field
+        # chain straight at the sink seeded
+        # nothing, so mk().P[0][0][0].Get(v) off a
+        # helper result and s.P[0].Q[0][0].Get(v)
+        # through a nested field reached a
+        # request-named target clean, while the
+        # plain field, helper and assignment
+        # spellings flagged. The chain now peels
+        # segment by segment, typed by the helper
+        # result or base declaration and each
+        # field type, pointer, double, argument
+        # and method-helper spellings included;
+        # another package's element, an unknown or
+        # shadowed helper or base, a conflicting
+        # or reassigned field, a fixed target, a
+        # wrong-family method and a sink spelled
+        # in a comment stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        helper_field = (
+            getter
+            + "type S struct{ P [][][]Getter }\n"
+            "func mk() S { return S{} }\n"
+            "var s S\n"
+        )
+        nested = (
+            getter
+            + "type T struct{ Q [][]Getter }\n"
+            "type S struct{ P []T }\n"
+            "var s S\n"
+        )
+        for code, count in (
+            (handler(
+                "mk().P[0][0][0].Get(v)",
+                helper_field,
+            ), 1),
+            (handler(
+                "mk().P[0][0][0].Get(v)",
+                getter
+                + "type S struct{ P [][][]Getter }\n"
+                "func mk() *S { return nil }\n",
+            ), 1),
+            (handler(
+                "mk().P[0][0].Get(v)",
+                getter
+                + "type S struct{ P [][]Getter }\n"
+                "func mk() S { return S{} }\n",
+            ), 1),
+            (handler(
+                "foo(mk().P[0][0][0].Get(v))",
+                helper_field,
+            ), 1),
+            (handler(
+                "s.Mk().P[0][0][0].Get(v)",
+                getter
+                + "type S struct{ P [][][]Getter }\n"
+                "func (s S) Mk() S { return S{} }\n"
+                "var s S\n",
+            ), 1),
+            (handler(
+                "s.P[0].Q[0][0].Get(v)",
+                nested,
+            ), 1),
+            (handler(
+                "mk().P[0][0][0].Get(v)",
+                "type S struct{ P [][][]other.Getter }\n"
+                "func mk() S { return S{} }\n",
+            ), 0),
+            (handler(
+                "s.P[0].Q[0][0].Get(v)",
+                "type T struct{ Q [][]other.Getter }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n",
+            ), 0),
+            (handler(
+                "mk().P[0][0][0].Get(v)",
+                getter
+                + "type S struct{ P [][][]Getter }\n",
+            ), 0),
+            (handler(
+                'mk := "x"\n    _ = mk\n'
+                "    mk().P[0][0][0].Get(v)",
+                helper_field,
+            ), 0),
+            (handler(
+                's := "x"\n    _ = s\n'
+                "    s.P[0].Q[0][0].Get(v)",
+                nested,
+            ), 0),
+            (handler(
+                "s.P = nil\n"
+                "    mk().P[0][0][0].Get(v)",
+                helper_field,
+            ), 0),
+            (handler(
+                "s.P[0].Q = nil\n"
+                "    s.P[0].Q[0][0].Get(v)",
+                nested,
+            ), 0),
+            (handler(
+                "mk().P[0][0][0].Get(v)",
+                helper_field
+                + "type U struct{ P [][]Getter }\n",
+            ), 0),
+            (handler(
+                'mk().P[0][0][0].Get('
+                '"https://example.com")',
+                helper_field,
+            ), 0),
+            (handler(
+                's.P[0].Q[0][0].Get('
+                '"https://example.com")',
+                nested,
+            ), 0),
+            (handler(
+                "mk().P[0][0][0].Post(v)",
+                helper_field,
+            ), 0),
+            (handler(
+                "s.P[0].Q[0][0].Post(v)",
+                nested,
+            ), 0),
+            (handler(
+                "// mk().P[0][0][0].Get(v)",
+                helper_field,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_grouped_multi_name_assign_flagged(self):
+        # A grouped var entry pairing names
+        # seeded nothing, so var ( g, h =
+        # gs[0][0][0], gs[0][0][0] ) on a
+        # [][][]Getter reached a request-named
+        # target clean, while the single grouped
+        # entry, the typed grouped entry and the
+        # plain multi-name declaration flagged.
+        # The paired entry now splits into the
+        # single grouped entries it pairs up,
+        # second-name, blank, three-name, helper
+        # and package spellings included; another
+        # package's element, an unknown base, a
+        # fixed target and a shadow stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        cube = getter + "var gs [][][]Getter\n"
+        grouped = (
+            "var (\n"
+            "        g, h2 = gs[0][0][0], "
+            "gs[0][0][0]\n"
+            "    )\n"
+        )
+        for code, count in (
+            (handler(
+                grouped + "    _ = h2\n    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                grouped + "    _ = g\n    h2.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        _, h2 = gs[0][0][0], "
+                "gs[0][0][0]\n"
+                "    )\n    h2.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        n, g, h2 = 1, gs[0][0][0], "
+                "gs[0][0][0]\n"
+                "    )\n    _ = n\n    _ = h2\n"
+                "    g.Get(v)",
+                cube,
+            ), 1),
+            (handler(
+                "var (\n"
+                "        g, h2 = mk()[0][0][0], "
+                "mk()[0][0][0]\n"
+                "    )\n    _ = h2\n    g.Get(v)",
+                getter
+                + "func mk() [][][]Getter "
+                "{ return nil }\n",
+            ), 1),
+            (handler(
+                "g.Get(v)",
+                cube
+                + "var (\n"
+                "    g, h2 = gs[0][0][0], "
+                "gs[0][0][0]\n"
+                ")\nvar _ = h2\n",
+            ), 1),
+            (handler(
+                grouped + "    _ = h2\n    g.Get(v)",
+                "var gs [][][]other.Getter\n",
+            ), 0),
+            (handler(
+                grouped + "    _ = h2\n    g.Get(v)",
+                getter,
+            ), 0),
+            (handler(
+                grouped
+                + '    _ = h2\n'
+                '    g.Get("https://example.com")',
+                cube,
+            ), 0),
+            (handler(
+                'gs := "x"\n    _ = gs\n'
+                + grouped
+                + "    _ = h2\n    g.Get(v)",
+                cube,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
     def test_source_go_func_literal_shadow_helper_no_crash(self):
         # A func literal shadowing a declared
         # helper crashed the audit outright:

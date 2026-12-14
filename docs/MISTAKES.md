@@ -6685,3 +6685,66 @@ declaration inside the group.
 Rule: who chooses the target decides the
 finding, not whether the element read is
 parenthesised or grouped.
+
+## 2026-12-14 — Field-chain deep sink audited clean
+
+A deep element reached through a field
+chain straight at the sink seeded nothing,
+so `mk().P[0][0][0].Get(v)` off a helper
+result and `s.P[0].Q[0][0].Get(v)` through
+a nested field reached a request-named
+target clean, while the plain field, helper
+and assignment spellings flagged; the deep
+index pattern never matched a field read
+between the base and the indexes.
+
+- Rejected: `func mk() S` with
+  `mk().P[0][0][0].Get(v)` after a request
+  read reported nothing; the pointer,
+  double, argument, method-helper and
+  nested-field spellings seeded nothing the
+  same way.
+- Corrected: the chain peels segment by
+  segment, typed by the helper result or
+  base declaration and each field type the
+  struct declares, so each spelling flags
+  while another package's element, an
+  unknown or shadowed helper or base, a
+  conflicting or reassigned field, a fixed
+  target, a wrong-family method and a sink
+  spelled in a comment stay clean. Pinned by
+  `test_source_go_field_chain_deep_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether a field read stands
+between the base and the deep index.
+
+## 2026-12-14 — Grouped multi-name entry audited clean
+
+A grouped var entry pairing names seeded
+nothing, so `var ( g, h = gs[0][0][0],
+gs[0][0][0] )` on a [][][]Getter reached a
+request-named target clean, while the single
+grouped entry, the typed grouped entry and
+the plain multi-name declaration flagged;
+the multi-name split skipped every
+parenthesised position, grouped entries
+included.
+
+- Rejected: `var gs [][][]Getter` with a
+  grouped `g, h = gs[0][0][0], gs[0][0][0]`
+  and `g.Get(v)` after a request read
+  reported nothing; the second-name, blank,
+  three-name, helper and package spellings
+  seeded nothing the same way.
+- Corrected: the paired grouped entry splits
+  into the single grouped entries it pairs
+  up, a line each inside the group, so each
+  spelling flags while another package's
+  element, an unknown base, a fixed target
+  and a shadow stay clean. Pinned by
+  `test_source_go_grouped_multi_name_assign_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the paired names sit
+inside a var group.

@@ -17114,7 +17114,15 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     seeds, so an unknown or shadowed base or
     helper, another package's element, a
     wrong-family method and a fixed target
-    stay exactly as clean as written."""
+    stay exactly as clean as written. A field
+    chain reaching the sink the same way —
+    mk().P[0][0][0].Get(v) off a helper result,
+    s.P[0].Q[0][0].Get(v) through a nested
+    field — peels segment by segment, typed by
+    the helper result or base declaration and
+    each field type the struct declares, so an
+    unknown, conflicting or reassigned field
+    stays clean the same way."""
     if ".Get(" not in text and ".Dial" not in text \
             and ".Lookup" not in text \
             and ".Post" not in text \
@@ -17141,7 +17149,9 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         r"(?:[ \t]*\[[^\]]*\][ \t]*" + call_args
         + r"|[ \t]*" + call_args + r")?)"
         r"(?P<baseclose>[ \t]*\)[ \t]*)?"
-        r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){2,})"
+        r"(?P<indexes>(?:[ \t]*\[[^\]]*\]){2,}"
+        r"|(?:[ \t]*(?:\.[A-Za-z_]\w*"
+        r"|\[[^\]]*\]))+?)"
         r"(?P<close>[ \t]*\)?[ \t]*)"
         r"\.(?P<method>Get|Post|Head|PostForm"
         r"|DialContext|Dial"
@@ -17378,14 +17388,79 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             segment,
         ) is not None
 
+    def field_declared_type(field: str) -> str | None:
+        # The type a struct declares for one
+        # field name, only where every struct
+        # declaring that name agrees: a
+        # conflicting or unknown field hands
+        # over nothing rather than a guess.
+        found: set[str] = set()
+        for struct in re.finditer(
+            r"\bstruct\s*\{", text
+        ):
+            depth = 1
+            index = struct.end()
+            while index < len(text) and depth:
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                index += 1
+            body = text[struct.end():index - 1]
+            for declaration in re.split(
+                r"[;\n]", body
+            ):
+                field_match = re.match(
+                    r"\s*([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                    r"\s+(" + type_spelling + r")",
+                    declaration.strip(),
+                )
+                if field_match is None:
+                    continue
+                names = [
+                    name.strip()
+                    for name in field_match.group(
+                        1
+                    ).split(",")
+                ]
+                if field in names:
+                    found.add(" ".join(
+                        field_match.group(2).split()
+                    ))
+        if len(found) != 1:
+            return None
+        return next(iter(found))
+
     rewrites: list[tuple[int, int, str]] = []
     counter = 0
     for match in pattern.finditer(text):
-        groups = re.findall(
-            r"\[[^\]]*\]", match.group("indexes")
+        # The chain after the base interleaves
+        # field reads and indexes — mk().P[0][0][0],
+        # s.P[0].Q[0][0] — and only a chain ending
+        # in the double index the sink reads peels:
+        # everything ahead of those two indexes is
+        # the peeled operand, typed segment by
+        # segment below.
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group("indexes"),
         )
+        groups = [
+            segment for segment in segments
+            if segment.startswith("[")
+        ]
         if any(":" in group for group in groups):
             continue
+        if len(segments) < 2 or not all(
+            segment.startswith("[")
+            for segment in segments[-2:]
+        ):
+            continue
+        field_chain = any(
+            segment.startswith(".")
+            for segment in segments
+        )
         base = match.group("base")
         helper = None
         if "(" in base:
@@ -17401,7 +17476,10 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             if helper in shadowed_helpers \
                     or helper not in helpers:
                 continue
-        if len(groups) < 3 and helper is None:
+        if not field_chain and len(groups) < 3 \
+                and helper is None:
+            continue
+        if field_chain and len(segments) < 3:
             continue
         # A sink spelled inside a string or a
         # comment is not a sink.
@@ -17490,22 +17568,63 @@ def _go_collapse_deep_index_sink(text: str) -> str:
                 break
         if insertion is None:
             continue
-        peel = base + "".join(groups[:-2])
-        if helper is not None:
+        peel = base + "".join(segments[:-2])
+
+        def chain_peeled_type(
+            initial: str,
+            chain: list[str] = segments,
+        ) -> str | None:
+            # Walk the peeled segments the way
+            # the declarations read: an index
+            # hands over the element type, a
+            # field read hands over the type the
+            # struct declares for that field, and
+            # a field reassigned in the file or
+            # declared with conflicting types
+            # hands over nothing.
+            typ: str | None = initial
+            for segment in chain[:-2]:
+                if typ is None:
+                    return None
+                if segment.startswith("."):
+                    field = segment[1:]
+                    if re.search(
+                        r"\.\s*" + re.escape(field)
+                        + r"\s*=(?!=)",
+                        text,
+                    ):
+                        return None
+                    typ = field_declared_type(field)
+                else:
+                    typ = _go_element_type(
+                        typ.strip().lstrip("*").strip(),
+                        type_rhs,
+                    )
+            return typ
+
+        if field_chain or helper is not None:
             # Assigning a helper element seeds
             # nothing on its own, so the peeled
             # name carries the element type the
             # helper's declared result hands
             # over; only a result peeling to the
             # double collection the sink indexes
-            # is read this way.
-            peeled_type = helpers[helper]
-            for _layer in range(len(groups) - 2):
-                peeled_type = _go_element_type(
-                    peeled_type, type_rhs
-                )
-                if peeled_type is None:
-                    break
+            # is read this way. A field chain —
+            # mk().P[0][0][0], s.P[0].Q[0][0] —
+            # reads the same way, typed segment
+            # by segment from the helper result
+            # or the base declaration, so an
+            # unknown or conflicting field, a
+            # reassigned field and another
+            # package's element stay clean.
+            initial = (
+                helpers[helper]
+                if helper is not None
+                else base_declared_type(base)
+            )
+            if initial is None:
+                continue
+            peeled_type = chain_peeled_type(initial)
             if peeled_type is None or (
                 _go_seedable_layers(
                     peeled_type, type_rhs
@@ -18908,7 +19027,13 @@ def _go_collapse_multi_assign(text: str) -> str:
     spelling was the odd one out: its pointer
     seeded nothing and the received nested
     collection reached a request-named target
-    clean. Only a statement whose names and
+    clean. A grouped var entry pairing names
+    the same way — var ( g, h = cube[0][0][0],
+    cube[0][0][0] ) — splits into the single
+    grouped entries it pairs up, staying inside
+    the group: the single grouped entry seeds,
+    so the paired grouped entry was the odd one
+    out. Only a statement whose names and
     values pair up one for one splits, a value
     reading one of the names being declared is
     left exactly as written (the pairing is
@@ -18925,23 +19050,36 @@ def _go_collapse_multi_assign(text: str) -> str:
         if match.start() < pos:
             continue
         # A grouped var entry carries no var of
-        # its own, so splitting it would drop the
-        # declaration; grouped entries already
-        # seed as written and stay untouched.
-        depth = 0
+        # its own: splitting it inside the group
+        # keeps the declaration the group spells,
+        # so a paired grouped entry reads as the
+        # single grouped entries it pairs up. Any
+        # other parenthesised position is not a
+        # declaration and stays untouched.
+        stack: list[int] = []
         quote = None
-        for char in text[:match.start()]:
+        for offset, char in enumerate(
+            text[:match.start()]
+        ):
             if quote is not None:
                 if char == quote:
                     quote = None
             elif char in "\"'`":
                 quote = char
             elif char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-        if depth > 0:
-            continue
+                stack.append(offset)
+            elif char == ")" and stack:
+                stack.pop()
+        grouped = False
+        if stack:
+            if len(stack) != 1:
+                continue
+            before_group = text[:stack[0]].rstrip()
+            if not re.search(
+                r"(?<![\w.])var$", before_group
+            ):
+                continue
+            grouped = True
         start = match.end()
         depth = 0
         quote: str | None = None
@@ -18999,10 +19137,16 @@ def _go_collapse_multi_assign(text: str) -> str:
         if not pieces:
             continue
         out.append(text[pos:match.start()])
+        # Grouped entries seed one per line, so
+        # the split entries keep a line each
+        # inside the group; a plain declaration
+        # splits on one line as written.
+        joiner = "\n" + match.group(2) if grouped \
+            else "; "
         out.append(
             match.group(1)
             + match.group(2)
-            + "; ".join(pieces)
+            + joiner.join(pieces)
         )
         pos = end
     out.append(text[pos:])
