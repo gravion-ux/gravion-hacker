@@ -15642,7 +15642,7 @@ def _go_collapse_parenthesised(text: str) -> str:
             word = re.search(r"([A-Za-z_]\w*)$", before)
             call_args = bool(before) and (
                 (
-                    before[-1] in "])"
+                    before[-1] in "])."
                     and gap == 0
                 )
                 or (
@@ -15669,6 +15669,7 @@ def _go_collapse_parenthesised(text: str) -> str:
                     ("*", "&", "<-", "!", "-", "+", "^")
                 )
                 and ";" not in inner
+                and "{" not in inner
             ):
                 out.append(text[pos:index])
                 out.append(inner)
@@ -15710,6 +15711,24 @@ def _go_collapse_multi_assign(text: str) -> str:
     pos = 0
     for match in header.finditer(text):
         if match.start() < pos:
+            continue
+        # A grouped var entry carries no var of
+        # its own, so splitting it would drop the
+        # declaration; grouped entries already
+        # seed as written and stay untouched.
+        depth = 0
+        quote = None
+        for char in text[:match.start()]:
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in "\"'`":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+        if depth > 0:
             continue
         start = match.end()
         depth = 0
