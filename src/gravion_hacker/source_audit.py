@@ -15050,6 +15050,357 @@ def _go_struct_field_order(body: str) -> list[str]:
     return fields
 
 
+def _go_type_rhs(text: str) -> dict[str, str]:
+    """Local type declarations by name, first
+    spelling kept, as the collapse passes read
+    them."""
+    type_rhs: dict[str, str] = {}
+    for match in re.finditer(
+        r"\btype\s+([A-Za-z_]\w*)\s*=?\s*([^\n;{]+)",
+        text,
+    ):
+        type_rhs.setdefault(
+            match.group(1), match.group(2).strip()
+        )
+    return type_rhs
+
+
+def _go_seedable_layers(
+    typ: str,
+    type_rhs: dict[str, str],
+    seen: frozenset[str] = frozenset(),
+) -> int | None:
+    """Collection/channel layers wrapping a
+    network value in a type spelling, or None
+    when the spelling does not seed: a send-only
+    channel at any depth, another package's
+    value and an unknown name stay unseeded,
+    exactly as the shallower spellings do."""
+    typ = typ.strip().rstrip(",").strip()
+    if not typ or "chan<-" in typ:
+        return None
+    if re.fullmatch(
+        r"\*?\s*(?:http\.Client|net\.Dialer"
+        r"|net\.Resolver)",
+        typ,
+    ):
+        return 0
+    named = re.fullmatch(r"(\*?)\s*([A-Za-z_]\w*)", typ)
+    if named is not None:
+        name = named.group(2)
+        if name in seen or name not in type_rhs:
+            return None
+        return _go_seedable_layers(
+            type_rhs[name],
+            type_rhs,
+            seen | {name},
+        )
+    coll = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
+        typ,
+    )
+    if coll is not None:
+        inner = _go_seedable_layers(
+            typ[coll.end():], type_rhs, seen
+        )
+        return None if inner is None else inner + 1
+    chan = re.match(r"(?:<-\s*)?chan\s+", typ)
+    if chan is not None:
+        inner = _go_seedable_layers(
+            typ[chan.end():], type_rhs, seen
+        )
+        return None if inner is None else inner + 1
+    return None
+
+
+def _go_element_type(
+    typ: str, type_rhs: dict[str, str]
+) -> str | None:
+    """The element type a collection spelling
+    hands over: one collection layer off, a
+    named collection read through its
+    declaration."""
+    typ = typ.strip()
+    coll = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
+        typ,
+    )
+    if coll is not None:
+        return typ[coll.end():].strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", typ):
+        rhs = type_rhs.get(typ)
+        if rhs is not None:
+            return _go_element_type(rhs, type_rhs)
+    return None
+
+
+def _go_expand_named(
+    typ: str,
+    type_rhs: dict[str, str],
+    seen: frozenset[str] = frozenset(),
+) -> str:
+    """A type spelling with named layers read
+    through their declarations, so a local
+    declaration seeds the way the unnamed
+    spelling does."""
+    typ = typ.strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", typ):
+        if typ in seen or typ not in type_rhs:
+            return typ
+        return _go_expand_named(
+            type_rhs[typ], type_rhs, seen | {typ}
+        )
+    coll = re.match(
+        r"(?:\[\s*\d*\s*\]|map\s*\[[^\]]*\])\s*",
+        typ,
+    )
+    if coll is not None:
+        return typ[:coll.end()] + _go_expand_named(
+            typ[coll.end():], type_rhs, seen
+        )
+    chan = re.match(r"(?:<-\s*)?chan\s+", typ)
+    if chan is not None:
+        return typ[:chan.end()] + _go_expand_named(
+            typ[chan.end():], type_rhs, seen
+        )
+    return typ
+
+
+def _go_collapse_range_nested_literals(
+    text: str,
+) -> str:
+    """Seed the range variable ranging a nested
+    or channelled literal — a triple collection,
+    a channel collection, a named nested type —
+    as the element type it holds, the way
+    ranging the same collection held in a
+    variable already seeds. The literal operand
+    was never read for its element type, so the
+    body reached a request-named target clean
+    while the double literal and the variable
+    spellings flagged. Only an element that is
+    itself nested or channelled seeds this way;
+    a send-only element channel, another
+    package's value and an unknown type stay
+    exactly as clean as written, and a clean
+    reassignment in the body still clears the
+    name."""
+    if "range" not in text:
+        return text
+    type_rhs = _go_type_rhs(text)
+    header = re.compile(
+        r"\bfor\s+[A-Za-z_]\w*\s*,\s*"
+        r"([A-Za-z_]\w*)\s*:?=\s*range\s+"
+    )
+    out: list[str] = []
+    pos = 0
+    for match in header.finditer(text):
+        if match.start() < pos:
+            continue
+        elem = match.group(1)
+        if elem == "_":
+            continue
+        start = match.end()
+        depth = 0
+        brace = None
+        for index in range(start, len(text)):
+            char = text[index]
+            if char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+            elif char == "{" and depth == 0:
+                brace = index
+                break
+            elif char in "\n;}" and depth == 0:
+                break
+        if brace is None:
+            continue
+        typ = text[start:brace].strip()
+        element = _go_element_type(typ, type_rhs)
+        if element is None:
+            continue
+        layers = _go_seedable_layers(element, type_rhs)
+        if layers is None or layers < 2:
+            continue
+        span = _go_balanced(text, brace, "{", "}")
+        if not span.endswith("}"):
+            continue
+        body = brace + len(span)
+        while body < len(text) and text[body] in " \t":
+            body += 1
+        if body >= len(text) or text[body] != "{":
+            continue
+        out.append(text[pos:body + 1])
+        out.append(
+            f" var {elem} "
+            f"{_go_expand_named(element, type_rhs)};"
+        )
+        pos = body + 1
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _go_collapse_pointer_named_nested(
+    text: str,
+) -> str:
+    """Read a pointer to a named nested
+    collection — var p *CC held at package
+    level or locally, (*p)[0][0] received from
+    in a body — as the collection it points
+    at. The unpointed named collection, the
+    unnamed pointer spelling and a local
+    p := &cc already seed that way, so the
+    typed pointer declaration was the odd one
+    out: its element channel seeded nothing
+    and the received nested collection reached
+    a request-named target clean. Only a
+    pointer whose target is a seedable nested
+    collection collapses; a send-only element
+    channel, another package's value and an
+    unknown target stay exactly as clean as
+    written, and a clean reassignment still
+    clears the name."""
+    if "*" not in text:
+        return text
+    type_rhs = _go_type_rhs(text)
+
+    def target_type(typ: str) -> str | None:
+        typ = typ.strip()
+        pointed = re.match(r"(?:\*\s*)+", typ)
+        if pointed is not None:
+            target = typ[pointed.end():].strip()
+        elif re.fullmatch(r"[A-Za-z_]\w*", typ):
+            rhs = type_rhs.get(typ, "")
+            pointed = re.match(r"(?:\*\s*)+", rhs)
+            if pointed is None:
+                return None
+            target = rhs[pointed.end():].strip()
+        else:
+            return None
+        layers = _go_seedable_layers(target, type_rhs)
+        if layers is None or layers < 2:
+            return None
+        return _go_expand_named(target, type_rhs)
+
+    # Declaration segments to rewrite, as
+    # (start, end, replacement), with the names
+    # they declare.
+    rewrites: list[tuple[int, int, str]] = []
+    names: set[str] = set()
+
+    def read_declaration(
+        segment: str, offset: int
+    ) -> None:
+        decl = re.match(
+            r"(\s*)([A-Za-z_]\w*"
+            r"(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+            segment,
+        )
+        if decl is None:
+            return
+        rest = segment[decl.end():]
+        depth = 0
+        split = len(rest)
+        for index, char in enumerate(rest):
+            if char in "[(":
+                depth += 1
+            elif char in "])":
+                depth -= 1
+            elif depth == 0 and char in "=;\n":
+                split = index
+                break
+        typ = rest[:split].strip()
+        target = target_type(typ)
+        if target is None:
+            return
+        tail = rest[split:]
+        tail = re.sub(
+            r"^(\s*=\s*)&\s*(?=[A-Za-z_])",
+            r"\1",
+            tail,
+        )
+        for name in decl.group(2).split(","):
+            names.add(name.strip())
+        rewrites.append((
+            offset,
+            offset + len(segment),
+            decl.group(1)
+            + decl.group(2)
+            + " "
+            + target
+            + tail,
+        ))
+
+    for match in re.finditer(r"\bvar\s*\(", text):
+        span = _go_balanced(
+            text, match.end() - 1, "(", ")"
+        )
+        if not span.endswith(")"):
+            continue
+        inner_start = match.end()
+        offset = inner_start
+        for line in span[1:-1].splitlines(True):
+            read_declaration(
+                line.rstrip("\n"), offset
+            )
+            offset += len(line)
+    for match in re.finditer(r"\bvar\s+", text):
+        if text[match.end():].lstrip().startswith("("):
+            continue
+        end = match.end()
+        depth = 0
+        while end < len(text):
+            char = text[end]
+            if char in "[(":
+                depth += 1
+            elif char in "])":
+                depth -= 1
+            elif depth == 0 and char in "\n;":
+                break
+            end += 1
+        read_declaration(
+            text[match.end():end], match.end()
+        )
+    if not rewrites:
+        return text
+    for start, end, replacement in sorted(
+        rewrites, reverse=True
+    ):
+        text = text[:start] + replacement + text[end:]
+    alt = "|".join(
+        re.escape(name) for name in sorted(names)
+    )
+    text = re.sub(
+        r"\(\s*(?:\*\s*)+(" + alt + r")\s*\)",
+        r"\1",
+        text,
+    )
+    bare = re.compile(r"(?:\*\s*)+(" + alt + r")\b")
+    out: list[str] = []
+    pos = 0
+    for match in bare.finditer(text):
+        if match.start() < pos:
+            continue
+        prefix = text[:match.start()].rstrip()
+        word = re.search(r"([A-Za-z_]\w*)$", prefix)
+        if prefix and (
+            (
+                word
+                and word.group(1)
+                not in ("return", "case", "range")
+            )
+            or prefix[-1] in ")]"
+            or prefix[-1].isdigit()
+        ):
+            continue
+        out.append(text[pos:match.start()])
+        out.append(match.group(1))
+        pos = match.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _go_collapse_struct_literal_fields(text: str) -> str:
     """Read a field straight off a struct literal
     as the value the literal sets it to:
@@ -15536,6 +15887,8 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_join_split_declarations(text)
     text = _go_tighten_spaced_selectors(text)
     text = _go_collapse_struct_literal_fields(text)
+    text = _go_collapse_range_nested_literals(text)
+    text = _go_collapse_pointer_named_nested(text)
     text = _go_collapse_collection_elements(text)
     text = _go_collapse_deep_nested_channels(text)
     helper_param_taint, closure_param_taint = (

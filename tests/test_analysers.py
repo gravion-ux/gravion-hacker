@@ -15464,10 +15464,10 @@ class ManifestSourcePolicyTests(unittest.TestCase):
         # target clean, while the unnamed nested
         # literal flagged. The inner element
         # type is exact either way, so each
-        # spelling now flags; another package's
+        # spelling now flags, a pointer to the
+        # collection included; another package's
         # or a defined element, a conflicting
-        # name, a pointer to the collection, the
-        # index name, a fixed target, a
+        # name, the index name, a fixed target, a
         # wrong-family method, a clean
         # reassignment and a use after the loop
         # stay clean, and a shadowed outer name
@@ -15608,7 +15608,7 @@ class ManifestSourcePolicyTests(unittest.TestCase):
             (handler(
                 'var n *Nested\n    ' + ranged('*n'),
                 nested,
-            ), 0),
+            ), 1),
             (handler(
                 'for _, inner := range Nested{{}} {\n'
                 '        for _, cl := range inner {\n'
@@ -29654,6 +29654,369 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 'mid := other.S{CC: cc}.CC[0][0]\n'
                 '    ' + recv_mid,
                 s_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_range_nested_literal_flagged(self):
+        # Ranging a nested or channelled literal
+        # — a triple collection, a channel
+        # collection, a named nested type —
+        # seeded nothing, so the body reached a
+        # request-named target clean, while
+        # ranging the same collection held in a
+        # variable and the double literal
+        # flagged; the literal operand was never
+        # read for its element type. The range
+        # variable holds that element type either
+        # way, so each spelling flags, array,
+        # map, named, channel, alias, multiline
+        # and assignment spellings included; a
+        # send-only element channel, another
+        # package's value, an unknown type, a
+        # fixed target, a shadow and clean
+        # reassignments stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        recv = 'grid := <-c2\n    ' + ranged('grid')
+        ch_decl = 'var ch chan [][]*http.Client\n'
+        for code, count in (
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{{{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{{}} { '
+                + ranged('g') + ' }',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                '[1][][]*http.Client{{{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                'map[string][][]*http.Client'
+                '{"k": {{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range Cube{{{cl}}} { '
+                + ranged('g') + ' }',
+                'type Cube [][][]*http.Client\n'
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range []Grid{{cl}} { '
+                + ranged('g') + ' }',
+                'type Grid [][]*http.Client\n'
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, c2 := range '
+                '[]chan [][]*http.Client{ch} { '
+                + recv + ' }',
+                ch_decl,
+            ), 1),
+            (handler(
+                'for _, row := range '
+                '[][]chan [][]*http.Client{{ch}} { '
+                'for _, c2 := range row { '
+                + recv + ' } }',
+                ch_decl,
+            ), 1),
+            (handler(
+                'for _, c2 := range Coll{ch} { '
+                + recv + ' }',
+                'type Coll []chan [][]*http.Client\n'
+                + ch_decl,
+            ), 1),
+            (handler(
+                'for _, row := range CC{{ch}} { '
+                'for _, c2 := range row { '
+                + recv + ' } }',
+                'type CC [][]chan [][]*http.Client\n'
+                + ch_decl,
+            ), 1),
+            (handler(
+                'for _, c := range []CC{cc} { '
+                'mid := c[0][0]\n    '
+                'grid := <-mid\n    '
+                + ranged('grid') + ' }',
+                'type CC [][]chan [][]*http.Client\n'
+                'var cc CC\n',
+            ), 1),
+            (handler(
+                'for _, c := range '
+                '[]chan []*http.Client{ch} { '
+                'cls := <-c\n    '
+                'for _, cl := range cls { '
+                'cl.Get(v) } }',
+                'var ch chan []*http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                '[][][]*MyClient{{{cl}}} { '
+                + ranged('g') + ' }',
+                'type MyClient = http.Client\n'
+                'var cl *MyClient\n',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{\n'
+                '        {{cl}},\n'
+                '    } { ' + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'var g [][]*http.Client\n    '
+                'for _, g = range '
+                '[][][]*http.Client{{{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 1),
+            (handler(
+                'for _, g := range '
+                '[][][]*other.Client{{{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *other.Client\n',
+            ), 0),
+            (handler(
+                'for _, c2 := range '
+                '[]chan<- [][]*http.Client{ch} { '
+                + recv + ' }',
+                'var ch chan<- [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'for _, row := range '
+                '[][]chan<- [][]*http.Client{{ch}} { '
+                'for _, c2 := range row { '
+                + recv + ' } }',
+                'var ch chan<- [][]*http.Client\n',
+            ), 0),
+            (handler(
+                'for _, g := range Mystery{{{cl}}} { '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{{{cl}}} { '
+                + ranged(
+                    'g',
+                    'cl.Get("https://example.com")',
+                ) + ' }',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{{{cl}}} { '
+                'v := "x"\n    '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                'for _, g := range '
+                '[][][]*http.Client{{{cl}}} { '
+                'g = nil\n    '
+                + ranged('g') + ' }',
+                'var cl *http.Client\n',
+            ), 0),
+            (handler(
+                'for _, c2 := range '
+                '[]chan [][]*http.Client{ch} { '
+                'c2 = nil\n    ' + recv + ' }',
+                ch_decl,
+            ), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_pointer_named_nested_flagged(self):
+        # A pointer to a named nested collection
+        # — var p *CC at package level or locally,
+        # (*p)[0][0] received from in a body —
+        # seeded nothing, so ranging the received
+        # nested collection reached a
+        # request-named target clean, while the
+        # unpointed named collection, the unnamed
+        # pointer spelling and a local p := &cc
+        # flagged; the typed pointer declaration
+        # was never read through to its target.
+        # The pointer holds that collection either
+        # way, so each spelling flags, double
+        # pointer, named pointer type, unnamed,
+        # grouped, block, receive-only and
+        # no-dereference spellings included; a
+        # send-only element channel, another
+        # package's value, an unknown target, a
+        # fixed target and a clean reassignment
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + 'func h(w http.ResponseWriter, '
+                'r *http.Request) {\n'
+                '    v := r.FormValue("u")\n'
+                '    ' + body + '\n}'
+            )
+
+        def ranged(expr, sink="cl.Get(v)"):
+            return (
+                f'for _, row := range {expr} {{ '
+                'for _, cl := range row { '
+                + sink + ' } }'
+            )
+
+        recv_mid = 'grid := <-mid\n    ' + ranged('grid')
+        cc_decl = (
+            'type CC [][]chan [][]*http.Client\n'
+            'var cc CC\n'
+        )
+        for code, count in (
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p *CC = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p *CC\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                'var p *CC = &cc\n    '
+                'mid := (*p)[0][0]\n    '
+                + recv_mid,
+                cc_decl,
+            ), 1),
+            (handler(
+                'var p *CC\n    '
+                'mid := (*p)[0][0]\n    '
+                + recv_mid,
+                cc_decl,
+            ), 1),
+            (handler(
+                ranged('(*p)'),
+                'type Grid [][]*http.Client\n'
+                'var grid Grid\n'
+                'var p *Grid = &grid\n',
+            ), 1),
+            (handler(
+                'var p *Grid = &grid\n    '
+                + ranged('*p'),
+                'type Grid [][]*http.Client\n'
+                'var grid Grid\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p *CC = &cc\n'
+                'var pp **CC = &p\n'
+                'var mid = (**pp)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'type P *CC\n'
+                'var p P = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'var cc [][]chan [][]*http.Client\n'
+                'var p *[][]chan [][]*http.Client'
+                ' = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p, q *CC\n'
+                'var mid = (*q)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var (\n'
+                '    p *CC = &cc\n'
+                ')\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p *CC = &cc\n'
+                'var mid = p[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type CC [][]<-chan [][]*http.Client\n'
+                'var cc CC\n'
+                'var p *CC = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 1),
+            (handler(
+                recv_mid,
+                'type CC [][]chan [][]*other.Client\n'
+                'var cc CC\n'
+                'var p *CC = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                'type CC [][]chan<- [][]*http.Client\n'
+                'var cc CC\n'
+                'var p *CC = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 0),
+            (handler(
+                recv_mid,
+                cc_decl
+                + 'var p *Mystery = &cc\n'
+                'var mid = (*p)[0][0]\n',
+            ), 0),
+            (handler(
+                'var p *CC = &cc\n    '
+                'p = nil\n    '
+                'mid := (*p)[0][0]\n    '
+                + recv_mid,
+                cc_decl,
+            ), 0),
+            (handler(
+                'grid := <-mid\n    '
+                + ranged(
+                    'grid',
+                    'cl.Get("https://example.com")',
+                ),
+                cc_decl
+                + 'var p *CC = &cc\n'
+                'var mid = (*p)[0][0]\n',
             ), 0),
         ):
             self.assertEqual(

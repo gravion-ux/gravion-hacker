@@ -3,6 +3,72 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-14 — Range nested literal audited clean
+
+Ranging a nested or channelled literal — a
+triple collection, a channel collection, a
+named nested type — seeded nothing, so the
+body reached a request-named target clean,
+while ranging the same collection held in a
+variable and the double literal flagged; the
+literal operand was never read for its
+element type.
+
+- Rejected: `for _, g := range
+  [][][]*http.Client{{{cl}}}` ranging `g`
+  then its row and `cl.Get(v)` after a
+  request read reported nothing; the
+  `[]chan [][]*http.Client{ch}`,
+  `[][]chan [][]*http.Client{{ch}}`, named,
+  array and map spellings seeded nothing the
+  same way.
+- Corrected: the range variable holds the
+  literal's element type either way, so each
+  spelling flags while a send-only element
+  channel, another package's value, an
+  unknown type, a fixed target, a shadow and
+  clean reassignments stay clean. Pinned by
+  `test_source_go_range_nested_literal_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the nested collection
+was spelled as a literal before it was
+ranged.
+
+## 2026-12-14 — Pointer to named nested audited clean
+
+A pointer to a named nested collection,
+held at package level or locally and
+received from in a body, seeded nothing, so
+ranging the received nested collection
+reached a request-named target clean, while
+the unpointed named collection, the unnamed
+pointer spelling and a local `p := &cc`
+flagged; the typed pointer declaration was
+never read through to its target.
+
+- Rejected: `type CC [][]chan
+  [][]*http.Client` with `var p *CC = &cc`
+  and `var mid = (*p)[0][0]` and ranging
+  the received nested collection reported
+  nothing; the local declaration, double
+  pointer, named pointer type, grouped and
+  block spellings seeded nothing the same
+  way.
+- Corrected: the pointer holds the nested
+  collection it points at either way, so
+  each spelling flags while a send-only
+  element channel, another package's value,
+  an unknown target, a fixed target and a
+  clean reassignment stay clean. Pinned by
+  `test_source_go_pointer_named_nested_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the named nested
+collection was reached through a typed
+pointer before its element channel was
+held.
+
 ## 2026-12-14 — Helper parameter taint audited clean
 
 Request data handed to a helper as an
