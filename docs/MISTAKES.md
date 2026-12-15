@@ -8027,3 +8027,114 @@ the finding, not whether the channel
 holding the bare field sat in a
 field or an index and another field
 stood between it and the sink.
+
+## 2026-12-15 — Channel bare field direct sink audited clean
+
+The bare field off a value received
+from a channel seeded nothing
+straight at the sink, so
+`(<-ch).P.Get(v)` with ch declared
+chan S and P Getter reached a
+request-named target clean, while
+assigning that bare field first
+flagged and the longer received
+chain straight at the sink flagged;
+the direct-sink shapes read a field,
+an index and another field, but not
+the bare field.
+
+- Rejected: `var ch chan S` with
+  `(<-ch).P.Get(v)` after a request
+  read reported nothing; the receive-
+  only, pointer-element, parameter,
+  grouped, multi-name, named-
+  channel, make, anonymous-struct,
+  client, dialer, pointer-field,
+  poster, header, tagged, multi-
+  field, embedded, argument,
+  multiline, semicolon and spaced
+  spellings seeded nothing the same
+  way.
+- Corrected: the bare field reads as
+  the typed name assigning it hands
+  over, typed by the channel's
+  declared element struct and the
+  field type that struct declares,
+  only where that channel stands
+  declared carrying that struct, so
+  each spelling flags while an
+  unknown, shadowed, conflicting or
+  reassigned channel, a send-only
+  channel, another package's
+  element, an element struct without
+  the field, a scalar, conflicting
+  or missing field, another
+  package's field, a wrong-family
+  method, a fixed target and a sink
+  spelled in a comment or a string
+  stay clean. Pinned by
+  `test_source_go_chan_bare_field_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the bare
+field off a received value was
+assigned first or read straight at
+the sink.
+
+## 2026-12-15 — Field-channel bare field direct sink audited clean
+
+The bare field off a value received
+from a channel held in a field
+seeded nothing straight at the
+sink, so `(<-s.Ch).P.Get(v)` with
+Ch declared chan S on the holder
+and P Getter reached a request-
+named target clean, while assigning
+that bare field first flagged and
+the same bare field off a bare
+channel flagged; the direct-sink
+shapes read a field, an index and
+another field, but not the bare
+field.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `(<-s.Ch).P.Get(v)` after a
+  request read reported nothing; the
+  receive-only, pointer-element,
+  parameter, pointer-holder, grouped,
+  multi-name, named-channel,
+  anonymous-struct, client, dialer,
+  pointer-field, poster, tagged,
+  multi-field, argument, multiline,
+  semicolon, spaced, nested,
+  embedded, multi-field-channel and
+  alias spellings seeded nothing the
+  same way.
+- Corrected: the bare field reads as
+  the typed name assigning it hands
+  over, typed by the field's
+  declared channel type, the element
+  struct it carries and the field
+  type that struct declares, only
+  where that field stands declared
+  carrying that struct, so each
+  spelling flags while an unknown or
+  shadowed holder, a send-only,
+  scalar or non-channel field,
+  another package's element, an
+  unknown or missing field, a
+  conflicting channel or field, an
+  element struct without the field,
+  a scalar or another package's
+  field, a channel field reassigned
+  before the sink, a wrong-family
+  method, a fixed target and a sink
+  spelled in a comment or a string
+  stay clean. Pinned by
+  `test_source_go_field_channel_bare_field_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the channel
+holding the bare field sat in a
+field or the bare field was assigned
+first.

@@ -42776,6 +42776,675 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_chan_bare_field_direct_sink_flagged(self):
+        # The bare field off a value received
+        # from a channel seeded nothing
+        # straight at the sink, so
+        # (<-ch).P.Get(v) reached a
+        # request-named target clean, while
+        # assigning that bare field first
+        # flagged and the longer received
+        # chain straight at the sink
+        # flagged; the direct-sink shapes
+        # read a field, an index and another
+        # field, but not the bare field.
+        # That shape now reads the channel's
+        # declared element type, receive-
+        # only, pointer-element, parameter,
+        # grouped, multi-name, named-
+        # channel, make, anonymous-struct,
+        # client, dialer, pointer-field,
+        # poster, header, tagged, multi-
+        # field, embedded, argument,
+        # multiline, semicolon and spaced
+        # spellings included; an unknown,
+        # shadowed, conflicting or
+        # reassigned channel, a send-only
+        # channel, another package's
+        # element, an element struct without
+        # the field, a scalar, conflicting
+        # or missing field, another
+        # package's field, a wrong-family
+        # method, a fixed target and a sink
+        # spelled in a comment or a string
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type S struct{ P Getter }\n"
+        direct = "(<-ch).P.Get(v)"
+        for code, count in (
+            (handler(direct, chain + "var ch chan S\n"), 1),
+            (handler(direct, chain + "var ch <-chan S\n"), 1),
+            (handler(direct, chain + "var ch chan *S\n"), 1),
+            (handler(direct, chain + "var ch <-chan *S\n"), 1),
+            (
+                chain
+                + "func h(r *http.Request, ch chan S) {\n"
+                '    v := r.FormValue("u")\n    '
+                + direct + "\n}",
+                1,
+            ),
+            (
+                chain
+                + "func h(r *http.Request, ch <-chan S) {\n"
+                '    v := r.FormValue("u")\n    '
+                + direct + "\n}",
+                1,
+            ),
+            (handler(direct, chain + "var (\n ch chan S\n)\n"), 1),
+            (handler(direct, chain + "type Ch chan S\nvar ch Ch\n"), 1),
+            (handler(direct, chain + "type Ch <-chan S\nvar ch Ch\n"), 1),
+            (handler("ch := make(chan S)\n    " + direct, chain), 1),
+            (handler("var ch = make(chan S)\n    " + direct, chain), 1),
+            (handler(direct, getter + "var ch chan struct{ P Getter }\n"), 1),
+            (handler(direct, chain + "var ch, ch2 chan S\n"), 1),
+            (
+                handler(
+                    direct,
+                    "type S struct{ P *http.Client }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    '(<-ch).P.Dial("tcp", v)',
+                    "type Dialer interface { Dial(string, string) "
+                    "(net.Conn, error) }\ntype S struct{ P Dialer }\n"
+                    "var ch chan S\n",
+                ),
+                1,
+            ),
+            (handler("foo(" + direct + ")", chain + "var ch chan S\n"), 1),
+            (
+                handler(
+                    "foo(\n    " + direct + ")",
+                    chain + "var ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "(<-ch).\n    P.Get(v)",
+                    chain + "var ch chan S\n",
+                ),
+                1,
+            ),
+            (handler(direct + "; _ = v", chain + "var ch chan S\n"), 1),
+            (handler("(<- ch).P.Get(v)", chain + "var ch chan S\n"), 1),
+            (handler("var ch chan S\n    " + direct, chain), 1),
+            (
+                handler(
+                    direct,
+                    getter + "type S struct{ P *Getter }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    '(<-ch).P.Post(v, "text/plain", nil)',
+                    "type Poster interface { Post(string, string, "
+                    "io.Reader) (*http.Response, error) }\n"
+                    "type S struct{ P Poster }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "(<-ch).P.Head(v)",
+                    "type Header interface { Head(string) "
+                    "(*http.Response, error) }\n"
+                    "type S struct{ P Header }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + 'type S struct{ P Getter `json:"p"` }\n'
+                    "var ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P, Q Getter }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "(<-ch).Getter.Get(v)",
+                    getter + "type S struct{ Getter }\nvar ch chan S\n",
+                ),
+                1,
+            ),
+            (handler(direct, chain), 0),
+            (handler(direct, chain + "var ch chan string\n"), 0),
+            (handler(direct, chain + "var ch chan other.S\n"), 0),
+            (handler(direct, chain + "var ch chan<- S\n"), 0),
+            (
+                handler(
+                    "ch := 1\n    _ = ch\n    " + direct,
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "ch := 1; _ = ch; " + direct,
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P string }\nvar ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P other.Getter }\n"
+                    "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '(<-ch).P.Get("https://example.com")',
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (handler("(<-ch).Z.Get(v)", chain + "var ch chan S\n"), 0),
+            (
+                handler(
+                    direct,
+                    chain + "var ch chan S\n"
+                    "type Z struct{ P string }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '(<-ch).P.Dial("tcp", v)',
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "// " + direct + "\n    _ = v",
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '_ = "(<-ch).P.Get(v)"',
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain + "type U struct{ P Getter }\n"
+                    "var ch chan S\nvar ch chan U\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\nvar ch chan T\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "ch = nil\n    " + direct,
+                    chain + "var ch chan S\n",
+                ),
+                0,
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_field_channel_bare_field_direct_sink_flagged(
+        self,
+    ):
+        # The bare field off a value received
+        # from a channel held in a field
+        # seeded nothing straight at the
+        # sink, so (<-s.Ch).P.Get(v) with Ch
+        # declared chan S reached a request-
+        # named target clean, while assigning
+        # that bare field first flagged and
+        # the same bare field off a bare
+        # channel flagged; the direct-sink
+        # shapes read a field, an index and
+        # another field, but not the bare
+        # field. That shape now reads the
+        # field's declared channel type,
+        # receive-only, pointer-element,
+        # parameter, pointer-holder, grouped,
+        # multi-name, named-channel,
+        # anonymous-struct, client, dialer,
+        # pointer-field, poster, tagged,
+        # multi-field, argument, multiline,
+        # semicolon, spaced, nested,
+        # embedded, multi-field-channel and
+        # alias spellings included; an
+        # unknown or shadowed holder, a
+        # send-only, scalar or non-channel
+        # field, another package's element,
+        # an unknown or missing field, a
+        # conflicting channel or field, an
+        # element struct without the field,
+        # a scalar or another package's
+        # field, a channel field reassigned
+        # before the sink, a wrong-family
+        # method, a fixed target and a sink
+        # spelled in a comment or a string
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type S struct{ P Getter }\n"
+        holder = "type Holder struct{ Ch chan S }\nvar s Holder\n"
+        direct = "(<-s.Ch).P.Get(v)"
+        for code, count in (
+            (handler(direct, chain + holder), 1),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch <-chan S }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan *S }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch <-chan *S }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                chain
+                + "type Holder struct{ Ch chan S }\n"
+                + 'func h(r *http.Request, s Holder) {\n    v := r.FormValue("u")\n    '
+                + direct
+                + "\n}",
+                1,
+            ),
+            (
+                chain
+                + "type Holder struct{ Ch chan S }\n"
+                + 'func h(r *http.Request, s *Holder) {\n    v := r.FormValue("u")\n    '
+                + direct
+                + "\n}",
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan S }\nvar s *Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan S }\nvar (\n s Holder\n)\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan S }\nvar s, s2 Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Ch chan S\ntype Holder struct{ Ch Ch }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Ch <-chan S\ntype Holder struct{ Ch Ch }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type Holder struct{ Ch chan struct{ P Getter } }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    "type S struct{ P *http.Client }\n" + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    '(<-s.Ch).P.Dial("tcp", v)',
+                    "type Dialer interface { Dial(string, string) "
+                    "(net.Conn, error) }\ntype S struct{ P Dialer }\n"
+                    + holder,
+                ),
+                1,
+            ),
+            (handler("foo(" + direct + ")", chain + holder), 1),
+            (
+                handler(
+                    "(<-s.Ch).\n    P.Get(v)",
+                    chain + holder,
+                ),
+                1,
+            ),
+            (handler(direct + "; _ = v", chain + holder), 1),
+            (
+                handler(
+                    "(<- s . Ch).P.Get(v)",
+                    chain + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "(<-s.Inner.Ch).P.Get(v)",
+                    chain
+                    + "type Inner struct{ Ch chan S }\n"
+                    "type Holder struct{ Inner Inner }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Inner struct{ Ch chan S }\n"
+                    "type Holder struct{ Inner }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch, Ch2 chan S }\nvar s Holder\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + 'type Holder struct{ Ch chan S `json:"ch"` }\nvar s Holder\n',
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan S }\n"
+                    "type Alias = Holder\nvar s Alias\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "var s Holder\n    " + direct,
+                    chain + "type Holder struct{ Ch chan S }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter + "type S struct{ P *Getter }\n" + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    '(<-s.Ch).P.Post(v, "text/plain", nil)',
+                    "type Poster interface { Post(string, string, "
+                    "io.Reader) (*http.Response, error) }\n"
+                    "type S struct{ P Poster }\n" + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + 'type S struct{ P Getter `json:"p"` }\n'
+                    + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P, Q Getter }\n" + holder,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    chain + "type Holder struct{ Ch chan S }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s := 1\n    _ = s\n    " + direct,
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan<- S }\nvar s Holder\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan other.S }\nvar s Holder\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch chan string }\nvar s Holder\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Holder struct{ Ch int }\nvar s Holder\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "(<-s.Nope).P.Get(v)",
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "(<-s.Zzz.Ch).P.Get(v)",
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type Holder struct{ Ch chan T }\nvar s Holder\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "(<-s.Ch).Z.Get(v)",
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type U struct{ P Getter }\n"
+                    "type Other struct{ Ch chan U }\n"
+                    + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + holder
+                    + "type Z struct{ P string }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P string }\n" + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P other.Getter }\n" + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '(<-s.Ch).P.Get("https://example.com")',
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '(<-s.Ch).P.Dial("tcp", v)',
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "// " + direct + "\n    _ = v",
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '_ = "(<-s.Ch).P.Get(v)"',
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s.Ch = nil\n    " + direct,
+                    chain + holder,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s.Ch = nil; " + direct,
+                    chain + holder,
+                ),
+                0,
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

@@ -17203,6 +17203,23 @@ def _go_is_slice_segment(segment: str) -> bool:
     ) is not None
 
 
+def _go_chan_chain_shape(core, bare=False):
+    """A received-value chain reads as a field,
+    an index into it and a field off the
+    element, or — where the bare spelling is
+    allowed — as the bare field alone."""
+    return (
+        len(core) == 3
+        and core[0].startswith(".")
+        and core[1].startswith("[")
+        and core[2].startswith(".")
+    ) or (
+        bare
+        and len(core) == 1
+        and core[0].startswith(".")
+    )
+
+
 def _go_sink_in_comment_or_string(
     text: str, pos: int,
 ) -> bool:
@@ -17262,7 +17279,13 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     missing field, a wrong-family method, a
     fixed target and a sink spelled in a
     comment or a string stay clean the same
-    way."""
+    way. The bare field straight at the
+    sink — (<-ch).P.Get(v), and the same off
+    a channel held in a field,
+    (<-s.Ch).P.Get(v) — reads the same:
+    assigning that bare field first already
+    seeds, so those direct receives were
+    the odd ones out."""
     if "<-" not in text or (
         ".Get(" not in text and ".Dial" not in text
         and ".Lookup" not in text
@@ -17294,12 +17317,7 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             segment for segment in segments
             if not _go_is_slice_segment(segment)
         ]
-        if not (
-            len(core) == 3
-            and core[0].startswith(".")
-            and core[1].startswith("[")
-            and core[2].startswith(".")
-        ):
+        if not _go_chan_chain_shape(core, bare=True):
             continue
         if _go_sink_in_comment_or_string(
             text, match.start()
@@ -17620,18 +17638,6 @@ def _go_collapse_assigned_field_chain(
             and segments[4].startswith("[")
         )
 
-    def chan_chain_shape(core, bare=False):
-        return (
-            len(core) == 3
-            and core[0].startswith(".")
-            and core[1].startswith("[")
-            and core[2].startswith(".")
-        ) or (
-            bare
-            and len(core) == 1
-            and core[0].startswith(".")
-        )
-
     for match in assign_re.finditer(text):
         segments = re.findall(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
@@ -17751,7 +17757,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not chan_chain_shape(core, bare=True):
+        if not _go_chan_chain_shape(core, bare=True):
             continue
         candidates.append((
             match, segments,
@@ -17777,7 +17783,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not chan_chain_shape(core, bare=True):
+        if not _go_chan_chain_shape(core, bare=True):
             continue
         candidates.append((
             match, segments,
@@ -17812,7 +17818,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not chan_chain_shape(core):
+        if not _go_chan_chain_shape(core):
             continue
         candidates.append((
             match, segments,
