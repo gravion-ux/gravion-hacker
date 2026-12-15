@@ -48770,6 +48770,641 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_chan_field_field_field_element_assigned_flagged(self):
+        # One element off a third field of a value received from
+        # a channel seeded nothing once assigned, so
+        # row := (<-ch).P.Q.R[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type U struct{ R []Getter }\ntype T struct{ Q U }\ntype S struct{ P T }\n"
+        decl = "var ch chan S\n"
+        assign = "row := (<-ch).P.Q.R[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "var ch <-chan *S\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nvar ch Ch\n"), 1),
+            (handler("ch := make(chan S)\n    " + assign, chain), 1),
+            (handler("row := (<-ch).P.Q.R[\"k\"]\n    row.Get(v)", getter + "type U struct{ R map[string]Getter }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type U struct{ R []*http.Client }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-ch).P.Q.R[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-ch).P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).P.Q.R[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-ch ) . P . Q . R [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).\n    P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz).P.Q.R[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "var ch chan<- S\n"), 0),
+            (handler(assign, chain + "var ch chan other.S\n"), 0),
+            (handler(assign, getter + "type U struct{ R []Getter }\n"
+                "type T struct{ Z U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ R []string }\n" + decl), 0),
+            (handler(assign.replace("row.Get(v)", "row = nil\n    row.Get(v)"), chain + decl), 0),
+            (handler("row := (<-ch).P.Q.R[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-ch).P.Q.R[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-ch).P.Q.R[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_field_channel_field_field_field_element_assigned_flagged(self):
+        # One element off a third field of a value received from
+        # a channel held in a field seeded nothing once assigned, so
+        # row := (<-s.Ch).P.Q.R[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type U struct{ R []Getter }\ntype T struct{ Q U }\ntype S struct{ P T }\n"
+        decl = "type Holder struct{ Ch chan S }\nvar s Holder\n"
+        assign = "row := (<-s.Ch).P.Q.R[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "type Holder struct{ Ch <-chan *S }\nvar s Holder\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\ntype Holder struct{ Ch Ch }\nvar s Holder\n"), 1),
+            (handler("row := (<-s.Inner.Ch)"+'.P.Q.R[0]'+"\n    row.Get(v)",
+                chain + "type Inner struct{ Ch chan S }\n"
+                "type Holder struct{ Inner Inner }\n"
+                "var s Holder\n"), 1),
+            (handler("row := (<-s.Ch).P.Q.R[\"k\"]\n    row.Get(v)", getter + "type U struct{ R map[string]Getter }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type U struct{ R []*http.Client }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-s.Ch).P.Q.R[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-s.Ch).P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).P.Q.R[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-s . Ch ) . P . Q . R [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).\n    P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz.Ch).P.Q.R[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan<- S }\nvar s Holder\n"), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan other.S }\nvar s Holder\n"), 0),
+            (handler(assign, getter + "type U struct{ R []Getter }\n"
+                "type T struct{ Z U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ R []string }\n" + decl), 0),
+            (handler("s.Ch = nil\n    " + assign, chain + decl), 0),
+            (handler("row := (<-s.Ch).P.Q.R[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-s.Ch).P.Q.R[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-s.Ch).P.Q.R[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_helper_channel_field_field_field_element_assigned_flagged(self):
+        # One element off a third field of a value received from
+        # a channel a helper hands back seeded nothing once assigned, so
+        # row := (<-mk()).P.Q.R[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type U struct{ R []Getter }\ntype T struct{ Q U }\ntype S struct{ P T }\n"
+        decl = "func mk() chan S { return nil }\n"
+        assign = "row := (<-mk()).P.Q.R[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "func mk() <-chan *S { return nil }\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nfunc mk() Ch { return nil }\n"), 1),
+            (handler("row := (<-s.mk())"+'.P.Q.R[0]'+"\n    row.Get(v)", chain + "type Holder struct{}\n"
+                "var s Holder\n"
+                "func (h *Holder) mk() chan S { return nil }\n"), 1),
+            (handler("mk := func() chan S { return nil }\n    " + assign, chain), 1),
+            (handler(assign, chain + "var mk func() chan S\n"), 1),
+            (handler("row := (<-mk[int]())"+'.P.Q.R[0]'+"\n    row.Get(v)",
+                chain + "func mk[T any]() chan S { return nil }\n"), 1),
+            (handler("row := (<-mk()).P.Q.R[\"k\"]\n    row.Get(v)", getter + "type U struct{ R map[string]Getter }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type U struct{ R []*http.Client }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-mk()).P.Q.R[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-mk()).P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).P.Q.R[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-mk ( ) ) . P . Q . R [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).\n    P.Q.R[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz()).P.Q.R[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "func mk() chan<- S { return nil }\n"), 0),
+            (handler(assign, chain + "func mk() chan other.S { return nil }\n"), 0),
+            (handler(assign, getter + "type U struct{ R []Getter }\n"
+                "type T struct{ Z U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ R []string }\n" + decl), 0),
+            (handler("mk := 1\n    " + assign, chain + decl), 0),
+            (handler("row := (<-mk()).P.Q.R[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-mk()).P.Q.R[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-mk()).P.Q.R[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_chan_field_element_field_element_assigned_flagged(self):
+        # One element off a field off one element of a value received from
+        # a channel seeded nothing once assigned, so
+        # row := (<-ch).P[0].Q[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type T struct{ Q []Getter }\ntype S struct{ P []T }\n"
+        decl = "var ch chan S\n"
+        assign = "row := (<-ch).P[0].Q[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "var ch <-chan *S\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nvar ch Ch\n"), 1),
+            (handler("ch := make(chan S)\n    " + assign, chain), 1),
+            (handler("row := (<-ch).P[0].Q[\"k\"]\n    row.Get(v)", getter + "type T struct{ Q map[string]Getter }\n"
+                "type S struct{ P []T }\n" + decl), 1),
+            (handler(assign, "type T struct{ Q []*http.Client }\ntype S struct{ P []T }\n" + decl), 1),
+            (handler("row := (<-ch).P[0].Q[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-ch).P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).P[0].Q[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-ch ) . P [ 0 ] . Q [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).\n    P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz).P[0].Q[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "var ch chan<- S\n"), 0),
+            (handler(assign, chain + "var ch chan other.S\n"), 0),
+            (handler(assign, getter + "type T struct{ Z []Getter }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler(assign.replace("row.Get(v)", "row = nil\n    row.Get(v)"), chain + decl), 0),
+            (handler("row := (<-ch).P[0].Q[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-ch).P[0].Q[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-ch).P[0].Q[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_field_channel_field_element_field_element_assigned_flagged(self):
+        # One element off a field off one element of a value received from
+        # a channel held in a field seeded nothing once assigned, so
+        # row := (<-s.Ch).P[0].Q[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type T struct{ Q []Getter }\ntype S struct{ P []T }\n"
+        decl = "type Holder struct{ Ch chan S }\nvar s Holder\n"
+        assign = "row := (<-s.Ch).P[0].Q[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "type Holder struct{ Ch <-chan *S }\nvar s Holder\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\ntype Holder struct{ Ch Ch }\nvar s Holder\n"), 1),
+            (handler("row := (<-s.Inner.Ch)"+'.P[0].Q[0]'+"\n    row.Get(v)",
+                chain + "type Inner struct{ Ch chan S }\n"
+                "type Holder struct{ Inner Inner }\n"
+                "var s Holder\n"), 1),
+            (handler("row := (<-s.Ch).P[0].Q[\"k\"]\n    row.Get(v)", getter + "type T struct{ Q map[string]Getter }\n"
+                "type S struct{ P []T }\n" + decl), 1),
+            (handler(assign, "type T struct{ Q []*http.Client }\ntype S struct{ P []T }\n" + decl), 1),
+            (handler("row := (<-s.Ch).P[0].Q[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-s.Ch).P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).P[0].Q[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-s . Ch ) . P [ 0 ] . Q [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).\n    P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz.Ch).P[0].Q[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan<- S }\nvar s Holder\n"), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan other.S }\nvar s Holder\n"), 0),
+            (handler(assign, getter + "type T struct{ Z []Getter }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler("s.Ch = nil\n    " + assign, chain + decl), 0),
+            (handler("row := (<-s.Ch).P[0].Q[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-s.Ch).P[0].Q[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-s.Ch).P[0].Q[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_helper_channel_field_element_field_element_assigned_flagged(self):
+        # One element off a field off one element of a value received from
+        # a channel a helper hands back seeded nothing once assigned, so
+        # row := (<-mk()).P[0].Q[0] then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type T struct{ Q []Getter }\ntype S struct{ P []T }\n"
+        decl = "func mk() chan S { return nil }\n"
+        assign = "row := (<-mk()).P[0].Q[0]\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "func mk() <-chan *S { return nil }\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nfunc mk() Ch { return nil }\n"), 1),
+            (handler("row := (<-s.mk())"+'.P[0].Q[0]'+"\n    row.Get(v)", chain + "type Holder struct{}\n"
+                "var s Holder\n"
+                "func (h *Holder) mk() chan S { return nil }\n"), 1),
+            (handler("mk := func() chan S { return nil }\n    " + assign, chain), 1),
+            (handler(assign, chain + "var mk func() chan S\n"), 1),
+            (handler("row := (<-mk[int]())"+'.P[0].Q[0]'+"\n    row.Get(v)",
+                chain + "func mk[T any]() chan S { return nil }\n"), 1),
+            (handler("row := (<-mk()).P[0].Q[\"k\"]\n    row.Get(v)", getter + "type T struct{ Q map[string]Getter }\n"
+                "type S struct{ P []T }\n" + decl), 1),
+            (handler(assign, "type T struct{ Q []*http.Client }\ntype S struct{ P []T }\n" + decl), 1),
+            (handler("row := (<-mk()).P[0].Q[0:1][0]\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-mk()).P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).P[0].Q[0]; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-mk ( ) ) . P [ 0 ] . Q [ 0 ]' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).\n    P[0].Q[0]\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz()).P[0].Q[0]\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "func mk() chan<- S { return nil }\n"), 0),
+            (handler(assign, chain + "func mk() chan other.S { return nil }\n"), 0),
+            (handler(assign, getter + "type T struct{ Z []Getter }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P []T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler("mk := 1\n    " + assign, chain + decl), 0),
+            (handler("row := (<-mk()).P[0].Q[0]\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-mk()).P[0].Q[0]\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-mk()).P[0].Q[0]"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_chan_field_field_element_field_field_assigned_flagged(self):
+        # A second field off the element's field of a value received from
+        # a channel seeded nothing once assigned, so
+        # row := (<-ch).P.Q[0].R.S then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = (
+            getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n"
+        )
+        decl = "var ch chan S\n"
+        assign = "row := (<-ch).P.Q[0].R.S\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "var ch <-chan *S\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nvar ch Ch\n"), 1),
+            (handler("ch := make(chan S)\n    " + assign, chain), 1),
+            (handler("row := (<-ch).P.Q[\"k\"].R.S\n    row.Get(v)", getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q map[string]U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type W struct{ S *http.Client }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-ch).P.Q[0:1][0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-ch).P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).P.Q[0].R.S; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-ch ) . P . Q [ 0 ] . R . S' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-ch).\n    P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz).P.Q[0].R.S\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "var ch chan<- S\n"), 0),
+            (handler(assign, chain + "var ch chan other.S\n"), 0),
+            (handler(assign, getter + "type U struct{ R Getter }\n"
+                "type T struct{ Z []U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler(assign.replace("row.Get(v)", "row = nil\n    row.Get(v)"), chain + decl), 0),
+            (handler("row := (<-ch).P.Q[0].R.S\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-ch).P.Q[0].R.S\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-ch).P.Q[0].R.S"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_field_channel_field_field_element_field_field_assigned_flagged(self):
+        # A second field off the element's field of a value received from
+        # a channel held in a field seeded nothing once assigned, so
+        # row := (<-s.Ch).P.Q[0].R.S then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = (
+            getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n"
+        )
+        decl = "type Holder struct{ Ch chan S }\nvar s Holder\n"
+        assign = "row := (<-s.Ch).P.Q[0].R.S\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "type Holder struct{ Ch <-chan *S }\nvar s Holder\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\ntype Holder struct{ Ch Ch }\nvar s Holder\n"), 1),
+            (handler("row := (<-s.Inner.Ch)"+'.P.Q[0].R.S'+"\n    row.Get(v)",
+                chain + "type Inner struct{ Ch chan S }\n"
+                "type Holder struct{ Inner Inner }\n"
+                "var s Holder\n"), 1),
+            (handler("row := (<-s.Ch).P.Q[\"k\"].R.S\n    row.Get(v)", getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q map[string]U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type W struct{ S *http.Client }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-s.Ch).P.Q[0:1][0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-s.Ch).P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).P.Q[0].R.S; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-s . Ch ) . P . Q [ 0 ] . R . S' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-s.Ch).\n    P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz.Ch).P.Q[0].R.S\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan<- S }\nvar s Holder\n"), 0),
+            (handler(assign, chain + "type Holder struct{ Ch chan other.S }\nvar s Holder\n"), 0),
+            (handler(assign, getter + "type U struct{ R Getter }\n"
+                "type T struct{ Z []U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler("s.Ch = nil\n    " + assign, chain + decl), 0),
+            (handler("row := (<-s.Ch).P.Q[0].R.S\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-s.Ch).P.Q[0].R.S\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-s.Ch).P.Q[0].R.S"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+
+    def test_source_go_helper_channel_field_field_element_field_field_assigned_flagged(self):
+        # A second field off the element's field of a value received from
+        # a channel a helper hands back seeded nothing once assigned, so
+        # row := (<-mk()).P.Q[0].R.S then row.Get(v) reached a
+        # request-named target clean, while each
+        # shorter assigned chain off the same
+        # received value flagged. That shape now
+        # reads the declared carrier type, the
+        # receive-only, pointer-element,
+        # named-channel, map, client,
+        # slice-ahead, var, multiline, semicolon
+        # and spaced spellings included; an
+        # unknown carrier, a send-only or
+        # another package's channel, a missing,
+        # scalar or conflicting field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a string stay
+        # clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = (
+            getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n"
+        )
+        decl = "func mk() chan S { return nil }\n"
+        assign = "row := (<-mk()).P.Q[0].R.S\n    row.Get(v)"
+        for code, count in (
+            (handler(assign, chain + decl), 1),
+            (handler(assign, chain + "func mk() <-chan *S { return nil }\n"), 1),
+            (handler(assign, chain + "type Ch <-chan S\nfunc mk() Ch { return nil }\n"), 1),
+            (handler("row := (<-s.mk())"+'.P.Q[0].R.S'+"\n    row.Get(v)", chain + "type Holder struct{}\n"
+                "var s Holder\n"
+                "func (h *Holder) mk() chan S { return nil }\n"), 1),
+            (handler("mk := func() chan S { return nil }\n    " + assign, chain), 1),
+            (handler(assign, chain + "var mk func() chan S\n"), 1),
+            (handler("row := (<-mk[int]())"+'.P.Q[0].R.S'+"\n    row.Get(v)",
+                chain + "func mk[T any]() chan S { return nil }\n"), 1),
+            (handler("row := (<-mk()).P.Q[\"k\"].R.S\n    row.Get(v)", getter + "type W struct{ S Getter }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q map[string]U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler(assign, "type W struct{ S *http.Client }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n" + decl), 1),
+            (handler("row := (<-mk()).P.Q[0:1][0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("var row = (<-mk()).P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).P.Q[0].R.S; row.Get(v)", chain + decl), 1),
+            (handler('row := ( <-mk ( ) ) . P . Q [ 0 ] . R . S' + "\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-mk()).\n    P.Q[0].R.S\n    row.Get(v)", chain + decl), 1),
+            (handler("row := (<-zz()).P.Q[0].R.S\n    row.Get(v)", chain + decl), 0),
+            (handler(assign, chain + "func mk() chan<- S { return nil }\n"), 0),
+            (handler(assign, chain + "func mk() chan other.S { return nil }\n"), 0),
+            (handler(assign, getter + "type U struct{ R Getter }\n"
+                "type T struct{ Z []U }\n"
+                "type S struct{ P T }\n" + decl), 0),
+            (handler(assign, getter + "type T struct{ Q string }\ntype S struct{ P T }\n" + decl), 0),
+            (handler(assign, chain + "type Z struct{ Q []string }\n" + decl), 0),
+            (handler("mk := 1\n    " + assign, chain + decl), 0),
+            (handler("row := (<-mk()).P.Q[0].R.S\n    row.Post(v)", chain + decl), 0),
+            (handler('row := (<-mk()).P.Q[0].R.S\n    row.Get("https://example.com")', chain + decl), 0),
+            (handler('_ = "row := (<-mk()).P.Q[0].R.S"', chain + decl), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

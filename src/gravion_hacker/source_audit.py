@@ -17225,6 +17225,9 @@ def _go_chan_chain_shape(
     field_field_element=False,
     field_field_element_field=False,
     field_field_element_element=False,
+    field_field_field_element=False,
+    field_element_field_element=False,
+    field_field_element_field_field=False,
 ):
     """A received-value chain reads as a field,
     an index into it and a field off the
@@ -17239,7 +17242,12 @@ def _go_chan_chain_shape(
     — as one element off that second field,
     or — where those spellings are allowed
     — as a field or a second element off
-    that element."""
+    that element, or — where those
+    spellings are allowed — as one
+    element off a third field, one
+    element off a field off one element,
+    or a second field off the element's
+    field."""
     return (
         len(core) == 3
         and core[0].startswith(".")
@@ -17265,6 +17273,28 @@ def _go_chan_chain_shape(
         and core[1].startswith(".")
         and core[2].startswith("[")
         and core[3].startswith("[")
+    ) or (
+        field_field_field_element
+        and len(core) == 4
+        and core[0].startswith(".")
+        and core[1].startswith(".")
+        and core[2].startswith(".")
+        and core[3].startswith("[")
+    ) or (
+        field_element_field_element
+        and len(core) == 4
+        and core[0].startswith(".")
+        and core[1].startswith("[")
+        and core[2].startswith(".")
+        and core[3].startswith("[")
+    ) or (
+        field_field_element_field_field
+        and len(core) == 5
+        and core[0].startswith(".")
+        and core[1].startswith(".")
+        and core[2].startswith("[")
+        and core[3].startswith(".")
+        and core[4].startswith(".")
     ) or (
         bare
         and len(core) == 1
@@ -17758,7 +17788,18 @@ def _go_collapse_assigned_field_chain(
     separately already seeds, so those
     assigned receives were the odd ones
     out, under the same declared-carrier
-    limits."""
+    limits. One element off a third
+    field — row := (<-ch).P.Q.R[0] — one
+    element off a field off one element
+    — row := (<-ch).P[0].Q[0] — and a
+    second field off the element's field
+    — row := (<-ch).P.Q[0].R.S — the same
+    off a channel held in a field and
+    off a channel a helper hands back,
+    read the same under the same limits:
+    each shorter assigned chain already
+    seeds, so those assigned receives
+    were the odd ones out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17939,6 +17980,9 @@ def _go_collapse_assigned_field_chain(
             field_field_element=True,
             field_field_element_field=True,
             field_field_element_element=True,
+            field_field_field_element=True,
+            field_element_field_element=True,
+            field_field_element_field_field=True,
         ):
             continue
         candidates.append((
@@ -17965,6 +18009,9 @@ def _go_collapse_assigned_field_chain(
             field_field_element=True,
             field_field_element_field=True,
             field_field_element_element=True,
+            field_field_field_element=True,
+            field_element_field_element=True,
+            field_field_element_field_field=True,
         ):
             continue
         candidates.append((
@@ -18000,6 +18047,9 @@ def _go_collapse_assigned_field_chain(
             field_field_element=True,
             field_field_element_field=True,
             field_field_element_element=True,
+            field_field_field_element=True,
+            field_element_field_element=True,
+            field_field_element_field_field=True,
         ):
             continue
         candidates.append((
