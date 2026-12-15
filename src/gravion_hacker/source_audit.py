@@ -17223,6 +17223,8 @@ def _go_chain_segments(segment_text: str):
 def _go_chan_chain_shape(
     core, bare=False, pair=False, field_pair=False,
     field_field_element=False,
+    field_field_element_field=False,
+    field_field_element_element=False,
 ):
     """A received-value chain reads as a field,
     an index into it and a field off the
@@ -17234,7 +17236,10 @@ def _go_chan_chain_shape(
     field-pair spelling is allowed — as
     that second field alone, or — where the
     field-field-element spelling is allowed
-    — as one element off that second field."""
+    — as one element off that second field,
+    or — where those spellings are allowed
+    — as a field or a second element off
+    that element."""
     return (
         len(core) == 3
         and core[0].startswith(".")
@@ -17246,6 +17251,20 @@ def _go_chan_chain_shape(
         and core[0].startswith(".")
         and core[1].startswith(".")
         and core[2].startswith("[")
+    ) or (
+        field_field_element_field
+        and len(core) == 4
+        and core[0].startswith(".")
+        and core[1].startswith(".")
+        and core[2].startswith("[")
+        and core[3].startswith(".")
+    ) or (
+        field_field_element_element
+        and len(core) == 4
+        and core[0].startswith(".")
+        and core[1].startswith(".")
+        and core[2].startswith("[")
+        and core[3].startswith("[")
     ) or (
         bare
         and len(core) == 1
@@ -17729,7 +17748,17 @@ def _go_collapse_assigned_field_chain(
     conflicting channel, holder or
     helper, a send-only channel and
     another package's element stay
-    clean."""
+    clean. A field or a second element
+    off that element — row :=
+    (<-ch).P.Q[0].R and row :=
+    (<-ch).P.Q[0][0], the same off a
+    channel held in a field and off a
+    channel a helper hands back — reads
+    the same: the element assigned
+    separately already seeds, so those
+    assigned receives were the odd ones
+    out, under the same declared-carrier
+    limits."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17908,6 +17937,8 @@ def _go_collapse_assigned_field_chain(
         if not _go_chan_chain_shape(
             core, bare=True, pair=True,
             field_field_element=True,
+            field_field_element_field=True,
+            field_field_element_element=True,
         ):
             continue
         candidates.append((
@@ -17932,6 +17963,8 @@ def _go_collapse_assigned_field_chain(
         if not _go_chan_chain_shape(
             core, bare=True, pair=True,
             field_field_element=True,
+            field_field_element_field=True,
+            field_field_element_element=True,
         ):
             continue
         candidates.append((
@@ -17965,6 +17998,8 @@ def _go_collapse_assigned_field_chain(
         if not _go_chan_chain_shape(
             core, bare=True, pair=True,
             field_field_element=True,
+            field_field_element_field=True,
+            field_field_element_element=True,
         ):
             continue
         candidates.append((
