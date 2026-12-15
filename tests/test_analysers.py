@@ -50187,6 +50187,339 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_chan_field_field_element_field_element_field_element_assigned_flagged(self):
+        # One element off a field off one element of
+        # the element's field of a value received from
+        # a channel, a channel held in a field or a
+        # channel a helper hands back seeded nothing
+        # once assigned, so row :=
+        # (<-ch).P.Q[0].R[0].S[0] then row.Get(v)
+        # reached a request-named target clean, while
+        # each shorter assigned chain off the same
+        # received value flagged. That shape now reads
+        # the declared carrier type under the same
+        # limits as the shorter chains.
+        shape = {
+            'suffix': '.P.Q[0].R[0].S[0]',
+            'spaced': '. P . Q [ 0 ] . R [ 0 ] . S [ 0 ]',
+            'slice': '.P.Q[0:1][0].R[0].S[0]',
+            'chain': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'map_suffix': '.P.Q["k"].R[0].S[0]',
+            'map_chain': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q map[string]U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'client': (
+                'type W struct{ S []*http.Client }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'missing': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Z []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P T }\n',
+            'conflict': 'type Z struct{ S []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_field_element_field_field_element_assigned_flagged(self):
+        # One element off a second field off the
+        # element's field of a value received from a
+        # channel, a channel held in a field or a
+        # channel a helper hands back seeded nothing
+        # once assigned, so row :=
+        # (<-ch).P.Q[0].R.S[0] then row.Get(v) reached
+        # a request-named target clean, while each
+        # shorter assigned chain off the same received
+        # value flagged. That shape now reads the
+        # declared carrier type under the same limits
+        # as the shorter chains.
+        shape = {
+            'suffix': '.P.Q[0].R.S[0]',
+            'spaced': '. P . Q [ 0 ] . R . S [ 0 ]',
+            'slice': '.P.Q[0:1][0].R.S[0]',
+            'chain': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'map_suffix': '.P.Q["k"].R.S[0]',
+            'map_chain': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q map[string]U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'client': (
+                'type W struct{ S []*http.Client }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'missing': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Z []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P T }\n',
+            'conflict': 'type Z struct{ S []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_element_field_field_field_element_assigned_flagged(self):
+        # One element off a third field off one
+        # element of a value received from a channel,
+        # a channel held in a field or a channel a
+        # helper hands back seeded nothing once
+        # assigned, so row := (<-ch).P[0].Q.R.S[0]
+        # then row.Get(v) reached a request-named
+        # target clean, while each shorter assigned
+        # chain off the same received value flagged.
+        # That shape now reads the declared carrier
+        # type under the same limits as the shorter
+        # chains.
+        shape = {
+            'suffix': '.P[0].Q.R.S[0]',
+            'spaced': '. P [ 0 ] . Q . R . S [ 0 ]',
+            'slice': '.P[0:1][0].Q.R.S[0]',
+            'chain': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'map_suffix': '.P[0].Q.R.S["k"]',
+            'map_chain': (
+                'type W struct{ S map[string]Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'client': (
+                'type W struct{ S []*http.Client }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'missing': (
+                'type W struct{ S []Getter }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Z U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P []T }\n',
+            'conflict': 'type Z struct{ S []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_field_field_field_field_element_assigned_flagged(self):
+        # One element off a fifth field of a value
+        # received from a channel, a channel held in a
+        # field or a channel a helper hands back
+        # seeded nothing once assigned, so row :=
+        # (<-ch).P.Q.R.S.T[0] then row.Get(v) reached
+        # a request-named target clean, while each
+        # shorter assigned chain off the same received
+        # value flagged. That shape now reads the
+        # declared carrier type under the same limits
+        # as the shorter chains.
+        shape = {
+            'suffix': '.P.Q.R.S.T[0]',
+            'spaced': '. P . Q . R . S . T [ 0 ]',
+            'slice': '.P.Q.R.S.T[0:1][0]',
+            'chain': (
+                'type X struct{ T []Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'map_suffix': '.P.Q.R.S.T["k"]',
+            'map_chain': (
+                'type X struct{ T map[string]Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'client': (
+                'type X struct{ T []*http.Client }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'missing': (
+                'type X struct{ T []Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Z U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P T }\n',
+            'conflict': 'type Z struct{ T []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_field_element_element_field_element_assigned_flagged(self):
+        # One element off a field off a second element
+        # off the second field of a value received
+        # from a channel, a channel held in a field or
+        # a channel a helper hands back seeded nothing
+        # once assigned, so row :=
+        # (<-ch).P.Q[0][0].R[0] then row.Get(v)
+        # reached a request-named target clean, while
+        # each shorter assigned chain off the same
+        # received value flagged. That shape now reads
+        # the declared carrier type under the same
+        # limits as the shorter chains.
+        shape = {
+            'suffix': '.P.Q[0][0].R[0]',
+            'spaced': '. P . Q [ 0 ] [ 0 ] . R [ 0 ]',
+            'slice': '.P.Q[0:1][0][0].R[0]',
+            'chain': 'type U struct{ R []Getter }\ntype T struct{ Q [][]U }\ntype S struct{ P T }\n',
+            'map_suffix': '.P.Q["k"][0].R[0]',
+            'map_chain': 'type U struct{ R []Getter }\ntype T struct{ Q map[string][]U }\ntype S struct{ P T }\n',
+            'client': 'type U struct{ R []*http.Client }\ntype T struct{ Q [][]U }\ntype S struct{ P T }\n',
+            'missing': 'type U struct{ R []Getter }\ntype T struct{ Z [][]U }\ntype S struct{ P T }\n',
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P T }\n',
+            'conflict': 'type Z struct{ R []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_element_field_element_field_element_assigned_flagged(self):
+        # One element off a field off one element of a
+        # field off one element of a value received
+        # from a channel, a channel held in a field or
+        # a channel a helper hands back seeded nothing
+        # once assigned, so row :=
+        # (<-ch).P[0].Q[0].R[0] then row.Get(v)
+        # reached a request-named target clean, while
+        # each shorter assigned chain off the same
+        # received value flagged. That shape now reads
+        # the declared carrier type under the same
+        # limits as the shorter chains.
+        shape = {
+            'suffix': '.P[0].Q[0].R[0]',
+            'spaced': '. P [ 0 ] . Q [ 0 ] . R [ 0 ]',
+            'slice': '.P[0:1][0].Q[0].R[0]',
+            'chain': 'type U struct{ R []Getter }\ntype T struct{ Q []U }\ntype S struct{ P []T }\n',
+            'map_suffix': '.P[0].Q["k"].R[0]',
+            'map_chain': 'type U struct{ R []Getter }\ntype T struct{ Q map[string]U }\ntype S struct{ P []T }\n',
+            'client': 'type U struct{ R []*http.Client }\ntype T struct{ Q []U }\ntype S struct{ P []T }\n',
+            'missing': 'type U struct{ R []Getter }\ntype T struct{ Z []U }\ntype S struct{ P []T }\n',
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P []T }\n',
+            'conflict': 'type Z struct{ R []string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_element_element_field_field_assigned_flagged(self):
+        # A second field off a field off a second
+        # element of a value received from a channel,
+        # a channel held in a field or a channel a
+        # helper hands back seeded nothing once
+        # assigned, so row := (<-ch).P[0][0].Q.R then
+        # row.Get(v) reached a request-named target
+        # clean, while each shorter assigned chain off
+        # the same received value flagged. That shape
+        # now reads the declared carrier type under
+        # the same limits as the shorter chains.
+        shape = {
+            'suffix': '.P[0][0].Q.R',
+            'spaced': '. P [ 0 ] [ 0 ] . Q . R',
+            'slice': '.P[0:1][0][0].Q.R',
+            'chain': 'type U struct{ R Getter }\ntype T struct{ Q U }\ntype S struct{ P [][]T }\n',
+            'map_suffix': '.P["k"][0].Q.R',
+            'map_chain': 'type U struct{ R Getter }\ntype T struct{ Q U }\ntype S struct{ P map[string][]T }\n',
+            'client': 'type U struct{ R *http.Client }\ntype T struct{ Q U }\ntype S struct{ P [][]T }\n',
+            'missing': 'type U struct{ R Getter }\ntype T struct{ Z U }\ntype S struct{ P [][]T }\n',
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P [][]T }\n',
+            'conflict': 'type Z struct{ R string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(shape):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_chan_field_field_element_field_element_field_direct_sink_flagged(self):
+        # A field off one element of the element's
+        # field of a value received from a channel or
+        # a channel held in a field seeded nothing
+        # straight at the sink, so
+        # (<-ch).P.Q[0].R[0].S.Get(v) reached a
+        # request-named target clean, while assigning
+        # that chain first flagged. That shape now
+        # reads the declared carrier type under the
+        # same limits as the assigned chain.
+        shape = {
+            'suffix': '.P.Q[0].R[0].S',
+            'spaced': '. P . Q [ 0 ] . R [ 0 ] . S',
+            'slice': '.P.Q[0:1][0].R[0].S',
+            'chain': (
+                'type W struct{ S Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'map_suffix': '.P.Q["k"].R[0].S',
+            'map_chain': (
+                'type W struct{ S Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q map[string]U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'client': (
+                'type W struct{ S *http.Client }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Q []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'missing': (
+                'type W struct{ S Getter }\n'
+                'type U struct{ R []W }\n'
+                'type T struct{ Z []U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'scalar': 'type T struct{ Q string }\ntype S struct{ P T }\n',
+            'conflict': 'type Z struct{ S string }\n',
+        }
+        for code, count in self._go_chan_chain_cases(
+            shape, direct=True
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
