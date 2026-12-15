@@ -17298,7 +17298,27 @@ def _go_collapse_assigned_field_chain(
     dereferenced or not, read the same:
     both chains straight at the sink
     already seed, so the assigned
-    spellings were the odd ones out."""
+    spellings were the odd ones out.
+    A field off one element of a third
+    field — row := mk().P.Q.R[0].S with
+    S Getter on the element struct, off a
+    held base too — dereferenced or not,
+    reads the same. A field off one
+    element of a field of a value received
+    from a channel — row := (<-ch).P[0].Q
+    with ch declared chan S, the receive-
+    only, pointer-element, named-channel,
+    parameter, grouped and make spellings
+    included — reads the same: the value
+    the channel hands over holds the field
+    chain exactly as a held base does, so
+    the assigned receive was the odd one
+    out. Only a channel declared carrying
+    the struct the first field sits on
+    reads this way; an unknown, shadowed
+    or conflicting channel, a send-only
+    channel and another package's element
+    stay clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17361,6 +17381,13 @@ def _go_collapse_assigned_field_chain(
             and segments[1].startswith(".")
             and segments[2].startswith("[")
             and segments[3].startswith(".")
+            and segments[4].startswith(".")
+        ) or (
+            len(segments) == 5
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith(".")
+            and segments[3].startswith("[")
             and segments[4].startswith(".")
         )
     for match in assign_re.finditer(text):
@@ -17464,6 +17491,35 @@ def _go_collapse_assigned_field_chain(
             match, segments,
             (match.group(3), match.group(4)),
             True,
+        ))
+    chan_assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"\(\s*<-\s*([A-Za-z_]\w*)\s*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    for match in chan_assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(4),
+        )
+        core = [
+            segment for segment in segments
+            if not is_slice(segment)
+        ]
+        if not (
+            len(core) == 3
+            and core[0].startswith(".")
+            and core[1].startswith("[")
+            and core[2].startswith(".")
+        ):
+            continue
+        candidates.append((
+            match, segments,
+            ("chan", match.group(3)),
+            False,
         ))
     if not candidates:
         return text
@@ -17791,13 +17847,107 @@ def _go_collapse_assigned_field_chain(
             return None
         return struct_fields.get(returned, set())
 
+    def channel_fields(
+        channel: str, before: str
+    ) -> set[str] | None:
+        """The fields of the struct a channel is
+        declared carrying, or None when the
+        channel is unknown, shadowed,
+        conflicting, send-only or carries
+        another package's or a non-struct
+        value."""
+        for shadow in re.finditer(
+            r"(?<![\w.])" + re.escape(channel)
+            + r"\s*(?::=|=(?!=))\s*(\S+)",
+            before,
+        ):
+            if not shadow.group(1).startswith(
+                "make("
+            ):
+                return None
+        chan_type = (
+            r"((?:<-\s*)?chan\s+"
+            r"(?:\*\s*)?(?:struct\s*\{[^{}]*\}"
+            r"|[A-Za-z_][\w.]*)"
+            r"|chan<-\s*(?:\*\s*)?"
+            r"[A-Za-z_][\w.]*"
+            r"|[A-Za-z_]\w*)"
+        )
+        declared: set[str] = set()
+        for pattern in (
+            r"(?<![\w.])var\s+(?:\(\s*)?"
+            r"(?:[A-Za-z_]\w*\s*,\s*)*"
+            + re.escape(channel)
+            + r"(?:\s*,\s*[A-Za-z_]\w*)*"
+            r"\s+" + chan_type,
+            r"[(,]\s*" + re.escape(channel)
+            + r"\s+" + chan_type,
+            r"(?m:^[ \t]*" + re.escape(channel)
+            + r"\s+" + chan_type
+            + r"\s*(?:$|[\n;)]))",
+            r"(?<![\w.])" + re.escape(channel)
+            + r"\s*(?::=|=(?!=))\s*make\s*\(\s*"
+            + chan_type,
+        ):
+            declared.update(
+                " ".join(found.split())
+                for found in re.findall(
+                    pattern, text
+                )
+            )
+        if not declared:
+            return None
+        elements: set[str] = set()
+        for typ in declared:
+            if re.fullmatch(r"[A-Za-z_]\w*", typ):
+                rhs = type_rhs.get(typ, "")
+                rhs = " ".join(rhs.split())
+                if not re.match(
+                    r"(?:<-\s*)?chan\s+", rhs
+                ):
+                    return None
+                typ = rhs
+            if typ.startswith("chan<-"):
+                return None
+            received = re.fullmatch(
+                r"(?:<-\s*)?chan\s+"
+                r"(\*?\s*(?:struct\s*\{.*\}"
+                r"|[A-Za-z_][\w.]*))",
+                typ,
+            )
+            if received is None:
+                return None
+            element = received.group(1).strip()
+            element = element.lstrip("*").strip()
+            if "." in element.split("{")[0]:
+                return None
+            elements.add(element)
+        if len(elements) != 1:
+            return None
+        element = next(iter(elements))
+        if element.startswith("struct"):
+            return field_names(
+                element[len("struct"):].strip()[1:-1]
+            )
+        fields = struct_fields.get(element)
+        return fields if fields else None
+
     injections: list[tuple[int, str]] = []
     for match, segments, helper, deref in candidates:
         name = match.group(1)
         if name == "_":
             continue
         before = text[:match.start()]
-        if helper is not None:
+        if helper is not None and helper[0] == "chan":
+            carried = channel_fields(
+                helper[1], before
+            )
+            if carried is None:
+                continue
+            if segments[0][1:] not in carried:
+                continue
+            base = None
+        elif helper is not None:
             receiver, helper_name = helper
             returned_fields = helper_return_type(
                 receiver, helper_name, before,

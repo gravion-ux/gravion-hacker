@@ -7549,3 +7549,89 @@ and an index.
 Rule: who chooses the target decides the
 finding, not whether the element is held in
 a name before it reaches the sink.
+
+## 2026-12-15 — Channel-receive assigned chain audited clean
+
+A field off one element of a field of a
+value received from a channel seeded
+nothing once assigned, so
+`row := (<-ch).P[0].Q` with ch declared
+chan S then `row.Get(v)` reached a
+request-named target clean, while the
+same chain off a held base flagged; the
+assigned-chain shapes read a held base
+or a helper result, but not a received
+value.
+
+- Rejected: `var ch chan S` with
+  `row := (<-ch).P[0].Q` and `row.Get(v)`
+  after a request read reported nothing;
+  the receive-only, pointer-element,
+  named-channel, parameter, grouped,
+  multi-name, make, anonymous-struct,
+  map, array, client, dialer, named-
+  collection, pointer-element-field,
+  slice-ahead, var, multiline, semicolon
+  and spaced-receive spellings seeded
+  nothing the same way.
+- Corrected: the received value reads as
+  the typed name it holds, typed by the
+  channel's declared element struct and
+  each field type the structs declare,
+  only where the channel stands declared
+  carrying that struct, so each spelling
+  flags while an unknown, shadowed or
+  conflicting channel, a send-only
+  channel, another package's element, an
+  element struct without the field, a
+  missing, conflicting or scalar field,
+  another package's field, a fixed
+  target, a sink spelled in a comment
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_chan_receive_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the value holding
+the chain arrived over a channel.
+
+## 2026-12-15 — Assigned third-field element field audited clean
+
+A field off one element of a third field
+of a helper result seeded nothing once
+assigned, so `row := mk().P.Q.R[0].S`
+then `row.Get(v)` reached a request-
+named target clean, while the chain
+straight at the sink flagged; the
+assigned-chain shapes read a field, a
+field, a field and an index, but not a
+field off that element.
+
+- Rejected: `row := mk().P.Q.R[0].S` with
+  `row.Get(v)` after a request read
+  reported nothing; the held-base,
+  pointer, dereferenced, method, generic,
+  argument, anonymous-struct, map, array,
+  client, dialer, named-collection,
+  pointer-field, pointer-element,
+  pointer-mid-field, slice-ahead,
+  closure, var, named-result, parameter,
+  multiline and semicolon spellings
+  seeded nothing the same way.
+- Corrected: the chain peels segment by
+  segment, typed by each field type the
+  structs declare, so each spelling flags
+  while an unknown, shadowed or
+  conflicting helper, an unknown held
+  base, a missing, conflicting or scalar
+  field, another package's field, a
+  fixed target, dereferencing a plain
+  result, a sink spelled in a comment
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_assigned_third_field_element_field_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many fields stand
+between the helper result and the
+element's field.
