@@ -17530,7 +17530,22 @@ def _go_collapse_assigned_field_chain(
     or not, reads the same: the chain
     straight at the sink already seeds,
     so the assigned spelling was the
-    odd one out."""
+    odd one out. The bare field off a
+    received value — row := (<-ch).P
+    with P Getter or a collection of
+    one, and the same off a channel
+    held in a field, row := (<-s.Ch).P
+    — reads the same: the bare field
+    off a held base and off a helper
+    result already seed, so those
+    assigned receives were the odd
+    ones out. Only a channel or field
+    declared carrying the struct the
+    field sits on reads this way; an
+    unknown, shadowed or conflicting
+    channel or holder, a send-only
+    channel and another package's
+    element stay clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17604,6 +17619,19 @@ def _go_collapse_assigned_field_chain(
             and segments[3].startswith(".")
             and segments[4].startswith("[")
         )
+
+    def chan_chain_shape(core, bare=False):
+        return (
+            len(core) == 3
+            and core[0].startswith(".")
+            and core[1].startswith("[")
+            and core[2].startswith(".")
+        ) or (
+            bare
+            and len(core) == 1
+            and core[0].startswith(".")
+        )
+
     for match in assign_re.finditer(text):
         segments = re.findall(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
@@ -17723,12 +17751,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not (
-            len(core) == 3
-            and core[0].startswith(".")
-            and core[1].startswith("[")
-            and core[2].startswith(".")
-        ):
+        if not chan_chain_shape(core, bare=True):
             continue
         candidates.append((
             match, segments,
@@ -17754,12 +17777,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not (
-            len(core) == 3
-            and core[0].startswith(".")
-            and core[1].startswith("[")
-            and core[2].startswith(".")
-        ):
+        if not chan_chain_shape(core, bare=True):
             continue
         candidates.append((
             match, segments,
@@ -17794,12 +17812,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not (
-            len(core) == 3
-            and core[0].startswith(".")
-            and core[1].startswith("[")
-            and core[2].startswith(".")
-        ):
+        if not chan_chain_shape(core):
             continue
         candidates.append((
             match, segments,
