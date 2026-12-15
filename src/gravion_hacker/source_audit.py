@@ -17285,8 +17285,24 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     (<-s.Ch).P.Get(v) — reads the same:
     assigning that bare field first already
     seeds, so those direct receives were
-    the odd ones out."""
-    if "<-" not in text or (
+    the odd ones out. The same chain off a
+    held base straight at the sink —
+    s.P[0].Q.Get(v) with P []T and Q Getter
+    on the element — reads the same way:
+    assigning that chain first and the bare
+    field, element and second field off the
+    held base straight at the sink already
+    seed, so only the held chain at the
+    sink audited clean. The peeled name
+    binds exactly as the received chain's
+    does, so an unknown or shadowed base, a
+    base reassigned before the sink, a
+    scalar, conflicting or missing field,
+    another package's element or field, a
+    wrong-family method, a fixed target
+    and a sink spelled in a comment or a
+    string stay clean the same way."""
+    if (
         ".Get(" not in text and ".Dial" not in text
         and ".Lookup" not in text
         and ".Post" not in text
@@ -17306,8 +17322,24 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
         r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
         r"|LookupSRV|LookupPort)\s*\("
     )
-    rewrites: list[tuple[int, int, str]] = []
-    counter = 0
+    held_pattern = re.compile(
+        r"(?<![\w.])([A-Za-z_]\w*)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*\.(Get|Post|Head|PostForm"
+        r"|DialContext|Dial"
+        r"|LookupHost|LookupIPAddr|LookupAddr"
+        r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+        r"|LookupSRV|LookupPort)\s*\("
+    )
+    # Each direct chain peels into the
+    # assigned spelling that already seeds:
+    # the received chain keeps its receive,
+    # the held chain keeps its base, and
+    # only the banked shapes peel — the
+    # received bare field or longer chain,
+    # the held field, index and field.
+    direct = []
     for match in pattern.finditer(text):
         segments = re.findall(
             r"\.[A-Za-z_]\w*|\[[^\]]*\]",
@@ -17317,8 +17349,31 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             segment for segment in segments
             if not _go_is_slice_segment(segment)
         ]
-        if not _go_chan_chain_shape(core, bare=True):
-            continue
+        if _go_chan_chain_shape(core, bare=True):
+            direct.append((
+                match,
+                "(<-" + match.group(1) + ")"
+                + match.group(2),
+                match.group(3),
+            ))
+    for match in held_pattern.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(2),
+        )
+        core = [
+            segment for segment in segments
+            if not _go_is_slice_segment(segment)
+        ]
+        if _go_chan_chain_shape(core):
+            direct.append((
+                match,
+                match.group(1) + match.group(2),
+                match.group(3),
+            ))
+    rewrites: list[tuple[int, int, str]] = []
+    counter = 0
+    for match, source, method in direct:
         if _go_sink_in_comment_or_string(
             text, match.start()
         ):
@@ -17330,10 +17385,7 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
                 r"\b" + peeled + r"\b", text
             ) is None:
                 break
-        declaration = (
-            peeled + " := (<-" + match.group(1)
-            + ")" + match.group(2)
-        )
+        declaration = peeled + " := " + source
         # A sink riding inside a call argument
         # binds the peeled name at the head of
         # the enclosing statement, walking back
@@ -17369,8 +17421,7 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
                 "\n", 0, head - 1
             ) + 1
         prefix = text[head:match.start()]
-        if prefix.strip() and "(" in prefix \
-                and ";" not in prefix:
+        if prefix.strip() and ";" not in prefix:
             indent = re.match(
                 r"[ \t]*", text[head:]
             ).group(0)
@@ -17380,13 +17431,13 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             ))
             rewrites.append((
                 match.start(), match.end(),
-                peeled + "." + match.group(3) + "(",
+                peeled + "." + method + "(",
             ))
         else:
             rewrites.append((
                 match.start(), match.end(),
                 declaration + "\n" + peeled + "."
-                + match.group(3) + "(",
+                + method + "(",
             ))
     for start, end, replacement in sorted(
         rewrites, reverse=True
@@ -17551,19 +17602,23 @@ def _go_collapse_assigned_field_chain(
     odd one out. The bare field off a
     received value — row := (<-ch).P
     with P Getter or a collection of
-    one, and the same off a channel
-    held in a field, row := (<-s.Ch).P
-    — reads the same: the bare field
-    off a held base and off a helper
-    result already seed, so those
-    assigned receives were the odd
-    ones out. Only a channel or field
-    declared carrying the struct the
-    field sits on reads this way; an
-    unknown, shadowed or conflicting
-    channel or holder, a send-only
-    channel and another package's
-    element stay clean."""
+    one, the same off a channel
+    held in a field, row := (<-s.Ch).P,
+    and the same off a channel a
+    helper hands back, row :=
+    (<-mk()).P with mk declared
+    returning chan S — reads the same:
+    the bare field off a held base and
+    off a helper result already seed,
+    so those assigned receives were
+    the odd ones out. Only a channel,
+    field or helper declared carrying
+    the struct the field sits on reads
+    this way; an unknown, shadowed or
+    conflicting channel, holder or
+    helper, a send-only channel and
+    another package's element stay
+    clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17818,7 +17873,7 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not _go_chan_chain_shape(core):
+        if not _go_chan_chain_shape(core, bare=True):
             continue
         candidates.append((
             match, segments,

@@ -43446,6 +43446,805 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+
+    def test_source_go_helper_channel_bare_field_assigned_flagged(
+        self,
+    ):
+        # The bare field off a value received
+        # from a channel a helper hands back
+        # seeded nothing once assigned, so
+        # row := (<-mk()).P with mk declared
+        # returning chan S and P Getter then
+        # row.Get(v) reached a request-named
+        # target clean, while the longer chain
+        # off that channel flagged and the
+        # same bare field off a bare or field
+        # channel flagged; the helper-channel
+        # shapes read a field, an index and
+        # another field, but not the bare
+        # field. That shape now reads the
+        # helper's declared channel result,
+        # receive-only, pointer-element,
+        # method, closure, func-typed,
+        # func-typed-field, parameter,
+        # named-channel, generic, argument,
+        # named-result, parenthesised-result,
+        # anonymous-struct, client, dialer,
+        # pointer-field, poster, header,
+        # tagged, multi-field, embedded,
+        # collection-field, var, multiline,
+        # semicolon and spaced spellings
+        # included; an unknown, shadowed or
+        # conflicting helper, an unknown or
+        # shadowed receiver, a send-only
+        # channel, another package's element,
+        # a scalar or struct result, a
+        # multi-value result, an element
+        # struct without the field, a
+        # missing, conflicting, scalar or
+        # another package's field, a clean
+        # reassignment of the name, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a comment or
+        # a string stay clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = getter + "type S struct{ P Getter }\n"
+        assign = "row := (<-mk()).P\n    row.Get(v)"
+        mk = "func mk() chan S { return nil }\n"
+        for code, count in (
+            (handler(assign, chain + mk), 1),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() <-chan S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() chan *S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() <-chan *S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-s.mk()).P\n    row.Get(v)",
+                    chain
+                    + "type Holder struct{}\nvar s Holder\n"
+                    "func (h Holder) mk() chan S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-s.mk()).P\n    row.Get(v)",
+                    chain
+                    + "type Holder struct{}\nvar s Holder\n"
+                    "func (h *Holder) mk() chan S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "mk := func() chan S { return nil }\n    "
+                    + assign,
+                    chain,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "var mk = func() chan S { return nil }\n    "
+                    + assign,
+                    chain,
+                ),
+                1,
+            ),
+            (handler(assign, chain + "var mk func() chan S\n"), 1),
+            (
+                handler(
+                    "row := (<-s.Mk()).P\n    row.Get(v)",
+                    chain
+                    + "type Holder struct{ Mk func() chan S }\n"
+                    "var s Holder\n",
+                ),
+                1,
+            ),
+            (
+                chain
+                + "func h(r *http.Request, mk func() chan S) {\n"
+                '    v := r.FormValue("u")\n    '
+                + assign
+                + "\n}",
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "type Ch chan S\nfunc mk() Ch { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "type Ch <-chan S\n"
+                    "func mk() Ch { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk[int]()).P\n    row.Get(v)",
+                    chain
+                    + "func mk[T any]() chan S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk(1)).P\n    row.Get(v)",
+                    chain
+                    + "func mk(n int) chan S { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "func mk() (ch chan S) { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() (chan S) { return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    getter
+                    + "func mk() chan struct{ P Getter } "
+                    "{ return nil }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    "type S struct{ P *http.Client }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    'row := (<-mk()).P\n    row.Dial("tcp", v)',
+                    "type Dialer interface { Dial(string, string) "
+                    "(net.Conn, error) }\n"
+                    "type S struct{ P Dialer }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    getter + "type S struct{ P *Getter }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    'row := (<-mk()).P\n'
+                    '    row.Post(v, "text/plain", nil)',
+                    "type Poster interface { Post(string, string, "
+                    "io.Reader) (*http.Response, error) }\n"
+                    "type S struct{ P Poster }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).P\n    row.Head(v)",
+                    "type Header interface { Head(string) "
+                    "(*http.Response, error) }\n"
+                    "type S struct{ P Header }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    getter
+                    + 'type S struct{ P Getter `json:"p"` }\n'
+                    + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    assign,
+                    getter + "type S struct{ P, Q Getter }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).Getter\n    row.Get(v)",
+                    getter + "type S struct{ Getter }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).P\n    row[0].Get(v)",
+                    getter + "type S struct{ P []Getter }\n" + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "var row = (<-mk()).P\n    row.Get(v)",
+                    chain + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).\n    P\n    row.Get(v)",
+                    chain + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).P; row.Get(v)",
+                    chain + mk,
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "row := (<- mk()).P\n    row.Get(v)",
+                    chain + mk,
+                ),
+                1,
+            ),
+            (handler(assign, chain), 0),
+            (
+                handler(
+                    "mk := 1\n    _ = mk\n    " + assign,
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "type U struct{ P Getter }\n" + mk
+                    + "func mk() chan U { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "row := (<-s.mk()).P\n    row.Get(v)",
+                    chain
+                    + "func (h Holder) mk() chan S { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s := 1\n    _ = s\n"
+                    "    row := (<-s.mk()).P\n    row.Get(v)",
+                    chain
+                    + "type Holder struct{}\nvar s Holder\n"
+                    "func (h Holder) mk() chan S { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() chan<- S { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "func mk() chan other.S { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "func mk() chan string { return nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + "func mk() S { return S{} }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain
+                    + "func mk() (chan S, error) "
+                    "{ return nil, nil }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "mk := func() chan string { return nil }\n    "
+                    + assign,
+                    chain,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    getter + "type S struct{ Q Getter }\n" + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).Z\n    row.Get(v)",
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    chain + mk + "type Z struct{ P string }\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    getter + "type S struct{ P string }\n" + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    assign,
+                    getter
+                    + "type S struct{ P other.Getter }\n" + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "row := (<-mk()).P\n    row = nil\n"
+                    "    row.Get(v)",
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    'row := (<-mk()).P\n    row.Dial("tcp", v)',
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    'row := (<-mk()).P\n'
+                    '    row.Get("https://example.com")',
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "// " + assign.split("\n")[0]
+                    + "\n    _ = v",
+                    chain + mk,
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '_ = "row := (<-mk()).P"',
+                    chain + mk,
+                ),
+                0,
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_held_base_direct_sink_flagged(self):
+        # The field off one element of a field
+        # of a held base seeded nothing
+        # straight at the sink, so
+        # s.P[0].Q.Get(v) with P []T and Q
+        # Getter reached a request-named
+        # target clean, while assigning that
+        # chain first flagged and the bare
+        # field, element and second field off
+        # the held base straight at the sink
+        # flagged; the direct-sink shapes
+        # read a received value, but not a
+        # held base. That shape now reads as
+        # the typed name assigning it hands
+        # over, pointer-holder, local,
+        # parameter, grouped, multi-name,
+        # client, dialer, poster, header,
+        # pointer-field, pointer-element,
+        # array, map, named-collection,
+        # anonymous-holder, anonymous-element,
+        # embedded, tagged, multi-field,
+        # argument, multiline, semicolon,
+        # spaced and slice-ahead spellings
+        # included; an unknown or shadowed
+        # base, a base reassigned before the
+        # sink, a scalar, missing or
+        # conflicting field, another
+        # package's element or field, a
+        # wrong-family method, a fixed target
+        # and a sink spelled in a comment or
+        # a string stay clean.
+        def handler(body, pre=""):
+            return (
+                pre + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        chain = (
+            getter + "type T struct{ Q Getter }\n"
+            "type S struct{ P []T }\n"
+        )
+        direct = "s.P[0].Q.Get(v)"
+        for code, count in (
+            (handler(direct, chain + "var s S\n"), 1),
+            (handler(direct, chain + "var s *S\n"), 1),
+            (handler("var s S\n    " + direct, chain), 1),
+            (
+                chain
+                + "func h(r *http.Request, s S) {\n"
+                '    v := r.FormValue("u")\n    '
+                + direct + "\n}",
+                1,
+            ),
+            (
+                chain
+                + "func h(r *http.Request, s *S) {\n"
+                '    v := r.FormValue("u")\n    '
+                + direct + "\n}",
+                1,
+            ),
+            (handler(direct, chain + "var (\n s S\n)\n"), 1),
+            (handler(direct, chain + "var s, s2 S\n"), 1),
+            (
+                handler(
+                    direct,
+                    "type T struct{ Q *http.Client }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    's.P[0].Q.Dial("tcp", v)',
+                    "type Dialer interface { Dial(string, string) "
+                    "(net.Conn, error) }\n"
+                    "type T struct{ Q Dialer }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    's.P[0].Q.Post(v, "text/plain", nil)',
+                    "type Poster interface { Post(string, string, "
+                    "io.Reader) (*http.Response, error) }\n"
+                    "type T struct{ Q Poster }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "s.P[0].Q.Head(v)",
+                    "type Header interface { Head(string) "
+                    "(*http.Response, error) }\n"
+                    "type T struct{ Q Header }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q *Getter }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type S struct{ P []*T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type S struct{ P [2]T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    's.P["k"].Q.Get(v)',
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type S struct{ P map[string]T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type Ts []T\ntype S struct{ P Ts }\n"
+                    "var s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "var s struct{ P []T }\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P []struct{ Q Getter } }\n"
+                    "var s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "s.P[0].Getter.Get(v)",
+                    getter
+                    + "type T struct{ Getter }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + 'type T struct{ Q Getter `json:"q"` }\n'
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q, R Getter }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                1,
+            ),
+            (handler("foo(" + direct + ")", chain + "var s S\n"), 1),
+            (
+                handler(
+                    "foo(\n    " + direct + ")",
+                    chain + "var s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "s.\n    P[0].Q.Get(v)",
+                    chain + "var s S\n",
+                ),
+                1,
+            ),
+            (handler(direct + "; _ = v", chain + "var s S\n"), 1),
+            (
+                handler(
+                    "s . P [ 0 ] . Q . Get(v)",
+                    chain + "var s S\n",
+                ),
+                1,
+            ),
+            (
+                handler(
+                    "s.P[0:1][0].Q.Get(v)",
+                    chain + "var s S\n",
+                ),
+                1,
+            ),
+            (handler(direct, chain), 0),
+            (
+                handler(
+                    "s := 1\n    _ = s\n    " + direct,
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s := 1; _ = s; " + direct,
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s = S{}\n    " + direct,
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "s = S{}; " + direct,
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type S struct{ P T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q Getter }\n"
+                    "type S struct{ Z []T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ R Getter }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q string }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type T struct{ Q other.Getter }\n"
+                    "type S struct{ P []T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    getter
+                    + "type S struct{ P []other.T }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    direct,
+                    chain
+                    + "type Z struct{ Q string }\nvar s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    's.P[0].Q.Dial("tcp", v)',
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    's.P[0].Q.Get("https://example.com")',
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    "// " + direct + "\n    _ = v",
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+            (
+                handler(
+                    '_ = "s.P[0].Q.Get(v)"',
+                    chain + "var s S\n",
+                ),
+                0,
+            ),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

@@ -8138,3 +8138,106 @@ the finding, not whether the channel
 holding the bare field sat in a
 field or the bare field was assigned
 first.
+
+## 2026-12-15 — Helper-channel bare field assigned audited clean
+
+The bare field off a value received
+from a channel a helper hands back
+seeded nothing once assigned, so
+`row := (<-mk()).P` with mk declared
+returning chan S and P Getter then
+`row.Get(v)` reached a request-named
+target clean, while the longer chain
+off that channel flagged and the same
+bare field off a bare or field channel
+flagged; the helper-channel shapes
+read a field, an index and another
+field, but not the bare field.
+
+- Rejected: `func mk() chan S` with
+  `row := (<-mk()).P` then `row.Get(v)`
+  after a request read reported
+  nothing; the receive-only, pointer-
+  element, method, closure, func-typed,
+  func-typed-field, parameter, named-
+  channel, generic, argument, named-
+  result, parenthesised-result,
+  anonymous-struct, client, dialer,
+  pointer-field, poster, header,
+  tagged, multi-field, embedded,
+  collection-field, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the bare field reads as
+  the typed name assigning it hands
+  over, typed by the helper's declared
+  channel result, the element struct it
+  carries and the field type that
+  struct declares, only where that
+  helper stands declared carrying that
+  struct, so each spelling flags while
+  an unknown, shadowed or conflicting
+  helper, an unknown or shadowed
+  receiver, a send-only channel,
+  another package's element, a scalar
+  or struct result, a multi-value
+  result, an element struct without
+  the field, a missing, conflicting,
+  scalar or another package's field, a
+  clean reassignment of the name, a
+  wrong-family method, a fixed target
+  and a sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_helper_channel_bare_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the channel
+holding the bare field was handed back
+by a call or the chain ran longer.
+
+## 2026-12-15 — Held-base direct sink audited clean
+
+The field off one element of a field
+of a held base seeded nothing straight
+at the sink, so `s.P[0].Q.Get(v)` with
+P []T and Q Getter reached a request-
+named target clean, while assigning
+that chain first flagged and the bare
+field, element and second field off
+the held base straight at the sink
+flagged; the direct-sink shapes read a
+received value, but not a held base.
+
+- Rejected: `var s S` with
+  `s.P[0].Q.Get(v)` after a request
+  read reported nothing; the pointer-
+  holder, local, parameter, grouped,
+  multi-name, client, dialer, poster,
+  header, pointer-field, pointer-
+  element, array, map, named-
+  collection, anonymous-holder,
+  anonymous-element, embedded, tagged,
+  multi-field, argument, multiline,
+  semicolon, spaced and slice-ahead
+  spellings seeded nothing the same
+  way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the base's declared struct
+  and each field type the structs
+  declare, only where that base stands
+  declared carrying those fields, so
+  each spelling flags while an unknown
+  or shadowed base, a base reassigned
+  before the sink, a scalar, missing or
+  conflicting field, another package's
+  element or field, a wrong-family
+  method, a fixed target and a sink
+  spelled in a comment or a string stay
+  clean. Pinned by
+  `test_source_go_held_base_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain was
+assigned first or read straight at the
+sink off a held base.
