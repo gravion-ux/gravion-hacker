@@ -8510,3 +8510,151 @@ the finding, not whether the second
 field came off a value received from a
 bare channel or a channel held in a
 field.
+
+## 2026-12-15 — Field-channel field-field direct sink audited clean
+
+A second field off a field of a value
+received from a channel held in a
+field seeded nothing straight at the
+sink, so `(<-s.Ch).P.Q.Get(v)` with Ch
+declared chan S on the holder and Q
+Getter on the nested struct reached a
+request-named target clean, while
+assigning that second field first, the
+same direct sink off a bare channel
+and the bare field and element off the
+field channel straight at the sink all
+flagged; the direct-receive shapes read
+the second field only off a bare
+channel.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `(<-s.Ch).P.Q.Get(v)` after a
+  request read reported nothing; the
+  receive-only, pointer-element, named-
+  channel, anonymous-struct, client,
+  dialer, pointer-nested, tagged,
+  nested-holder and parameter spellings
+  seeded nothing the same way.
+- Corrected: the second field reads as
+  the typed name assigning it hands
+  over, typed by the field's declared
+  channel element struct and each field
+  type the structs declare, only where
+  that holder and field stand declared
+  carrying that struct, so each spelling
+  flags while an unknown holder, a
+  send-only, scalar or non-channel
+  field, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_field_channel_field_field_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the second
+field reached the sink straight off a
+value received from a bare channel or
+a channel held in a field.
+
+## 2026-12-15 — Helper-channel element assigned audited clean
+
+One element off a field of a value
+received from a channel a helper hands
+back seeded nothing once assigned, so
+`row := (<-mk()).P[0]` with mk declared
+returning chan S and P []Getter then
+`row.Get(v)` reached a request-named
+target clean, while the same element
+off a bare or field channel and the
+bare field and longer chain off the
+helper channel flagged; the helper-
+channel shapes read the bare field or
+a field, an index and another field,
+but not one element alone.
+
+- Rejected: `func mk() chan S` with
+  `row := (<-mk()).P[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, method, closure,
+  func-typed, func-typed-field, named-
+  channel, generic, argument, named-
+  result, anonymous-struct, client,
+  map, array, named-collection, var,
+  multiline, semicolon and spaced
+  spellings seeded nothing the same
+  way.
+- Corrected: the element reads as the
+  typed name assigning it hands over,
+  typed by the helper's declared
+  channel element struct and the field
+  type the struct declares, only where
+  that helper stands declared carrying
+  that struct, so each spelling flags
+  while an unknown helper, a send-only
+  channel, another package's element, a
+  scalar or multi-value result, a
+  missing, scalar-element, another
+  package's or conflicting field, a
+  wrong-family method, a fixed target
+  and a sink spelled in a comment stay
+  clean. Pinned by
+  `test_source_go_helper_channel_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the element
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Helper-channel field-field assigned audited clean
+
+A second field off a field of a value
+received from a channel a helper hands
+back seeded nothing once assigned, so
+`row := (<-mk()).P.Q` with mk declared
+returning chan S and Q Getter on the
+nested struct then `row.Get(v)` reached
+a request-named target clean, while the
+same second field off a bare or field
+channel and the bare field and longer
+chain off the helper channel flagged;
+the helper-channel shapes read the bare
+field or a field, an index and another
+field, but not a second field alone.
+
+- Rejected: `func mk() chan S` with
+  `row := (<-mk()).P.Q` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, method, closure,
+  func-typed, named-channel, generic,
+  anonymous-struct, client, dialer,
+  collection-field, pointer-nested,
+  pointer-field, tagged, var,
+  multiline, semicolon and spaced
+  spellings seeded nothing the same
+  way.
+- Corrected: the second field reads as
+  the typed name assigning it hands
+  over, typed by the helper's declared
+  channel element struct and each field
+  type the structs declare, only where
+  that helper stands declared carrying
+  that struct, so each spelling flags
+  while an unknown helper, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_helper_channel_field_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the second
+field came off a value received from a
+bare channel, a channel held in a
+field or a channel a helper hands
+back.

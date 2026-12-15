@@ -17315,12 +17315,14 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     comment or a string stay clean the same
     way. A second field off that field
     straight at the sink — (<-ch).P.Q.Get(v)
-    with Q Getter on the nested struct —
-    reads the same: assigning that second
-    field first and the bare field and
-    longer chain straight at the sink
-    already seed, so only the second field
-    at the sink audited clean. The bare
+    with Q Getter on the nested struct,
+    and the same off a channel held in a
+    field, (<-s.Ch).P.Q.Get(v) — reads the
+    same: assigning that second field
+    first and the bare field and longer
+    chain straight at the sink already
+    seed, so only the second field at the
+    sink audited clean. The bare
     field straight at the sink —
     (<-ch).P.Get(v), and the same off
     a channel held in a field,
@@ -17379,17 +17381,16 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     # the received chain keeps its receive,
     # the held chain keeps its base, and
     # only the banked shapes peel — the
-    # received bare field, second field off
-    # a bare channel or longer chain, the
-    # held field, index and field.
+    # received bare field, second field or
+    # longer chain, the held field, index
+    # and field.
     direct = []
     for match in pattern.finditer(text):
         _segments, core = _go_chain_segments(
             match.group(2)
         )
         if _go_chan_chain_shape(
-            core, bare=True,
-            field_pair="." not in match.group(1),
+            core, bare=True, field_pair=True,
         ):
             direct.append((
                 match,
@@ -17685,7 +17686,23 @@ def _go_collapse_assigned_field_chain(
     way; an unknown, shadowed or
     conflicting holder or field, a
     send-only channel and another
-    package's element stay clean."""
+    package's element stay clean. The
+    same element and second field off a
+    channel a helper hands back — row :=
+    (<-mk()).P[0] and row := (<-mk()).P.Q
+    with mk declared returning chan S —
+    read the same: both spellings off a
+    bare and a field channel and the bare
+    field and longer chain off the
+    helper-channel received value already
+    seed, so those assigned receives were
+    the odd ones out. Only a helper
+    declared carrying the struct the
+    first field sits on reads this way;
+    an unknown, shadowed or conflicting
+    helper, a send-only channel and
+    another package's element stay
+    clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17916,7 +17933,9 @@ def _go_collapse_assigned_field_chain(
         segments, core = _go_chain_segments(
             match.group(5)
         )
-        if not _go_chan_chain_shape(core, bare=True):
+        if not _go_chan_chain_shape(
+            core, bare=True, pair=True
+        ):
             continue
         candidates.append((
             match, segments,
