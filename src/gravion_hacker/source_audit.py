@@ -17222,6 +17222,7 @@ def _go_chain_segments(segment_text: str):
 
 def _go_chan_chain_shape(
     core, bare=False, pair=False, field_pair=False,
+    field_field_element=False,
 ):
     """A received-value chain reads as a field,
     an index into it and a field off the
@@ -17231,12 +17232,20 @@ def _go_chan_chain_shape(
     one element off that field or a second
     field off it, or — where only the
     field-pair spelling is allowed — as
-    that second field alone."""
+    that second field alone, or — where the
+    field-field-element spelling is allowed
+    — as one element off that second field."""
     return (
         len(core) == 3
         and core[0].startswith(".")
         and core[1].startswith("[")
         and core[2].startswith(".")
+    ) or (
+        field_field_element
+        and len(core) == 3
+        and core[0].startswith(".")
+        and core[1].startswith(".")
+        and core[2].startswith("[")
     ) or (
         bare
         and len(core) == 1
@@ -17702,6 +17711,24 @@ def _go_collapse_assigned_field_chain(
     an unknown, shadowed or conflicting
     helper, a send-only channel and
     another package's element stay
+    clean. One element off that second
+    field of a received value — row :=
+    (<-ch).P.Q[0] with Q []Getter on the
+    nested struct, the same off a channel
+    held in a field, row := (<-s.Ch).P.Q[0],
+    and the same off a channel a helper
+    hands back, row := (<-mk()).P.Q[0] —
+    reads the same: the element and second
+    field assigned separately and the chain
+    straight at the sink already seed, so
+    those assigned receives were the odd
+    ones out. Only a channel, field or
+    helper declared carrying the struct
+    the first field sits on reads this
+    way; an unknown, shadowed or
+    conflicting channel, holder or
+    helper, a send-only channel and
+    another package's element stay
     clean."""
     if "." not in text or "=" not in text:
         return text
@@ -17879,7 +17906,8 @@ def _go_collapse_assigned_field_chain(
             match.group(4)
         )
         if not _go_chan_chain_shape(
-            core, bare=True, pair=True
+            core, bare=True, pair=True,
+            field_field_element=True,
         ):
             continue
         candidates.append((
@@ -17902,7 +17930,8 @@ def _go_collapse_assigned_field_chain(
             match.group(5)
         )
         if not _go_chan_chain_shape(
-            core, bare=True, pair=True
+            core, bare=True, pair=True,
+            field_field_element=True,
         ):
             continue
         candidates.append((
@@ -17934,7 +17963,8 @@ def _go_collapse_assigned_field_chain(
             match.group(5)
         )
         if not _go_chan_chain_shape(
-            core, bare=True, pair=True
+            core, bare=True, pair=True,
+            field_field_element=True,
         ):
             continue
         candidates.append((

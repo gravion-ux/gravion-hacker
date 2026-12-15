@@ -3,6 +3,131 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-15 — Helper-channel field-field element assigned audited clean
+
+One element off a second field of a
+value received from a channel a
+helper hands back seeded nothing once
+assigned, so row := (<-mk()).P.Q[0]
+reached a request-named target clean,
+while the same element off a bare or
+field channel and the element and
+second field off the helper channel
+assigned separately flagged; the
+assigned-receive shapes read the bare
+field, one element or a second field
+off it, or a field off one element,
+but not one element off that second
+field.
+
+- Rejected: `func mk() chan S` with
+  `row := (<-mk()).P.Q[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, method, closure,
+  func-typed, named-channel, generic,
+  anonymous-struct, map, client,
+  slice-ahead, var, semicolon and
+  spaced spellings seeded nothing the
+  same way.
+- Corrected: the second field hands
+  over its element either way, so each
+  spelling flags while an unknown or
+  shadowed helper, a send-only or
+  another package's channel, a
+  missing, scalar or conflicting
+  field, a wrong-family method, a
+  fixed target and a sink spelled in a
+  string stay clean. Pinned by
+  `test_source_go_helper_channel_field_field_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the element
+is read off the first or second field
+of the received value.
+
+## 2026-12-15 — Field-channel field-field element assigned audited clean
+
+One element off a second field of a
+value received from a channel held in
+a field seeded nothing once assigned,
+so row := (<-s.Ch).P.Q[0] reached a
+request-named target clean, while the
+same element off a bare channel and
+the element and second field off the
+field channel assigned separately
+flagged; the assigned-receive shapes
+read the bare field, one element or a
+second field off it, or a field off
+one element, but not one element off
+that second field.
+
+- Rejected: `Ch chan S` on the holder
+  with `row := (<-s.Ch).P.Q[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel,
+  nested, anonymous-struct, map,
+  client, slice-ahead, var, semicolon
+  and spaced spellings seeded nothing
+  the same way.
+- Corrected: the second field hands
+  over its element either way, so each
+  spelling flags while an unknown
+  holder, a send-only or another
+  package's channel, a missing,
+  scalar or conflicting field, a
+  channel field reassigned before the
+  copy, a wrong-family method, a
+  fixed target and a sink spelled in a
+  string stay clean. Pinned by
+  `test_source_go_field_channel_field_field_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the channel
+is held in a field or the element is
+read off the second field.
+
+## 2026-12-15 — Channel field-field element assigned audited clean
+
+One element off a second field of a
+value received from a channel seeded
+nothing once assigned, so row :=
+(<-ch).P.Q[0] reached a request-named
+target clean, while the element and
+second field assigned separately and
+the chain straight at the sink
+flagged; the assigned-receive shapes
+read the bare field, one element or a
+second field off it, or a field off
+one element, but not one element off
+that second field.
+
+- Rejected: `var ch chan S` with
+  `row := (<-ch).P.Q[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel,
+  make, map, client, slice-ahead, var,
+  multiline, semicolon and spaced
+  spellings seeded nothing the same
+  way.
+- Corrected: the second field hands
+  over its element either way, so each
+  spelling flags while an unknown,
+  send-only or another package's
+  channel, a missing, scalar or
+  conflicting field, a clean
+  reassignment, a wrong-family method,
+  a fixed target and a sink spelled in
+  a string stay clean. Pinned by
+  `test_source_go_chan_field_field_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the element
+is read off the first or second field
+of the received value.
+
 ## 2026-12-15 — Assigned double element audited clean
 
 A second element off one element of a
