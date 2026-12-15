@@ -7635,3 +7635,103 @@ Rule: who chooses the target decides the
 finding, not how many fields stand
 between the helper result and the
 element's field.
+
+## 2026-12-15 — Field-channel assigned chain audited clean
+
+A field off one element of a field of a
+value received from a channel held in a
+field seeded nothing once assigned, so
+`row := (<-s.Ch).P[0].Q` with Ch declared
+chan S on the holder then `row.Get(v)`
+reached a request-named target clean,
+while the same chain off a bare channel
+flagged; the assigned-receive shapes
+read a bare channel name, but not a
+channel held in a field.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `var s Holder`, `row := (<-s.Ch).P[0].Q`
+  and `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, parameter, pointer-
+  holder, grouped, multi-name, named-
+  channel, anonymous-struct, map, array,
+  client, dialer, named-collection,
+  pointer-element-field, slice-ahead,
+  var, multiline, semicolon, spaced,
+  nested, embedded, multi-field, tagged
+  and alias spellings seeded nothing the
+  same way.
+- Corrected: the received value reads as
+  the typed name it holds, typed by the
+  field's declared channel element struct
+  and each field type the structs declare,
+  only where the holder stands declared
+  and the channel field carries that
+  struct, so each spelling flags while
+  an unknown or shadowed holder, a
+  send-only, scalar or non-channel field,
+  another package's element, an unknown
+  or missing field, a conflicting channel
+  or field, an element struct without
+  the field, a scalar or another
+  package's field, a channel field
+  reassigned before the copy, a fixed
+  target, a sink spelled in a comment
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_field_channel_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel holding
+the chain sits in a field.
+
+## 2026-12-15 — Helper-channel assigned chain audited clean
+
+A field off one element of a field of a
+value received from a channel a helper
+hands back seeded nothing once assigned,
+so `row := (<-mk()).P[0].Q` with mk
+declared returning chan S then
+`row.Get(v)` reached a request-named
+target clean, while the same chain off a
+bare channel flagged; the assigned-
+receive shapes read a bare channel name,
+but not a channel handed back by a call.
+
+- Rejected: `func mk() chan S` with
+  `row := (<-mk()).P[0].Q` and `row.Get(v)`
+  after a request read reported nothing;
+  the receive-only, pointer-element,
+  method, closure, func-typed, func-
+  typed-field, parameter, named-channel,
+  generic, argument, named-result,
+  parenthesised-result, anonymous-struct,
+  map, array, client, dialer, named-
+  collection, pointer-element-field,
+  slice-ahead, var, multiline, semicolon
+  and spaced spellings seeded nothing
+  the same way.
+- Corrected: the received value reads as
+  the typed name it holds, typed by the
+  helper's declared channel element
+  struct and each field type the structs
+  declare, only where the helper stands
+  declared handing back a channel
+  carrying that struct, so each spelling
+  flags while an unknown, shadowed or
+  conflicting helper, an unknown or
+  shadowed receiver, a send-only
+  channel, another package's element, a
+  scalar or struct result, a multi-value
+  result, an element struct without the
+  field, a missing, conflicting, scalar
+  or another package's field, a fixed
+  target, a sink spelled in a comment
+  and a clean reassignment stay clean.
+  Pinned by
+  `test_source_go_helper_channel_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel holding
+the chain was handed back by a call.

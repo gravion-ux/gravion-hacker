@@ -17318,7 +17318,29 @@ def _go_collapse_assigned_field_chain(
     reads this way; an unknown, shadowed
     or conflicting channel, a send-only
     channel and another package's element
-    stay clean."""
+    stay clean. The same chain off a
+    channel held in a field — row :=
+    (<-s.Ch).P[0].Q with Ch declared
+    chan S on the holder, the nested,
+    receive-only, pointer-element,
+    named-channel and anonymous-struct
+    spellings included — and off a
+    channel a helper hands back — row :=
+    (<-mk()).P[0].Q with mk declared
+    returning chan S, the method,
+    closure, func-typed, generic and
+    named-result spellings included —
+    read the same: the received value
+    holds the field chain exactly as
+    the bare channel's does, so those
+    assigned receives were the odd ones
+    out. Only a field or helper declared
+    carrying the struct the first field
+    sits on reads this way; an unknown,
+    shadowed or conflicting holder,
+    field or helper, a send-only
+    channel and another package's
+    element stay clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17519,6 +17541,80 @@ def _go_collapse_assigned_field_chain(
         candidates.append((
             match, segments,
             ("chan", match.group(3)),
+            False,
+        ))
+    field_chan_assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"\(\s*<-\s*([A-Za-z_]\w*)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*)+)"
+        r"\s*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    for match in field_chan_assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        core = [
+            segment for segment in segments
+            if not is_slice(segment)
+        ]
+        if not (
+            len(core) == 3
+            and core[0].startswith(".")
+            and core[1].startswith("[")
+            and core[2].startswith(".")
+        ):
+            continue
+        candidates.append((
+            match, segments,
+            (
+                "fieldchan", match.group(3),
+                re.findall(
+                    r"[A-Za-z_]\w*",
+                    match.group(4),
+                ),
+            ),
+            False,
+        ))
+    helper_chan_assign_re = re.compile(
+        r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"
+        r"\s*(:=|=(?!=))\s*"
+        r"\(\s*<-\s*"
+        r"(?:([A-Za-z_]\w*)\s*\.\s*)?"
+        r"([A-Za-z_]\w*)"
+        r"(?:\s*\[[^\]]*\])?"
+        r"\s*\((?:[^()]|\([^()]*\))*\)"
+        r"\s*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*(?=[\n;}]|$)"
+    )
+    for match in helper_chan_assign_re.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(5),
+        )
+        core = [
+            segment for segment in segments
+            if not is_slice(segment)
+        ]
+        if not (
+            len(core) == 3
+            and core[0].startswith(".")
+            and core[1].startswith("[")
+            and core[2].startswith(".")
+        ):
+            continue
+        candidates.append((
+            match, segments,
+            (
+                "helperchan", match.group(3),
+                match.group(4),
+            ),
             False,
         ))
     if not candidates:
@@ -17847,6 +17943,52 @@ def _go_collapse_assigned_field_chain(
             return None
         return struct_fields.get(returned, set())
 
+    def carried_fields(
+        declared: set[str],
+    ) -> set[str] | None:
+        """The fields of the struct a set of
+        declared channel types carries, or
+        None when they conflict, are
+        send-only or carry another
+        package's or a non-struct value."""
+        if not declared:
+            return None
+        elements: set[str] = set()
+        for typ in declared:
+            typ = " ".join(typ.split())
+            if re.fullmatch(r"[A-Za-z_]\w*", typ):
+                rhs = type_rhs.get(typ, "")
+                rhs = " ".join(rhs.split())
+                if not re.match(
+                    r"(?:<-\s*)?chan\s+", rhs
+                ):
+                    return None
+                typ = rhs
+            if typ.startswith("chan<-"):
+                return None
+            received = re.fullmatch(
+                r"(?:<-\s*)?chan\s+"
+                r"(\*?\s*(?:struct\s*\{.*\}"
+                r"|[A-Za-z_][\w.]*))",
+                typ,
+            )
+            if received is None:
+                return None
+            element = received.group(1).strip()
+            element = element.lstrip("*").strip()
+            if "." in element.split("{")[0]:
+                return None
+            elements.add(element)
+        if len(elements) != 1:
+            return None
+        element = next(iter(elements))
+        if element.startswith("struct"):
+            return field_names(
+                element[len("struct"):].strip()[1:-1]
+            )
+        fields = struct_fields.get(element)
+        return fields if fields else None
+
     def channel_fields(
         channel: str, before: str
     ) -> set[str] | None:
@@ -17895,42 +18037,124 @@ def _go_collapse_assigned_field_chain(
                     pattern, text
                 )
             )
-        if not declared:
+        return carried_fields(declared)
+
+    def helper_channel_fields(
+        receiver: str | None,
+        helper: str,
+        before: str,
+    ) -> set[str] | None:
+        """The fields of the struct a channel a
+        helper, method, closure or func-typed
+        name is declared handing back
+        carries, or None when it is unknown,
+        shadowed, conflicting, send-only or
+        carries another package's or a
+        non-struct value."""
+        for shadow in re.finditer(
+            r"(?<![\w.])" + re.escape(helper)
+            + r"\s*(?::=|=(?!=))\s*(\S+)",
+            before,
+        ):
+            if not shadow.group(1).startswith(
+                "func"
+            ):
+                return None
+        if re.search(
+            r"[(,]\s*" + re.escape(helper)
+            + r"\s+(?!func\b)[*\[A-Za-z_]",
+            text,
+        ):
             return None
-        elements: set[str] = set()
-        for typ in declared:
-            if re.fullmatch(r"[A-Za-z_]\w*", typ):
-                rhs = type_rhs.get(typ, "")
-                rhs = " ".join(rhs.split())
-                if not re.match(
-                    r"(?:<-\s*)?chan\s+", rhs
-                ):
-                    return None
-                typ = rhs
-            if typ.startswith("chan<-"):
-                return None
-            received = re.fullmatch(
-                r"(?:<-\s*)?chan\s+"
-                r"(\*?\s*(?:struct\s*\{.*\}"
-                r"|[A-Za-z_][\w.]*))",
-                typ,
+        params = (
+            r"\((?:[^()]|\([^()]*\))*\)"
+        )
+        chan_type = (
+            r"((?:<-\s*)?chan\s+"
+            r"(?:\*\s*)?(?:struct\s*\{[^{}]*\}"
+            r"|[A-Za-z_][\w.]*)"
+            r"|chan<-\s*(?:\*\s*)?"
+            r"[A-Za-z_][\w.]*"
+            r"|[A-Za-z_]\w*)"
+        )
+        result = (
+            r"\s*(?:" + chan_type
+            + r"\s*(?:\{|$|[\n;) }])"
+            r"|\(\s*(?:(?!chan\b)[A-Za-z_]\w*\s+)?"
+            + chan_type + r"\s*\))"
+        )
+        returns: set[str] = set()
+        if receiver is None:
+            patterns = (
+                r"\bfunc\s+"
+                + re.escape(helper)
+                + r"\s*(?:\[[^\]]*\])?\s*"
+                + params + result,
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s+func\s*" + params
+                + result,
             )
-            if received is None:
-                return None
-            element = received.group(1).strip()
-            element = element.lstrip("*").strip()
-            if "." in element.split("{")[0]:
-                return None
-            elements.add(element)
-        if len(elements) != 1:
-            return None
-        element = next(iter(elements))
-        if element.startswith("struct"):
-            return field_names(
-                element[len("struct"):].strip()[1:-1]
+            closure = re.finditer(
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s*(?::=|=(?!=))\s*func\s*"
+                + params + result,
+                before,
             )
-        fields = struct_fields.get(element)
-        return fields if fields else None
+            returns.update(
+                match.group(1) or match.group(2)
+                for match in closure
+            )
+        else:
+            patterns = (
+                r"\bfunc\s*\([^()]*\)\s*"
+                + re.escape(helper)
+                + r"\s*" + params + result,
+                r"(?<![\w.])"
+                + re.escape(helper)
+                + r"\s+func\s*" + params
+                + result,
+            )
+        for pattern in patterns:
+            returns.update(
+                match.group(1) or match.group(2)
+                for match in re.finditer(
+                    pattern, text
+                )
+            )
+        return carried_fields({
+            " ".join(value.split())
+            for value in returns
+            if value
+        })
+
+    def receiver_ok(
+        receiver: str, before: str
+    ) -> bool:
+        return not (
+            re.search(
+                r"(?<![\w.])"
+                + re.escape(receiver)
+                + r"\s*(?:,[^=\n]*)?:="
+                r"|(?<![\w.])"
+                + re.escape(receiver)
+                + r"\s*=(?!=)",
+                before,
+            )
+            or not re.search(
+                r"(?<![\w.])var\s+"
+                + re.escape(receiver) + r"\b"
+                r"|[(,]\s*"
+                + re.escape(receiver)
+                + r"\s+\*?[A-Za-z_]"
+                r"|(?m:^[ \t]*"
+                + re.escape(receiver)
+                + r"\s+\*?[A-Za-z_][\w.]*"
+                r"\s*(?:$|[\n;)]))",
+                text,
+            )
+        )
 
     injections: list[tuple[int, str]] = []
     for match, segments, helper, deref in candidates:
@@ -17947,6 +18171,44 @@ def _go_collapse_assigned_field_chain(
             if segments[0][1:] not in carried:
                 continue
             base = None
+        elif helper is not None and helper[0] == "fieldchan":
+            path = helper[2]
+            if any(
+                field not in field_types
+                for field in path[:-1]
+            ):
+                continue
+            carried = carried_fields(
+                field_types.get(path[-1], set())
+            )
+            if carried is None:
+                continue
+            if segments[0][1:] not in carried:
+                continue
+            if any(
+                re.search(
+                    r"\.\s*" + re.escape(field)
+                    + r"\s*=(?!=)",
+                    before,
+                )
+                for field in path
+            ):
+                continue
+            base = helper[1]
+        elif helper is not None and helper[0] == "helperchan":
+            receiver, helper_name = helper[1], helper[2]
+            carried = helper_channel_fields(
+                receiver, helper_name, before
+            )
+            if carried is None:
+                continue
+            if segments[0][1:] not in carried:
+                continue
+            if receiver is not None and not receiver_ok(
+                receiver, before
+            ):
+                continue
+            base = None
         elif helper is not None:
             receiver, helper_name = helper
             returned_fields = helper_return_type(
@@ -17957,28 +18219,8 @@ def _go_collapse_assigned_field_chain(
                 continue
             if segments[0][1:] not in returned_fields:
                 continue
-            if receiver is not None and (
-                re.search(
-                    r"(?<![\w.])"
-                    + re.escape(receiver)
-                    + r"\s*(?:,[^=\n]*)?:="
-                    r"|(?<![\w.])"
-                    + re.escape(receiver)
-                    + r"\s*=(?!=)",
-                    before,
-                )
-                or not re.search(
-                    r"(?<![\w.])var\s+"
-                    + re.escape(receiver) + r"\b"
-                    r"|[(,]\s*"
-                    + re.escape(receiver)
-                    + r"\s+\*?[A-Za-z_]"
-                    r"|(?m:^[ \t]*"
-                    + re.escape(receiver)
-                    + r"\s+\*?[A-Za-z_][\w.]*"
-                    r"\s*(?:$|[\n;)]))",
-                    text,
-                )
+            if receiver is not None and not receiver_ok(
+                receiver, before
             ):
                 continue
             base = None
