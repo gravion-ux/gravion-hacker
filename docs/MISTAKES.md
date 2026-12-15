@@ -7821,3 +7821,97 @@ field.
 Rule: who chooses the target decides the
 finding, not whether one more index stands
 between the element's field and the sink.
+
+## 2026-12-15 — Channel direct sink audited clean
+
+A field off one element of a field of a
+value received from a channel seeded
+nothing straight at the sink, so
+`(<-ch).P[0].Q.Get(v)` with ch declared
+chan S reached a request-named target
+clean, while assigning that chain first
+flagged; the direct-sink shapes read a
+helper result, but not a received value.
+
+- Rejected: `var ch chan S` with
+  `(<-ch).P[0].Q.Get(v)` after a request
+  read reported nothing; the receive-only,
+  pointer-element, named-channel,
+  parameter, grouped, multi-name, make,
+  anonymous-struct, map, array, client,
+  dialer, named-collection,
+  pointer-element-field, slice-ahead,
+  argument, multiline, semicolon and
+  spaced spellings seeded nothing the
+  same way.
+- Corrected: the chain reads as the
+  assigned spelling it hands over, typed
+  by the channel's declared element
+  struct and each field type the structs
+  declare, only where the channel stands
+  declared carrying that struct, so each
+  spelling flags while an unknown,
+  shadowed or conflicting channel, a
+  send-only channel, another package's
+  element, an element struct without the
+  field, a scalar, conflicting or missing
+  field, another package's field, a
+  wrong-family method, a fixed target
+  and a sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_chan_direct_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the received chain
+was assigned a name before the sink.
+
+## 2026-12-15 — Field-channel direct sink audited clean
+
+A field off one element of a field of a
+value received from a channel held in a
+field seeded nothing straight at the
+sink, so `(<-s.Ch).P[0].Q.Get(v)` with Ch
+declared chan S reached a request-named
+target clean, while assigning that chain
+first and the same chain off a bare
+channel flagged; the direct-sink shapes
+read a bare channel, but not a channel
+held in a field.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `(<-s.Ch).P[0].Q.Get(v)` after a
+  request read reported nothing; the
+  receive-only, pointer-element,
+  parameter, pointer-holder, grouped,
+  multi-name, named-channel,
+  anonymous-struct, map, array, client,
+  dialer, named-collection,
+  pointer-element-field, slice-ahead,
+  argument, multiline, semicolon, spaced,
+  nested, embedded, multi-field, tagged
+  and alias spellings seeded nothing the
+  same way.
+- Corrected: the chain reads as the
+  assigned spelling it hands over, typed
+  by the field's declared channel type,
+  the element struct it carries and each
+  field type the structs declare, only
+  where that field stands declared
+  carrying that struct, so each spelling
+  flags while an unknown or shadowed
+  holder, a send-only, scalar or
+  non-channel field, another package's
+  element, an unknown or missing field,
+  a conflicting channel or field, an
+  element struct without the field, a
+  scalar or another package's field, a
+  channel field reassigned before the
+  sink, a wrong-family method, a fixed
+  target and a sink spelled in a comment
+  or a string stay clean. Pinned by
+  `test_source_go_field_channel_direct_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the channel holding
+the chain sat in a field or was assigned
+a name before the sink.

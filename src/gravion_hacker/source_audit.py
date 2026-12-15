@@ -17195,6 +17195,188 @@ def _go_collapse_struct_field_nested(text: str) -> str:
     return text
 
 
+def _go_is_slice_segment(segment: str) -> bool:
+    return re.fullmatch(
+        r"\[\s*[^:\[\]{}]*:[^:\[\]{}]*"
+        r"(?::[^:\[\]{}]*)?\]",
+        segment,
+    ) is not None
+
+
+def _go_sink_in_comment_or_string(
+    text: str, pos: int,
+) -> bool:
+    """A sink spelled inside a string or a
+    comment on its line, inside a raw string
+    or inside a block comment is not a sink."""
+    line_start = text.rfind("\n", 0, pos) + 1
+    prefix = text[line_start:pos]
+    quote = None
+    escaped = False
+    index = 0
+    while index < len(prefix):
+        char = prefix[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+        elif char == "/" \
+                and prefix[index:index + 2] == "//":
+            return True
+        index += 1
+    if quote is not None:
+        return True
+    before = text[:pos]
+    if before.count("`") % 2:
+        return True
+    return before.rfind("/*") > before.rfind("*/")
+
+
+def _go_collapse_chan_direct_sink(text: str) -> str:
+    """Read a field off one element of a field
+    of a value received from a channel
+    straight at the sink — (<-ch).P[0].Q.Get(v)
+    with ch declared chan S, and the same
+    chain off a channel held in a field,
+    (<-s.Ch).P[0].Q.Get(v) with Ch declared
+    chan S on the holder — as the assigned
+    spelling it hands over: assigning that
+    chain first already seeds, typed by the
+    channel's declared element struct and
+    each field type the structs declare, so
+    only the direct sink spelling audited
+    clean. The peeled name binds where the
+    sink stands, so a channel or holder
+    shadowed, a channel field reassigned or
+    a clean reassignment spelled ahead of
+    the sink on the same line still reads
+    exactly as the assigned spelling reads
+    it, and an unknown, conflicting or
+    send-only channel, another package's
+    element, a scalar, conflicting or
+    missing field, a wrong-family method, a
+    fixed target and a sink spelled in a
+    comment or a string stay clean the same
+    way."""
+    if "<-" not in text or (
+        ".Get(" not in text and ".Dial" not in text
+        and ".Lookup" not in text
+        and ".Post" not in text
+        and ".Head(" not in text
+    ):
+        return text
+    pattern = re.compile(
+        r"\(\s*<-\s*"
+        r"([A-Za-z_]\w*"
+        r"(?:\s*\.\s*[A-Za-z_]\w*)*)"
+        r"\s*\)"
+        r"((?:\s*\.\s*[A-Za-z_]\w*"
+        r"|\s*\[[^\]]*\]){1,})"
+        r"\s*\.(Get|Post|Head|PostForm"
+        r"|DialContext|Dial"
+        r"|LookupHost|LookupIPAddr|LookupAddr"
+        r"|LookupCNAME|LookupMX|LookupNS|LookupTXT"
+        r"|LookupSRV|LookupPort)\s*\("
+    )
+    rewrites: list[tuple[int, int, str]] = []
+    counter = 0
+    for match in pattern.finditer(text):
+        segments = re.findall(
+            r"\.[A-Za-z_]\w*|\[[^\]]*\]",
+            match.group(2),
+        )
+        core = [
+            segment for segment in segments
+            if not _go_is_slice_segment(segment)
+        ]
+        if not (
+            len(core) == 3
+            and core[0].startswith(".")
+            and core[1].startswith("[")
+            and core[2].startswith(".")
+        ):
+            continue
+        if _go_sink_in_comment_or_string(
+            text, match.start()
+        ):
+            continue
+        while True:
+            peeled = f"chanSink{counter}"
+            counter += 1
+            if re.search(
+                r"\b" + peeled + r"\b", text
+            ) is None:
+                break
+        declaration = (
+            peeled + " := (<-" + match.group(1)
+            + ")" + match.group(2)
+        )
+        # A sink riding inside a call argument
+        # binds the peeled name at the head of
+        # the enclosing statement, walking back
+        # over the lines its unclosed brackets
+        # span; a sink standing in statement
+        # position binds where it stands, so a
+        # shadow or reassignment spelled ahead
+        # of it on the same line still reads
+        # first.
+        def bracket_depth(segment: str) -> int:
+            return sum(
+                1 if char in "(["
+                else -1 if char in ")]" else 0
+                for char in re.sub(
+                    r'"(?:\\.|[^"\\])*"'
+                    r"|'(?:\\.|[^'\\])'"
+                    r"|`[^`]*`",
+                    '""',
+                    segment,
+                )
+            )
+
+        needed = max(0, bracket_depth(
+            text[:match.start()]
+        ))
+        head = text.rfind("\n", 0, match.start()) + 1
+        for _step in range(60):
+            if bracket_depth(
+                text[head:match.start()]
+            ) >= needed or head <= 0:
+                break
+            head = text.rfind(
+                "\n", 0, head - 1
+            ) + 1
+        prefix = text[head:match.start()]
+        if prefix.strip() and "(" in prefix \
+                and ";" not in prefix:
+            indent = re.match(
+                r"[ \t]*", text[head:]
+            ).group(0)
+            rewrites.append((
+                head, head,
+                indent + declaration + "\n",
+            ))
+            rewrites.append((
+                match.start(), match.end(),
+                peeled + "." + match.group(3) + "(",
+            ))
+        else:
+            rewrites.append((
+                match.start(), match.end(),
+                declaration + "\n" + peeled + "."
+                + match.group(3) + "(",
+            ))
+    for start, end, replacement in sorted(
+        rewrites, reverse=True
+    ):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
 def _go_collapse_assigned_field_chain(
     text: str,
 ) -> str:
@@ -17362,12 +17544,7 @@ def _go_collapse_assigned_field_chain(
     )
     candidates = []
 
-    def is_slice(segment):
-        return re.fullmatch(
-            r"\[\s*[^:\[\]{}]*:[^:\[\]{}]*"
-            r"(?::[^:\[\]{}]*)?\]",
-            segment,
-        ) is not None
+    is_slice = _go_is_slice_segment
 
     def helper_shape(segments):
         return (
@@ -19272,34 +19449,11 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         line_start = text.rfind(
             "\n", 0, match.start()
         ) + 1
-        prefix = text[line_start:match.start()]
-        quote = None
-        escaped = False
-        commented = False
-        index = 0
-        while index < len(prefix):
-            char = prefix[index]
-            if quote is not None:
-                if escaped:
-                    escaped = False
-                elif char == "\\" and quote != "`":
-                    escaped = True
-                elif char == quote:
-                    quote = None
-            elif char in "\"'`":
-                quote = char
-            elif char == "/" \
-                    and prefix[index:index + 2] == "//":
-                commented = True
-                break
-            index += 1
-        if quote is not None or commented:
+        if _go_sink_in_comment_or_string(
+            text, match.start()
+        ):
             continue
         before = text[:match.start()]
-        if before.count("`") % 2:
-            continue
-        if before.rfind("/*") > before.rfind("*/"):
-            continue
         # The peeled name binds at the head of
         # the enclosing statement: walk back over
         # the lines the unclosed call, index and
@@ -21257,6 +21411,7 @@ def _go_tainted_sink_findings(text: str, *, source: str) -> list[Finding]:
     text = _go_collapse_package_var_indexed(text)
     text = _go_collapse_struct_field_nested(text)
     text = _go_collapse_slice_chain(text)
+    text = _go_collapse_chan_direct_sink(text)
     text = _go_collapse_assigned_field_chain(text)
     text = _go_collapse_deep_index_sink(text)
     text = _go_collapse_range_deep_var(text)
