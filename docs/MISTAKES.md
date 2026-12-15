@@ -8344,3 +8344,169 @@ Rule: who chooses the target decides
 the finding, not whether the second
 field came off a received value or a
 held base.
+
+## 2026-12-15 — Channel field-field direct sink audited clean
+
+A second field off a field of a value
+received from a channel seeded nothing
+straight at the sink, so
+`(<-ch).P.Q.Get(v)` with ch declared
+chan S and Q Getter on the nested
+struct reached a request-named target
+clean, while assigning that second
+field first flagged and the bare field
+and longer chain off the received
+value straight at the sink flagged; the
+direct-sink shapes read the bare field
+or a field, an index and another
+field, but not a second field alone.
+
+- Rejected: `var ch chan S` with
+  `(<-ch).P.Q.Get(v)` after a request
+  read reported nothing; the receive-
+  only, pointer-element, parameter,
+  grouped, multi-name, named-channel,
+  make, anonymous-struct, client,
+  dialer, poster, header, pointer-
+  nested, pointer-field, tagged,
+  multi-field, argument, multiline,
+  semicolon and spaced spellings
+  seeded nothing the same way.
+- Corrected: the second field reads
+  straight at the sink as the assigned
+  spelling it hands over, typed by the
+  channel's declared element struct
+  and each field type the structs
+  declare, only where that channel
+  stands declared carrying that
+  struct, so each spelling flags while
+  an unknown, shadowed, conflicting or
+  reassigned channel, a send-only
+  channel, another package's element,
+  an element struct without the field,
+  a missing, conflicting, scalar or
+  another package's field, a wrong-
+  family method, a fixed target and a
+  sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_chan_field_field_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the second
+field was assigned first or read
+straight at the sink.
+
+## 2026-12-15 — Field-channel element assigned audited clean
+
+One element off a field of a value
+received from a channel held in a
+field seeded nothing once assigned, so
+`row := (<-s.Ch).P[0]` with Ch declared
+chan S on the holder and P []Getter
+then `row.Get(v)` reached a request-
+named target clean, while the same
+element off a bare channel flagged and
+the bare field and longer chain off
+the field-channel received value
+assigned flagged; the assigned-receive
+shapes read the bare field or a field,
+an index and another field, but not
+one element alone.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `row := (<-s.Ch).P[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, parameter, pointer-
+  holder, grouped, multi-name, named-
+  channel, anonymous-struct, map,
+  array, client, dialer, named-
+  collection, pointer-field, slice-
+  ahead, nested-collection, tagged,
+  multi-field, var, semicolon, spaced,
+  nested, embedded and alias spellings
+  seeded nothing the same way.
+- Corrected: the element reads as the
+  typed name assigning it hands over,
+  typed by the field's declared
+  channel element struct and the field
+  type that struct declares, only
+  where that holder and field stand
+  declared carrying that struct, so
+  each spelling flags while an unknown
+  or shadowed holder, a send-only,
+  scalar or non-channel field, another
+  package's element, an unknown or
+  missing field, a conflicting channel
+  or field, an element struct without
+  the field, a scalar or another
+  package's field, a channel field
+  reassigned before the copy, a clean
+  reassignment of the name, a wrong-
+  family method, a fixed target and a
+  sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_field_channel_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the element
+came off a value received from a bare
+channel or a channel held in a field.
+
+## 2026-12-15 — Field-channel field-field assigned audited clean
+
+A second field off a field of a value
+received from a channel held in a
+field seeded nothing once assigned, so
+`row := (<-s.Ch).P.Q` with Ch declared
+chan S on the holder and Q Getter on
+the nested struct then `row.Get(v)`
+reached a request-named target clean,
+while the same second field off a bare
+channel flagged and the bare field and
+longer chain off the field-channel
+received value assigned flagged; the
+assigned-receive shapes read the bare
+field or a field, an index and another
+field, but not a second field alone.
+
+- Rejected: `type Holder struct{ Ch chan S }`
+  with `row := (<-s.Ch).P.Q` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, parameter, pointer-
+  holder, grouped, multi-name, named-
+  channel, anonymous-struct, client,
+  dialer, collection-field, pointer-
+  nested, pointer-field, tagged,
+  multi-field, var, multiline,
+  semicolon, spaced, nested, embedded
+  and alias spellings seeded nothing
+  the same way.
+- Corrected: the second field reads as
+  the typed name assigning it hands
+  over, typed by the field's declared
+  channel element struct and each
+  field type the structs declare, only
+  where that holder and field stand
+  declared carrying that struct, so
+  each spelling flags while an unknown
+  or shadowed holder, a send-only,
+  scalar or non-channel field, another
+  package's element, an unknown or
+  missing field, a conflicting channel
+  or field, an element struct without
+  the field, a scalar or another
+  package's field, a channel field
+  reassigned before the copy, a clean
+  reassignment of the name, a wrong-
+  family method, a fixed target and a
+  sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_field_channel_field_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the second
+field came off a value received from a
+bare channel or a channel held in a
+field.
