@@ -17203,11 +17203,14 @@ def _go_is_slice_segment(segment: str) -> bool:
     ) is not None
 
 
-def _go_chan_chain_shape(core, bare=False):
+def _go_chan_chain_shape(core, bare=False, pair=False):
     """A received-value chain reads as a field,
     an index into it and a field off the
     element, or — where the bare spelling is
-    allowed — as the bare field alone."""
+    allowed — as the bare field alone, or —
+    where the pair spelling is allowed — as
+    one element off that field or a second
+    field off it."""
     return (
         len(core) == 3
         and core[0].startswith(".")
@@ -17217,6 +17220,11 @@ def _go_chan_chain_shape(core, bare=False):
         bare
         and len(core) == 1
         and core[0].startswith(".")
+    ) or (
+        pair
+        and len(core) == 2
+        and core[0].startswith(".")
+        and core[1][:1] in ("[", ".")
     )
 
 
@@ -17618,7 +17626,23 @@ def _go_collapse_assigned_field_chain(
     conflicting channel, holder or
     helper, a send-only channel and
     another package's element stay
-    clean."""
+    clean. One element off that field
+    of a received value — row :=
+    (<-ch).P[0] with P []Getter — and
+    a second field off it — row :=
+    (<-ch).P.Q with Q Getter on the
+    nested struct — read the same:
+    both spellings off a held base and
+    the bare field and longer chain off
+    the received value already seed, so
+    those assigned receives were the
+    odd ones out. Only a channel
+    declared carrying the struct the
+    first field sits on reads this
+    way; an unknown, shadowed or
+    conflicting channel, a send-only
+    channel and another package's
+    element stay clean."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17812,7 +17836,9 @@ def _go_collapse_assigned_field_chain(
             segment for segment in segments
             if not is_slice(segment)
         ]
-        if not _go_chan_chain_shape(core, bare=True):
+        if not _go_chan_chain_shape(
+            core, bare=True, pair=True
+        ):
             continue
         candidates.append((
             match, segments,
