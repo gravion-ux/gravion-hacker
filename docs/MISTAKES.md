@@ -7735,3 +7735,89 @@ but not a channel handed back by a call.
 Rule: who chooses the target decides the
 finding, not whether the channel holding
 the chain was handed back by a call.
+
+## 2026-12-15 — Closure bare field sink audited clean
+
+A bare field off a closure or func-typed
+result seeded nothing straight at the sink,
+so `mk().Q.Get(v)` with mk assigned a func
+literal or declared `func() S` reached a
+request-named target clean, while the same
+field off a declared helper and assigning
+it first flagged; the deep-index peel only
+read helpers a func declaration spells, not
+a callable a literal or a func type
+declares.
+
+- Rejected: `mk := func() S { return S{} }`
+  with `mk().Q.Get(v)` after a request read
+  reported nothing; the var, grouped,
+  multi-name, pointer, nested, argument,
+  named-result, parenthesised-result,
+  anonymous-struct, client, dialer,
+  struct-field, tagged, parameter,
+  argument-position, parenthesised,
+  multiline, semicolon and spaced
+  spellings seeded nothing the same way.
+- Corrected: the bare field peels typed by
+  the result the closure or func-typed
+  declaration spells, only where that
+  declaration stands, so each spelling
+  flags while an unknown, shadowed,
+  reassigned or conflicting callable, a
+  scalar, conflicting or missing field,
+  another package's field, a reassigned
+  field, a multi-value or func result, a
+  wrong-family method, a fixed target and
+  a sink spelled in a comment or a string
+  stay clean. Pinned by
+  `test_source_go_closure_bare_field_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the callable handing
+back the field was spelled as a literal, a
+func type or a declaration.
+
+## 2026-12-15 — Assigned element-field index audited clean
+
+One element off a field of an element of a
+second field seeded nothing once assigned,
+so `row := mk().P.Q[0].R[0]` then
+`row.Get(v)` reached a request-named
+target clean, while the chain straight at
+the sink flagged; the assigned-chain shapes
+read a field, a field, an index and a
+field, but not a further index off that
+field.
+
+- Rejected: `func mk() S` with
+  `row := mk().P.Q[0].R[0]` and `row.Get(v)`
+  after a request read reported nothing;
+  the held-base, pointer, dereferenced,
+  method, closure, func-typed,
+  func-typed-field, parameter, generic,
+  argument, named-result,
+  anonymous-struct, map, array, client,
+  dialer, named-collection,
+  pointer-element, slice-ahead, var,
+  grouped, multiline, semicolon and
+  spaced spellings seeded nothing the
+  same way.
+- Corrected: the chain peels segment by
+  segment, typed by each field type the
+  structs declare and each index it reads,
+  so each spelling flags while an unknown,
+  shadowed or conflicting helper or held
+  base, a source field reassigned before
+  the copy, a scalar, conflicting, missing
+  or another package's field,
+  dereferencing a plain result, a clean
+  reassignment of the name, a
+  wrong-family method, a fixed target and
+  a sink spelled in a comment stay clean.
+  Pinned by
+  `test_source_go_assigned_element_field_index_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether one more index stands
+between the element's field and the sink.

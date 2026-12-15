@@ -17340,7 +17340,15 @@ def _go_collapse_assigned_field_chain(
     shadowed or conflicting holder,
     field or helper, a send-only
     channel and another package's
-    element stay clean."""
+    element stay clean. One element off
+    a field of an element of a second
+    field — row := mk().P.Q[0].R[0] with
+    R []Getter on the element struct,
+    off a held base too — dereferenced
+    or not, reads the same: the chain
+    straight at the sink already seeds,
+    so the assigned spelling was the
+    odd one out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17411,6 +17419,13 @@ def _go_collapse_assigned_field_chain(
             and segments[2].startswith(".")
             and segments[3].startswith("[")
             and segments[4].startswith(".")
+        ) or (
+            len(segments) == 5
+            and segments[0].startswith(".")
+            and segments[1].startswith(".")
+            and segments[2].startswith("[")
+            and segments[3].startswith(".")
+            and segments[4].startswith("[")
         )
     for match in assign_re.finditer(text):
         segments = re.findall(
@@ -18676,7 +18691,18 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     field off a held base and assigning it
     first already seed, so the helper field
     straight at the sink was the odd one
-    out."""
+    out. The same bare field off a closure
+    or func-typed name — mk().Q.Get(v)
+    with mk assigned a func literal or
+    declared func() S as a var, parameter
+    or struct field — peels the same way,
+    typed by the result that declaration
+    spells: assigning that field first
+    already seeds, so only the direct
+    sink spelling audited clean. A name
+    shadowed, reassigned away from the
+    literal or declared with conflicting
+    results stays clean the same way."""
     if ".Get(" not in text and ".Dial" not in text \
             and ".Lookup" not in text \
             and ".Post" not in text \
@@ -18720,6 +18746,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     # name shadowed by a local, a package var or
     # a parameter is not the declared helper.
     helper_returns: dict[str, set[str]] = {}
+    plain_declared: set[str] = set()
     for decl in re.finditer(
         r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"
         r"\s*(?:\[[^\]]*\])?\s*\(",
@@ -18750,6 +18777,158 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         helper_returns.setdefault(
             decl.group(1), set()
         ).add(" ".join(result.split()))
+        plain_declared.add(decl.group(1))
+
+    # A closure or func-typed name hands
+    # back the result its declaration
+    # spells exactly as a declared helper
+    # does — mk := func() S, var mk
+    # func() S, a parameter or a struct
+    # field spelled the same — so those
+    # names join the helpers by that
+    # result; a type declaration names a
+    # type, not a callable, and stays out.
+    struct_spans: list[tuple[int, int]] = []
+    struct_bodies: list[str] = []
+    for struct in re.finditer(
+        r"\bstruct\s*\{", text
+    ):
+        span = _go_balanced(
+            text, struct.end() - 1, "{", "}"
+        )
+        if not span.endswith("}"):
+            continue
+        struct_spans.append((
+            struct.end(),
+            struct.end() + len(span) - 1,
+        ))
+        struct_bodies.append(span[1:-1])
+
+    def declared_result(pos: int) -> str | None:
+        rest = text[pos:pos + 400]
+        anon = re.match(
+            r"\s*(\()?\s*"
+            r"(?:[A-Za-z_]\w*\s+)?"
+            r"(\*?)\s*struct\s*\{",
+            rest,
+        )
+        if anon is not None:
+            brace = pos + anon.end() - 1
+            span = _go_balanced(
+                text, brace, "{", "}"
+            )
+            if not span.endswith("}"):
+                return None
+            after = text[brace + len(span):]
+            if anon.group(1):
+                closing = re.match(
+                    r"\s*\)", after
+                )
+                if closing is None:
+                    return None
+                after = after[closing.end():]
+            if after and not re.match(
+                r"\s*(?:\{|$|[\n;)}=,`])",
+                after,
+            ):
+                return None
+            return anon.group(2) + "struct " + (
+                " ".join(span.split())
+            )
+        type_token = (
+            r"(\*?\s*(?:\[\s*\d*\s*\]\s*"
+            r"|map\s*\[[^\]]*\]\s*"
+            r"|chan\s+|<-chan\s+"
+            r"|chan<-\s+|\.\.\.\s*)*"
+            r"\*?\s*[A-Za-z_][\w.]*)"
+        )
+        match = re.match(
+            r"\s*(?:\(\s*"
+            r"(?:[A-Za-z_]\w*\s+)?"
+            + type_token
+            + r"\s*\)|"
+            + type_token
+            + r"\s*(?:\{|$|[\n;)}=,`]))",
+            rest,
+        )
+        if match is None:
+            return None
+        result = match.group(1) or match.group(2)
+        if re.sub(
+            r"\s+", "", result
+        ).lstrip("*") in (
+            "chan", "func", "interface",
+            "map", "struct",
+        ):
+            return None
+        return result
+
+    callable_declared: set[str] = set()
+    field_declared: set[str] = set()
+
+    def add_callable(
+        names: list[str], pos: int,
+        field: bool = False,
+    ) -> None:
+        result = declared_result(pos)
+        if result is None:
+            return
+        for name in names:
+            helper_returns.setdefault(
+                name, set()
+            ).add(" ".join(result.split()))
+            callable_declared.add(name)
+            if field:
+                field_declared.add(name)
+
+    for decl in re.finditer(
+        r"(?<![\w.])([A-Za-z_]\w*)"
+        r"\s*(?::=|=(?!=))\s*func\s*\(",
+        text,
+    ):
+        if re.search(
+            r"\btype\s*$", text[:decl.start()]
+        ):
+            continue
+        balanced = _go_balanced_parens(
+            text, decl.end()
+        )
+        if balanced is not None:
+            add_callable(
+                [decl.group(1)], balanced[1]
+            )
+    for decl in re.finditer(
+        r"(?<![\w.])([A-Za-z_]\w*"
+        r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+        r"\s+func\s*\(",
+        text,
+    ):
+        if re.search(
+            r"\btype\s*$", text[:decl.start()]
+        ):
+            continue
+        names = [
+            name.strip()
+            for name in decl.group(1).split(",")
+        ]
+        if any(name in (
+            "chan", "func", "interface",
+            "map", "return", "struct",
+            "type", "var",
+        ) for name in names):
+            continue
+        balanced = _go_balanced_parens(
+            text, decl.end()
+        )
+        if balanced is not None:
+            add_callable(
+                names, balanced[1],
+                field=any(
+                    start <= decl.start() < end
+                    for start, end
+                    in struct_spans
+                ),
+            )
     helpers = {
         name: next(iter(results))
         for name, results in helper_returns.items()
@@ -18757,20 +18936,86 @@ def _go_collapse_deep_index_sink(text: str) -> str:
     }
     shadowed_helpers: set[str] = set()
     for name in helpers:
-        if re.search(
-            r"(?<![\w.])" + re.escape(name)
-            + r"\s*:=|(?<![\w.])var\s+"
-            + re.escape(name) + r"\b",
+        quoted = re.escape(name)
+        shadowed = False
+        # A fresh literal shadowing the name
+        # is not the declared callable; a
+        # closure spelled the same way is.
+        for assign in re.finditer(
+            r"(?<![\w.])" + quoted
+            + r"\s*:=\s*(\S+)",
             text,
         ):
+            if not assign.group(1).startswith(
+                "func"
+            ):
+                shadowed = True
+        for var_decl in re.finditer(
+            r"(?<![\w.])var\s+(?:\(\s*)?"
+            + quoted + r"\b([^\n;]*)",
+            text,
+        ):
+            rest = var_decl.group(1).strip()
+            if not (
+                re.match(
+                    r"(?:,\s*[A-Za-z_]\w*)*"
+                    r"\s+func\b",
+                    rest,
+                )
+                or rest.startswith("func")
+                or re.match(
+                    r"=\s*func\b", rest
+                )
+            ):
+                shadowed = True
+        if name in callable_declared:
+            # Reassigning the callable away
+            # from a literal hands over
+            # nothing the declaration spells.
+            for assign in re.finditer(
+                r"(?<![\w.])" + quoted
+                + r"\s*=(?!=)\s*(\S+)",
+                text,
+            ):
+                if not assign.group(
+                    1
+                ).startswith("func"):
+                    shadowed = True
+            if name in field_declared \
+                    and name not in plain_declared:
+                for assign in re.finditer(
+                    r"\.\s*" + quoted
+                    + r"\s*=(?!=)\s*(\S+)",
+                    text,
+                ):
+                    if not assign.group(
+                        1
+                    ).startswith("func"):
+                        shadowed = True
+        if shadowed:
             shadowed_helpers.add(name)
     for start, end in _go_func_param_lists(text):
-        for names, _typ, _t0, _t1 in (
+        for names, typ, _t0, _t1 in (
             _go_param_groups(text, start, end)
         ):
+            # A func-typed parameter is the
+            # declaration itself, typed by
+            # its result above, unless a
+            # declared helper of the same
+            # name stands behind it: then
+            # the parameter shadows that
+            # helper the way any other
+            # parameter does.
+            func_typed = typ.lstrip().startswith(
+                "func"
+            )
             shadowed_helpers.update(
                 name for name in names
                 if name in helpers
+                and (
+                    not func_typed
+                    or name in plain_declared
+                )
             )
 
     def stripped(segment: str) -> str:
@@ -18817,6 +19062,37 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         r"\*?\s*[A-Za-z_][\w.]*"
     )
 
+    def struct_field_types(
+        field: str,
+    ) -> set[str]:
+        # Every type a struct declares for
+        # one field name, read off the
+        # struct bodies collected above.
+        found: set[str] = set()
+        for body in struct_bodies:
+            for declaration in re.split(
+                r"[;\n]", body
+            ):
+                field_match = re.match(
+                    r"\s*([A-Za-z_]\w*"
+                    r"(?:\s*,\s*[A-Za-z_]\w*)*)"
+                    r"\s+(" + type_spelling + r")",
+                    declaration.strip(),
+                )
+                if field_match is None:
+                    continue
+                names = [
+                    name.strip()
+                    for name in field_match.group(
+                        1
+                    ).split(",")
+                ]
+                if field in names:
+                    found.add(" ".join(
+                        field_match.group(2).split()
+                    ))
+        return found
+
     def base_declared_type(base: str) -> str | None:
         root = base.split(".")[0].strip()
         # A shadow or a clean reassignment of
@@ -18836,40 +19112,9 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             return None
         found: set[str] = set()
         if "." in base:
-            field = base.rsplit(".", 1)[-1].strip()
-            for struct in re.finditer(
-                r"\bstruct\s*\{", text
-            ):
-                depth = 1
-                index = struct.end()
-                while index < len(text) and depth:
-                    if text[index] == "{":
-                        depth += 1
-                    elif text[index] == "}":
-                        depth -= 1
-                    index += 1
-                body = text[struct.end():index - 1]
-                for declaration in re.split(
-                    r"[;\n]", body
-                ):
-                    field_match = re.match(
-                        r"\s*([A-Za-z_]\w*"
-                        r"(?:\s*,\s*[A-Za-z_]\w*)*)"
-                        r"\s+(" + type_spelling + r")",
-                        declaration.strip(),
-                    )
-                    if field_match is None:
-                        continue
-                    names = [
-                        name.strip()
-                        for name in field_match.group(
-                            1
-                        ).split(",")
-                    ]
-                    if field in names:
-                        found.add(" ".join(
-                            field_match.group(2).split()
-                        ))
+            found = struct_field_types(
+                base.rsplit(".", 1)[-1].strip()
+            )
         else:
             for decl in re.finditer(
                 r"\bvar\s+(?:\(\s*)?"
@@ -18948,40 +19193,7 @@ def _go_collapse_deep_index_sink(text: str) -> str:
         # declaring that name agrees: a
         # conflicting or unknown field hands
         # over nothing rather than a guess.
-        found: set[str] = set()
-        for struct in re.finditer(
-            r"\bstruct\s*\{", text
-        ):
-            depth = 1
-            index = struct.end()
-            while index < len(text) and depth:
-                if text[index] == "{":
-                    depth += 1
-                elif text[index] == "}":
-                    depth -= 1
-                index += 1
-            body = text[struct.end():index - 1]
-            for declaration in re.split(
-                r"[;\n]", body
-            ):
-                field_match = re.match(
-                    r"\s*([A-Za-z_]\w*"
-                    r"(?:\s*,\s*[A-Za-z_]\w*)*)"
-                    r"\s+(" + type_spelling + r")",
-                    declaration.strip(),
-                )
-                if field_match is None:
-                    continue
-                names = [
-                    name.strip()
-                    for name in field_match.group(
-                        1
-                    ).split(",")
-                ]
-                if field in names:
-                    found.add(" ".join(
-                        field_match.group(2).split()
-                    ))
+        found = struct_field_types(field)
         if len(found) != 1:
             return None
         return next(iter(found))
