@@ -17243,6 +17243,20 @@ def _go_chan_chain_shape(
     field_field_element_element_field_element=False,
     field_element_field_element_field_element=False,
     field_element_element_field_field=False,
+    field_field_element_field_element_field_element_field=False,
+    field_field_element_field_field_element_field=False,
+    field_element_field_field_field_element_field=False,
+    field_field_field_field_field_element_field=False,
+    field_field_element_element_field_element_field=False,
+    field_element_field_element_field_element_field=False,
+    field_element_element_field_field_element=False,
+    field_element_element_field_field_field=False,
+    field_field_field_field_field=False,
+    field_field_field_element_element=False,
+    field_element_field_field_field=False,
+    field_element_element_field_element=False,
+    field_element_field_field=False,
+    field_field_field_field=False,
 ):
     """A received-value chain reads as a field,
     an index into it and a field off the
@@ -17286,7 +17300,13 @@ def _go_chan_chain_shape(
     one element off a field off one
     element of a field off one element,
     or a second field off a field off a
-    second element."""
+    second element, or — where those
+    spellings are allowed — as one of
+    the deeper field-and-element chains
+    the assigned callers name, or as a
+    second field off a field off one
+    element or a fourth field for the
+    direct sink."""
     shapes = [(".", "[", ".")]
     if field_field_element:
         shapes.append((".", ".", "["))
@@ -17334,6 +17354,34 @@ def _go_chan_chain_shape(
         shapes.append((".", "[", ".", "[", ".", "["))
     if field_element_element_field_field:
         shapes.append((".", "[", "[", ".", "."))
+    if field_field_element_field_element_field_element_field:
+        shapes.append((".", ".", "[", ".", "[", ".", "[", "."))
+    if field_field_element_field_field_element_field:
+        shapes.append((".", ".", "[", ".", ".", "[", "."))
+    if field_element_field_field_field_element_field:
+        shapes.append((".", "[", ".", ".", ".", "[", "."))
+    if field_field_field_field_field_element_field:
+        shapes.append((".", ".", ".", ".", ".", "[", "."))
+    if field_field_element_element_field_element_field:
+        shapes.append((".", ".", "[", "[", ".", "[", "."))
+    if field_element_field_element_field_element_field:
+        shapes.append((".", "[", ".", "[", ".", "[", "."))
+    if field_element_element_field_field_element:
+        shapes.append((".", "[", "[", ".", ".", "["))
+    if field_element_element_field_field_field:
+        shapes.append((".", "[", "[", ".", ".", "."))
+    if field_field_field_field_field:
+        shapes.append((".", ".", ".", ".", "."))
+    if field_field_field_element_element:
+        shapes.append((".", ".", ".", "[", "["))
+    if field_element_field_field_field:
+        shapes.append((".", "[", ".", ".", "."))
+    if field_element_element_field_element:
+        shapes.append((".", "[", "[", ".", "["))
+    if field_element_field_field:
+        shapes.append((".", "[", ".", "."))
+    if field_field_field_field:
+        shapes.append((".", ".", ".", "."))
     if bare:
         shapes.append((".",))
     if pair:
@@ -17470,6 +17518,20 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     chain first already seeds, so only
     the direct sink spelling audited
     clean, under the same declared-
+    carrier limits. A second field off
+    a field off a second element, a
+    second field off a field off one
+    element and a fourth field straight
+    at the sink —
+    (<-ch).P[0][0].Q.R.Get(v),
+    (<-ch).P[0].Q.R.Get(v) and
+    (<-ch).P.Q.R.S.Get(v), and the same
+    off a channel held in a field —
+    read the same: assigning each chain
+    first seeds, the latter two assigned
+    spellings now reading too, so only
+    the direct sink spellings audited
+    clean, under the same declared-
     carrier limits."""
     if (
         ".Get(" not in text and ".Dial" not in text
@@ -17522,6 +17584,9 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             field_element_field_element_field=True,
             field_field_element_field_field_field=True,
             field_field_element_field_element_field=True,
+            field_element_element_field_field=True,
+            field_element_field_field=True,
+            field_field_field_field=True,
         ):
             direct.append((
                 match,
@@ -18088,6 +18153,20 @@ def _go_collapse_assigned_field_chain(
             field_field_element_element_field_element=True,
             field_element_field_element_field_element=True,
             field_element_element_field_field=True,
+            field_field_element_field_element_field_element_field=True,
+            field_field_element_field_field_element_field=True,
+            field_element_field_field_field_element_field=True,
+            field_field_field_field_field_element_field=True,
+            field_field_element_element_field_element_field=True,
+            field_element_field_element_field_element_field=True,
+            field_element_element_field_field_element=True,
+            field_element_element_field_field_field=True,
+            field_field_field_field_field=True,
+            field_field_field_element_element=True,
+            field_element_field_field_field=True,
+            field_element_element_field_element=True,
+            field_element_field_field=True,
+            field_field_field_field=True,
         ):
             continue
         candidates.append((
@@ -18132,6 +18211,20 @@ def _go_collapse_assigned_field_chain(
             field_field_element_element_field_element=True,
             field_element_field_element_field_element=True,
             field_element_element_field_field=True,
+            field_field_element_field_element_field_element_field=True,
+            field_field_element_field_field_element_field=True,
+            field_element_field_field_field_element_field=True,
+            field_field_field_field_field_element_field=True,
+            field_field_element_element_field_element_field=True,
+            field_element_field_element_field_element_field=True,
+            field_element_element_field_field_element=True,
+            field_element_element_field_field_field=True,
+            field_field_field_field_field=True,
+            field_field_field_element_element=True,
+            field_element_field_field_field=True,
+            field_element_element_field_element=True,
+            field_element_field_field=True,
+            field_field_field_field=True,
         ):
             continue
         candidates.append((
@@ -18185,6 +18278,20 @@ def _go_collapse_assigned_field_chain(
             field_field_element_element_field_element=True,
             field_element_field_element_field_element=True,
             field_element_element_field_field=True,
+            field_field_element_field_element_field_element_field=True,
+            field_field_element_field_field_element_field=True,
+            field_element_field_field_field_element_field=True,
+            field_field_field_field_field_element_field=True,
+            field_field_element_element_field_element_field=True,
+            field_element_field_element_field_element_field=True,
+            field_element_element_field_field_element=True,
+            field_element_element_field_field_field=True,
+            field_field_field_field_field=True,
+            field_field_field_element_element=True,
+            field_element_field_field_field=True,
+            field_element_element_field_element=True,
+            field_element_field_field=True,
+            field_field_field_field=True,
         ):
             continue
         candidates.append((
