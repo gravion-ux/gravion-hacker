@@ -13062,7 +13062,7 @@ def _go_helper_method_value_collection_kinds(
         kinds: dict[
             str, tuple[tuple[str, str, bool], int] | None
         ] = {}
-        def scan_one(name, receiver, params, signature, body):
+        def scan_one(receiver, params, signature, body):
             scalar_kinds: dict[str, set[str]] = {}
             collection_kinds: dict[str, set[str]] = {}
             interface_methods: dict[str, frozenset] = {}
@@ -13773,7 +13773,7 @@ def _go_helper_method_value_collection_kinds(
             return found_result
 
         for declaration in declarations:
-            found_result = scan_one(*declaration)
+            found_result = scan_one(*declaration[1:])
             if found_result is None:
                 continue
             name = declaration[0]
@@ -17228,6 +17228,11 @@ def _go_chan_chain_shape(
     field_field_field_element=False,
     field_element_field_element=False,
     field_field_element_field_field=False,
+    field_field_element_field_element=False,
+    field_field_element_element_field=False,
+    field_field_field_element_field=False,
+    field_element_field_element_field=False,
+    field_field_element_field_field_field=False,
 ):
     """A received-value chain reads as a field,
     an index into it and a field off the
@@ -17247,69 +17252,46 @@ def _go_chan_chain_shape(
     element off a third field, one
     element off a field off one element,
     or a second field off the element's
-    field."""
-    return (
-        len(core) == 3
-        and core[0].startswith(".")
-        and core[1].startswith("[")
-        and core[2].startswith(".")
-    ) or (
-        field_field_element
-        and len(core) == 3
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-        and core[2].startswith("[")
-    ) or (
-        field_field_element_field
-        and len(core) == 4
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-        and core[2].startswith("[")
-        and core[3].startswith(".")
-    ) or (
-        field_field_element_element
-        and len(core) == 4
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-        and core[2].startswith("[")
-        and core[3].startswith("[")
-    ) or (
-        field_field_field_element
-        and len(core) == 4
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-        and core[2].startswith(".")
-        and core[3].startswith("[")
-    ) or (
-        field_element_field_element
-        and len(core) == 4
-        and core[0].startswith(".")
-        and core[1].startswith("[")
-        and core[2].startswith(".")
-        and core[3].startswith("[")
-    ) or (
-        field_field_element_field_field
-        and len(core) == 5
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-        and core[2].startswith("[")
-        and core[3].startswith(".")
-        and core[4].startswith(".")
-    ) or (
-        bare
-        and len(core) == 1
-        and core[0].startswith(".")
-    ) or (
-        pair
-        and len(core) == 2
-        and core[0].startswith(".")
-        and core[1][:1] in ("[", ".")
-    ) or (
-        field_pair
-        and len(core) == 2
-        and core[0].startswith(".")
-        and core[1].startswith(".")
-    )
+    field, or — where those spellings are
+    allowed — as one element off the
+    element's field, a field off a second
+    element off the second field, a field
+    off one element of a third field, a
+    field off one element of a field off
+    one element, or a third field off the
+    element's field."""
+    shapes = [(".", "[", ".")]
+    if field_field_element:
+        shapes.append((".", ".", "["))
+    if field_field_element_field:
+        shapes.append((".", ".", "[", "."))
+    if field_field_element_element:
+        shapes.append((".", ".", "[", "["))
+    if field_field_field_element:
+        shapes.append((".", ".", ".", "["))
+    if field_element_field_element:
+        shapes.append((".", "[", ".", "["))
+    if field_field_element_field_field:
+        shapes.append((".", ".", "[", ".", "."))
+    if field_field_element_field_element:
+        shapes.append((".", ".", "[", ".", "["))
+    if field_field_element_element_field:
+        shapes.append((".", ".", "[", "[", "."))
+    if field_field_field_element_field:
+        shapes.append((".", ".", ".", "[", "."))
+    if field_element_field_element_field:
+        shapes.append((".", "[", ".", "[", "."))
+    if field_field_element_field_field_field:
+        shapes.append((".", ".", "[", ".", ".", "."))
+    if bare:
+        shapes.append((".",))
+    if pair:
+        shapes.append((".", "["))
+        shapes.append((".", "."))
+    if field_pair:
+        shapes.append((".", "."))
+    kinds = tuple(segment[:1] for segment in core)
+    return kinds in shapes
 
 
 def _go_sink_in_comment_or_string(
@@ -17403,7 +17385,16 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     another package's element or field, a
     wrong-family method, a fixed target
     and a sink spelled in a comment or a
-    string stay clean the same way."""
+    string stay clean the same way. A
+    second field off the element's field
+    straight at the sink —
+    (<-ch).P.Q[0].R.S.Get(v), and the same
+    off a channel held in a field,
+    (<-s.Ch).P.Q[0].R.S.Get(v) — reads the
+    same: assigning that chain first
+    already seeds, so only the direct
+    sink spelling audited clean, under
+    the same declared-carrier limits."""
     if (
         ".Get(" not in text and ".Dial" not in text
         and ".Lookup" not in text
@@ -17449,6 +17440,7 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
         )
         if _go_chan_chain_shape(
             core, bare=True, field_pair=True,
+            field_field_element_field_field=True,
         ):
             direct.append((
                 match,
@@ -17799,7 +17791,24 @@ def _go_collapse_assigned_field_chain(
     read the same under the same limits:
     each shorter assigned chain already
     seeds, so those assigned receives
-    were the odd ones out."""
+    were the odd ones out. One element
+    off the element's field — row :=
+    (<-ch).P.Q[0].R[0] — a field off a
+    second element off the second field
+    — row := (<-ch).P.Q[0][0].R — a
+    field off one element of a third
+    field — row := (<-ch).P.Q.R[0].S —
+    a field off one element of a field
+    off one element — row :=
+    (<-ch).P[0].Q[0].R — and a third
+    field off the element's field —
+    row := (<-ch).P.Q[0].R.S.T — the
+    same off a channel held in a field
+    and off a channel a helper hands
+    back, read the same under the same
+    limits: each shorter assigned chain
+    already seeds, so those assigned
+    receives were the odd ones out."""
     if "." not in text or "=" not in text:
         return text
     assign_re = re.compile(
@@ -17983,6 +17992,11 @@ def _go_collapse_assigned_field_chain(
             field_field_field_element=True,
             field_element_field_element=True,
             field_field_element_field_field=True,
+            field_field_element_field_element=True,
+            field_field_element_element_field=True,
+            field_field_field_element_field=True,
+            field_element_field_element_field=True,
+            field_field_element_field_field_field=True,
         ):
             continue
         candidates.append((
@@ -18012,6 +18026,11 @@ def _go_collapse_assigned_field_chain(
             field_field_field_element=True,
             field_element_field_element=True,
             field_field_element_field_field=True,
+            field_field_element_field_element=True,
+            field_field_element_element_field=True,
+            field_field_field_element_field=True,
+            field_element_field_element_field=True,
+            field_field_element_field_field_field=True,
         ):
             continue
         candidates.append((
@@ -18050,6 +18069,11 @@ def _go_collapse_assigned_field_chain(
             field_field_field_element=True,
             field_element_field_element=True,
             field_field_element_field_field=True,
+            field_field_element_field_element=True,
+            field_field_element_element_field=True,
+            field_field_field_element_field=True,
+            field_element_field_element_field=True,
+            field_field_element_field_field_field=True,
         ):
             continue
         candidates.append((

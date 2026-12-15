@@ -9236,3 +9236,263 @@ field came off a value received from a
 bare channel, a channel held in a
 field or a channel a helper hands
 back.
+
+## 2026-12-15 — Channel field-field-element-field-element assigned audited clean
+
+One element off the element's field of a
+value received from a channel, a channel
+held in a field or a channel a helper
+hands back seeded nothing once assigned,
+so `row := (<-ch).P.Q[0].R[0]` then
+`row.Get(v)` reached a request-named
+target clean, while each shorter
+assigned chain off the same received
+value flagged; the channel shapes read
+the shorter chains but not this one.
+
+- Rejected: `row := (<-ch).P.Q[0].R[0]`,
+  `row := (<-s.Ch).P.Q[0].R[0]` and
+  `row := (<-mk()).P.Q[0].R[0]` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the declared channel element
+  struct and each field type the
+  structs declare, only where that
+  carrier stands declared carrying that
+  struct, so each spelling flags while
+  an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_chan_field_field_element_field_element_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Channel field-field-element-element-field assigned audited clean
+
+A field off a second element off the
+second field of a value received from a
+channel, a channel held in a field or a
+channel a helper hands back seeded
+nothing once assigned, so `row :=
+(<-ch).P.Q[0][0].R` then `row.Get(v)`
+reached a request-named target clean,
+while each shorter assigned chain off
+the same received value flagged; the
+channel shapes read the shorter chains
+but not this one.
+
+- Rejected: `row := (<-ch).P.Q[0][0].R`,
+  `row := (<-s.Ch).P.Q[0][0].R` and
+  `row := (<-mk()).P.Q[0][0].R` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the declared channel element
+  struct and each field type the
+  structs declare, only where that
+  carrier stands declared carrying that
+  struct, so each spelling flags while
+  an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_chan_field_field_element_element_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Channel field-field-field-element-field assigned audited clean
+
+A field off one element of a third field
+of a value received from a channel, a
+channel held in a field or a channel a
+helper hands back seeded nothing once
+assigned, so `row := (<-ch).P.Q.R[0].S`
+then `row.Get(v)` reached a request-
+named target clean, while each shorter
+assigned chain off the same received
+value flagged; the channel shapes read
+the shorter chains but not this one.
+
+- Rejected: `row := (<-ch).P.Q.R[0].S`,
+  `row := (<-s.Ch).P.Q.R[0].S` and
+  `row := (<-mk()).P.Q.R[0].S` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the declared channel element
+  struct and each field type the
+  structs declare, only where that
+  carrier stands declared carrying that
+  struct, so each spelling flags while
+  an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_chan_field_field_field_element_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Channel field-element-field-element-field assigned audited clean
+
+A field off one element of a field off
+one element of a value received from a
+channel, a channel held in a field or a
+channel a helper hands back seeded
+nothing once assigned, so `row :=
+(<-ch).P[0].Q[0].R` then `row.Get(v)`
+reached a request-named target clean,
+while each shorter assigned chain off
+the same received value flagged; the
+channel shapes read the shorter chains
+but not this one.
+
+- Rejected: `row := (<-ch).P[0].Q[0].R`,
+  `row := (<-s.Ch).P[0].Q[0].R` and
+  `row := (<-mk()).P[0].Q[0].R` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the declared channel element
+  struct and each field type the
+  structs declare, only where that
+  carrier stands declared carrying that
+  struct, so each spelling flags while
+  an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_chan_field_element_field_element_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Channel field-field-element-field-field-field assigned audited clean
+
+A third field off the element's field of
+a value received from a channel, a
+channel held in a field or a channel a
+helper hands back seeded nothing once
+assigned, so `row :=
+(<-ch).P.Q[0].R.S.T` then `row.Get(v)`
+reached a request-named target clean,
+while each shorter assigned chain off
+the same received value flagged; the
+channel shapes read the shorter chains
+but not this one.
+
+- Rejected: `row := (<-ch).P.Q[0].R.S.T`,
+  `row := (<-s.Ch).P.Q[0].R.S.T` and
+  `row := (<-mk()).P.Q[0].R.S.T` then
+  `row.Get(v)` after a request read
+  reported nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead, var, multiline,
+  semicolon and spaced spellings seeded
+  nothing the same way.
+- Corrected: the chain reads as the
+  typed name assigning it hands over,
+  typed by the declared channel element
+  struct and each field type the
+  structs declare, only where that
+  carrier stands declared carrying that
+  struct, so each spelling flags while
+  an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a string stay
+  clean. Pinned by
+  `test_source_go_chan_field_field_element_field_field_field_assigned_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+came off a value received from a bare
+channel, a channel held in a field or
+a channel a helper hands back.
+
+## 2026-12-15 — Channel field-field-element-field-field direct sink audited clean
+
+A second field off the element's field
+of a value received from a channel or a
+channel held in a field seeded nothing
+straight at the sink, so
+`(<-ch).P.Q[0].R.S.Get(v)` and
+`(<-s.Ch).P.Q[0].R.S.Get(v)` reached a
+request-named target clean, while
+assigning that chain first flagged; the
+direct-receive shapes read the bare
+field, the second field and the longer
+chain, but not this one.
+
+- Rejected: `(<-ch).P.Q[0].R.S.Get(v)`
+  and `(<-s.Ch).P.Q[0].R.S.Get(v)`
+  after a request read reported
+  nothing; the receive-only,
+  pointer-element, named-channel, map,
+  client, slice-ahead and spaced
+  spellings seeded nothing the same
+  way.
+- Corrected: the chain straight at the
+  sink reads as the assigned spelling
+  it hands over, typed by the declared
+  channel element struct and each field
+  type the structs declare, only where
+  that carrier stands declared carrying
+  that struct, so each spelling flags
+  while an unknown carrier, a send-only
+  channel, another package's element, a
+  missing, scalar or conflicting field,
+  a wrong-family method, a fixed target
+  and a sink spelled in a comment or a
+  string stay clean. Pinned by
+  `test_source_go_chan_field_field_element_field_field_direct_sink_flagged`.
+
+Rule: who chooses the target decides
+the finding, not whether the chain
+reached the sink assigned first or
+straight off the received value.
