@@ -19,7 +19,10 @@
 - Disclosure timelines also warn when a stage is recorded more than once (latest date stands),
   and channel-received chains of any depth flag assigned or straight at the sink under the same
   declared-carrier limits, replacing the enumerated chain-shape table.
-- Tests: 713 Python tests and 10 web tests.
+- Helper-result assigned chains and held-base chains straight at the sink now flag at any
+  depth under the same declared-carrier limits, replacing the last enumerated chain-shape
+  table; a shadowed or reassigned held base stays clean.
+- Tests: 715 Python tests and 10 web tests.
 
 ## 1.1.0 — 2026-11-26
 

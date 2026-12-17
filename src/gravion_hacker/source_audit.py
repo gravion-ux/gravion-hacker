@@ -17435,11 +17435,11 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     # Each direct chain peels into the
     # assigned spelling that already seeds:
     # the received chain keeps its receive,
-    # the held chain keeps its base, and
-    # only the banked shapes peel — the
-    # received bare field, second field or
-    # longer chain, the held field, index
-    # and field.
+    # the held chain keeps its base, and any
+    # field-first chain peels however deep,
+    # because the assigned spelling types
+    # every segment from the declared
+    # carrier the same way.
     direct = []
     for match in pattern.finditer(text):
         _segments, core = _go_chain_segments(
@@ -17452,11 +17452,57 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
                 + match.group(2),
                 match.group(3),
             ))
+    struct_names = set(re.findall(
+        r"\btype\s+([A-Za-z_]\w*)\s*=?\s*struct\s*\{",
+        text,
+    ))
+    for alias, target in re.findall(
+        r"\btype\s+([A-Za-z_]\w*)\s*=?\s*"
+        r"\*?([A-Za-z_]\w*)\s*(?=[\n;}])",
+        text,
+    ):
+        if target in struct_names:
+            struct_names.add(alias)
     for match in held_pattern.finditer(text):
         _segments, core = _go_chain_segments(
             match.group(2)
         )
-        if _go_chan_chain_shape(core):
+        # A base shadowed, reassigned or with a
+        # field reassigned ahead of the sink is
+        # not the declared holder the assigned
+        # spelling types, so it stays as written
+        # exactly as the other direct spellings
+        # read it.
+        base = re.escape(match.group(1))
+        if re.search(
+            r"(?<![\w.])" + base
+            + r"(?:\s*(?::=|=(?!=))"
+            r"|(?:\s*\.\s*[A-Za-z_]\w*"
+            r"|\s*\[[^\]]*\])+\s*=(?!=))",
+            text[:match.start()],
+        ):
+            continue
+        # Only a base declared carrying a
+        # struct this source defines peels:
+        # r.Header.Get, c.Request.Form.Get and
+        # http.Client.Get are request sources
+        # and method values, not held chains,
+        # and peeling a chain the assigned
+        # spelling cannot type would rewrite
+        # the source away.
+        declared = re.findall(
+            r"(?:\bvar\s+(?:\(\s*)?|[(,]\s*)"
+            + base
+            + r"(?:\s*,\s*[A-Za-z_]\w*)*"
+            r"\s+\*?([A-Za-z_]\w*)",
+            text,
+        )
+        if not any(
+            name in struct_names or name == "struct"
+            for name in declared
+        ):
+            continue
+        if _go_chan_chain_shape(core, deep=True):
             direct.append((
                 match,
                 match.group(1) + match.group(2),
@@ -17829,73 +17875,30 @@ def _go_collapse_assigned_field_chain(
     is_slice = _go_is_slice_segment
 
     def helper_shape(segments):
-        return (
-            len(segments) == 1
-            and segments[0].startswith(".")
-        ) or (
-            len(segments) == 2
-            and segments[0].startswith(".")
-            and segments[1][:1] in ("[", ".")
-        ) or (
-            len(segments) >= 3
-            and segments[0].startswith(".")
-            and segments[1].startswith("[")
-            and segments[2].startswith(".")
-        ) or (
-            len(segments) == 3
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith("[")
-        ) or (
-            len(segments) == 4
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith("[")
-            and segments[3].startswith(".")
-        ) or (
-            len(segments) == 4
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith(".")
-            and segments[3].startswith("[")
-        ) or (
-            len(segments) == 4
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith("[")
-            and segments[3].startswith("[")
-        ) or (
-            len(segments) == 5
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith("[")
-            and segments[3].startswith(".")
-            and segments[4].startswith(".")
-        ) or (
-            len(segments) == 5
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith(".")
-            and segments[3].startswith("[")
-            and segments[4].startswith(".")
-        ) or (
-            len(segments) == 5
-            and segments[0].startswith(".")
-            and segments[1].startswith(".")
-            and segments[2].startswith("[")
-            and segments[3].startswith(".")
-            and segments[4].startswith("[")
-        )
+        # Any field-first chain of fields and
+        # indexes, however deep, reads the same
+        # way: the caller still types every
+        # segment from the declared carrier and
+        # each field type the structs declare,
+        # so an unknown, scalar, conflicting or
+        # missing field, a non-collection index
+        # and a final type that cannot reach a
+        # sink all stay clean exactly as the
+        # enumerated shorter shapes did.
+        # Enumerating each depth as its own
+        # shape only meant the next depth --
+        # and the plain three-field chain --
+        # audited clean.
+        return bool(segments) and segments[0].startswith(".")
 
     for match in assign_re.finditer(text):
         segments, core = _go_chain_segments(
             match.group(5)
         )
-        # Only the banked chain shape reads
-        # this way: a field, an index into it,
-        # then a field off the element, with
+        # Any field-first chain of three or
+        # more segments reads this way, with
         # any further reads peeling the same.
-        # A slice ahead of that index hands
+        # A slice ahead of an index hands
         # back the collection it slices, so
         # the shape reads with slice segments
         # set aside; the bare field, element
@@ -17914,21 +17917,14 @@ def _go_collapse_assigned_field_chain(
         candidates.append(
             (match, segments, None, deref_held)
         )
-    # A helper result reads through the
-    # banked chain shape, the bare field
-    # alone, one element off that field, a
-    # second field off it, one element
-    # off that second field, a field off
-    # that element, one element off a
-    # third field, a second element off
-    # that element or a second field off
-    # the element's field, dereferenced
-    # or not, with a slice segment set
-    # aside the same way; any other segment
-    # shape stays as written. The element
-    # and field-field spellings off a held
-    # base already seed, so the helper
-    # spellings were the odd ones out.
+    # A helper result reads through any
+    # field-first chain, however deep,
+    # dereferenced or not, with a slice
+    # segment set aside the same way. The
+    # same chains off a held base and
+    # straight at the sink already seed,
+    # so the assigned helper spellings
+    # were the odd ones out.
 
     helper_assign_re = re.compile(
         r"(?<![\w.])(?:var\s+)?([A-Za-z_]\w*)"

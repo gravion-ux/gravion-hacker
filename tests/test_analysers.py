@@ -51787,6 +51787,291 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 )
 
 
+    def test_source_go_helper_result_deep_assigned_chain_flagged(self):
+        # Helper-result assigned chains past the
+        # enumerated shapes seeded nothing: the
+        # plain three-field chain, a six-field
+        # chain, a mixed field/element chain and
+        # the dereferenced spelling all reached a
+        # request-named target clean, while the
+        # same chains off a held base, off a
+        # channel a helper hands back and
+        # straight at the sink flagged. Any
+        # field-first chain now reads under the
+        # same declared-carrier limits, so the
+        # unknown, shadowed, scalar, missing,
+        # conflicting and other-package guards
+        # stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        deep = getter + (
+            "type Y struct{ U Getter }\n"
+            "type X struct{ T Y }\n"
+            "type W struct{ S X }\n"
+            "type U struct{ R W }\n"
+            "type T struct{ Q U }\n"
+            "type S struct{ P T }\n"
+        )
+        mixed = getter + (
+            "type X struct{ T Getter }\n"
+            "type W struct{ S X }\n"
+            "type U struct{ R W }\n"
+            "type T struct{ Q []U }\n"
+            "type S struct{ P T }\n"
+        )
+        mk = "func mk() S { return S{} }\n"
+        for code, count in (
+            (handler(
+                "row := mk().P.Q.R.S.T.U\n"
+                "    row.Get(v)", deep + mk), 1),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)", mixed + mk), 1),
+            (handler(
+                "row := mk().P.Q.R\n"
+                "    row.Get(v)",
+                getter
+                + "type U struct{ R Getter }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P T }\n" + mk), 1),
+            (handler(
+                "row := (*mk()).P.Q.R.S.T.U\n"
+                "    row.Get(v)",
+                deep
+                + "func mk() *S { return nil }\n"), 1),
+            (handler(
+                "row := s.mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)",
+                mixed
+                + "type H struct{}\n"
+                "func (h H) mk() S "
+                "{ return S{} }\nvar s H\n"), 1),
+            (handler(
+                "row := mk() . P . Q [ 0 ] . R"
+                " . S . T\n    row.Get(v)",
+                mixed + mk), 1),
+            (handler(
+                'row := mk().P.Q["k"].R.S.T\n'
+                "    row.Get(v)",
+                getter
+                + "type X struct{ T Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q map[string]U }\n"
+                "type S struct{ P T }\n" + mk), 1),
+            (handler(
+                "row := mk().P.Q[0:1][0].R.S.T\n"
+                "    row.Get(v)", mixed + mk), 1),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)",
+                "type X struct{ T *http.Client }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n" + mk), 1),
+            (handler(
+                "row := mk().P.Q.R.S.T.U\n"
+                "    row.Get(v)", deep), 0),
+            (handler(
+                'mk := "x"\n    _ = mk\n'
+                "    row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)", mixed + mk), 0),
+            (handler(
+                "row := mk().P.Q.R.S.T.U\n"
+                '    row.Get("https://example.com")',
+                deep + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Post(v)", mixed + mk), 0),
+            (handler(
+                "row := mk().P.Q.R.S.T.U\n"
+                "    row.Get(v)",
+                getter
+                + "type T struct{ Q string }\n"
+                "type S struct{ P T }\n" + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)",
+                getter
+                + "type X struct{ T Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Z []U }\n"
+                "type S struct{ P T }\n" + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)",
+                mixed
+                + "type Z struct{ T string }\n"
+                + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row.Get(v)",
+                getter
+                + "type X struct{ T other.Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n" + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    // row.Get(v)\n    _ = row",
+                mixed + mk), 0),
+            (handler(
+                "row := mk().P.Q[0].R.S.T\n"
+                "    row = nil\n    row.Get(v)",
+                mixed + mk), 0),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
+    def test_source_go_held_deep_chain_direct_sink_flagged(self):
+        # A deep chain off a held base seeded
+        # nothing straight at the sink, so
+        # s.P[0].Q.R.Get(v) and
+        # s.P.Q[0].R.S.T.Get(v) reached a
+        # request-named target clean while
+        # assigning each chain first flagged;
+        # only the field, index, field shape
+        # peeled. Any field-first held chain now
+        # peels into the assigned spelling under
+        # the same declared-carrier limits, so
+        # an unknown or shadowed base, a scalar,
+        # missing or conflicting field, another
+        # package's element, a wrong-family
+        # method, a fixed target and a sink in a
+        # comment or a string stay clean.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        mixed = getter + (
+            "type X struct{ T Getter }\n"
+            "type W struct{ S X }\n"
+            "type U struct{ R W }\n"
+            "type T struct{ Q []U }\n"
+            "type S struct{ P T }\n"
+        )
+        held = mixed + "var s S\n"
+        for code, count in (
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)", held), 1),
+            (handler(
+                "s.P[0].Q.R.Get(v)",
+                getter
+                + "type U struct{ R Getter }\n"
+                "type T struct{ Q U }\n"
+                "type S struct{ P []T }\n"
+                "var s S\n"), 1),
+            (handler(
+                "s . P . Q [ 0 ] . R . S . T"
+                " . Get(v)", held), 1),
+            (handler(
+                "s.P.Q[0:1][0].R.S.T.Get(v)",
+                held), 1),
+            (handler(
+                's.P.Q["k"].R.S.T.Get(v)',
+                getter
+                + "type X struct{ T Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q map[string]U }\n"
+                "type S struct{ P T }\n"
+                "var s S\n"), 1),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)",
+                "type X struct{ T *http.Client }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n"
+                "var s S\n"), 1),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)", mixed), 0),
+            (handler(
+                's := "x"\n    _ = s\n'
+                "    s.P.Q[0].R.S.T.Get(v)",
+                held), 0),
+            (handler(
+                "s.P.Q = nil\n"
+                "    s.P.Q[0].R.S.T.Get(v)",
+                held), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Get("
+                '"https://example.com")', held), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Post(v)", held), 0),
+            (handler(
+                "// s.P.Q[0].R.S.T.Get(v)\n"
+                "    _ = s", held), 0),
+            (handler(
+                '_ = "s.P.Q[0].R.S.T.Get(v)"',
+                held), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)",
+                getter
+                + "type T struct{ Q string }\n"
+                "type S struct{ P T }\n"
+                "var s S\n"), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)",
+                getter
+                + "type X struct{ T Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Z []U }\n"
+                "type S struct{ P T }\n"
+                "var s S\n"), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)",
+                held
+                + "type Z struct{ T string }\n"), 0),
+            (handler(
+                "s.P.Q[0].R.S.T.Get(v)",
+                getter
+                + "type X struct{ T other.Getter }\n"
+                "type W struct{ S X }\n"
+                "type U struct{ R W }\n"
+                "type T struct{ Q []U }\n"
+                "type S struct{ P T }\n"
+                "var s S\n"), 0),
+            # A single field ahead of the sink is
+            # a request source or a method value,
+            # not a held chain, and stays as
+            # written so its taint still reads.
+            (handler(
+                'tok := r.Header.Get("Authorization")\n'
+                '    log.Println("auth:", tok)'), 1),
+            (handler(
+                "var cl *http.Client\n"
+                "    http.Client.Get(cl, v)"), 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

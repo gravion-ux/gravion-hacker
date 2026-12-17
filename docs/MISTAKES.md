@@ -11001,3 +11001,79 @@ Rule: who chooses the target decides
 the finding, not whether the chain
 reached the sink assigned first or
 straight off the received value.
+
+## 2026-12-17 — Helper-result assigned deep chain audited clean
+
+The helper-result assigned chain shapes were
+still enumerated, so `row := mk().P.Q.R`,
+`row := mk().P.Q.R.S.T.U`,
+`row := mk().P.Q[0].R.S.T` and the
+dereferenced spelling seeded nothing and
+reached a request-named target clean, while
+the same chains off a held base, off a channel
+a helper hands back and straight at the sink
+flagged.
+
+- Rejected: each assigned helper-result chain
+above after a request read reported nothing;
+the spaced, map, slice-ahead, client and
+method-helper spellings seeded nothing the
+same way.
+
+- Corrected: any field-first chain reads as
+the assigned spelling it hands over, typed by
+the declared helper result and each field
+type the structs declare, only where that
+carrier stands declared carrying that struct,
+so each spelling flags while an unknown or
+shadowed helper, a scalar, missing or
+conflicting field, another package's element,
+a wrong-family method, a fixed target, a
+clean reassignment and a sink spelled in a
+comment stay clean. Pinned by
+`test_source_go_helper_result_deep_assigned_chain_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many fields the chain walked
+to reach it.
+
+## 2026-12-17 — Held-base deep chain at the sink audited clean
+
+Only the field, index, field chain off a held
+base peeled straight at the sink, so
+`s.P[0].Q.R.Get(v)` and
+`s.P.Q[0].R.S.T.Get(v)` reached a
+request-named target clean while assigning
+each chain first flagged. Widening the peel
+without a shadow guard also let a shadowed
+base flag through the assigned spelling.
+
+- Rejected: each direct held chain above
+after a request read reported nothing; the
+spaced, slice-ahead, map and client spellings
+seeded nothing the same way, and a first
+widening flagged a shadowed base the other
+direct spellings keep clean, and peeling
+every field-first chain rewrote request
+sources such as `r.Header.Get` and
+`c.Request.Form.Get` away.
+
+- Corrected: any field-first held chain peels
+into the assigned spelling it hands over,
+typed by the declared holder and each field
+type the structs declare, only where that
+carrier stands declared carrying that struct
+and the base stands unshadowed and
+unreassigned ahead of the sink, so each
+spelling flags while an unknown or shadowed
+base, a reassigned field, a scalar, missing
+or conflicting field, another package's
+element, a wrong-family method, a fixed
+target and a sink spelled in a comment or a
+string stay clean. Pinned by
+`test_source_go_held_deep_chain_direct_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not whether the chain reached the
+sink assigned first or straight off the held
+base.
