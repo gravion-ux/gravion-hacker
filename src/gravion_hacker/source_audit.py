@@ -17532,7 +17532,26 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
     spellings now reading too, so only
     the direct sink spellings audited
     clean, under the same declared-
-    carrier limits."""
+    carrier limits. A fifth field, a
+    third field off one element, a
+    third field off a second element, an
+    element off a second field off a
+    second element, a second element
+    off a third field and a second
+    element off a field off one element
+    straight at the sink —
+    (<-ch).P.Q.R.S.T.Get(v),
+    (<-ch).P[0].Q.R.S.Get(v),
+    (<-ch).P[0][0].Q.R.S.Get(v),
+    (<-ch).P[0][0].Q.R[0].Get(v),
+    (<-ch).P.Q.R[0][0].Get(v) and
+    (<-ch).P[0][0].Q[0].Get(v), and the
+    same off a channel held in a field —
+    read the same: assigning each chain
+    first already seeds, so only those
+    direct sink spellings audited clean,
+    under the same declared-carrier
+    limits."""
     if (
         ".Get(" not in text and ".Dial" not in text
         and ".Lookup" not in text
@@ -17587,6 +17606,12 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             field_element_element_field_field=True,
             field_element_field_field=True,
             field_field_field_field=True,
+            field_field_field_field_field=True,
+            field_element_field_field_field=True,
+            field_element_element_field_field_field=True,
+            field_element_element_field_field_element=True,
+            field_field_field_element_element=True,
+            field_element_element_field_element=True,
         ):
             direct.append((
                 match,

@@ -13,7 +13,10 @@
   block sharing, manifest verification counts copies and rejects malformed manifests, and disclosure
   dates must be real ISO dates with a whole-day follow-up window.
 - Fixed `python -m gravion_hacker` (documented in the README) by adding the package entrypoint.
-- Tests: 703 Python tests and 10 web tests.
+- Disclosure timelines now warn on skipped stages instead of passing the gap silently, and
+  deeper channel-received chains (a fifth field and its element siblings) flag straight at the
+  sink exactly as the assigned spelling already did.
+- Tests: 710 Python tests and 10 web tests.
 
 ## 1.1.0 — 2026-11-26
 

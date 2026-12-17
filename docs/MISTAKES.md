@@ -3,6 +3,61 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Skipped disclosure stages passed silently
+
+A disclosure timeline jumping from discovered straight
+to closed, or starting at fixed with no report recorded,
+validated with no sign of the gap, even though a
+backwards stage is rejected for misstating the record;
+the missing stages usually mean an unrecorded report,
+acknowledgement or retest.
+
+- Rejected: discovered → closed and a lone fixed event
+  returned a clean status naming no skipped stage.
+- Corrected: skipped stages are named in `warnings`
+  (leading gaps and gaps between events alike) while
+  the timeline still validates, since a vendor may
+  genuinely fix without acknowledging, and a complete
+  timeline warns about nothing. Pinned by
+  `test_disclosure_warns_on_skipped_stages`.
+
+Rule: a gap in the record is stated, never silently
+passed over and never inflated into an error the facts
+do not support.
+
+## 2026-12-17 — Deeper channel chains direct at the sink audited clean
+
+The chains .P.Q.R.S.T, .P[0].Q.R.S, .P[0][0].Q.R.S,
+.P[0][0].Q.R[0], .P.Q.R[0][0] and .P[0][0].Q[0] off a
+value received from a channel or a channel held in a
+field seeded nothing straight at the sink, so
+`(<-ch).P.Q.R.S.T.Get(v)` reached a request-named
+target clean while assigning that chain first flagged;
+the direct-sink shapes stopped one tier shallower than
+the assigned shapes.
+
+- Rejected: each chain straight at the sink after a
+  request read reported nothing; the receive-only,
+  pointer-element, named-channel, map, client,
+  slice-ahead and spaced spellings seeded nothing the
+  same way.
+- Corrected: the chain straight at the sink reads as
+  the assigned spelling it hands over, typed by the
+  declared channel element struct and each field type
+  the structs declare, only where that carrier stands
+  declared carrying that struct, so each spelling
+  flags while an unknown carrier, a send-only channel,
+  another package's element, a missing, scalar or
+  conflicting field, a wrong-family method, a fixed
+  target and a sink spelled in a comment or a string
+  stay clean. Pinned by the six
+  `test_source_go_chan_*_direct_sink_flagged` tests for
+  these shapes.
+
+Rule: who chooses the target decides the finding, not
+whether the chain reached the sink assigned first or
+straight off the received value.
+
 ## 2026-12-17 — Stringified status buried a cross-owner result
 
 An authorization observation whose status was recorded

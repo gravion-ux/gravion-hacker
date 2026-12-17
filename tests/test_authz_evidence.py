@@ -229,6 +229,38 @@ class EvidenceTests(unittest.TestCase):
                 today="2026-12-17",
             )
 
+    def test_disclosure_warns_on_skipped_stages(self):
+        # A gap in the timeline (discovered straight to
+        # closed, or a record starting at fixed) used to
+        # pass silently, misstating the disclosure record
+        # exactly as a backwards stage would; skipped
+        # stages are now named in warnings while the
+        # timeline itself still validates, since a vendor
+        # may genuinely fix without acknowledging.
+        status = disclosure_status(
+            [{"stage": "discovered", "date": "2026-12-01"},
+             {"stage": "closed", "date": "2026-12-10"}],
+            today="2026-12-17",
+        )
+        self.assertEqual(status["current_stage"], "closed")
+        self.assertEqual(len(status["warnings"]), 1)
+        self.assertIn("reported, acknowledged, fixed, retested", status["warnings"][0])
+        status = disclosure_status(
+            [{"stage": "reported", "date": "2026-12-01"},
+             {"stage": "fixed", "date": "2026-12-10"}],
+            today="2026-12-17",
+        )
+        self.assertEqual(len(status["warnings"]), 2)
+        self.assertIn("discovered", status["warnings"][0])
+        self.assertIn("acknowledged", status["warnings"][1])
+        status = disclosure_status(
+            [{"stage": "discovered", "date": "2026-12-01"},
+             {"stage": "reported", "date": "2026-12-02"},
+             {"stage": "acknowledged", "date": "2026-12-03"}],
+            today="2026-12-17",
+        )
+        self.assertEqual(status["warnings"], [])
+
     def test_closed_disclosure_never_follow_up_due(self):
         status = disclosure_status(
             [{"stage": "discovered", "date": "2026-11-01"},

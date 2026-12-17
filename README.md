@@ -189,7 +189,7 @@ and in-scope programmes where you hold explicit permission. The suite
 contains no payloads, bypasses, or brute force by design; importing
 live-target outputs requires an explicit authorisation confirmation.
 
-**Test strategy.** 703 Python tests plus 10 web tests cover modules,
+**Test strategy.** 710 Python tests plus 10 web tests cover modules,
 importers, correlation, presets, and report rendering; CI also runs
 Ruff and CodeQL on every push.
 

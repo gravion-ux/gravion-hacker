@@ -165,7 +165,11 @@ def disclosure_status(
     (discovered → reported → acknowledged → fixed → retested → closed).
     Out-of-order stages or backwards dates are rejected rather than
     silently accepted, because a wrong timeline misstates the disclosure
-    record. The result names the current stage, days since the last
+    record. Skipped stages are not rejected — a vendor may fix without
+    ever acknowledging — but they are named in ``warnings`` rather than
+    passed over silently, since a gap like discovered → closed usually
+    means an unrecorded report or retest, and the record should say so.
+    The result names the current stage, days since the last
     event, whether a polite follow-up is due, and the next action.
     """
     if not isinstance(events, list) or not events:
@@ -175,6 +179,7 @@ def disclosure_status(
     if follow_up_after_days < 1:
         raise ValueError("follow_up_after_days must be at least 1")
     parsed: list[tuple[str, date]] = []
+    warnings: list[str] = []
     last_stage = -1
     last_date: date | None = None
     for index, event in enumerate(events):
@@ -186,6 +191,17 @@ def disclosure_status(
         stage_index = DISCLOSURE_STAGES.index(stage)
         if stage_index < last_stage:
             raise ValueError(f"event {index}: stage {stage!r} goes backwards in the disclosure timeline")
+        if stage_index > last_stage + 1:
+            skipped = ", ".join(DISCLOSURE_STAGES[last_stage + 1:stage_index])
+            if last_stage < 0:
+                warnings.append(
+                    f"timeline starts at {stage!r} with no earlier stage recorded: {skipped}"
+                )
+            else:
+                warnings.append(
+                    f"stage(s) skipped between {DISCLOSURE_STAGES[last_stage]!r} "
+                    f"and {stage!r}: {skipped}"
+                )
         when = _parse_date(event.get("date"), f"event {index} date")
         if last_date is not None and when < last_date:
             raise ValueError(f"event {index}: date {when} is before the previous event date {last_date}")
@@ -213,6 +229,7 @@ def disclosure_status(
         "follow_up_due": follow_up_due,
         "follow_up_after_days": follow_up_after_days,
         "next_action": next_actions[current_stage],
+        "warnings": warnings,
         "events": [{"stage": stage, "date": when.isoformat()} for stage, when in parsed],
     }
 
