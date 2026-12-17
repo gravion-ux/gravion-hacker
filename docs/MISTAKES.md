@@ -3,6 +3,60 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Stringified status buried a cross-owner result
+
+An authorization observation whose status was recorded
+as the string `"200"` scored as an inconclusive retest
+note instead of the high-severity cross-owner finding
+the same integer status produces, a status recorded
+under `observed` was rejected outright, and a single
+resource name handed to the test plan was walked
+character by character into one plan section per letter.
+
+- Rejected: `{"owner": "other", "action": "read",
+  "expected": "deny", "status": "200"}` reported
+  inconclusive; `"observed": 200` raised; the plan for
+  `"invoice"` named resources `i`, `n`, `v` and so on.
+- Corrected: a digit-string status reads exactly as
+  the integer under either key, while `"200 OK"`,
+  floats and booleans stay inconclusive and an
+  unrecognised observed word still raises; one resource
+  name is one resource. Pinned by
+  `test_string_status_reads_same_as_integer_status`,
+  `test_status_code_recorded_as_observed` and
+  `test_plan_accepts_single_resource_name`.
+
+Rule: the recorded shape of a result must not change
+what the result means.
+
+## 2026-12-17 — Duplicate evidence verified with a copy missing
+
+Two evidence items sharing one name and content built
+a share-ready manifest, and verification by name then
+passed when only one of the two claimed copies was
+presented; an empty capture was share-ready too, a
+disclosure date with trailing garbage was silently
+truncated to a valid day, and a malformed manifest
+crashed verification instead of being rejected.
+
+- Rejected: duplicate name and content reported no
+  problem and verified against a single copy; empty
+  content shared clean; `2026-12-01garbage` read as
+  2026-12-01; a manifest entry without `sha256`
+  raised `KeyError`.
+- Corrected: any duplicate name and any empty item is
+  a custody problem that blocks sharing, verification
+  counts copies per name, dates must be a real ISO
+  date or timestamp, the follow-up window must be a
+  whole number of days, and a malformed manifest
+  raises `ValueError`. Pinned by
+  `test_duplicate_name_same_content_and_empty_item_flagged`,
+  `test_verify_counts_copies_and_rejects_malformed_manifest`
+  and `test_disclosure_rejects_garbage_date_and_bad_follow_up_window`.
+
+Rule: a manifest proves custody only when every
+claimed item, copy and date is accounted for exactly.
+
 ## 2026-12-15 — Helper-channel field-field-field element assigned audited clean
 
 One element off a third field of a value received from

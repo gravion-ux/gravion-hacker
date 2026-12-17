@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from datetime import date, datetime
 
 from .findings import Finding
@@ -35,7 +36,14 @@ def _parse_date(value: object, field: str) -> date:
         return value
     text = str(value or "").strip()
     try:
-        return date.fromisoformat(text[:10])
+        return date.fromisoformat(text)
+    except ValueError:
+        pass
+    try:
+        # A full ISO timestamp is fine; trailing garbage is not. Taking
+        # the first ten characters would silently accept "2026-12-01junk"
+        # and misstate the disclosure record.
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
     except ValueError:
         raise ValueError(f"{field}: expected an ISO date (YYYY-MM-DD), got {text!r}") from None
 
@@ -71,8 +79,15 @@ def build_evidence_manifest(items: list[dict], *, scope_name: str = "local-lab")
             raise ValueError(f"evidence item {index}: content must be text or bytes")
         digest = hashlib.sha256(raw).hexdigest()
         secret_hits = scan_secrets(text, source=name)
+        if not raw:
+            problems.append(f"empty evidence item: {name}")
         if name in by_name and by_name[name] != digest:
             problems.append(f"duplicate evidence name with different content: {name}")
+        elif name in by_name:
+            # Same name and content twice is still a custody problem: the
+            # manifest would claim two items while verification by name
+            # cannot tell whether both copies are actually present.
+            problems.append(f"duplicate evidence name: {name}")
         by_name.setdefault(name, digest)
         entries.append(
             {
@@ -100,10 +115,27 @@ def build_evidence_manifest(items: list[dict], *, scope_name: str = "local-lab")
 
 
 def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
-    """Re-hash supplied items against a manifest; return mismatch notes."""
+    """Re-hash supplied items against a manifest; return mismatch notes.
+
+    Copy counts matter, not just names: a manifest claiming two copies of
+    an item is not verified by presenting one. A malformed manifest is
+    rejected with ``ValueError`` rather than crashing or passing quietly.
+    """
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("items"), list):
+        raise ValueError("manifest must be an object with an items list")
+    expected: dict[str, Counter] = {}
+    for index, entry in enumerate(manifest["items"]):
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("name"), str)
+            or not isinstance(entry.get("sha256"), str)
+        ):
+            raise ValueError(f"manifest item {index}: must carry a name and sha256")
+        expected.setdefault(entry["name"], Counter())[entry["sha256"]] += 1
     rebuilt = build_evidence_manifest(items, scope_name=str(manifest.get("scope", "local-lab")))
-    expected = {e["name"]: e["sha256"] for e in manifest.get("items", []) if isinstance(e, dict)}
-    actual = {e["name"]: e["sha256"] for e in rebuilt["items"]}
+    actual: dict[str, Counter] = {}
+    for entry in rebuilt["items"]:
+        actual.setdefault(entry["name"], Counter())[entry["sha256"]] += 1
     problems = list(rebuilt["problems"])
     for name in sorted(set(expected) | set(actual)):
         if name not in actual:
@@ -111,7 +143,13 @@ def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
         elif name not in expected:
             problems.append(f"unexpected evidence item: {name}")
         elif expected[name] != actual[name]:
-            problems.append(f"hash mismatch (content changed): {name}")
+            if set(expected[name]) == set(actual[name]):
+                problems.append(
+                    f"evidence copy count mismatch: {name} "
+                    f"(manifest {sum(expected[name].values())}, supplied {sum(actual[name].values())})"
+                )
+            else:
+                problems.append(f"hash mismatch (content changed): {name}")
     return problems
 
 
@@ -132,6 +170,8 @@ def disclosure_status(
     """
     if not isinstance(events, list) or not events:
         raise ValueError("at least one disclosure event is required")
+    if isinstance(follow_up_after_days, bool) or not isinstance(follow_up_after_days, int):
+        raise ValueError("follow_up_after_days must be a whole number of days")
     if follow_up_after_days < 1:
         raise ValueError("follow_up_after_days must be at least 1")
     parsed: list[tuple[str, date]] = []
@@ -179,6 +219,8 @@ def disclosure_status(
 
 def evidence_findings(manifest: dict) -> list[Finding]:
     """Turn manifest redaction/integrity problems into report findings."""
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest must be an object")
     findings: list[Finding] = []
     for problem in manifest.get("problems", []):
         findings.append(

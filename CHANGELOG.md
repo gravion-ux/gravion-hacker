@@ -8,8 +8,12 @@
 - Evidence + disclosure (`evidence`, `disclosure`): SHA-256 evidence manifest that never copies
   content, redaction gate before sharing, chain-of-custody duplicate/hash verification, and a
   validated disclosure timeline with follow-up-due and retest next actions.
+- Hardened both: a status recorded as a digit string (or under `observed`) scores exactly as the
+  integer, so a stringified 200 cannot bury a cross-owner result; duplicate or empty evidence items
+  block sharing, manifest verification counts copies and rejects malformed manifests, and disclosure
+  dates must be real ISO dates with a whole-day follow-up window.
 - Fixed `python -m gravion_hacker` (documented in the README) by adding the package entrypoint.
-- Tests: 697 Python tests and 10 web tests.
+- Tests: 703 Python tests and 10 web tests.
 
 ## 1.1.0 — 2026-11-26
 

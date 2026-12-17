@@ -47,8 +47,14 @@ def outcome_from_status(status: object) -> str:
     (404 is also how existence-hiding APIs answer, which is still a deny
     for the actor). Redirects, 5xx and anything else are inconclusive:
     a login redirect, a WAF block page or a server error proves neither
-    access nor a working authorization check.
+    access nor a working authorization check. A status recorded as a
+    digit string (``"200"``) reads the same as the integer, since JSON
+    exports from other tools routinely stringify it; downgrading a
+    recorded 200 to inconclusive would bury a real cross-owner result.
+    Anything that is not plainly a status code stays inconclusive.
     """
+    if isinstance(status, str) and status.strip().isdigit():
+        status = int(status.strip())
     if isinstance(status, bool) or not isinstance(status, int):
         return "inconclusive"
     if 200 <= status < 300:
@@ -76,6 +82,11 @@ def _validate_case(case: object, index: int) -> dict:
     observed_raw = case.get("observed", case.get("status"))
     if isinstance(observed_raw, str) and observed_raw.strip().lower() in OUTCOMES:
         observed = observed_raw.strip().lower()
+    elif isinstance(observed_raw, (int, str)) and not isinstance(observed_raw, bool) and (
+        isinstance(observed_raw, int) or observed_raw.strip().isdigit()
+    ):
+        # A status code recorded under either key, as an int or digit string.
+        observed = outcome_from_status(observed_raw)
     elif "status" in case:
         observed = outcome_from_status(case.get("status"))
     else:
@@ -182,6 +193,10 @@ def authz_test_plan(resources: list[str]) -> list[str]:
     outcome only, and stops at proof of access — no other user's data is
     read, changed or kept.
     """
+    if isinstance(resources, str):
+        resources = [resources]
+    if resources is not None and not isinstance(resources, (list, tuple)):
+        raise ValueError("resources must be a list of resource names")
     cleaned = [_clean_label(resource, "") for resource in resources or []]
     cleaned = [resource for resource in dict.fromkeys(cleaned) if resource]
     if not cleaned:

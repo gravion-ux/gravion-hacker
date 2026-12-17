@@ -61,7 +61,8 @@ class AuthzTests(unittest.TestCase):
             self.assertEqual(findings[0].severity, "low")
             self.assertIn("Inconclusive", findings[0].title)
         self.assertEqual(outcome_from_status(True), "inconclusive")
-        self.assertEqual(outcome_from_status("200"), "inconclusive")
+        self.assertEqual(outcome_from_status("200 OK"), "inconclusive")
+        self.assertEqual(outcome_from_status(200.0), "inconclusive")
 
     def test_duplicates_reported_once_with_count_and_labels_sanitised(self):
         case = {"actor": "b\n## injected", "resource": "invoice", "owner": "tenant",
@@ -76,6 +77,50 @@ class AuthzTests(unittest.TestCase):
             evaluate_authz_observations([{"resource": "x", "action": "execute", "expected": "deny", "status": 200}])
         with self.assertRaises(ValueError):
             evaluate_authz_observations([{"resource": "x", "action": "read", "expected": "maybe", "status": 200}])
+
+    def test_string_status_reads_same_as_integer_status(self):
+        # JSON exports routinely stringify the status; a recorded "200" on
+        # another owner's resource is the same IDOR as integer 200, not an
+        # inconclusive retest note.
+        for status in ("200", " 200 "):
+            findings = evaluate_authz_observations(
+                [{"resource": "invoice", "owner": "other", "action": "read",
+                  "expected": "deny", "status": status}]
+            )
+            self.assertEqual(findings[0].severity, "high")
+            self.assertIn("object-level authorization", findings[0].title)
+        self.assertEqual(
+            evaluate_authz_observations(
+                [{"resource": "invoice", "owner": "other", "action": "read",
+                  "expected": "deny", "status": "403"}]
+            ),
+            [],
+        )
+        self.assertEqual(outcome_from_status("404"), "deny")
+
+    def test_status_code_recorded_as_observed(self):
+        findings = evaluate_authz_observations(
+            [{"resource": "invoice", "owner": "other", "action": "read",
+              "expected": "deny", "observed": 200}]
+        )
+        self.assertEqual(findings[0].severity, "high")
+        findings = evaluate_authz_observations(
+            [{"resource": "invoice", "owner": "other", "action": "read",
+              "expected": "deny", "observed": "302"}]
+        )
+        self.assertIn("Inconclusive", findings[0].title)
+        with self.assertRaises(ValueError):
+            evaluate_authz_observations(
+                [{"resource": "invoice", "action": "read", "expected": "deny", "observed": "allowed"}]
+            )
+
+    def test_plan_accepts_single_resource_name(self):
+        plan = authz_test_plan("invoice")
+        joined = " ".join(plan)
+        self.assertIn("account A's invoice", joined)
+        self.assertEqual(joined.count("signed out"), 1)
+        with self.assertRaises(ValueError):
+            authz_test_plan(42)
 
     def test_plan_is_own_accounts_only_with_stop_condition(self):
         plan = authz_test_plan(["invoice", "invoice"])
@@ -121,6 +166,44 @@ class EvidenceTests(unittest.TestCase):
         problems = verify_evidence_manifest(manifest, [{"name": "a.txt", "content": "changed"}])
         self.assertTrue(any("hash mismatch" in p for p in problems))
         self.assertTrue(any("missing" in p for p in problems))
+
+    def test_duplicate_name_same_content_and_empty_item_flagged(self):
+        manifest = build_evidence_manifest(
+            [{"name": "a.txt", "content": "one"}, {"name": "a.txt", "content": "one"}]
+        )
+        self.assertFalse(manifest["share_ready"])
+        self.assertTrue(any("duplicate evidence name" in p for p in manifest["problems"]))
+        manifest = build_evidence_manifest([{"name": "a.txt", "content": ""}])
+        self.assertFalse(manifest["share_ready"])
+        self.assertTrue(any("empty evidence item" in p for p in manifest["problems"]))
+
+    def test_verify_counts_copies_and_rejects_malformed_manifest(self):
+        items = [{"name": "a.txt", "content": "one"}, {"name": "a.txt", "content": "one"}]
+        manifest = build_evidence_manifest(items)
+        problems = verify_evidence_manifest(manifest, [{"name": "a.txt", "content": "one"}])
+        self.assertTrue(any("copy count mismatch" in p for p in problems))
+        for malformed in ("nope", {"items": "nope"}, {"items": [{"name": "a.txt"}]}):
+            with self.assertRaises(ValueError):
+                verify_evidence_manifest(malformed, [{"name": "a.txt", "content": "one"}])
+        with self.assertRaises(ValueError):
+            evidence_findings("nope")
+
+    def test_disclosure_rejects_garbage_date_and_bad_follow_up_window(self):
+        with self.assertRaises(ValueError):
+            disclosure_status(
+                [{"stage": "reported", "date": "2026-12-01garbage"}], today="2026-12-17"
+            )
+        status = disclosure_status(
+            [{"stage": "reported", "date": "2026-12-01T10:30:00"}], today="2026-12-17"
+        )
+        self.assertEqual(status["last_event_date"], "2026-12-01")
+        for bad_window in (True, 1.5, "14"):
+            with self.assertRaises(ValueError):
+                disclosure_status(
+                    [{"stage": "reported", "date": "2026-12-01"}],
+                    today="2026-12-17",
+                    follow_up_after_days=bad_window,
+                )
 
     def test_disclosure_timeline_follow_up_and_next_action(self):
         status = disclosure_status(
