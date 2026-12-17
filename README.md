@@ -92,6 +92,8 @@ offline and family-friendly.
 | Imports | Authorized-output importers | Nuclei, ffuf, Gobuster, Nikto, sqlmap output parsing (never executed) |
 | AI | Offline assistant + BYO mode | Local explanations/next checks/drafts; generic endpoint/model/key config |
 | Workflow | Bug bounty helpers | Scope checklist, dedupe checklist, 7-question gate, report draft template |
+| Auth | Authorization matrix | Recorded IDOR/BOLA, unauthenticated and privilege-escalation observations scored offline; safe own-accounts test plan (sends no requests) |
+| Evidence | Evidence + disclosure | SHA-256 evidence manifest with redaction gate and chain-of-custody checks; disclosure timeline validation, follow-up and retest next actions |
 
 ## Quick start
 
@@ -120,6 +122,10 @@ gravion-hacker import --tool nuclei --file authorized-output.jsonl --authorized-
 gravion-hacker benchmark
 gravion-hacker ai explain --file report.json
 gravion-hacker ai config-check
+gravion-hacker authz --plan invoice
+gravion-hacker authz --file examples/authz-observations-sample.json
+gravion-hacker evidence --file evidence-items.json   # exit 2 until every item is redaction-clean
+gravion-hacker disclosure --file examples/disclosure-sample.json
 ```
 
 Without installing:
@@ -183,7 +189,7 @@ and in-scope programmes where you hold explicit permission. The suite
 contains no payloads, bypasses, or brute force by design; importing
 live-target outputs requires an explicit authorisation confirmation.
 
-**Test strategy.** 51 Python tests plus 10 web tests cover modules,
+**Test strategy.** 697 Python tests plus 10 web tests cover modules,
 importers, correlation, presets, and report rendering; CI also runs
 Ruff and CodeQL on every push.
 

@@ -1,0 +1,5 @@
+[
+  {"stage": "discovered", "date": "2026-12-01"},
+  {"stage": "reported", "date": "2026-12-02"},
+  {"stage": "acknowledged", "date": "2026-12-05"}
+]

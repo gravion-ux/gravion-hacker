@@ -1,0 +1,4 @@
+[
+  {"actor": "acct-b", "privilege": "user", "resource": "invoice", "owner": "other", "action": "read", "expected": "deny", "status": 403},
+  {"actor": "signed-out", "privilege": "anonymous", "resource": "invoice", "owner": "other", "action": "read", "expected": "deny", "status": 401}
+]

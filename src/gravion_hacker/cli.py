@@ -9,12 +9,14 @@ from pathlib import Path
 
 from . import __version__
 from .ai_assistant import ByoAiConfig, build_byo_prompt, draft_report_section, explain_findings, next_authorized_checks
+from .authz import authz_test_plan, evaluate_authz_observations
 from .bounty import DEDUPE_CHECKLIST, SCOPE_CHECKLIST, SEVEN_QUESTION_GATE
 from .cache import AnalysisCache
 from .cookies import audit_cookies
 from .correlate import correlate_findings
 from .cors import audit_cors
 from .engine import PRESETS, LocalAnalysisEngine, benchmark_json
+from .evidence import build_evidence_manifest, disclosure_status, evidence_findings
 from .findings import Finding
 from .headers import audit_headers
 from .importers import import_output
@@ -138,6 +140,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     auth_cmd = sub.add_parser("authorize", help="Validate an authorization record JSON file")
     auth_cmd.add_argument("--file", required=True)
+
+    authz_cmd = sub.add_parser(
+        "authz", help="Evaluate recorded authorization-matrix observations (offline; sends no requests)"
+    )
+    authz_cmd.add_argument("--file", help="JSON list of observations, or {\"observations\": [...]}")
+    authz_cmd.add_argument(
+        "--plan", action="append", default=[], metavar="RESOURCE",
+        help="Print the safe manual test plan for a resource instead (repeatable)",
+    )
+
+    evidence_cmd = sub.add_parser("evidence", help="Build a redaction-checked SHA-256 evidence manifest")
+    evidence_cmd.add_argument("--file", required=True, help="JSON list of {name, content, kind?, source?} items")
+
+    disclosure_cmd = sub.add_parser("disclosure", help="Validate a disclosure timeline and next action")
+    disclosure_cmd.add_argument("--file", required=True, help="JSON list of {stage, date} events")
+    disclosure_cmd.add_argument("--today", help="Override today (YYYY-MM-DD) for follow-up calculation")
+    disclosure_cmd.add_argument("--follow-up-days", type=int, default=14)
     return parser
 
 
@@ -266,6 +285,49 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(
             result.findings, args.format, args.scope, performance=result.performance(), authorized=bool(imports)
         )
+    if command == "authz":
+        if args.plan:
+            try:
+                steps = authz_test_plan(args.plan)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            for index, step in enumerate(steps, 1):
+                print(f"{index}. {step}")
+            return 0
+        if not args.file:
+            print("authz: pass --file observations.json or --plan RESOURCE", file=sys.stderr)
+            return 2
+        try:
+            data = json.loads(_read(args.file))
+            observations = data.get("observations") if isinstance(data, dict) else data
+            findings = evaluate_authz_observations(observations)
+        except (ValueError, TypeError) as exc:
+            print(f"authz: {exc}", file=sys.stderr)
+            return 2
+        return _emit(findings, args.format, args.scope)
+    if command == "evidence":
+        try:
+            data = json.loads(_read(args.file))
+            items = data.get("items") if isinstance(data, dict) else data
+            manifest = build_evidence_manifest(items, scope_name=args.scope)
+        except (ValueError, TypeError) as exc:
+            print(f"evidence: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(manifest, indent=2))
+        for finding in evidence_findings(manifest):
+            print(f"[{finding.severity}] {finding.title} — {finding.evidence}", file=sys.stderr)
+        return 0 if manifest["share_ready"] else 2
+    if command == "disclosure":
+        try:
+            data = json.loads(_read(args.file))
+            events = data.get("events") if isinstance(data, dict) else data
+            status = disclosure_status(events, today=args.today, follow_up_after_days=args.follow_up_days)
+        except (ValueError, TypeError) as exc:
+            print(f"disclosure: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(status, indent=2))
+        return 0
     if command == "jwt":
         return _emit(audit_jwt(args.token), args.format, args.scope)
     if command == "manifest":

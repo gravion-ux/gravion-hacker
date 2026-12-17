@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Authorization matrix (`authz`): offline scoring of recorded IDOR/BOLA, unauthenticated-access and
+  privilege-escalation observations, with inconclusive responses kept as retest notes (never inflated
+  into bugs), duplicate collapsing, report-safe labels and a safe own-accounts manual test plan.
+- Evidence + disclosure (`evidence`, `disclosure`): SHA-256 evidence manifest that never copies
+  content, redaction gate before sharing, chain-of-custody duplicate/hash verification, and a
+  validated disclosure timeline with follow-up-due and retest next actions.
+- Fixed `python -m gravion_hacker` (documented in the README) by adding the package entrypoint.
+- Tests: 697 Python tests and 10 web tests.
+
 ## 1.1.0 — 2026-11-26
 
 - Renamed the product to Gravion Hacker (folder, package, CLI, README and web branding).
