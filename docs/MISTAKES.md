@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Tampered evidence summary verified clean
+
+Manifest verification re-hashed the supplied
+items but never checked the summary it was
+vouching for: a forged manifest_sha256, an
+item_count of 99, a total_bytes of 9999 or a
+resized entry all verified with no problems,
+so the custody record said whatever its last
+editor wanted.
+
+- Rejected: each tampered summary field, and
+  a deleted manifest_sha256, returned an
+  empty problem list against honest items.
+- Corrected: the summary digest is recomputed
+  from the manifest's own entries, item_count
+  and total_bytes must agree with those
+  entries, and each entry's bytes must match
+  the supplied content it hashes; every
+  disagreement is named while a valid manifest
+  still verifies clean. Pinned by
+  `test_verify_checks_summary_fields_against_tampering`.
+
+Rule: verification checks the record it
+vouches for, not only the evidence beside it.
+
+## 2026-12-17 — String evidence problem exploded per character
+
+evidence_findings iterated manifest problems
+without checking the shape, so a bare string
+problem became one custody finding per
+character — eight findings for "oops bad",
+each evidencing a single letter — and a bare
+string secret_shapes was joined letter by
+letter the same way.
+
+- Rejected: {"problems": "oops bad"} yielded
+  findings evidencing 'o', 'o', 'p', 's', ' ',
+  'b', 'a', 'd'.
+- Corrected: a bare string is one problem and
+  one finding, a bare string secret_shapes is
+  one shape, and other malformed shapes are
+  rejected by name instead of iterated into
+  nonsense or skipped. Pinned by
+  `test_evidence_findings_string_problem_is_one_finding`.
+
+Rule: a string is a single note, never a
+collection of one-character notes.
+
 ## 2026-12-17 — Duplicate disclosure stage passed silently
 
 A timeline recording the same stage twice —

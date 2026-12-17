@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import io
 import json
@@ -216,6 +217,63 @@ class EvidenceTests(unittest.TestCase):
                 verify_evidence_manifest(malformed, [{"name": "a.txt", "content": "one"}])
         with self.assertRaises(ValueError):
             evidence_findings("nope")
+
+    def test_verify_checks_summary_fields_against_tampering(self):
+        items = [{"name": "a.txt", "content": "one"}, {"name": "b.txt", "content": "two!"}]
+        manifest = build_evidence_manifest(items)
+        self.assertEqual(verify_evidence_manifest(manifest, items), [])
+        tampers = [
+            ("manifest_sha256", "0" * 64, "manifest_sha256 mismatch"),
+            ("item_count", 99, "item_count mismatch"),
+            ("item_count", "2", "item_count mismatch"),
+            ("total_bytes", 9999, "total_bytes mismatch"),
+        ]
+        for field, value, note in tampers:
+            tampered = copy.deepcopy(manifest)
+            tampered[field] = value
+            problems = verify_evidence_manifest(tampered, items)
+            self.assertTrue(any(note in p for p in problems), (field, problems))
+        missing = copy.deepcopy(manifest)
+        del missing["manifest_sha256"]
+        self.assertTrue(
+            any("manifest_sha256 mismatch" in p for p in verify_evidence_manifest(missing, items))
+        )
+        # Entry size tampered with the total fixed up to match: the
+        # supplied content length still exposes it.
+        resized = copy.deepcopy(manifest)
+        resized["items"][0]["bytes"] = 999
+        resized["total_bytes"] = 999 + len("two!")
+        problems = verify_evidence_manifest(resized, items)
+        self.assertTrue(any("bytes mismatch" in p for p in problems), problems)
+        self.assertFalse(any("total_bytes" in p for p in problems), problems)
+        bad_size = copy.deepcopy(manifest)
+        bad_size["items"][0]["bytes"] = "3"
+        self.assertTrue(
+            any("bytes must be a whole number" in p for p in verify_evidence_manifest(bad_size, items))
+        )
+
+    def test_evidence_findings_string_problem_is_one_finding(self):
+        findings = evidence_findings({"problems": "oops bad", "items": []})
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].evidence, "oops bad")
+        self.assertEqual(evidence_findings({"problems": "", "items": []}), [])
+        findings = evidence_findings({"problems": ["x", "y"], "items": []})
+        self.assertEqual([f.evidence for f in findings], ["x", "y"])
+        findings = evidence_findings(
+            {"problems": [], "items": [{"name": "a.txt", "redaction": "needs-review",
+                                        "secret_shapes": "api key"}]}
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("contains api key;", findings[0].evidence)
+        for malformed in (
+            {"problems": {"a": 1}},
+            {"problems": [42]},
+            {"items": "abc"},
+            {"items": [42]},
+            {"items": [{"redaction": "needs-review", "secret_shapes": [1]}]},
+        ):
+            with self.assertRaises(ValueError):
+                evidence_findings(malformed)
 
     def test_disclosure_rejects_garbage_date_and_bad_follow_up_window(self):
         with self.assertRaises(ValueError):

@@ -114,12 +114,22 @@ def build_evidence_manifest(items: list[dict], *, scope_name: str = "local-lab")
     }
 
 
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
     """Re-hash supplied items against a manifest; return mismatch notes.
 
     Copy counts matter, not just names: a manifest claiming two copies of
-    an item is not verified by presenting one. A malformed manifest is
-    rejected with ``ValueError`` rather than crashing or passing quietly.
+    an item is not verified by presenting one. The summary fields are
+    checked too, not trusted: ``manifest_sha256`` must be the digest of
+    the manifest's own entries, ``item_count`` and ``total_bytes`` must
+    agree with those entries, and each entry's ``bytes`` must match the
+    supplied content it hashes — otherwise a tampered summary verifies
+    as cleanly as an honest one and the custody record says whatever
+    the last editor wanted. A malformed manifest is rejected with
+    ``ValueError`` rather than crashing or passing quietly.
     """
     if not isinstance(manifest, dict) or not isinstance(manifest.get("items"), list):
         raise ValueError("manifest must be an object with an items list")
@@ -134,9 +144,43 @@ def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
         expected.setdefault(entry["name"], Counter())[entry["sha256"]] += 1
     rebuilt = build_evidence_manifest(items, scope_name=str(manifest.get("scope", "local-lab")))
     actual: dict[str, Counter] = {}
+    actual_bytes: dict[tuple[str, str], Counter] = {}
     for entry in rebuilt["items"]:
         actual.setdefault(entry["name"], Counter())[entry["sha256"]] += 1
+        actual_bytes.setdefault((entry["name"], entry["sha256"]), Counter())[entry["bytes"]] += 1
     problems = list(rebuilt["problems"])
+    entries = manifest["items"]
+    digest = hashlib.sha256(
+        "\n".join(f"{e['name']}:{e['sha256']}" for e in entries).encode("utf-8")
+    ).hexdigest()
+    if manifest.get("manifest_sha256") != digest:
+        problems.append("manifest_sha256 mismatch: summary digest does not match the manifest entries")
+    if not _is_count(manifest.get("item_count")) or manifest["item_count"] != len(entries):
+        problems.append(
+            f"item_count mismatch: manifest claims {manifest.get('item_count')!r}, "
+            f"entries number {len(entries)}"
+        )
+    declared_bytes: list[int] = []
+    for index, entry in enumerate(entries):
+        size = entry.get("bytes")
+        if not _is_count(size):
+            problems.append(f"manifest item {index} ({entry['name']}): bytes must be a whole number")
+            continue
+        declared_bytes.append(size)
+        supplied = actual_bytes.get((entry["name"], entry["sha256"]))
+        if supplied is not None and size not in supplied:
+            problems.append(
+                f"bytes mismatch: {entry['name']} manifest claims {size}, "
+                f"supplied content is {sorted(supplied)}"
+            )
+    if len(declared_bytes) == len(entries) and (
+        not _is_count(manifest.get("total_bytes"))
+        or manifest["total_bytes"] != sum(declared_bytes)
+    ):
+        problems.append(
+            f"total_bytes mismatch: manifest claims {manifest.get('total_bytes')!r}, "
+            f"entries total {sum(declared_bytes)}"
+        )
     for name in sorted(set(expected) | set(actual)):
         if name not in actual:
             problems.append(f"missing evidence item: {name}")
@@ -248,25 +292,50 @@ def disclosure_status(
 
 
 def evidence_findings(manifest: dict) -> list[Finding]:
-    """Turn manifest redaction/integrity problems into report findings."""
+    """Turn manifest redaction/integrity problems into report findings.
+
+    A bare string ``problems`` is one problem, not one finding per
+    character; the same applies to a bare string ``secret_shapes``.
+    Other malformed shapes are rejected by name instead of being
+    iterated into nonsense findings or skipped silently.
+    """
     if not isinstance(manifest, dict):
         raise ValueError("manifest must be an object")
+    raw_problems = manifest.get("problems", [])
+    if isinstance(raw_problems, str):
+        raw_problems = [raw_problems] if raw_problems.strip() else []
+    if not isinstance(raw_problems, (list, tuple)):
+        raise ValueError("manifest problems must be a list of problem notes")
     findings: list[Finding] = []
-    for problem in manifest.get("problems", []):
+    for index, problem in enumerate(raw_problems):
+        if not isinstance(problem, str):
+            raise ValueError(f"manifest problem {index}: must be text")
         findings.append(
             Finding(
                 "evidence",
                 "Evidence chain-of-custody problem",
                 "medium",
-                str(problem),
+                problem,
                 "Rename or re-capture the item so every evidence name maps to exactly one hash, "
                 "then rebuild the manifest before sharing.",
                 confidence=0.95,
             )
         )
-    for entry in manifest.get("items", []):
-        if isinstance(entry, dict) and entry.get("redaction") == "needs-review":
-            shapes = ", ".join(entry.get("secret_shapes", [])) or "secret-shaped value"
+    raw_items = manifest.get("items", [])
+    if not isinstance(raw_items, (list, tuple)):
+        raise ValueError("manifest items must be a list of entries")
+    for index, entry in enumerate(raw_items):
+        if not isinstance(entry, dict):
+            raise ValueError(f"manifest item {index}: must be an object")
+        if entry.get("redaction") == "needs-review":
+            raw_shapes = entry.get("secret_shapes", [])
+            if isinstance(raw_shapes, str):
+                raw_shapes = [raw_shapes] if raw_shapes.strip() else []
+            if not isinstance(raw_shapes, (list, tuple)) or not all(
+                isinstance(shape, str) for shape in raw_shapes
+            ):
+                raise ValueError(f"manifest item {index}: secret_shapes must be a list of names")
+            shapes = ", ".join(raw_shapes) or "secret-shaped value"
             findings.append(
                 Finding(
                     "evidence",
