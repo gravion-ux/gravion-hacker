@@ -100,11 +100,16 @@ def build_evidence_manifest(items: list[dict], *, scope_name: str = "local-lab")
                 "secret_shapes": sorted({f.title.removeprefix("Possible secret: ") for f in secret_hits}),
             }
         )
+    scope = _clean_label(scope_name, "local-lab")
+    # The scope is part of the digest: it cannot be recomputed from the
+    # supplied items at verify time, so binding it here is what makes a
+    # later scope edit show up as a digest mismatch instead of quietly
+    # re-labelling which authorized scope the evidence came from.
     manifest_digest = hashlib.sha256(
-        "\n".join(f"{e['name']}:{e['sha256']}" for e in entries).encode("utf-8")
+        "\n".join([f"scope:{scope}"] + [f"{e['name']}:{e['sha256']}" for e in entries]).encode("utf-8")
     ).hexdigest()
     return {
-        "scope": _clean_label(scope_name, "local-lab"),
+        "scope": scope,
         "items": entries,
         "item_count": len(entries),
         "total_bytes": sum(e["bytes"] for e in entries),
@@ -118,18 +123,30 @@ def _is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
+def verify_evidence_manifest(
+    manifest: dict, items: list[dict], *, scope_name: str | None = None
+) -> list[str]:
     """Re-hash supplied items against a manifest; return mismatch notes.
 
     Copy counts matter, not just names: a manifest claiming two copies of
     an item is not verified by presenting one. The summary fields are
     checked too, not trusted: ``manifest_sha256`` must be the digest of
-    the manifest's own entries, ``item_count`` and ``total_bytes`` must
-    agree with those entries, and each entry's ``bytes`` must match the
-    supplied content it hashes — otherwise a tampered summary verifies
-    as cleanly as an honest one and the custody record says whatever
-    the last editor wanted. A malformed manifest is rejected with
-    ``ValueError`` rather than crashing or passing quietly.
+    the manifest's own scope and entries, ``item_count`` and
+    ``total_bytes`` must agree with those entries, and each entry's
+    ``bytes`` must match the supplied content it hashes — otherwise a
+    tampered summary verifies as cleanly as an honest one and the
+    custody record says whatever the last editor wanted. The verdicts
+    are recomputed from the supplied items the same way: an entry's
+    ``kind``, ``source``, ``redaction`` and ``secret_shapes``, plus the
+    manifest ``problems`` and ``share_ready``, must match what building
+    a fresh manifest from those items produces, so flipping a
+    needs-review entry to clean (or clearing the recorded problems)
+    is named instead of vouching for unredacted evidence. The scope
+    cannot be recomputed from items, so it is bound into
+    ``manifest_sha256``; pass ``scope_name`` when the authorized scope
+    is known to also catch a scope edit whose digest was recomputed.
+    A malformed manifest is rejected with ``ValueError`` rather than
+    crashing or passing quietly.
     """
     if not isinstance(manifest, dict) or not isinstance(manifest.get("items"), list):
         raise ValueError("manifest must be an object with an items list")
@@ -142,7 +159,7 @@ def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
         ):
             raise ValueError(f"manifest item {index}: must carry a name and sha256")
         expected.setdefault(entry["name"], Counter())[entry["sha256"]] += 1
-    rebuilt = build_evidence_manifest(items, scope_name=str(manifest.get("scope", "local-lab")))
+    rebuilt = build_evidence_manifest(items)
     actual: dict[str, Counter] = {}
     actual_bytes: dict[tuple[str, str], Counter] = {}
     for entry in rebuilt["items"]:
@@ -150,8 +167,16 @@ def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
         actual_bytes.setdefault((entry["name"], entry["sha256"]), Counter())[entry["bytes"]] += 1
     problems = list(rebuilt["problems"])
     entries = manifest["items"]
+    scope = manifest.get("scope")
+    if not isinstance(scope, str) or scope != _clean_label(scope, "local-lab"):
+        problems.append(f"scope mismatch: manifest scope {scope!r} is not a cleaned scope label")
+    elif scope_name is not None and scope != _clean_label(scope_name, "local-lab"):
+        problems.append(
+            f"scope mismatch: manifest claims {scope!r}, "
+            f"authorized scope is {_clean_label(scope_name, 'local-lab')!r}"
+        )
     digest = hashlib.sha256(
-        "\n".join(f"{e['name']}:{e['sha256']}" for e in entries).encode("utf-8")
+        "\n".join([f"scope:{scope}"] + [f"{e['name']}:{e['sha256']}" for e in entries]).encode("utf-8")
     ).hexdigest()
     if manifest.get("manifest_sha256") != digest:
         problems.append("manifest_sha256 mismatch: summary digest does not match the manifest entries")
@@ -180,6 +205,60 @@ def verify_evidence_manifest(manifest: dict, items: list[dict]) -> list[str]:
         problems.append(
             f"total_bytes mismatch: manifest claims {manifest.get('total_bytes')!r}, "
             f"entries total {sum(declared_bytes)}"
+        )
+    # Verdicts and labels are recomputed from the supplied items, not
+    # trusted from the manifest. Entries are matched to rebuilt entries
+    # by name and hash (exact metadata match first, so reordered
+    # duplicate copies pair correctly); an entry with no supplied match
+    # is already named by the missing/hash notes below, so it is not
+    # reported a second time here.
+    pool = list(rebuilt["items"])
+    for entry in entries:
+        candidates = [
+            rebuilt_entry
+            for rebuilt_entry in pool
+            if rebuilt_entry["name"] == entry["name"] and rebuilt_entry["sha256"] == entry["sha256"]
+        ]
+        if not candidates:
+            continue
+        match = next(
+            (
+                candidate
+                for candidate in candidates
+                if entry.get("kind") == candidate["kind"]
+                and entry.get("source") == candidate["source"]
+                and entry.get("redaction") == candidate["redaction"]
+                and entry.get("secret_shapes") == candidate["secret_shapes"]
+            ),
+            candidates[0],
+        )
+        pool.remove(match)
+        for field in ("kind", "source"):
+            if entry.get(field) != match[field]:
+                problems.append(
+                    f"{field} mismatch: {entry['name']} manifest claims {entry.get(field)!r}, "
+                    f"supplied item is {match[field]!r}"
+                )
+        if entry.get("redaction") != match["redaction"] or entry.get("secret_shapes") != match["secret_shapes"]:
+            problems.append(
+                f"redaction mismatch: {entry['name']} manifest claims "
+                f"{entry.get('redaction')!r} shapes {entry.get('secret_shapes')!r}, "
+                f"supplied content recomputes {match['redaction']!r} shapes {match['secret_shapes']!r}"
+            )
+    recorded_problems = manifest.get("problems")
+    if (
+        not isinstance(recorded_problems, (list, tuple))
+        or not all(isinstance(problem, str) for problem in recorded_problems)
+        or Counter(recorded_problems) != Counter(rebuilt["problems"])
+    ):
+        problems.append(
+            f"problems mismatch: manifest records {recorded_problems!r}, "
+            f"supplied items produce {rebuilt['problems']!r}"
+        )
+    if not isinstance(manifest.get("share_ready"), bool) or manifest["share_ready"] != rebuilt["share_ready"]:
+        problems.append(
+            f"share_ready mismatch: manifest claims {manifest.get('share_ready')!r}, "
+            f"supplied items recompute {rebuilt['share_ready']!r}"
         )
     for name in sorted(set(expected) | set(actual)):
         if name not in actual:

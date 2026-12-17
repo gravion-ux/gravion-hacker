@@ -252,6 +252,107 @@ class EvidenceTests(unittest.TestCase):
             any("bytes must be a whole number" in p for p in verify_evidence_manifest(bad_size, items))
         )
 
+    def test_verify_recomputes_redaction_and_share_ready(self):
+        items = [
+            {
+                "name": "log.txt",
+                "content": "api_key = 'sk-live-1234567890abcdef1234567890'",
+                "kind": "capture",
+                "source": "lab-proxy",
+            }
+        ]
+        manifest = build_evidence_manifest(items, scope_name="local-lab")
+        self.assertEqual(manifest["items"][0]["redaction"], "needs-review")
+        self.assertFalse(manifest["share_ready"])
+        self.assertEqual(verify_evidence_manifest(manifest, items), [])
+        # Flipping the verdict to clean, clearing the shapes and claiming
+        # share-ready must not vouch for the unredacted capture.
+        flipped = copy.deepcopy(manifest)
+        flipped["items"][0]["redaction"] = "clean"
+        flipped["items"][0]["secret_shapes"] = []
+        flipped["share_ready"] = True
+        problems = verify_evidence_manifest(flipped, items)
+        self.assertTrue(any("redaction mismatch" in p for p in problems), problems)
+        self.assertTrue(any("share_ready mismatch" in p for p in problems), problems)
+        for mutate, note in (
+            (lambda m: m["items"][0].update(redaction="clean"), "redaction mismatch"),
+            (lambda m: m["items"][0].update(secret_shapes=[]), "redaction mismatch"),
+            (lambda m: m.update(share_ready=True), "share_ready mismatch"),
+            (lambda m: m.update(share_ready=1), "share_ready mismatch"),
+            (lambda m: m.pop("share_ready"), "share_ready mismatch"),
+        ):
+            tampered = copy.deepcopy(manifest)
+            mutate(tampered)
+            problems = verify_evidence_manifest(tampered, items)
+            self.assertTrue(any(note in p for p in problems), problems)
+        # The reverse forgery is named too: a clean capture dressed up
+        # as needs-review does not verify either.
+        clean_items = [{"name": "a.txt", "content": "one"}]
+        clean_manifest = build_evidence_manifest(clean_items)
+        self.assertEqual(verify_evidence_manifest(clean_manifest, clean_items), [])
+        dressed = copy.deepcopy(clean_manifest)
+        dressed["items"][0]["redaction"] = "needs-review"
+        dressed["items"][0]["secret_shapes"] = ["api key"]
+        dressed["share_ready"] = False
+        problems = verify_evidence_manifest(dressed, clean_items)
+        self.assertTrue(any("redaction mismatch" in p for p in problems), problems)
+        self.assertTrue(any("share_ready mismatch" in p for p in problems), problems)
+
+    def test_verify_names_scope_kind_source_and_problems_tamper(self):
+        items = [
+            {"name": "log.txt", "content": "hello", "kind": "capture", "source": "lab-proxy"}
+        ]
+        manifest = build_evidence_manifest(items, scope_name="local-lab")
+        self.assertEqual(verify_evidence_manifest(manifest, items, scope_name="local-lab"), [])
+        for mutate, note in (
+            (lambda m: m["items"][0].update(kind="note"), "kind mismatch"),
+            (lambda m: m["items"][0].update(source="local"), "source mismatch"),
+            (lambda m: m["items"][0].pop("kind"), "kind mismatch"),
+            (lambda m: m.update(problems=["fake problem"]), "problems mismatch"),
+            (lambda m: m.update(problems="oops"), "problems mismatch"),
+            (lambda m: m.pop("problems"), "problems mismatch"),
+            # Scope is bound into the manifest digest, so re-labelling
+            # the authorized scope breaks the summary digest.
+            (lambda m: m.update(scope="customer-prod"), "manifest_sha256 mismatch"),
+            (lambda m: m.pop("scope"), "scope mismatch"),
+        ):
+            tampered = copy.deepcopy(manifest)
+            mutate(tampered)
+            problems = verify_evidence_manifest(tampered, items)
+            self.assertTrue(any(note in p for p in problems), problems)
+        # A scope edit with the digest recomputed to match is caught
+        # when the caller states the authorized scope.
+        forged = copy.deepcopy(manifest)
+        forged["scope"] = "customer-prod"
+        forged["manifest_sha256"] = hashlib.sha256(
+            f"scope:customer-prod\nlog.txt:{forged['items'][0]['sha256']}".encode()
+        ).hexdigest()
+        problems = verify_evidence_manifest(forged, items, scope_name="local-lab")
+        self.assertTrue(any("scope mismatch" in p for p in problems), problems)
+        # Clearing recorded problems is named, and the genuine problem
+        # itself is still reported exactly once.
+        dup_items = [{"name": "a.txt", "content": "one"}, {"name": "a.txt", "content": "one"}]
+        dup_manifest = build_evidence_manifest(dup_items)
+        self.assertEqual(
+            verify_evidence_manifest(dup_manifest, dup_items), ["duplicate evidence name: a.txt"]
+        )
+        cleared = copy.deepcopy(dup_manifest)
+        cleared["problems"] = []
+        cleared["share_ready"] = True
+        problems = verify_evidence_manifest(cleared, dup_items)
+        self.assertEqual(problems.count("duplicate evidence name: a.txt"), 1, problems)
+        self.assertTrue(any("problems mismatch" in p for p in problems), problems)
+        self.assertTrue(any("share_ready mismatch" in p for p in problems), problems)
+        # Reordered duplicate copies with different kinds pair up
+        # correctly instead of inventing a kind mismatch.
+        kind_items = [
+            {"name": "a.txt", "content": "one", "kind": "capture"},
+            {"name": "a.txt", "content": "one", "kind": "note"},
+        ]
+        kind_manifest = build_evidence_manifest(kind_items)
+        problems = verify_evidence_manifest(kind_manifest, list(reversed(kind_items)))
+        self.assertFalse(any("kind mismatch" in p for p in problems), problems)
+
     def test_evidence_findings_string_problem_is_one_finding(self):
         findings = evidence_findings({"problems": "oops bad", "items": []})
         self.assertEqual(len(findings), 1)

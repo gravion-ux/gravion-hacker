@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Redaction verdict trusted from the manifest
+
+Manifest verification recomputed hashes and
+summary fields but trusted each entry's
+redaction verdict: flipping a needs-review
+entry to clean, clearing its secret_shapes
+and setting share_ready true verified with
+no problems, so the custody record vouched
+for an unredacted capture. The reverse
+forgery, dressing a clean capture up as
+needs-review, passed the same way.
+
+- Rejected: the flipped verdict, cleared
+  shapes and share_ready true (each alone
+  and together) returned an empty problem
+  list against the secret-bearing items.
+- Corrected: redaction, secret_shapes and
+  share_ready are recomputed by rebuilding
+  the manifest from the supplied items and
+  every disagreement is named, while an
+  honest manifest still verifies clean.
+  Pinned by
+  `test_verify_recomputes_redaction_and_share_ready`.
+
+Rule: a verdict is recomputed from the
+evidence, never trusted from the record
+that carries it.
+
+## 2026-12-17 — Scope, kind, source and problems edits verified clean
+
+The same verification ignored the manifest
+scope, each entry's kind and source, and
+the recorded problems list, so re-labelling
+the authorized scope, rewriting where a
+capture came from, inventing a problem or
+clearing the recorded ones all verified
+clean; the scope was even fed back into the
+rebuild, so the manifest vouched for itself.
+
+- Rejected: scope, kind and source edits, an
+  added or cleared problems list and a
+  deleted scope each returned no mismatch
+  against honest items.
+- Corrected: kind, source and problems are
+  recomputed from the supplied items, the
+  scope is bound into manifest_sha256 so an
+  edit breaks the digest (manifests built
+  before this binding now flag the digest),
+  and a caller that knows the authorized
+  scope can pass it to catch a scope edit
+  whose digest was recomputed to match.
+  Genuine problems are still reported once.
+  Pinned by
+  `test_verify_names_scope_kind_source_and_problems_tamper`.
+
+Rule: every field verification vouches for
+is either recomputed from the evidence or
+bound into the digest — none is taken on
+the manifest's word.
+
 ## 2026-12-17 — Tampered evidence summary verified clean
 
 Manifest verification re-hashed the supplied
