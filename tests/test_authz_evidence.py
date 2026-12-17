@@ -261,6 +261,41 @@ class EvidenceTests(unittest.TestCase):
         )
         self.assertEqual(status["warnings"], [])
 
+    def test_disclosure_warns_on_duplicate_stage(self):
+        # A stage recorded twice (a follow-up logged
+        # as a fresh report, or the same event entered
+        # twice) used to pass silently; it is now named
+        # in warnings while the latest date still stands,
+        # since re-reporting after silence is legitimate.
+        status = disclosure_status(
+            [{"stage": "discovered", "date": "2026-12-01"},
+             {"stage": "reported", "date": "2026-12-02"},
+             {"stage": "reported", "date": "2026-12-05"}],
+            today="2026-12-06",
+        )
+        self.assertEqual(status["current_stage"], "reported")
+        self.assertEqual(status["last_event_date"], "2026-12-05")
+        self.assertEqual(len(status["warnings"]), 1)
+        self.assertIn("'reported' recorded more than once", status["warnings"][0])
+        self.assertIn("events 1 and 2", status["warnings"][0])
+        # Triple recording warns per repeat; a clean
+        # timeline still warns about nothing.
+        status = disclosure_status(
+            [{"stage": "reported", "date": "2026-12-01"},
+             {"stage": "reported", "date": "2026-12-02"},
+             {"stage": "reported", "date": "2026-12-03"}],
+            today="2026-12-06",
+        )
+        dup = [w for w in status["warnings"] if "more than once" in w]
+        self.assertEqual(len(dup), 2)
+        status = disclosure_status(
+            [{"stage": "discovered", "date": "2026-12-01"},
+             {"stage": "reported", "date": "2026-12-02"},
+             {"stage": "acknowledged", "date": "2026-12-03"}],
+            today="2026-12-06",
+        )
+        self.assertEqual(status["warnings"], [])
+
     def test_closed_disclosure_never_follow_up_due(self):
         status = disclosure_status(
             [{"stage": "discovered", "date": "2026-11-01"},

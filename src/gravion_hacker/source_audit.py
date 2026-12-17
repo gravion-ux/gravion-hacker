@@ -17220,177 +17220,27 @@ def _go_chain_segments(segment_text: str):
     return segments, core
 
 
-def _go_chan_chain_shape(
-    core, bare=False, pair=False, field_pair=False,
-    field_field_element=False,
-    field_field_element_field=False,
-    field_field_element_element=False,
-    field_field_field_element=False,
-    field_element_field_element=False,
-    field_field_element_field_field=False,
-    field_field_element_field_element=False,
-    field_field_element_element_field=False,
-    field_field_field_element_field=False,
-    field_element_field_element_field=False,
-    field_field_element_field_field_field=False,
-    field_field_element_field_element_field=False,
-    field_element_field_field_element=False,
-    field_field_field_field_element=False,
-    field_field_element_field_element_field_element=False,
-    field_field_element_field_field_element=False,
-    field_element_field_field_field_element=False,
-    field_field_field_field_field_element=False,
-    field_field_element_element_field_element=False,
-    field_element_field_element_field_element=False,
-    field_element_element_field_field=False,
-    field_field_element_field_element_field_element_field=False,
-    field_field_element_field_field_element_field=False,
-    field_element_field_field_field_element_field=False,
-    field_field_field_field_field_element_field=False,
-    field_field_element_element_field_element_field=False,
-    field_element_field_element_field_element_field=False,
-    field_element_element_field_field_element=False,
-    field_element_element_field_field_field=False,
-    field_field_field_field_field=False,
-    field_field_field_element_element=False,
-    field_element_field_field_field=False,
-    field_element_element_field_element=False,
-    field_element_field_field=False,
-    field_field_field_field=False,
-):
+def _go_chan_chain_shape(core, deep=False):
     """A received-value chain reads as a field,
     an index into it and a field off the
-    element, or — where the bare spelling is
-    allowed — as the bare field alone, or —
-    where the pair spelling is allowed — as
-    one element off that field or a second
-    field off it, or — where only the
-    field-pair spelling is allowed — as
-    that second field alone, or — where the
-    field-field-element spelling is allowed
-    — as one element off that second field,
-    or — where those spellings are allowed
-    — as a field or a second element off
-    that element, or — where those
-    spellings are allowed — as one
-    element off a third field, one
-    element off a field off one element,
-    or a second field off the element's
-    field, or — where those spellings are
-    allowed — as one element off the
-    element's field, a field off a second
-    element off the second field, a field
-    off one element of a third field, a
-    field off one element of a field off
-    one element, or a third field off the
-    element's field, or — where those
-    spellings are allowed — as a field off
-    one element of the element's field, one
-    element off a second field off one
-    element, or one element off a fourth
-    field, or — where those spellings are
-    allowed — as one element off a field
-    off one element of the element's
-    field, one element off a second
-    field off the element's field, one
-    element off a third field off one
-    element, one element off a fifth
-    field, one element off a field off a
-    second element off the second field,
-    one element off a field off one
-    element of a field off one element,
-    or a second field off a field off a
-    second element, or — where those
-    spellings are allowed — as one of
-    the deeper field-and-element chains
-    the assigned callers name, or as a
-    second field off a field off one
-    element or a fourth field for the
-    direct sink."""
-    shapes = [(".", "[", ".")]
-    if field_field_element:
-        shapes.append((".", ".", "["))
-    if field_field_element_field:
-        shapes.append((".", ".", "[", "."))
-    if field_field_element_element:
-        shapes.append((".", ".", "[", "["))
-    if field_field_field_element:
-        shapes.append((".", ".", ".", "["))
-    if field_element_field_element:
-        shapes.append((".", "[", ".", "["))
-    if field_field_element_field_field:
-        shapes.append((".", ".", "[", ".", "."))
-    if field_field_element_field_element:
-        shapes.append((".", ".", "[", ".", "["))
-    if field_field_element_element_field:
-        shapes.append((".", ".", "[", "[", "."))
-    if field_field_field_element_field:
-        shapes.append((".", ".", ".", "[", "."))
-    if field_element_field_element_field:
-        shapes.append((".", "[", ".", "[", "."))
-    if field_field_element_field_field_field:
-        shapes.append((".", ".", "[", ".", ".", "."))
-    if field_field_element_field_element_field:
-        shapes.append((".", ".", "[", ".", "[", "."))
-    if field_element_field_field_element:
-        shapes.append((".", "[", ".", ".", "["))
-    if field_field_field_field_element:
-        shapes.append((".", ".", ".", ".", "["))
-    if field_field_element_field_element_field_element:
-        shapes.append(
-            (".", ".", "[", ".", "[", ".", "[")
-        )
-    if field_field_element_field_field_element:
-        shapes.append((".", ".", "[", ".", ".", "["))
-    if field_element_field_field_field_element:
-        shapes.append((".", "[", ".", ".", ".", "["))
-    if field_field_field_field_field_element:
-        shapes.append(
-            (".", ".", ".", ".", ".", "[")
-        )
-    if field_field_element_element_field_element:
-        shapes.append((".", ".", "[", "[", ".", "["))
-    if field_element_field_element_field_element:
-        shapes.append((".", "[", ".", "[", ".", "["))
-    if field_element_element_field_field:
-        shapes.append((".", "[", "[", ".", "."))
-    if field_field_element_field_element_field_element_field:
-        shapes.append((".", ".", "[", ".", "[", ".", "[", "."))
-    if field_field_element_field_field_element_field:
-        shapes.append((".", ".", "[", ".", ".", "[", "."))
-    if field_element_field_field_field_element_field:
-        shapes.append((".", "[", ".", ".", ".", "[", "."))
-    if field_field_field_field_field_element_field:
-        shapes.append((".", ".", ".", ".", ".", "[", "."))
-    if field_field_element_element_field_element_field:
-        shapes.append((".", ".", "[", "[", ".", "[", "."))
-    if field_element_field_element_field_element_field:
-        shapes.append((".", "[", ".", "[", ".", "[", "."))
-    if field_element_element_field_field_element:
-        shapes.append((".", "[", "[", ".", ".", "["))
-    if field_element_element_field_field_field:
-        shapes.append((".", "[", "[", ".", ".", "."))
-    if field_field_field_field_field:
-        shapes.append((".", ".", ".", ".", "."))
-    if field_field_field_element_element:
-        shapes.append((".", ".", ".", "[", "["))
-    if field_element_field_field_field:
-        shapes.append((".", "[", ".", ".", "."))
-    if field_element_element_field_element:
-        shapes.append((".", "[", "[", ".", "["))
-    if field_element_field_field:
-        shapes.append((".", "[", ".", "."))
-    if field_field_field_field:
-        shapes.append((".", ".", ".", "."))
-    if bare:
-        shapes.append((".",))
-    if pair:
-        shapes.append((".", "["))
-        shapes.append((".", "."))
-    if field_pair:
-        shapes.append((".", "."))
+    element, or — where the deep spelling is
+    allowed — as any field-first chain of
+    fields and indexes, however deep. Depth
+    alone never seeds: the caller still
+    types every segment from the declared
+    carrier and each field type the structs
+    declare, so an unknown, scalar,
+    conflicting or missing field, a
+    non-collection index and a final type
+    that cannot reach a sink all stay
+    clean exactly as the enumerated
+    shorter shapes did. Enumerating each
+    depth as its own shape only meant the
+    next depth audited clean."""
+    if deep:
+        return bool(core) and core[0].startswith(".")
     kinds = tuple(segment[:1] for segment in core)
-    return kinds in shapes
+    return kinds == (".", "[", ".")
 
 
 def _go_sink_in_comment_or_string(
@@ -17595,24 +17445,7 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
         _segments, core = _go_chain_segments(
             match.group(2)
         )
-        if _go_chan_chain_shape(
-            core, bare=True, field_pair=True,
-            field_field_element_field_field=True,
-            field_field_element_element_field=True,
-            field_field_field_element_field=True,
-            field_element_field_element_field=True,
-            field_field_element_field_field_field=True,
-            field_field_element_field_element_field=True,
-            field_element_element_field_field=True,
-            field_element_field_field=True,
-            field_field_field_field=True,
-            field_field_field_field_field=True,
-            field_element_field_field_field=True,
-            field_element_element_field_field_field=True,
-            field_element_element_field_field_element=True,
-            field_field_field_element_element=True,
-            field_element_element_field_element=True,
-        ):
+        if _go_chan_chain_shape(core, deep=True):
             direct.append((
                 match,
                 "(<-" + match.group(1) + ")"
@@ -18155,44 +17988,7 @@ def _go_collapse_assigned_field_chain(
         segments, core = _go_chain_segments(
             match.group(4)
         )
-        if not _go_chan_chain_shape(
-            core, bare=True, pair=True,
-            field_field_element=True,
-            field_field_element_field=True,
-            field_field_element_element=True,
-            field_field_field_element=True,
-            field_element_field_element=True,
-            field_field_element_field_field=True,
-            field_field_element_field_element=True,
-            field_field_element_element_field=True,
-            field_field_field_element_field=True,
-            field_element_field_element_field=True,
-            field_field_element_field_field_field=True,
-            field_field_element_field_element_field=True,
-            field_element_field_field_element=True,
-            field_field_field_field_element=True,
-            field_field_element_field_element_field_element=True,
-            field_field_element_field_field_element=True,
-            field_element_field_field_field_element=True,
-            field_field_field_field_field_element=True,
-            field_field_element_element_field_element=True,
-            field_element_field_element_field_element=True,
-            field_element_element_field_field=True,
-            field_field_element_field_element_field_element_field=True,
-            field_field_element_field_field_element_field=True,
-            field_element_field_field_field_element_field=True,
-            field_field_field_field_field_element_field=True,
-            field_field_element_element_field_element_field=True,
-            field_element_field_element_field_element_field=True,
-            field_element_element_field_field_element=True,
-            field_element_element_field_field_field=True,
-            field_field_field_field_field=True,
-            field_field_field_element_element=True,
-            field_element_field_field_field=True,
-            field_element_element_field_element=True,
-            field_element_field_field=True,
-            field_field_field_field=True,
-        ):
+        if not _go_chan_chain_shape(core, deep=True):
             continue
         candidates.append((
             match, segments,
@@ -18213,44 +18009,7 @@ def _go_collapse_assigned_field_chain(
         segments, core = _go_chain_segments(
             match.group(5)
         )
-        if not _go_chan_chain_shape(
-            core, bare=True, pair=True,
-            field_field_element=True,
-            field_field_element_field=True,
-            field_field_element_element=True,
-            field_field_field_element=True,
-            field_element_field_element=True,
-            field_field_element_field_field=True,
-            field_field_element_field_element=True,
-            field_field_element_element_field=True,
-            field_field_field_element_field=True,
-            field_element_field_element_field=True,
-            field_field_element_field_field_field=True,
-            field_field_element_field_element_field=True,
-            field_element_field_field_element=True,
-            field_field_field_field_element=True,
-            field_field_element_field_element_field_element=True,
-            field_field_element_field_field_element=True,
-            field_element_field_field_field_element=True,
-            field_field_field_field_field_element=True,
-            field_field_element_element_field_element=True,
-            field_element_field_element_field_element=True,
-            field_element_element_field_field=True,
-            field_field_element_field_element_field_element_field=True,
-            field_field_element_field_field_element_field=True,
-            field_element_field_field_field_element_field=True,
-            field_field_field_field_field_element_field=True,
-            field_field_element_element_field_element_field=True,
-            field_element_field_element_field_element_field=True,
-            field_element_element_field_field_element=True,
-            field_element_element_field_field_field=True,
-            field_field_field_field_field=True,
-            field_field_field_element_element=True,
-            field_element_field_field_field=True,
-            field_element_element_field_element=True,
-            field_element_field_field=True,
-            field_field_field_field=True,
-        ):
+        if not _go_chan_chain_shape(core, deep=True):
             continue
         candidates.append((
             match, segments,
@@ -18280,44 +18039,7 @@ def _go_collapse_assigned_field_chain(
         segments, core = _go_chain_segments(
             match.group(5)
         )
-        if not _go_chan_chain_shape(
-            core, bare=True, pair=True,
-            field_field_element=True,
-            field_field_element_field=True,
-            field_field_element_element=True,
-            field_field_field_element=True,
-            field_element_field_element=True,
-            field_field_element_field_field=True,
-            field_field_element_field_element=True,
-            field_field_element_element_field=True,
-            field_field_field_element_field=True,
-            field_element_field_element_field=True,
-            field_field_element_field_field_field=True,
-            field_field_element_field_element_field=True,
-            field_element_field_field_element=True,
-            field_field_field_field_element=True,
-            field_field_element_field_element_field_element=True,
-            field_field_element_field_field_element=True,
-            field_element_field_field_field_element=True,
-            field_field_field_field_field_element=True,
-            field_field_element_element_field_element=True,
-            field_element_field_element_field_element=True,
-            field_element_element_field_field=True,
-            field_field_element_field_element_field_element_field=True,
-            field_field_element_field_field_element_field=True,
-            field_element_field_field_field_element_field=True,
-            field_field_field_field_field_element_field=True,
-            field_field_element_element_field_element_field=True,
-            field_element_field_element_field_element_field=True,
-            field_element_element_field_field_element=True,
-            field_element_element_field_field_field=True,
-            field_field_field_field_field=True,
-            field_field_field_element_element=True,
-            field_element_field_field_field=True,
-            field_element_element_field_element=True,
-            field_element_field_field=True,
-            field_field_field_field=True,
-        ):
+        if not _go_chan_chain_shape(core, deep=True):
             continue
         candidates.append((
             match, segments,

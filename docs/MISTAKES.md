@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Duplicate disclosure stage passed silently
+
+A timeline recording the same stage twice —
+reported on 2 Dec and reported again on 5 Dec,
+usually a follow-up logged as a fresh report or
+the same event entered twice — validated with
+no sign of the repeat, even though skipped
+stages now warn and backwards stages reject.
+
+- Rejected: discovered → reported → reported
+  returned a clean status with empty warnings.
+- Corrected: a repeated stage is named in
+  `warnings` with both event indexes while the
+  latest date still stands, since re-reporting
+  after silence is legitimate, and a clean
+  timeline warns about nothing. Pinned by
+  `test_disclosure_warns_on_duplicate_stage`.
+
+Rule: a repeat in the record is stated, never
+silently merged and never inflated into an
+error the facts do not support.
+
+## 2026-12-17 — Channel chains past the enumerated depths audited clean
+
+Received-value chains were admitted shape by
+shape, so the next depth — .P.Q.R.S.T.U
+assigned, .P[0].Q.R.S.T straight at the sink,
+and their mixed siblings — seeded nothing
+even though every segment is typed by the
+declared carrier exactly as the shorter
+chains are. Channel-of-channel direct and
+assigned receives already flagged; depth
+alone was the miss.
+
+- Rejected: row := (<-ch).P.Q.R.S.T.U and
+  (<-ch).P[0].Q.R.S.T.Get(v) after a request
+  read reported nothing, off a bare channel, a
+  channel held in a field and a helper channel
+  alike.
+- Corrected: any field-first chain off a
+  received value reads under the same
+  declared-carrier limits — each segment typed
+  from the declared field types, so an unknown
+  carrier, a send-only channel, another
+  package's element, a missing, scalar or
+  conflicting field, a wrong-family method, a
+  fixed target and a sink in a comment or a
+  string stay clean — and the enumerated shape
+  table is gone. Pinned by
+  `test_source_go_chan_deep_field_chain_assigned_and_direct_flagged`
+  and `test_source_go_chan_deep_mixed_chain_direct_sink_flagged`.
+
+Rule: who chooses the target decides the
+finding, not how many declared fields the
+chain crosses to reach the sink.
+
 ## 2026-12-17 — Skipped disclosure stages passed silently
 
 A disclosure timeline jumping from discovered straight

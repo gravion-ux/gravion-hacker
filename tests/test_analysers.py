@@ -51669,6 +51669,123 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_chan_deep_field_chain_assigned_and_direct_flagged(self):
+        # Chains deeper than the enumerated shapes
+        # (.P.Q.R.S.T.U assigned, .P[0].Q.R.S.T
+        # straight at the sink) audited clean even
+        # though every segment is typed by the
+        # declared carrier; depth alone was the
+        # miss. Any field-first chain now reads
+        # under the same declared-carrier limits,
+        # so the unknown, send-only, other-package,
+        # missing, scalar and conflicting guards in
+        # the shared cases stay clean.
+        shape = {
+            'suffix': '.P.Q.R.S.T.U',
+            'spaced': '. P . Q . R . S . T . U',
+            'slice': '.P.Q.R.S.T.U',
+            'chain': (
+                'type Y struct{ U Getter }\n'
+                'type X struct{ T Y }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'map_suffix': '.P.Q.R.S.T.U["k"]',
+            'map_chain': (
+                'type Y struct{ U map[string]Getter }\n'
+                'type X struct{ T Y }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'client': (
+                'type Y struct{ U *http.Client }\n'
+                'type X struct{ T Y }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'missing': (
+                'type Y struct{ U Getter }\n'
+                'type X struct{ T Y }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Z U }\n'
+                'type S struct{ P T }\n'
+            ),
+            'scalar': (
+                'type T struct{ Q string }\n'
+                'type S struct{ P T }\n'
+            ),
+            'conflict': 'type Z struct{ U string }\n',
+        }
+        for direct in (False, True):
+            for code, count in self._go_chan_chain_cases(
+                shape, direct=direct
+            ):
+                self.assertEqual(
+                    len(audit_source(code)), count, code
+                )
+
+    def test_source_go_chan_deep_mixed_chain_direct_sink_flagged(self):
+        # A mixed field/element chain past the
+        # enumerated depths (.P[0].Q.R.S.T and
+        # .P.Q[0][0].R.S) seeded nothing assigned
+        # or straight at the sink; both spellings
+        # now flag under the same limits, while a
+        # fixed target, a send-only channel and a
+        # sink in a comment stay clean.
+        shape = {
+            'suffix': '.P[0].Q.R.S.T',
+            'spaced': '. P [ 0 ] . Q . R . S . T',
+            'slice': '.P[0:1][0].Q.R.S.T',
+            'chain': (
+                'type X struct{ T Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'map_suffix': '.P["k"].Q.R.S.T',
+            'map_chain': (
+                'type X struct{ T Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P map[string]T }\n'
+            ),
+            'client': (
+                'type X struct{ T *http.Client }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Q U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'missing': (
+                'type X struct{ T Getter }\n'
+                'type W struct{ S X }\n'
+                'type U struct{ R W }\n'
+                'type T struct{ Z U }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'scalar': (
+                'type T struct{ Q string }\n'
+                'type S struct{ P []T }\n'
+            ),
+            'conflict': 'type Z struct{ T string }\n',
+        }
+        for direct in (False, True):
+            for code, count in self._go_chan_chain_cases(
+                shape, direct=direct
+            ):
+                self.assertEqual(
+                    len(audit_source(code)), count, code
+                )
+
 
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):

@@ -16,7 +16,10 @@
 - Disclosure timelines now warn on skipped stages instead of passing the gap silently, and
   deeper channel-received chains (a fifth field and its element siblings) flag straight at the
   sink exactly as the assigned spelling already did.
-- Tests: 710 Python tests and 10 web tests.
+- Disclosure timelines also warn when a stage is recorded more than once (latest date stands),
+  and channel-received chains of any depth flag assigned or straight at the sink under the same
+  declared-carrier limits, replacing the enumerated chain-shape table.
+- Tests: 713 Python tests and 10 web tests.
 
 ## 1.1.0 — 2026-11-26
 

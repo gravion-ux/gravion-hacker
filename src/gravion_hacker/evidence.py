@@ -169,6 +169,11 @@ def disclosure_status(
     ever acknowledging — but they are named in ``warnings`` rather than
     passed over silently, since a gap like discovered → closed usually
     means an unrecorded report or retest, and the record should say so.
+    A stage recorded more than once is warned about the same way — a
+    second 'reported' usually means a follow-up was logged as a fresh
+    report, or the same event was entered twice — while the latest
+    date still stands, since re-reporting after silence is legitimate
+    and rejecting it would lose the real last-contact date.
     The result names the current stage, days since the last
     event, whether a polite follow-up is due, and the next action.
     """
@@ -181,6 +186,7 @@ def disclosure_status(
     parsed: list[tuple[str, date]] = []
     warnings: list[str] = []
     last_stage = -1
+    last_index = -1
     last_date: date | None = None
     for index, event in enumerate(events):
         if not isinstance(event, dict):
@@ -191,6 +197,12 @@ def disclosure_status(
         stage_index = DISCLOSURE_STAGES.index(stage)
         if stage_index < last_stage:
             raise ValueError(f"event {index}: stage {stage!r} goes backwards in the disclosure timeline")
+        if stage_index == last_stage:
+            warnings.append(
+                f"stage {stage!r} recorded more than once "
+                f"(events {last_index} and {index}); "
+                "keeping the latest date"
+            )
         if stage_index > last_stage + 1:
             skipped = ", ".join(DISCLOSURE_STAGES[last_stage + 1:stage_index])
             if last_stage < 0:
@@ -206,6 +218,7 @@ def disclosure_status(
         if last_date is not None and when < last_date:
             raise ValueError(f"event {index}: date {when} is before the previous event date {last_date}")
         last_stage = stage_index
+        last_index = index
         last_date = when
         parsed.append((stage, when))
     current_stage, current_date = parsed[-1]
