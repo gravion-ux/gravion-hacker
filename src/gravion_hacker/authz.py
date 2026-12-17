@@ -87,10 +87,25 @@ def _validate_case(case: object, index: int) -> dict:
     ):
         # A status code recorded under either key, as an int or digit string.
         observed = outcome_from_status(observed_raw)
-    elif "status" in case:
-        observed = outcome_from_status(case.get("status"))
     else:
+        # A garbage observed value is rejected even beside a usable
+        # status: silently scoring the status alone would hide that
+        # half the record was never understood.
         raise ValueError(f"observation {index}: observed must be one of {', '.join(OUTCOMES)} or a status code")
+    if "observed" in case and "status" in case:
+        # Both keys recorded must tell the same story. A definitive
+        # status contradicting the recorded outcome — observed deny
+        # beside status 200, or allow beside 403 — is a broken record,
+        # not a clean result or a bug: scoring either half alone could
+        # bury a real cross-owner allow or invent one. An inconclusive
+        # status (a redirect the researcher followed to the outcome)
+        # contradicts nothing and keeps the recorded outcome.
+        status_outcome = outcome_from_status(case.get("status"))
+        if status_outcome in ("allow", "deny") and observed != status_outcome:
+            raise ValueError(
+                f"observation {index}: observed {observed!r} contradicts "
+                f"status {case.get('status')!r} ({status_outcome}); record one consistent outcome"
+            )
     return {
         "actor": _clean_label(case.get("actor"), privilege),
         "privilege": privilege,

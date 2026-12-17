@@ -114,6 +114,35 @@ class AuthzTests(unittest.TestCase):
                 [{"resource": "invoice", "action": "read", "expected": "deny", "observed": "allowed"}]
             )
 
+    def test_contradictory_observed_and_status_rejected(self):
+        # Both keys recorded must tell the same story: observed deny
+        # beside status 200 used to score clean, burying a recorded
+        # cross-owner allow, and allow beside 403 invented the bug.
+        # A definitive status contradicting the outcome is a broken
+        # record and is rejected; agreeing pairs and an inconclusive
+        # status the researcher followed to the outcome still score.
+        base = {"resource": "invoice", "owner": "other", "action": "read", "expected": "deny"}
+        for extra in (
+            {"observed": "deny", "status": 200},
+            {"observed": "allow", "status": 403},
+            {"observed": "inconclusive", "status": 200},
+            {"observed": 200, "status": 403},
+            {"observed": "allowed", "status": 200},
+            {"observed": True, "status": 200},
+        ):
+            with self.assertRaises(ValueError, msg=str(extra)):
+                evaluate_authz_observations([{**base, **extra}])
+        findings = evaluate_authz_observations([{**base, "observed": "allow", "status": 200}])
+        self.assertEqual(findings[0].severity, "high")
+        self.assertEqual(
+            evaluate_authz_observations([{**base, "observed": "deny", "status": 403}]), []
+        )
+        findings = evaluate_authz_observations([{**base, "observed": "allow", "status": 302}])
+        self.assertEqual(findings[0].severity, "high")
+        self.assertEqual(
+            evaluate_authz_observations([{**base, "observed": "deny", "status": 302}]), []
+        )
+
     def test_plan_accepts_single_resource_name(self):
         plan = authz_test_plan("invoice")
         joined = " ".join(plan)

@@ -52072,6 +52072,148 @@ class ManifestSourcePolicyTests(unittest.TestCase):
                 len(audit_source(code)), count, code
             )
 
+    def test_source_go_held_assigned_element_chain_shadowed_base_clean(self):
+        # The held assigned element chain typed
+        # purely by field name, so a shadowed or
+        # reassigned base — s := "x" ahead of
+        # row := s.P[0].Q[0][0] — flagged at
+        # the sink while the direct spelling
+        # stayed clean. The root must now stand
+        # as the declared holder: a shadow,
+        # reassignment, scalar parameter or
+        # range variable of another type stays
+        # clean in the assigned, direct and
+        # ranged spellings, while the genuine
+        # holder, a holder handed over by a
+        # declared helper or another holder, a
+        # literal setting the field and a
+        # shadow landing after the copy still
+        # flag.
+        def handler(body, pre=""):
+            return (
+                pre
+                + "func h(w http.ResponseWriter, "
+                "r *http.Request) {\n"
+                '    v := r.FormValue("u")\n'
+                "    " + body + "\n}"
+            )
+
+        getter = (
+            "type Getter interface { Get(string) "
+            "(*http.Response, error) }\n"
+        )
+        held = getter + (
+            "type T struct{ Q [][]Getter }\n"
+            "type S struct{ P []T }\n"
+            "var s S\n"
+        )
+        assigned = (
+            "row := s.P[0].Q[0][0]\n"
+            "    row.Get(v)"
+        )
+        for code, count in (
+            (handler(assigned, held), 1),
+            (handler(
+                's := "x"\n    _ = s\n    '
+                + assigned, held), 0),
+            (handler(
+                'var s = "x"\n    _ = s\n    '
+                + assigned, held), 0),
+            (handler(
+                's = "x"\n    ' + assigned,
+                held), 0),
+            (handler(
+                's, x := "x", 1\n'
+                "    _, _ = s, x\n    "
+                + assigned, held), 0),
+            (handler(
+                "var s string\n    _ = s\n    "
+                + assigned, held), 0),
+            (handler(
+                's := "x"\n    _ = s\n'
+                "    s.P[0].Q[0][0].Get(v)",
+                held), 0),
+            (handler(
+                's := "x"\n    _ = s\n'
+                "    for _, row := range "
+                "s.P[0].Q[0] {\n"
+                "        row.Get(v)\n    }",
+                held), 0),
+            (handler(
+                "for _, s := range "
+                '[]string{"x"} {\n'
+                "        _ = s\n        "
+                + assigned.replace("\n    ", "\n        ")
+                + "\n    }", held), 0),
+            (handler(
+                "s := mkS()\n    " + assigned,
+                held), 0),
+            (handler(
+                "s := S{}\n    " + assigned,
+                held), 0),
+            (handler(
+                "s = S{P: nil}\n    " + assigned,
+                held), 0),
+            (handler(
+                "s.P = nil\n    " + assigned,
+                held), 0),
+            (handler(
+                "var ps []T\n"
+                "    s = S{P: ps}\n    "
+                + assigned, held), 1),
+            (handler(
+                "var o S\n    s = o\n    "
+                + assigned, held), 1),
+            (handler(
+                "s := mkS()\n    " + assigned,
+                held
+                + "func mkS() S "
+                "{ return S{} }\n"), 1),
+            (handler(
+                "var ps []T\n    s.P = ps\n    "
+                + assigned, held), 1),
+            (handler(
+                "row := s.P[0].Q[0][0]\n"
+                '    s := "x"\n    _ = s\n'
+                "    row.Get(v)", held), 1),
+            (handler(
+                "for _, row := range "
+                "s.P[0].Q[0] {\n"
+                "        row.Get(v)\n    }",
+                held), 1),
+            (handler(
+                "for _, s := range holders {\n"
+                "        "
+                + assigned.replace("\n    ", "\n        ")
+                + "\n    }",
+                held + "var holders []S\n"), 1),
+            (held
+             + "func h(w http.ResponseWriter, "
+             "r *http.Request, s string) {\n"
+             '    v := r.FormValue("u")\n'
+             "    " + assigned + "\n}", 0),
+            (held
+             + "func h(w http.ResponseWriter, "
+             "r *http.Request, s string) {\n"
+             '    v := r.FormValue("u")\n'
+             "    s.P[0].Q[0][0].Get(v)\n}", 0),
+            (held
+             + "func h(w http.ResponseWriter, "
+             "r *http.Request, s []T) {\n"
+             '    v := r.FormValue("u")\n'
+             "    " + assigned + "\n}", 0),
+            (getter
+             + "type T struct{ Q [][]Getter }\n"
+             "type S struct{ P []T }\n"
+             "func h(w http.ResponseWriter, "
+             "r *http.Request, s S) {\n"
+             '    v := r.FormValue("u")\n'
+             "    " + assigned + "\n}", 1),
+        ):
+            self.assertEqual(
+                len(audit_source(code)), count, code
+            )
+
 class TlsDnsScoringTests(unittest.TestCase):
     def test_tls_weak_protocol(self):
         findings = audit_tls_snapshot(json.dumps({"protocols": "TLS1.0 TLS1.2", "self_signed": True}))

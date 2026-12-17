@@ -17502,6 +17502,18 @@ def _go_collapse_chan_direct_sink(text: str) -> str:
             for name in declared
         ):
             continue
+        # A base also declared a scalar or
+        # another non-struct type — a string
+        # parameter shadowing the package
+        # holder — is not that holder, so the
+        # chain stays as written exactly as
+        # the assigned spelling now reads it.
+        if any(
+            name not in struct_names
+            and name != "struct"
+            for name in declared
+        ):
+            continue
         if _go_chan_chain_shape(core, deep=True):
             direct.append((
                 match,
@@ -18684,6 +18696,58 @@ def _go_collapse_assigned_field_chain(
             text,
         ):
             continue
+        # A base also declared a scalar or a
+        # plain collection — a string
+        # parameter shadowing the package
+        # holder — or declared with
+        # conflicting types is not the holder
+        # the field types spell, however the
+        # chain types by field name alone.
+        if base is not None:
+            base_type_token = (
+                r"((?:\[\s*\d*\s*\]|\*+\s*"
+                r"|map\s*\[[^\]]*\]\s*)*"
+                r"[A-Za-z_][\w.]*)"
+            )
+            base_declared: set[str] = set()
+            for base_pattern in (
+                r"(?<![\w.])var\s+(?:\(\s*)?"
+                r"(?:[A-Za-z_]\w*\s*,\s*)*"
+                + re.escape(base)
+                + r"(?:\s*,\s*[A-Za-z_]\w*)*"
+                r"\s+" + base_type_token,
+                r"[(,]\s*" + re.escape(base)
+                + r"\s+" + base_type_token,
+                r"(?m:^[ \t]*" + re.escape(base)
+                + r"\s+" + base_type_token
+                + r"\s*(?:$|[\n;)]))",
+            ):
+                base_declared.update(
+                    canonical(
+                        re.sub(r"\s+", "", found)
+                    ).lstrip("*").strip()
+                    for found in re.findall(
+                        base_pattern, text
+                    )
+                )
+            if len(base_declared) > 1 or any(
+                kind in (
+                    "string", "bool", "byte",
+                    "rune", "error", "uintptr",
+                    "int", "int8", "int16",
+                    "int32", "int64", "uint",
+                    "uint8", "uint16", "uint32",
+                    "uint64", "float32",
+                    "float64", "complex64",
+                    "complex128",
+                )
+                or kind.startswith((
+                    "[]", "map[", "chan ",
+                    "<-chan ", "func(",
+                ))
+                for kind in base_declared
+            ):
+                continue
         # Only a deref of a base declared a
         # pointer — a pointer alias included
         # — reads this way; dereferencing a
@@ -19674,6 +19738,63 @@ def _go_collapse_deep_index_sink(text: str) -> str:
             if helper in shadowed_helpers \
                     or helper not in helpers:
                 continue
+        if helper is None and (
+            "." in base
+            or (segments and segments[0].startswith("."))
+        ):
+            # A field chain off a root also
+            # declared a scalar or a plain
+            # collection — a string parameter
+            # shadowing the package holder —
+            # or declared with conflicting
+            # types is not that holder: the
+            # peel types by field name alone,
+            # so it would seed exactly as the
+            # declared holder does.
+            root = base.split(".")[0].strip()
+            root_token = (
+                r"((?:\[\s*\d*\s*\]|\*+\s*"
+                r"|map\s*\[[^\]]*\]\s*)*"
+                r"[A-Za-z_][\w.]*)"
+            )
+            root_declared: set[str] = set()
+            for root_pattern in (
+                r"(?<![\w.])var\s+(?:\(\s*)?"
+                r"(?:[A-Za-z_]\w*\s*,\s*)*"
+                + re.escape(root)
+                + r"(?:\s*,\s*[A-Za-z_]\w*)*"
+                r"\s+" + root_token,
+                r"[(,]\s*" + re.escape(root)
+                + r"\s+" + root_token,
+                r"(?m:^[ \t]*" + re.escape(root)
+                + r"\s+" + root_token
+                + r"\s*(?:$|[\n;)]))",
+            ):
+                root_declared.update(
+                    re.sub(r"\s+", "", found)
+                    .lstrip("*")
+                    for found in re.findall(
+                        root_pattern, text
+                    )
+                )
+            if len(root_declared) > 1 or any(
+                kind in (
+                    "string", "bool", "byte",
+                    "rune", "error", "uintptr",
+                    "int", "int8", "int16",
+                    "int32", "int64", "uint",
+                    "uint8", "uint16", "uint32",
+                    "uint64", "float32",
+                    "float64", "complex64",
+                    "complex128",
+                )
+                or kind.startswith((
+                    "[]", "map[", "chan ",
+                    "<-chan ", "func(",
+                ))
+                for kind in root_declared
+            ):
+                continue
         if not field_chain and len(groups) < 3 \
                 and helper is None:
             continue
@@ -20588,6 +20709,10 @@ def _go_collapse_range_deep_var(text: str) -> str:
             helper_types: dict[
                 str, set[str]
             ] = helper_types,
+            var_types: dict[
+                str, set[str]
+            ] = var_types,
+            type_rhs: dict[str, str] = type_rhs,
         ) -> bool:
             stripped = operand.strip().lstrip("*(").strip()
             base = re.match(
@@ -20677,15 +20802,101 @@ def _go_collapse_range_deep_var(text: str) -> str:
                 # field as written.
                 root, field = name.split(".", 1)
                 field = field.split(".", 1)[0]
+                # A root declared with conflicting
+                # types, or declared a scalar or a
+                # plain collection, is not the
+                # holder the field types spell:
+                # the chain types purely by field
+                # name, so a string parameter or a
+                # shadowed local named like the
+                # holder would seed exactly as
+                # the declared holder does, while
+                # the direct spelling stays clean.
+                root_types = var_types.get(root, set())
+                if len(root_types) > 1:
+                    return True
+                declared_root = lookup(var_types, root)
+                if declared_root is not None:
+                    root_kind = normalize(
+                        declared_root
+                    ).lstrip("*").strip()
+                    if root_kind in (
+                        "string", "bool", "byte",
+                        "rune", "error", "uintptr",
+                        "int", "int8", "int16",
+                        "int32", "int64", "uint",
+                        "uint8", "uint16", "uint32",
+                        "uint64", "float32",
+                        "float64", "complex64",
+                        "complex128",
+                    ) or root_kind.startswith((
+                        "[]", "map[", "chan ",
+                        "<-chan ", "func(",
+                    )):
+                        return True
                 root_pattern = re.compile(
-                    r"(?<![\w.])"
+                    r"(?<![\w.])(?:var\s+)?"
                     + re.escape(root)
-                    + r"\s*(:=|=(?!=))\s*([^\n;]+)"
+                    + r"((?:\s*,\s*[A-Za-z_]\w*)*)"
+                    r"(?:\s+\*?[A-Za-z_][\w.]*)?"
+                    r"\s*(:=|=(?!=))\s*([^\n;]+)"
                 )
                 for match in root_pattern.finditer(
                     text, 0, pos
                 ):
-                    rhs = match.group(2).strip()
+                    rhs = match.group(3).strip()
+                    if match.group(1):
+                        # A multi-name assignment
+                        # hands the root its own
+                        # slot; a single call handing
+                        # back several values cannot
+                        # be typed here and keeps
+                        # the field as written.
+                        names = [root] + re.findall(
+                            r"[A-Za-z_]\w*",
+                            match.group(1),
+                        )
+                        values = _go_split_args(rhs)
+                        if len(values) != len(names):
+                            continue
+                        rhs = values[0].strip()
+                    if rhs.startswith("range "):
+                        # Ranging a collection of
+                        # scalars or of another
+                        # struct shadows the holder
+                        # exactly as assigning one
+                        # does; ranging holders of
+                        # the declared type, or a
+                        # collection whose element
+                        # cannot be typed, keeps it.
+                        ranged = expr_type(
+                            rhs[6:].strip().rstrip("{")
+                        )
+                        element = (
+                            _go_element_type(
+                                normalize(ranged),
+                                type_rhs,
+                            )
+                            if ranged is not None
+                            else None
+                        )
+                        if element is not None and (
+                            (
+                                declared_root is not None
+                                and normalize(element)
+                                .lstrip("*").strip()
+                                != normalize(
+                                    declared_root
+                                ).lstrip("*").strip()
+                            )
+                            or normalize(element)
+                            .lstrip("*").strip() in (
+                                "string", "bool",
+                                "byte", "rune",
+                            )
+                        ):
+                            return True
+                        continue
                     if rhs == "nil":
                         return True
                     literal = re.match(
@@ -20694,21 +20905,42 @@ def _go_collapse_range_deep_var(text: str) -> str:
                         rhs,
                         re.DOTALL,
                     )
-                    if literal is None:
-                        continue
-                    body = literal.group(1).strip()
-                    if re.search(
-                        r"\b" + re.escape(field)
-                        + r"\s*:\s*nil\b",
-                        body,
-                    ):
+                    if literal is not None:
+                        body = literal.group(1).strip()
+                        if re.search(
+                            r"\b" + re.escape(field)
+                            + r"\s*:\s*nil\b",
+                            body,
+                        ):
+                            return True
+                        if body and ":" not in body:
+                            pass
+                        elif not re.search(
+                            r"\b" + re.escape(field)
+                            + r"\s*:",
+                            body,
+                        ):
+                            return True
+                    # Shadowing or reassigning the
+                    # root itself — s := "x", var
+                    # s = "x", s = other — hands
+                    # the chain whatever that value
+                    # holds, not the declared
+                    # holder: only a value typed as
+                    # the declared holder (another
+                    # holder, a helper declared
+                    # returning it, a literal of it
+                    # setting the field) keeps the
+                    # element seeding, exactly as
+                    # the direct spelling reads it.
+                    resolved = expr_type(rhs)
+                    if resolved is None:
                         return True
-                    if body and ":" not in body:
-                        continue
-                    if not re.search(
-                        r"\b" + re.escape(field)
-                        + r"\s*:",
-                        body,
+                    if declared_root is not None and (
+                        normalize(resolved)
+                        .lstrip("*").strip()
+                        != normalize(declared_root)
+                        .lstrip("*").strip()
                     ):
                         return True
             return False

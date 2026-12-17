@@ -22,7 +22,11 @@
 - Helper-result assigned chains and held-base chains straight at the sink now flag at any
   depth under the same declared-carrier limits, replacing the last enumerated chain-shape
   table; a shadowed or reassigned held base stays clean.
-- Tests: 715 Python tests and 10 web tests.
+- A shadowed or reassigned held base no longer flags through the assigned element chain, the
+  ranged spelling or a scalar parameter of the same name, while the genuine holder still flags;
+  authorization observations whose recorded outcome contradicts a definitive status are rejected
+  instead of silently scoring one half of the record.
+- Tests: 717 Python tests and 10 web tests.
 
 ## 1.1.0 — 2026-11-26
 

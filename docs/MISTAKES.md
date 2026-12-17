@@ -11077,3 +11077,67 @@ Rule: who chooses the target decides the
 finding, not whether the chain reached the
 sink assigned first or straight off the held
 base.
+
+## 2026-12-17 — Held assigned element chain flagged a shadowed base
+
+The held assigned element chain typed purely
+by field name, so `s := "x"` ahead of
+`row := s.P[0].Q[0][0]` seeded `row` as the
+declared holder's element and flagged at the
+sink, while the direct spelling stayed clean.
+The same shadow flagged through the ranged
+spelling, a comma assignment, a `var` shadow
+and a scalar parameter of the holder's name,
+assigned and straight at the sink.
+
+- Rejected: each shadowed, reassigned or
+scalar-parameter spelling above reported a
+request-named target finding the declared
+holder never reached; an unknown helper
+handing the root its value flagged the same
+way.
+
+- Corrected: the root must stand as the
+declared holder — a value typed as that
+holder, a literal setting the field, a
+declared helper returning it, ranging
+holders of its type and a shadow landing
+after the copy still flag, while a shadow,
+reassignment, conflicting or scalar
+declaration and a range variable of another
+type stay clean in the assigned, direct and
+ranged spellings. Pinned by
+`test_source_go_held_assigned_element_chain_shadowed_base_clean`.
+
+Rule: who chooses the target decides the
+finding, and a name shadowed away from the
+declared holder chooses nothing.
+
+## 2026-12-17 — Contradictory authorization record scored one half
+
+An authorization observation carrying both
+keys was scored on the recorded outcome
+alone, so observed deny beside status 200
+read clean and buried a recorded cross-owner
+allow, while allow beside 403 invented the
+bug; a garbage observed value beside a
+usable status was silently dropped the same
+way.
+
+- Rejected: each contradictory pair above
+scored as if only one half of the record
+existed, clean or high by whichever half
+was read first.
+
+- Corrected: a definitive status
+contradicting the recorded outcome, and a
+garbage observed value beside any status,
+are rejected as a broken record; agreeing
+pairs and an inconclusive status the
+researcher followed to the outcome still
+score exactly as before. Pinned by
+`test_contradictory_observed_and_status_rejected`.
+
+Rule: an ambiguous response is never
+inflated into a bug, and a contradictory
+record is never read as a clean result.
