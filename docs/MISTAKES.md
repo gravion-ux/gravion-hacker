@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Non-string SAN entries invented coverage findings
+
+The SAN reader wrapped every list entry in
+str(), so 123, null and true became the names
+"123", "none" and "true", and a nested list
+became its element — a snapshot naming no SAN
+at all invented a high-severity "Hostname not
+covered" finding, and a nested list naming
+the hostname invented coverage instead. A
+non-string, non-list SAN value was respelled
+the same way.
+
+- Rejected: high SAN-coverage finding for
+  sans [123, null, true] beside a real
+  hostname; invented coverage for
+  sans [["example.com"]].
+- Corrected: only real strings name SANs;
+  non-string entries are ignored, a spelling
+  holding only non-strings does not shadow a
+  later spelling naming real SANs, and a real
+  uncovered SAN still flags. Pinned by
+  `test_tls_non_string_san_entries_invent_no_coverage_finding`.
+
+Rule: a list entry keeps its type or is
+ignored; it is never respelled into a name
+that then passes or fails a check.
+
+## 2026-12-18 — Coerced protocol and algorithm values invented findings
+
+The TLS audit wrapped protocols,
+signature_algorithm and key_algorithm in
+str(), so an object {"tlsv1.0": true} or a
+nested list [["tls1.0"]] flagged a weak
+protocol nobody enabled, a list or object
+signature flagged a weak hash, and a list or
+object key algorithm set a size threshold
+the snapshot never stated.
+
+- Rejected: weak-protocol, weak-signature
+  and small-key findings whose evidence was
+  the coerced spelling of a non-string value.
+- Corrected: only real strings are judged —
+  non-string protocol entries are ignored, a
+  non-string algorithm alias is missing and
+  the next spelling is judged, and valid
+  values still flag. Pinned by
+  `test_tls_non_string_algorithm_and_protocol_values_unjudged`.
+
+Rule: coercion is not evidence; a value the
+snapshot never stated as text cannot be the
+text a finding quotes.
+
 ## 2026-12-18 — Cache save failure crashed the analysis
 
 Cache save() called mkdir/write_text with no

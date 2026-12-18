@@ -52376,6 +52376,92 @@ class TlsDnsScoringTests(unittest.TestCase):
         }))]
         self.assertIn("Hostname not covered by certificate SANs", uncovered)
 
+    def test_tls_non_string_san_entries_invent_no_coverage_finding(self):
+        # str() coercion turned non-string SAN
+        # entries into the names "123", "none" and
+        # "true", and a nested list into its element,
+        # so a snapshot naming no SAN at all invented
+        # a high-severity coverage finding (or
+        # invented coverage). Only real strings name
+        # SANs; a real uncovered SAN still flags, and
+        # a spelling holding only non-strings does not
+        # shadow a later spelling that names real SANs.
+        for sans in ([123, None, True], [["example.com"]], 12345, {"name": "x"}):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps({
+                "hostname": "example.com",
+                "sans": sans,
+                "not_after": "2028-06-01",
+            }))]
+            self.assertNotIn(
+                "Hostname not covered by certificate SANs", titles, repr(sans)
+            )
+        uncovered = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "example.com",
+            "sans": ["other.example.com", 123],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertIn("Hostname not covered by certificate SANs", uncovered)
+        shadowed = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "example.com",
+            "sans": [123],
+            "san": ["other.example.com"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertIn("Hostname not covered by certificate SANs", shadowed)
+
+    def test_tls_non_string_algorithm_and_protocol_values_unjudged(self):
+        # str() coercion invented text the snapshot
+        # never stated: an object or nested list of
+        # protocols flagged a weak protocol, a list
+        # or object signature flagged a weak hash,
+        # and a list or object key algorithm set a
+        # size threshold. Only real strings are
+        # judged; valid values beside non-strings,
+        # and a real string under a later alias
+        # spelling, still flag.
+        invented = (
+            ({"protocols": {"tlsv1.0": True}}, "Weak protocol enabled: tls 1.0"),
+            ({"protocols": [["tls1.0"]]}, "Weak protocol enabled: tls 1.0"),
+            (
+                {"signature_algorithm": ["sha1WithRSAEncryption"]},
+                "Weak certificate signature algorithm",
+            ),
+            (
+                {"signature_algorithm": {"alg": "md5"}},
+                "Weak certificate signature algorithm",
+            ),
+            (
+                {"key_algorithm": ["rsa"], "key_bits": 1024},
+                "Certificate key is too small",
+            ),
+            (
+                {"key_algorithm": {"type": "rsa"}, "key_bits": 1024},
+                "Certificate key is too small",
+            ),
+        )
+        for snapshot, title in invented:
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertNotIn(title, titles, repr(snapshot))
+        valid = (
+            ({"protocols": ["TLSv1.0", 123, None]}, "Weak protocol enabled: tls 1.0"),
+            ({"signature_algorithm": "SHA-1"}, "Weak certificate signature algorithm"),
+            (
+                {"signature_algorithm": ["sha256"], "sig_alg": "md5WithRSAEncryption"},
+                "Weak certificate signature algorithm",
+            ),
+            (
+                {"key_algorithm": "rsa", "key_bits": 1024},
+                "Certificate key is too small",
+            ),
+            (
+                {"key_algorithm": {"t": "ec"}, "key_type": "rsa", "key_bits": 1024},
+                "Certificate key is too small",
+            ),
+        )
+        for snapshot, title in valid:
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertIn(title, titles, repr(snapshot))
+
     def test_tls_weak_signature_and_small_key_flagged(self):
         # A certificate signed with MD5 or SHA-1 rests
         # on a broken hash, and a short key can be

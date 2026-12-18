@@ -19,10 +19,20 @@ def _san_names(raw: object) -> list[str]:
     text, sometimes with "DNS:" prefixes; each entry is one name,
     never a substring of another.
     """
+    # Only real strings name SANs: str() coercion
+    # turned 123, null and true into the names
+    # "123", "none" and "true", and a nested list
+    # into its element, so a snapshot naming no SAN
+    # at all invented a high-severity coverage
+    # finding (or invented coverage). Non-string
+    # entries are ignored, and a non-string,
+    # non-list value names no SANs at all.
     if isinstance(raw, list):
-        items = [str(item) for item in raw]
+        items = [item for item in raw if isinstance(item, str)]
+    elif isinstance(raw, str):
+        items = re.split(r"[,\s]+", raw)
     else:
-        items = re.split(r"[,\s]+", str(raw or ""))
+        items = []
     names = []
     for item in items:
         name = item.strip().strip("[]'\"").lower()
@@ -44,6 +54,23 @@ def _san_names(raw: object) -> list[str]:
         if name:
             names.append(name)
     return names
+
+
+def _first_string(data: dict, keys: tuple[str, ...]) -> str:
+    """Return the first non-empty string among alias keys.
+
+    Only a real string names a value: str() coercion
+    of a list or object invented text the snapshot
+    never stated (a list holding "sha1..." read as
+    a weak signature, an object naming "rsa" set a
+    key threshold), so a non-string alias is
+    missing and the next spelling is judged instead.
+    """
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
 
 
 def _hostname_covered(hostname: str, sans: list[str]) -> bool:
@@ -95,11 +122,22 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     # name-and-version tokens instead of substrings: a
     # substring list misses every spelling it does not
     # name, and SSLv2 must not pass as modern either.
+    # Only real strings name protocols: str()
+    # coercion of an object or nested list invented
+    # protocol text the snapshot never stated, so
+    # {"tlsv1.0": true} and [["tls1.0"]] flagged a
+    # weak protocol nobody enabled. Non-string
+    # entries are ignored; a non-string, non-list
+    # value stays unjudged.
     raw_protocols = data.get("protocols", "")
     if isinstance(raw_protocols, list):
-        protocols_text = ",".join(str(item) for item in raw_protocols)
+        protocols_text = ",".join(
+            item for item in raw_protocols if isinstance(item, str)
+        )
+    elif isinstance(raw_protocols, str):
+        protocols_text = raw_protocols
     else:
-        protocols_text = str(raw_protocols)
+        protocols_text = ""
     weak_protocol = None
     for segment in re.split(r"[,;]", protocols_text):
         squashed = re.sub(r"[^a-z0-9]", "", segment.lower())
@@ -253,14 +291,21 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     # "subjectAltNames" in JSON); reading only "sans"
     # would silently skip the hostname coverage check
     # for every other spelling.
-    raw_sans = (
-        data.get("sans")
-        or data.get("san")
-        or data.get("subject_alt_names")
-        or data.get("subjectaltnames")
-        or data.get("alt_names")
-    )
-    sans = _san_names(raw_sans)
+    # The first spelling that names real SANs
+    # decides: a spelling holding only non-string
+    # entries names none, so it must not shadow a
+    # later spelling that does.
+    sans: list[str] = []
+    for san_key in (
+        "sans",
+        "san",
+        "subject_alt_names",
+        "subjectaltnames",
+        "alt_names",
+    ):
+        sans = _san_names(data.get(san_key))
+        if sans:
+            break
     if hostname and sans and not _hostname_covered(hostname, sans):
         findings.append(
             Finding(
@@ -288,12 +333,14 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     # squashed algorithm name so spellings such as
     # "sha1WithRSAEncryption" and "SHA-1" both flag,
     # while SHA-256 and stronger stay unflagged.
-    signature = str(
-        data.get("signature_algorithm")
-        or data.get("signaturealgorithm")
-        or data.get("signature algorithm")
-        or data.get("sig_alg")
-        or ""
+    signature = _first_string(
+        data,
+        (
+            "signature_algorithm",
+            "signaturealgorithm",
+            "signature algorithm",
+            "sig_alg",
+        ),
     )
     squashed_signature = re.sub(r"[^a-z0-9]", "", signature.lower())
     if re.search(r"md5(?!\d)", squashed_signature) or re.search(
@@ -336,15 +383,17 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
             # instead of failing.
             magnitude = size_match.group().lstrip("0") or "0"
             key_bits = int(magnitude) if len(magnitude) <= 6 else 1_000_000
-    key_algorithm = str(
-        data.get("key_algorithm")
-        or data.get("keyalgorithm")
-        or data.get("key algorithm")
-        or data.get("key_type")
-        or data.get("keytype")
-        or data.get("public_key_algorithm")
-        or data.get("publickeyalgorithm")
-        or ""
+    key_algorithm = _first_string(
+        data,
+        (
+            "key_algorithm",
+            "keyalgorithm",
+            "key algorithm",
+            "key_type",
+            "keytype",
+            "public_key_algorithm",
+            "publickeyalgorithm",
+        ),
     ).lower()
     key_threshold: int | None = None
     if key_bits is not None:
