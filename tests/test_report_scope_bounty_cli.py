@@ -286,6 +286,73 @@ class CliTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("ai: ", stderr.getvalue())
 
+    def test_cli_missing_and_malformed_files_exit_clean(self):
+        # Only the ai loader guarded its read:
+        # password-policy and analyze's password
+        # policy file parsed JSON unguarded, and
+        # authorize/authz/evidence/disclosure
+        # caught bad JSON but not a missing file,
+        # so a typo'd path crashed every one of
+        # them with a bare traceback (exit 1).
+        # All are now named errors with exit 2.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "missing.json")
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{not json", encoding="utf-8")
+            cases = [
+                (["password-policy", "--file", missing], "password-policy: "),
+                (["password-policy", "--file", str(bad)], "password-policy: policy file is not valid JSON"),
+                (["authorize", "--file", missing], "Authorization gate: "),
+                (["authz", "--file", missing], "authz: "),
+                (["evidence", "--file", missing], "evidence: "),
+                (["disclosure", "--file", missing], "disclosure: "),
+                (["headers", "--file", missing], "headers: "),
+                (["manifest", "--file", missing], "manifest: "),
+                (["import", "--authorized-confirm", "--file", missing], "import: "),
+                (["analyze", "--headers-file", missing], "analyze: "),
+                (["analyze", "--password-policy-file", missing], "analyze: "),
+                (
+                    ["analyze", "--password-policy-file", str(bad)],
+                    "analyze: password policy file is not valid JSON",
+                ),
+            ]
+            for argv, expected_text in cases:
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    rc = main(argv)
+                self.assertEqual(rc, 2, argv)
+                self.assertIn(expected_text, stderr.getvalue(), argv)
+                self.assertNotIn("Traceback", stderr.getvalue(), argv)
+
+    def test_cli_ai_loader_non_object_rows_named(self):
+        # A non-object findings row was silently
+        # filtered out, so a two-finding report
+        # loaded as one with exit 0. The first
+        # unreadable row is now rejected by
+        # position with exit 2.
+        real = {"module": "cors", "title": "Demo", "severity": "high"}
+        cases = [
+            (["junk-row", real], "ai: findings[0] must be an object, got 'junk-row'"),
+            ([real, 42], "ai: findings[1] must be an object, got 42"),
+            ([None], "ai: findings[0] must be an object, got None"),
+            ([["nested"]], "ai: findings[0] must be an object, got ['nested']"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            for rows, expected_text in cases:
+                path.write_text(json.dumps({"findings": rows}), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    rc = main(["ai", "explain", "--file", str(path)])
+                self.assertEqual(rc, 2, rows)
+                self.assertIn(expected_text, stderr.getvalue(), rows)
+            path.write_text(json.dumps({"findings": [real]}), encoding="utf-8")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = main(["ai", "explain", "--file", str(path)])
+            self.assertEqual(rc, 0)
+            self.assertIn("Findings: 1", stdout.getvalue())
+
     def test_cli_jwt(self):
         token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJsYWIifQ.synthetic"
         self.assertEqual(main(["jwt", token]), 0)

@@ -88,6 +88,30 @@ def _read(path: str | None) -> str:
     return sys.stdin.read()
 
 
+def _read_named(label: str, path: str | None) -> str | None:
+    # Only the ai loader guarded its read: every other
+    # command let a missing or unreadable --file escape
+    # as a bare FileNotFoundError traceback (exit 1).
+    # A bad input path is a named error with exit 2,
+    # like every other rejected input shape.
+    try:
+        return _read(path)
+    except OSError as exc:
+        print(f"{label}: {exc}", file=sys.stderr)
+        return None
+
+
+def _load_json_named(label: str, path: str, what: str) -> tuple[object, bool]:
+    text = _read_named(label, path)
+    if text is None:
+        return None, False
+    try:
+        return json.loads(text), True
+    except ValueError:
+        print(f"{label}: {what} is not valid JSON", file=sys.stderr)
+        return None, False
+
+
 def _emit(
     findings: list[Finding], fmt: str, scope: str, *, performance: dict | None = None, authorized: bool = False
 ) -> int:
@@ -266,6 +290,15 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(rows, list):
             print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
             return 2
+        # A non-object row was silently filtered out, so a
+        # report of two findings loaded as one with exit 0
+        # and nothing said. A row the loader cannot read
+        # is rejected by position, like every other bad
+        # shape above, never dropped quietly.
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                print(f"ai: findings[{index}] must be an object, got {row!r}", file=sys.stderr)
+                return 2
         try:
             findings = [
                 Finding(
@@ -281,7 +314,6 @@ def main(argv: list[str] | None = None) -> int:
                     sources=row.get("sources", []),
                 )
                 for row in rows
-                if isinstance(row, dict)
             ]
         except ValueError as exc:
             print(f"ai: {exc}", file=sys.stderr)
@@ -301,10 +333,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(build_byo_prompt(findings, scope_name=args.scope, question=args.question), indent=2))
             return 0
     if command == "authorize":
-        try:
-            data = json.loads(_read(args.file))
-        except ValueError:
-            print("Authorization gate: record is not valid JSON", file=sys.stderr)
+        data, ok = _load_json_named("Authorization gate", args.file, "record")
+        if not ok:
             return 2
         if not isinstance(data, dict):
             print("Authorization gate: record must be a JSON object", file=sys.stderr)
@@ -333,7 +363,10 @@ def main(argv: list[str] | None = None) -> int:
         blocked = _require_import_authorization(args)
         if blocked is not None:
             return blocked
-        return _emit(import_output(_read(args.file), args.tool), args.format, args.scope, authorized=True)
+        text = _read_named("import", args.file)
+        if text is None:
+            return 2
+        return _emit(import_output(text, args.tool), args.format, args.scope, authorized=True)
     if command == "analyze":
         imports: list[tuple[str, str]] = []
         if args.imports:
@@ -342,24 +375,48 @@ def main(argv: list[str] | None = None) -> int:
                 return blocked
             for spec in args.imports:
                 tool, path = _parse_import_spec(spec)
-                imports.append((tool, _read(path)))
-        texts = {
-            "headers": _read(args.headers_file) if args.headers_file else "",
-            "cookies": _read(args.cookies_file) if args.cookies_file else "",
-            "cors": _read(args.cors_file) if args.cors_file else "",
-            "tls": _read(args.tls_file) if args.tls_file else "",
-            "dns": _read(args.dns_file) if args.dns_file else "",
-            "secrets": _read(args.secrets_file) if args.secrets_file else "",
-            "source": _read(args.source_file) if args.source_file else "",
-            "jwt": args.jwt_token or "",
-        }
+                text = _read_named("analyze", path)
+                if text is None:
+                    return 2
+                imports.append((tool, text))
+        texts = {}
+        for key, file_arg in (
+            ("headers", args.headers_file),
+            ("cookies", args.cookies_file),
+            ("cors", args.cors_file),
+            ("tls", args.tls_file),
+            ("dns", args.dns_file),
+            ("secrets", args.secrets_file),
+            ("source", args.source_file),
+        ):
+            if not file_arg:
+                texts[key] = ""
+                continue
+            text = _read_named("analyze", file_arg)
+            if text is None:
+                return 2
+            texts[key] = text
+        texts["jwt"] = args.jwt_token or ""
+        manifest_text = ""
+        if args.manifest_file:
+            manifest_text = _read_named("analyze", args.manifest_file)
+            if manifest_text is None:
+                return 2
+        # The password policy parse sat unguarded inside
+        # the engine call: malformed JSON or a missing
+        # file crashed analyze with a bare traceback.
+        password_policy = None
+        if args.password_policy_file:
+            password_policy, ok = _load_json_named("analyze", args.password_policy_file, "password policy file")
+            if not ok:
+                return 2
         cache = AnalysisCache(Path(args.cache_file) if args.cache_file else None)
         engine = LocalAnalysisEngine(cache=cache, workers=args.workers)
         result = engine.analyse_bundle(
             texts=texts,
             manifest_name=Path(args.manifest_file).name if args.manifest_file else "",
-            manifest_text=_read(args.manifest_file) if args.manifest_file else "",
-            password_policy=json.loads(_read(args.password_policy_file)) if args.password_policy_file else None,
+            manifest_text=manifest_text,
+            password_policy=password_policy,
             imports=imports,
             preset=args.preset,
         )
@@ -379,8 +436,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.file:
             print("authz: pass --file observations.json or --plan RESOURCE", file=sys.stderr)
             return 2
+        data, ok = _load_json_named("authz", args.file, "observations file")
+        if not ok:
+            return 2
         try:
-            data = json.loads(_read(args.file))
             observations = data.get("observations") if isinstance(data, dict) else data
             findings = evaluate_authz_observations(observations)
         except (ValueError, TypeError) as exc:
@@ -388,8 +447,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return _emit(findings, args.format, args.scope)
     if command == "evidence":
+        data, ok = _load_json_named("evidence", args.file, "items file")
+        if not ok:
+            return 2
         try:
-            data = json.loads(_read(args.file))
             items = data.get("items") if isinstance(data, dict) else data
             manifest = build_evidence_manifest(items, scope_name=args.scope)
         except (ValueError, TypeError) as exc:
@@ -400,8 +461,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{finding.severity}] {finding.title} — {finding.evidence}", file=sys.stderr)
         return 0 if manifest["share_ready"] else 2
     if command == "disclosure":
+        data, ok = _load_json_named("disclosure", args.file, "events file")
+        if not ok:
+            return 2
         try:
-            data = json.loads(_read(args.file))
             events = data.get("events") if isinstance(data, dict) else data
             status = disclosure_status(events, today=args.today, follow_up_after_days=args.follow_up_days)
         except (ValueError, TypeError) as exc:
@@ -412,11 +475,22 @@ def main(argv: list[str] | None = None) -> int:
     if command == "jwt":
         return _emit(audit_jwt(args.token), args.format, args.scope)
     if command == "manifest":
-        return _emit(audit_manifest(args.file, _read(args.file)), args.format, args.scope)
+        text = _read_named("manifest", args.file)
+        if text is None:
+            return 2
+        return _emit(audit_manifest(args.file, text), args.format, args.scope)
     if command == "password-policy":
-        return _emit(audit_password_policy(json.loads(_read(args.file))), args.format, args.scope)
+        # Unguarded parse: malformed JSON or a missing
+        # file crashed with a bare traceback instead of
+        # the named exit 2 every other loader gives.
+        policy, ok = _load_json_named("password-policy", args.file, "policy file")
+        if not ok:
+            return 2
+        return _emit(audit_password_policy(policy), args.format, args.scope)
 
-    text = _read(args.file)
+    text = _read_named(command, args.file)
+    if text is None:
+        return 2
     analysers = {
         "headers": audit_headers,
         "cookies": audit_cookies,

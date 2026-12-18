@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Non-object findings row silently dropped
+
+The report loader filtered findings rows
+with isinstance(row, dict), so a report
+carrying ["junk-row", {real finding}]
+loaded as one finding with exit 0 and
+nothing said — the dropped row could have
+been the high severity one, mistyped.
+
+- Rejected: unreadable rows vanished
+  quietly and the summary undercounted
+  the report as if complete.
+- Corrected: the first non-object row is
+  rejected by position with exit 2
+  (findings[0] must be an object, got
+  'junk-row'); object rows load exactly
+  as before. Pinned by
+  `test_cli_ai_loader_non_object_rows_named`.
+
+Rule: a row the loader cannot read is
+named, never dropped quietly.
+
+## 2026-12-18 — Unguarded loaders crashed on missing or malformed files
+
+Only the ai loader guarded its read.
+password-policy and analyze's password
+policy file parsed JSON unguarded, and
+authorize/authz/evidence/disclosure
+caught bad JSON but not a missing file;
+headers, manifest, import and analyze's
+snapshot files had no guard at all.
+Every one crashed with a bare traceback
+and exit 1 on a typo'd path.
+
+- Rejected: uncaught FileNotFoundError /
+  JSONDecodeError out of the CLI for the
+  most ordinary input mistake there is.
+- Corrected: shared named loaders give
+  every command the same contract — a
+  missing/unreadable file or malformed
+  JSON is a named error with exit 2;
+  valid inputs score exactly as before.
+  Pinned by
+  `test_cli_missing_and_malformed_files_exit_clean`.
+
+Rule: every loader shape error is a named
+exit 2, never a traceback or a silent empty.
+
 ## 2026-12-18 — CLI loader coerced null text fields to "None"
 
 The report loader wrapped text fields in
