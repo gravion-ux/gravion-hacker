@@ -3,6 +3,59 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Post-init mutation bypassed finding validation
+
+Validation lived only in `__post_init__`, so
+a finding mutated afterwards reached
+correlation unchecked: severity "HIGH" or
+"bogus" crashed it with a bare KeyError,
+NaN confidence exported as certainty at
+priority 10, score 999 stayed off-scale,
+confidence 5 exported verbatim, and
+bare-string sources exploded into one
+source per character on export.
+
+- Rejected: each mutated spelling above
+  crashed correlation or exported garbage
+  as if triaged.
+- Corrected: every assignment to a
+  validated field goes through the same
+  canonicalisation as construction — case
+  folds, invention and non-finite numbers
+  are rejected by name at assignment,
+  score/confidence clamp to scale, a bare
+  string stays one source. Pinned by
+  `test_post_init_mutation_cannot_bypass_finding_validation`.
+
+Rule: an invariant checked only at
+construction is a suggestion; validate at
+every write.
+
+## 2026-12-18 — Compact and week dates rewrote the disclosure record
+
+`_parse_date` trusted `fromisoformat`,
+which also accepts the compact and week
+spellings, despite the stated YYYY-MM-DD
+contract: "20261201" and "2026-W49-2"
+parsed silently, and bare "2026-W49"
+became its Monday — a disclosure date the
+record never stated, potentially days from
+the day its author meant.
+
+- Rejected: compact, week and bare-week
+  forms (and a compact timestamp) were
+  accepted and rewritten as calendar dates.
+- Corrected: the YYYY-MM-DD shape,
+  optionally with a full time, is gated
+  before parsing; every other spelling is
+  rejected by name, and real timestamps
+  still parse. Pinned by
+  `test_disclosure_rejects_compact_and_week_date_forms`.
+
+Rule: a parser accepting a spelling is not
+the contract accepting it; gate the shape,
+then parse.
+
 ## 2026-12-18 — Severity case crashed, invented effort exported
 
 The finding model rejected severity "High"

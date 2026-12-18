@@ -29,23 +29,37 @@ def _clean_label(value: object, fallback: str) -> str:
     return (" ".join(text.split())[:160] or fallback)
 
 
+# The contract is YYYY-MM-DD, optionally followed by a full time.
+# date/datetime.fromisoformat also accept the compact ("20261201")
+# and week ("2026-W49-2", even bare "2026-W49" for its Monday)
+# spellings, so parsing alone silently rewrote those into a
+# disclosure date the record never stated — and a week form can
+# land days away from the day its author meant. Gate the shape
+# first, then let the parser judge the calendar values.
+_ISO_DATE_SHAPE = re.compile(
+    r"\d{4}-\d{2}-\d{2}"
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?"
+    r"(?:Z|[+-]\d{2}:?\d{2}(?::?\d{2})?)?)?"
+)
+
+
 def _parse_date(value: object, field: str) -> date:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
     text = str(value or "").strip()
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        pass
-    try:
-        # A full ISO timestamp is fine; trailing garbage is not. Taking
-        # the first ten characters would silently accept "2026-12-01junk"
-        # and misstate the disclosure record.
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
-    except ValueError:
-        raise ValueError(f"{field}: expected an ISO date (YYYY-MM-DD), got {text!r}") from None
+    if _ISO_DATE_SHAPE.fullmatch(text):
+        try:
+            if len(text) == 10:
+                return date.fromisoformat(text)
+            # A full ISO timestamp is fine; trailing garbage is not.
+            # Taking the first ten characters would silently accept
+            # "2026-12-01junk" and misstate the disclosure record.
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+        except ValueError:
+            pass
+    raise ValueError(f"{field}: expected an ISO date (YYYY-MM-DD), got {text!r}")
 
 
 def build_evidence_manifest(items: list[dict], *, scope_name: str = "local-lab") -> dict:

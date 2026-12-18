@@ -64,6 +64,48 @@ class Finding:
     priority: float = 0.0
     remediation_effort: str = "medium"
 
+    def __setattr__(self, name: str, value: object) -> None:
+        # Validation cannot live only in __post_init__: a finding
+        # mutated afterwards (severity "HIGH"/"bogus", NaN
+        # confidence, score 999, bare-string sources) reached
+        # correlation unchecked — crashing it with a bare KeyError
+        # or exporting NaN certainty and an off-scale score as if
+        # triaged. Every assignment to a validated field goes
+        # through the same canonicalisation as construction, so
+        # the invariant holds for the object's whole life, not
+        # just its first moment. (Direct __dict__ writes remain
+        # the caller's own doing.)
+        if name == "severity":
+            value = _canonical(value, SEVERITIES, "severity")
+        elif name == "remediation_effort":
+            if value is None or (isinstance(value, str) and not value.strip()):
+                value = "medium"
+            else:
+                value = _canonical(value, REMEDIATION_EFFORTS, "remediation_effort")
+        elif name == "score":
+            # Falsy means "derive from severity" at construction;
+            # keep that sentinel, clamp/reject everything else.
+            value = (
+                0.0
+                if value is None or value is False or value == ""
+                else max(0.0, min(10.0, _finite_number(value, "score")))
+            )
+        elif name == "confidence":
+            value = max(0.0, min(1.0, _finite_number(value, "confidence")))
+        elif name == "priority":
+            value = (
+                0.0
+                if value is None or value is False or value == ""
+                else max(0.0, _finite_number(value, "priority"))
+            )
+        elif name == "sources":
+            value = _str_list(value)
+            if not value and getattr(self, "module", None):
+                value = [self.module]
+        elif name == "references":
+            value = _str_list(value)
+        super().__setattr__(name, value)
+
     def __post_init__(self) -> None:
         self.severity = _canonical(self.severity, SEVERITIES, "severity")
         # A missing effort is the documented default, not an

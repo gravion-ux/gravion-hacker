@@ -459,6 +459,21 @@ class EvidenceTests(unittest.TestCase):
                     follow_up_after_days=bad_window,
                 )
 
+    def test_disclosure_rejects_compact_and_week_date_forms(self):
+        # fromisoformat accepts compact and week spellings, but the
+        # contract is YYYY-MM-DD: "2026-W49" silently became its
+        # Monday, a disclosure date the record never stated.
+        for bad in ("20261201", "2026-W49-2", "2026-W49", "20261201T100000", 20261201):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                disclosure_status(
+                    [{"stage": "reported", "date": bad}], today="2027-01-01"
+                )
+        for good in ("2026-12-01", "2026-12-01T10:30:00Z", "2026-12-01 10:30"):
+            status = disclosure_status(
+                [{"stage": "reported", "date": good}], today="2026-12-17"
+            )
+            self.assertEqual(status["last_event_date"], "2026-12-01")
+
     def test_disclosure_timeline_follow_up_and_next_action(self):
         status = disclosure_status(
             [{"stage": "discovered", "date": "2026-12-01"},

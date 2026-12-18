@@ -76,6 +76,40 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertGreater(merged[0].confidence, 0.7)
         self.assertIn("nuclei", merged[0].sources)
 
+    def test_post_init_mutation_cannot_bypass_finding_validation(self):
+        # Validation lived only in __post_init__, so mutating a
+        # finding afterwards reached correlation unchecked:
+        # severity "HIGH" crashed it with a bare KeyError, NaN
+        # confidence exported as certainty at priority 10, score
+        # 999 stayed off-scale, and bare-string sources exploded
+        # into one source per character.
+        def fresh():
+            return Finding("m", "Missing header", "high", "ev", "fix header")
+
+        folded = fresh()
+        folded.severity = " HIGH "
+        self.assertEqual(correlate_findings([folded])[0].severity, "high")
+        for field, bad in (
+            ("severity", "bogus"),
+            ("remediation_effort", "bogus"),
+            ("confidence", float("nan")),
+            ("score", float("inf")),
+            ("priority", float("nan")),
+        ):
+            finding = fresh()
+            with self.assertRaises(ValueError, msg=field):
+                setattr(finding, field, bad)
+        clamped = fresh()
+        clamped.score = 999
+        clamped.confidence = 5
+        clamped.sources = "scanner-a"
+        merged = correlate_findings([clamped])[0]
+        self.assertEqual((merged.score, merged.confidence), (10.0, 1.0))
+        self.assertEqual(merged.sources, ["scanner-a"])
+        emptied = fresh()
+        emptied.sources = []
+        self.assertEqual(emptied.sources, ["m"])
+
     def test_unauthenticated_findings_keep_their_priority_boost(self):
         # "unauthenticated" contains "authenticated", so a
         # substring check wrongly applies the authenticated
