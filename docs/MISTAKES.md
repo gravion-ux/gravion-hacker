@@ -3,6 +3,50 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Non-string ffuf url invented repr evidence
+
+The ffuf importer interpolated url/input
+directly, so url 123 and ["/admin"] and input
+{"FUZZ": "admin"} became repr evidence, and a
+non-string url shadowed a real input spelling.
+
+- Rejected: evidence "123 status=200",
+  "['/admin'] status=200" and
+  "{'FUZZ': 'admin'} status=200" for
+  non-string url/input values.
+- Corrected: only a real string names the
+  route; a non-string alias is missing and the
+  next spelling is judged, falling back to the
+  generic discovered path. Pinned by
+  `test_ffuf_non_string_url_invents_no_repr_finding`.
+
+Rule: a value the output never stated as text
+is unjudged, never respelled into a finding.
+
+## 2026-12-18 — Non-string Nuclei fields invented repr findings
+
+The Nuclei importer wrapped name/template in
+str() and interpolated the target, so name 123
+and true, template ["tpl"] and 456, and target
+{"u": 1}, ["h"] and 1011 became repr titles
+and evidence, a non-string first alias
+shadowed a real later spelling, and an empty
+evidence fell back to a repr of the whole row.
+
+- Rejected: titles "123", "True", "789" and
+  evidence "['tpl'] {'u': 1}", "456 ['h']",
+  "789 1011" for non-string name, template
+  and target values.
+- Corrected: only a real string names a title,
+  template, severity or target; a non-string
+  alias is missing and the next spelling is
+  judged, falling back to the generic title
+  with no invented evidence. Pinned by
+  `test_nuclei_non_string_name_template_target_invent_no_repr_finding`.
+
+Rule: a value the output never stated as text
+is unjudged, never respelled into a finding.
+
 ## 2026-12-18 — Padded self-signed verdict missed
 
 The self-signed check lowercased without

@@ -66,6 +66,76 @@ class ImporterTests(unittest.TestCase):
         kept = import_output(json.dumps([{"msg": "Real", "url": "/admin"}]), "nikto")
         self.assertEqual((kept[0].title, kept[0].evidence), ("Real", "/admin"))
 
+    def test_nuclei_non_string_name_template_target_invent_no_repr_finding(self):
+        # str()/f-string coercion turned name 123,
+        # template ["tpl"], target {"u": 1} and true
+        # into repr titles/evidence the output never
+        # stated, and a non-string first alias
+        # shadowed a real later spelling.
+        for row in (
+            {"info": {"name": 123, "severity": "high"}, "template-id": ["tpl"], "matched-at": {"u": 1}},
+            {"info": {"name": True}, "templateID": 789, "matched-at": 1011},
+            {"info": {"name": {"n": 1}}, "template-id": 456, "host": ["h"]},
+        ):
+            findings = import_output(json.dumps(row), "nuclei")
+            self.assertEqual(findings[0].title, "Nuclei finding", repr(row))
+            self.assertEqual(findings[0].evidence, "", repr(row))
+        real = import_output(
+            json.dumps(
+                {
+                    "info": {"name": 123, "severity": 999},
+                    "template-id": ["tpl"],
+                    "templateID": "real-tpl",
+                    "severity": "medium",
+                    "matched-at": {"u": 1},
+                    "host": 456,
+                    "url": "https://lab.example/x",
+                }
+            ),
+            "nuclei",
+        )
+        self.assertEqual((real[0].title, real[0].severity), ("real-tpl", "medium"))
+        self.assertEqual(real[0].evidence, "real-tpl https://lab.example/x")
+        kept = import_output(
+            json.dumps(
+                {
+                    "template-id": "missing-hsts",
+                    "info": {"name": "Missing HSTS", "severity": "high"},
+                    "matched-at": "https://lab.example",
+                }
+            ),
+            "nuclei",
+        )
+        self.assertEqual((kept[0].title, kept[0].severity), ("Missing HSTS", "high"))
+        self.assertEqual(kept[0].evidence, "missing-hsts https://lab.example")
+
+    def test_ffuf_non_string_url_invents_no_repr_finding(self):
+        # f-string coercion turned url 123, ["/admin"]
+        # and input {"FUZZ": "admin"} into repr
+        # evidence, and a non-string url shadowed a
+        # real input spelling.
+        for row in (
+            {"url": 123, "status": 200, "length": 10},
+            {"url": ["/admin"], "status": 200},
+            {"input": {"FUZZ": "admin"}, "status": 200},
+            {"url": True, "status": 403},
+        ):
+            findings = import_output(json.dumps({"results": [row]}), "ffuf")
+            self.assertTrue(findings[0].evidence.startswith("discovered path status="), repr(row))
+            self.assertNotIn("{", findings[0].evidence)
+            self.assertNotIn("[", findings[0].evidence)
+        real = import_output(
+            json.dumps({"results": [{"url": ["/admin"], "input": "/real", "status": 200, "length": 5}]}),
+            "ffuf",
+        )
+        self.assertEqual(real[0].evidence, "/real status=200 length=5")
+        self.assertEqual(real[0].severity, "medium")
+        kept = import_output(
+            json.dumps({"results": [{"url": "https://lab.example/admin", "status": 403, "length": 7}]}),
+            "ffuf",
+        )
+        self.assertEqual(kept[0].evidence, "https://lab.example/admin status=403 length=7")
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

@@ -75,16 +75,17 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
         if not isinstance(row, dict):
             continue
         info = row.get("info") if isinstance(row.get("info"), dict) else {}
-        title = info.get("name") or row.get("template-id") or row.get("templateID") or "Nuclei finding"
-        severity = _severity(info.get("severity") or row.get("severity"), "info")
-        target = row.get("matched-at") or row.get("host") or row.get("url") or ""
-        evidence = f"{row.get('template-id') or row.get('templateID') or ''} {target}".strip()
+        template = _first_string(row, ("template-id", "templateID"))
+        title = _first_string(info, ("name",)) or template or "Nuclei finding"
+        severity = _severity(_first_string(info, ("severity",)) or _first_string(row, ("severity",)), "info")
+        target = _first_string(row, ("matched-at", "host", "url"))
+        evidence = f"{template} {target}".strip()
         findings.append(
             _finding(
                 "nuclei",
-                str(title),
+                title,
                 severity,
-                evidence or _clip(row),
+                evidence,
                 "Validate in the authorized scope, fix the root cause, then re-run the same template "
                 "to confirm closure.",
                 0.78,
@@ -103,7 +104,7 @@ def parse_ffuf_json(text: str) -> list[Finding]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        url = row.get("url") or row.get("input") or "discovered path"
+        url = _first_string(row, ("url", "input")) or "discovered path"
         status = row.get("status", "")
         severity = "medium" if str(status).startswith("2") else "info"
         findings.append(
