@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Cache save failure crashed the analysis
+
+Cache save() called mkdir/write_text with no
+OSError guard, and put() calls save(), so an
+unwritable cache path (a file where a
+directory belongs, a read-only directory)
+raised out of the engine and crashed the
+whole analysis after its findings were
+already computed — persistence, an
+optimisation, took down the work itself.
+
+- Rejected: FileExistsError from put(), no
+  findings returned for a completed analysis.
+- Corrected: save() catches OSError, the
+  in-memory entry still serves the run, and
+  the failure is counted as save_failures in
+  stats so the degradation is visible, not
+  silent. Pinned by
+  `test_cache_save_failure_degrades_not_crashes`.
+
+Rule: an optimisation that cannot persist
+degrades and says so; it never crashes the
+analysis it was only meant to speed up.
+
+## 2026-12-18 — Non-string TLS hostname invented a SAN finding
+
+The TLS snapshot audit wrapped the hostname
+in str(), so a null hostname read as "None"
+and a list as "['example.com']" — neither
+covered by any SAN, so a snapshot naming no
+host at all invented a high-severity
+"Hostname not covered" finding, with the
+coerced spelling as its evidence.
+
+- Rejected: high SAN-coverage finding for
+  hostname null/list/dict/bool/number beside
+  a sound SAN list.
+- Corrected: only a real string names a
+  hostname; anything else is missing and the
+  coverage check stays unjudged, while a real
+  uncovered hostname still flags. Pinned by
+  `test_tls_non_string_hostname_invents_no_san_finding`.
+
+Rule: a field keeps its type or is missing;
+it is never respelled into a value that then
+fails a check nobody ran.
+
 ## 2026-12-18 — Cache coerced null text and bool scores
 
 The cache row loader wrapped text fields in

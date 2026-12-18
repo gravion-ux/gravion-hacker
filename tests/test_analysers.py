@@ -52352,6 +52352,30 @@ class TlsDnsScoringTests(unittest.TestCase):
         }))]
         self.assertIn("Hostname not covered by certificate SANs", uncovered)
 
+    def test_tls_non_string_hostname_invents_no_san_finding(self):
+        # str() coercion turned a null hostname into
+        # "None" and a list into "['example.com']",
+        # neither covered by any SAN, so a snapshot
+        # naming no host invented a high-severity
+        # coverage finding. Only a real string names
+        # a hostname; anything else stays unjudged,
+        # while a real uncovered hostname still flags.
+        for hostname in (None, ["example.com"], {"host": "example.com"}, True, 123):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps({
+                "hostname": hostname,
+                "sans": ["example.com"],
+                "not_after": "2028-06-01",
+            }))]
+            self.assertNotIn(
+                "Hostname not covered by certificate SANs", titles, repr(hostname)
+            )
+        uncovered = [f.title for f in audit_tls_snapshot(json.dumps({
+            "hostname": "other.example.com",
+            "sans": ["example.com"],
+            "not_after": "2028-06-01",
+        }))]
+        self.assertIn("Hostname not covered by certificate SANs", uncovered)
+
     def test_tls_weak_signature_and_small_key_flagged(self):
         # A certificate signed with MD5 or SHA-1 rests
         # on a broken hash, and a short key can be

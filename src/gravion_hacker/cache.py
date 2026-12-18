@@ -30,6 +30,7 @@ class AnalysisCache:
     _store: dict[str, list[dict]] = field(default_factory=dict)
     hits: int = 0
     misses: int = 0
+    save_failures: int = 0
 
     def __post_init__(self) -> None:
         if self.path and self.path.exists():
@@ -73,11 +74,30 @@ class AnalysisCache:
     def save(self) -> None:
         if not self.path:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self._store, indent=2, sort_keys=True), encoding="utf-8")
+        # Persistence is an optimisation, never the
+        # analysis itself: an unwritable cache path
+        # (a file where a directory belongs, a
+        # read-only directory, a full disk) used to
+        # raise out of put() and crash the whole
+        # analysis after its findings were computed.
+        # The in-memory entry still serves this run;
+        # the failure is counted so the degradation
+        # is visible in stats instead of silent.
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(
+                json.dumps(self._store, indent=2, sort_keys=True), encoding="utf-8"
+            )
+        except OSError:
+            self.save_failures += 1
 
     def stats(self) -> dict[str, int]:
-        return {"hits": self.hits, "misses": self.misses, "entries": len(self._store)}
+        return {
+            "hits": self.hits,
+            "misses": self.misses,
+            "entries": len(self._store),
+            "save_failures": self.save_failures,
+        }
 
 
 def _safe_float(value: object, default: float) -> float:

@@ -210,7 +210,10 @@ class CorrelationCacheEngineTests(unittest.TestCase):
             cache = AnalysisCache()
             cache._store[content_key("headers", "Server: Demo/3.0")] = [valid, bad]
             self.assertIsNone(cache.get("headers", "Server: Demo/3.0"), msg=repr(bad))
-            self.assertEqual(cache.stats(), {"hits": 0, "misses": 1, "entries": 0})
+            self.assertEqual(
+                cache.stats(),
+                {"hits": 0, "misses": 1, "entries": 0, "save_failures": 0},
+            )
         cache = AnalysisCache()
         cache._store[content_key("headers", "Server: Demo/3.0")] = [valid]
         findings = cache.get("headers", "Server: Demo/3.0")
@@ -274,6 +277,32 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         # lookup or exporting an invented value.
         self.assertEqual([f.remediation_effort for f in findings],
                          ["low", "medium", "medium"])
+
+    def test_cache_save_failure_degrades_not_crashes(self):
+        # An unwritable cache path (a file where a
+        # directory belongs) used to raise out of
+        # put() and crash the analysis after its
+        # findings were computed. Persistence is an
+        # optimisation: the run completes, the
+        # in-memory entry still hits, and the failure
+        # is counted in stats instead of silent.
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "blocker"
+            blocker.write_text("not a directory", encoding="utf-8")
+            cache = AnalysisCache(path=blocker / "cache.json")
+            cache.put("headers", "Server: Demo/1.0",
+                      [Finding("headers", "Real row", "low", "e", "r")])
+            self.assertEqual(cache.stats()["save_failures"], 1)
+            cached = cache.get("headers", "Server: Demo/1.0")
+            self.assertEqual([f.title for f in cached], ["Real row"])
+            engine = LocalAnalysisEngine(
+                cache=AnalysisCache(path=blocker / "cache.json"), workers=1
+            )
+            result = engine.analyse_texts(
+                {"headers": "Server: Demo/1.0"}, preset="quick"
+            )
+            self.assertEqual(result.modules_run, ["headers"])
+            self.assertEqual(result.cache_stats["save_failures"], 1)
 
     def test_presets_and_deterministic_order(self):
         self.assertIn("quick", PRESETS)

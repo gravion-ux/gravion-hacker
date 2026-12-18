@@ -240,7 +240,15 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 "publicly trusted certificates with longer windows are rejected.",
             )
         )
-    hostname = str(data.get("hostname", ""))
+    # Only a real string names a hostname: str()
+    # coercion turned a null hostname into "None"
+    # and a list into "['example.com']", neither
+    # covered by any SAN, so a snapshot that named
+    # no host at all invented a high-severity
+    # coverage finding. A non-string hostname is
+    # missing, so the coverage check stays unjudged.
+    raw_hostname = data.get("hostname", "")
+    hostname = raw_hostname if isinstance(raw_hostname, str) else ""
     # Snapshots name the SAN list many ways ("san:",
     # "subjectAltNames" in JSON); reading only "sans"
     # would silently skip the hostname coverage check
