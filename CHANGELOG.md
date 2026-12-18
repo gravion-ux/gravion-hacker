@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Added local model mode: `gravion-hacker ai local --file report.json --slot <slot>` explains local
+  findings with a model that is already installed on the machine, and `gravion-hacker ai models`
+  reports what is installed, whether the weight files are intact and whether this machine can host
+  them. The weights, their manifests and the notice that credits them live outside the repository;
+  the server subprocess owns the weights and Gravion Hacker only talks to the loopback interface.
+  The capacity verdict is honest: a machine that cannot host a model is reported as such. The
+  graphics-memory reading comes from the operating system's own inventory of display adapters, so no
+  device tool is needed and no vendor is named.
+
 ## 1.1.0 — 2026-11-26
 
 - Renamed the product to Gravion Hacker (folder, package, CLI, README and web branding).

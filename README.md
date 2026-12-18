@@ -64,6 +64,20 @@ cached runs **3.401–4.680 ms**, 52 correlated findings, cache 15 hits / 5 miss
   commit keys**. AI mode only analyses local findings/text you provide; it must not run attacks or
   bypass scope gates.
 
+## Local model mode
+
+Gravion Hacker can explain your findings with a model that is already installed on your own machine.
+Weights and manifests live outside the repository, a server subprocess owns the weights, and the
+tool only talks to the loopback interface. See [docs/LOCAL-MODELS.md](docs/LOCAL-MODELS.md).
+
+```bash
+gravion-hacker ai local --file report.json --slot primary --store ~/.gravion/models
+gravion-hacker ai models --store ~/.gravion/models
+```
+
+`ai models` reports what is installed, whether the files are intact and whether this machine can
+host them — a machine that cannot host a model is reported honestly rather than forced.
+
 ## Hacker pet
 
 The web UI includes an animated hacker pet (orb guardian, fox scout and bot buddy styles) with idle
