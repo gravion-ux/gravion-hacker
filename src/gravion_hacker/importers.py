@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 from .findings import Finding
 
@@ -59,8 +60,22 @@ def _whole_number(value: object) -> str:
         return ""
     if isinstance(value, int):
         return str(value) if value >= 0 else ""
-    if isinstance(value, str) and value.strip().isdigit():
-        return value.strip().lstrip("0") or "0"
+    if isinstance(value, str):
+        digits = _digits(value.strip())
+        if digits:
+            return digits.lstrip("0") or "0"
+    return ""
+
+
+def _digits(text: str) -> str:
+    # A count stated in fullwidth or other
+    # Unicode decimal digits states the same
+    # count: isdigit() accepted "２００" yet the
+    # 2xx check missed it and buried the route
+    # at info, while superscript "²⁰⁰" is not a
+    # decimal count at all and stays unjudged.
+    if text and all(char.isdecimal() for char in text):
+        return "".join(str(unicodedata.decimal(char)) for char in text)
     return ""
 
 
@@ -73,6 +88,27 @@ def _rows(value: object) -> list:
         return [value]
     if isinstance(value, list):
         return value
+    return []
+
+
+def _aliased_rows(data: dict, keys: tuple[str, ...], bare_keys: set[str]) -> list:
+    # Rows may sit under a container alias, or
+    # the object itself may be the one finding
+    # stated bare; requiring the container
+    # dropped that finding. A non-container
+    # alias is missing, so a later spelling is
+    # judged; an explicit empty container is
+    # trusted and invents no bare row.
+    saw_container = False
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, (list, dict)):
+            saw_container = True
+            rows = _rows(value)
+            if rows:
+                return rows
+    if not saw_container and bare_keys & data.keys():
+        return [data]
     return []
 
 
@@ -129,7 +165,12 @@ def parse_ffuf_json(text: str) -> list[Finding]:
         data = json.loads(text)
     except ValueError:
         return []
-    rows = _rows(data.get("results")) if isinstance(data, dict) else []
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = _aliased_rows(data, ("results",), {"url", "input", "status"})
+    else:
+        rows = []
     findings: list[Finding] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -152,8 +193,9 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 def parse_gobuster_text(text: str) -> list[Finding]:
     findings: list[Finding] = []
-    pattern = re.compile(r"^(\S+)\s+\(Status:\s*(\d{3})\)", re.MULTILINE)
-    for path, status in pattern.findall(text):
+    pattern = re.compile(r"^(\S+)\s+\(status:\s*(\d{3})\s*\)", re.IGNORECASE | re.MULTILINE)
+    for path, raw_status in pattern.findall(text):
+        status = _digits(raw_status) or raw_status
         severity = "medium" if status.startswith("2") else "info"
         findings.append(
             _finding(
@@ -179,10 +221,11 @@ def parse_nikto(text: str) -> list[Finding]:
             if isinstance(data, list):
                 rows = data
             else:
-                # A non-container alias is missing, so
-                # a later spelling is judged instead of
-                # shadowing a real findings list.
-                rows = _rows(data.get("vulnerabilities")) or _rows(data.get("findings"))
+                rows = _aliased_rows(
+                    data,
+                    ("vulnerabilities", "findings"),
+                    {"msg", "message", "title", "url", "uri", "evidence"},
+                )
             findings = []
             for row in rows:
                 if isinstance(row, dict):
@@ -255,7 +298,22 @@ def detect_import_format(text: str) -> str:
         return "nuclei"
     if stripped.startswith("{") and '"results"' in text:
         return "ffuf"
-    if "(Status:" in text:
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+        dict_rows = [row for row in rows if isinstance(row, dict)]
+        # A bare or top-level ffuf row carries a
+        # status and no message; routing it to
+        # Nikto mislabelled or dropped it.
+        if dict_rows and all(
+            ("status" in row or "length" in row) and not ({"msg", "message", "title"} & row.keys())
+            for row in dict_rows
+        ):
+            return "ffuf"
+    if "(status:" in text.lower():
         return "gobuster"
     if "sqlmap" in text.lower() or "back-end dbms" in text.lower():
         return "sqlmap"

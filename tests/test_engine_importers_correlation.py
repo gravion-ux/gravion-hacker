@@ -201,6 +201,59 @@ class ImporterTests(unittest.TestCase):
         )
         self.assertEqual([(f.title, f.evidence) for f in kept], [("Real", "/admin")])
 
+    def test_bare_and_top_level_import_rows_keep_the_finding(self):
+        # ffuf rows stated as a top-level list or a
+        # bare row, and a Nikto finding stated bare,
+        # were dropped for want of their container;
+        # auto-detect also routed ffuf rows to Nikto.
+        row = {"url": "/admin", "status": 200, "length": 10}
+        for text in (json.dumps([row]), json.dumps(row), json.dumps({"results": "junk", **row})):
+            findings = import_output(text, "ffuf")
+            self.assertEqual(findings[0].severity, "medium", text)
+            self.assertEqual(findings[0].evidence, "/admin status=200 length=10", text)
+            self.assertEqual(import_output(text)[0].sources, ["ffuf"], text)
+        nikto = import_output(json.dumps({"msg": "Real", "url": "/x", "severity": "high"}), "nikto")
+        self.assertEqual([(f.title, f.severity, f.evidence) for f in nikto], [("Real", "high", "/x")])
+        self.assertEqual(import_output(json.dumps({"msg": "Real", "url": "/x"}))[0].sources, ["nikto"])
+        # No finding fields, or an explicit empty
+        # container, invents no bare row.
+        self.assertEqual(import_output('{"foo": 1}', "ffuf"), [])
+        self.assertEqual(import_output('{"foo": 1}', "nikto"), [])
+        self.assertEqual(import_output(json.dumps({"results": [], **row}), "ffuf"), [])
+        self.assertEqual(import_output(json.dumps({"vulnerabilities": [], "msg": "Real"}), "nikto"), [])
+
+    def test_unicode_digit_and_lowercase_status_still_flag(self):
+        # A status stated in fullwidth or other
+        # Unicode decimal digits passed isdigit()
+        # yet failed the 2xx check, burying the
+        # route at info; lowercase or padded
+        # gobuster status lines matched nothing and
+        # auto-detect routed them away entirely.
+        for status in ("２００", "٢٠٠", "२००", "2٠٠"):
+            findings = import_output(
+                json.dumps({"results": [{"url": "/a", "status": status, "length": "１０"}]}),
+                "ffuf",
+            )
+            self.assertEqual(findings[0].title, "Discovered route returned HTTP 200", repr(status))
+            self.assertEqual(findings[0].severity, "medium", repr(status))
+            self.assertEqual(findings[0].evidence, "/a status=200 length=10", repr(status))
+        for line in ("/admin (status: 200)", "/admin (STATUS:  200 )", "/admin (Status: ٢٠٠)"):
+            findings = import_output(line, "gobuster")
+            self.assertEqual(findings[0].title, "Discovered path returned HTTP 200", line)
+            self.assertEqual(findings[0].severity, "medium", line)
+            self.assertEqual(import_output(line)[0].sources, ["gobuster"], line)
+        # Superscript digits are not a decimal
+        # count, and a non-3-digit status is no
+        # status: both stay unjudged, never flagged.
+        superscript = import_output(
+            json.dumps({"results": [{"url": "/a", "status": "²⁰⁰"}]}),
+            "ffuf",
+        )
+        self.assertEqual((superscript[0].title, superscript[0].severity), ("Discovered route returned HTTP", "info"))
+        self.assertEqual(import_output("/a (status: 20)\n/b (status: 2000)", "gobuster"), [])
+        kept = import_output("/a (status: 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

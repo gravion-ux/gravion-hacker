@@ -3,6 +3,56 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Bare and top-level import rows dropped the finding
+
+The ffuf importer required a results
+container and the Nikto importer a
+vulnerabilities/findings container, so ffuf
+rows stated as a top-level list or one bare
+row and a Nikto finding stated bare were
+dropped whole; auto-detect also routed ffuf
+rows to Nikto, mislabelling or losing them.
+
+- Rejected: no finding for
+  [{"url": "/admin", "status": 200, ...}],
+  {"url": "/admin", "status": 200, ...} and
+  {"msg": "Real", "url": "/x", ...}.
+- Corrected: a bare row or top-level list
+  states the same findings as the container
+  spelling, a garbage container alias does
+  not shadow the bare row, an explicit empty
+  container is trusted, and auto-detect
+  routes status-bearing rows to ffuf. Pinned
+  by
+  `test_bare_and_top_level_import_rows_keep_the_finding`.
+
+Rule: one finding stated without its
+container is still one finding, never zero.
+
+## 2026-12-18 — Unicode-digit and lowercase status buried the route
+
+A ffuf status stated in fullwidth or other
+Unicode decimal digits passed isdigit() yet
+failed the ASCII 2xx check, so a discovered
+route sat at info under a non-ASCII title;
+gobuster status lines in lowercase, padded
+or Unicode digits matched nothing, and
+auto-detect routed lowercase lines away.
+
+- Rejected: info severity for status
+  "２００", "٢٠٠" and "२००", and no finding
+  for "/admin (status: 200)".
+- Corrected: Unicode decimal digits read as
+  the count they state, gobuster status
+  matching is case-insensitive and padded,
+  and superscript digits or a non-3-digit
+  status stay unjudged. Pinned by
+  `test_unicode_digit_and_lowercase_status_still_flag`.
+
+Rule: a stated count is judged in whatever
+digits or case it is stated, and a non-count
+is never respelled into one.
+
 ## 2026-12-18 — Single-object import containers dropped the finding
 
 The Nikto and ffuf importers iterated their
