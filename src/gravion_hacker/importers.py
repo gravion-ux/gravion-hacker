@@ -46,6 +46,36 @@ def _first_string(row: dict, keys: tuple[str, ...]) -> str:
     return ""
 
 
+def _whole_number(value: object) -> str:
+    # Only a real count names a status or length:
+    # str() coercion turned ["200"], {"n": 1}, true
+    # and 200.0 into repr evidence, while a padded
+    # " 200 " failed the 2xx check and buried a
+    # discovered route at info. A digit string
+    # reads the same as the integer once padding
+    # and leading zeros are normalised; anything
+    # else is missing, never respelled.
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, int):
+        return str(value) if value >= 0 else ""
+    if isinstance(value, str) and value.strip().isdigit():
+        return value.strip().lstrip("0") or "0"
+    return ""
+
+
+def _rows(value: object) -> list:
+    # A container holding one finding as a bare
+    # object states the same finding as a
+    # one-element list; iterating the object
+    # walked its keys and dropped the finding.
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    return []
+
+
 def _finding(tool: str, title: str, severity: str, evidence: str, remediation: str, confidence: float) -> Finding:
     return Finding(
         module=f"import:{tool}",
@@ -99,20 +129,20 @@ def parse_ffuf_json(text: str) -> list[Finding]:
         data = json.loads(text)
     except ValueError:
         return []
-    rows = data.get("results", []) if isinstance(data, dict) else []
+    rows = _rows(data.get("results")) if isinstance(data, dict) else []
     findings: list[Finding] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
         url = _first_string(row, ("url", "input")) or "discovered path"
-        status = row.get("status", "")
-        severity = "medium" if str(status).startswith("2") else "info"
+        status = _whole_number(row.get("status"))
+        severity = "medium" if status.startswith("2") else "info"
         findings.append(
             _finding(
                 "ffuf",
                 f"Discovered route returned HTTP {status}".strip(),
                 severity,
-                f"{url} status={status} length={row.get('length', '')}",
+                f"{url} status={status} length={_whole_number(row.get('length'))}",
                 "Confirm the route belongs in the authorized scope; remove or protect unintended exposed routes.",
                 0.62,
             )
@@ -146,7 +176,13 @@ def parse_nikto(text: str) -> list[Finding]:
         except ValueError:
             data = None
         if data is not None:
-            rows = data if isinstance(data, list) else data.get("vulnerabilities") or data.get("findings") or []
+            if isinstance(data, list):
+                rows = data
+            else:
+                # A non-container alias is missing, so
+                # a later spelling is judged instead of
+                # shadowing a real findings list.
+                rows = _rows(data.get("vulnerabilities")) or _rows(data.get("findings"))
             findings = []
             for row in rows:
                 if isinstance(row, dict):

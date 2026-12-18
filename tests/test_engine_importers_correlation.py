@@ -136,6 +136,71 @@ class ImporterTests(unittest.TestCase):
         )
         self.assertEqual(kept[0].evidence, "https://lab.example/admin status=403 length=7")
 
+    def test_ffuf_non_integer_status_and_length_invent_no_repr_finding(self):
+        # str() coercion turned status ["200"], true
+        # and 200.0 and length {"n": 1}, [5] and 12.5
+        # into repr titles/evidence, and a padded
+        # " 200 " failed the 2xx check, burying a
+        # discovered route at info. Only a real count
+        # (int or digit string) names either field.
+        for row in (
+            {"url": "/a", "status": ["200"], "length": {"n": 1}},
+            {"url": "/b", "status": True, "length": [5]},
+            {"url": "/c", "status": 200.0, "length": 12.5},
+            {"url": "/d", "status": -200, "length": -1},
+        ):
+            findings = import_output(json.dumps({"results": [row]}), "ffuf")
+            self.assertEqual(findings[0].title, "Discovered route returned HTTP", repr(row))
+            self.assertEqual(findings[0].severity, "info", repr(row))
+            self.assertEqual(findings[0].evidence, f"{row['url']} status= length=", repr(row))
+        for status, length in ((" 200 ", " 42 "), ("0200", "042"), ("200", "42"), (200, 42)):
+            findings = import_output(
+                json.dumps({"results": [{"url": "/admin", "status": status, "length": length}]}),
+                "ffuf",
+            )
+            self.assertEqual(findings[0].title, "Discovered route returned HTTP 200", repr(status))
+            self.assertEqual(findings[0].severity, "medium", repr(status))
+            self.assertEqual(findings[0].evidence, "/admin status=200 length=42", repr(status))
+        kept = import_output(
+            json.dumps({"results": [{"url": "/admin", "status": 403, "length": 7}]}),
+            "ffuf",
+        )
+        self.assertEqual((kept[0].severity, kept[0].evidence), ("info", "/admin status=403 length=7"))
+
+    def test_single_dict_import_containers_keep_the_finding(self):
+        # A container holding one finding as a bare
+        # object was iterated by key, so every row
+        # was a string and the genuine finding was
+        # dropped; a garbage first alias also
+        # shadowed a real later spelling.
+        nikto = import_output(
+            json.dumps({"vulnerabilities": {"msg": "Real", "url": "/admin"}}),
+            "nikto",
+        )
+        self.assertEqual([(f.title, f.evidence) for f in nikto], [("Real", "/admin")])
+        nikto_alias = import_output(
+            json.dumps({"findings": {"msg": "Real2", "url": "/x"}}),
+            "nikto",
+        )
+        self.assertEqual([(f.title, f.evidence) for f in nikto_alias], [("Real2", "/x")])
+        nikto_shadowed = import_output(
+            json.dumps({"vulnerabilities": "junk", "findings": [{"msg": "Real3", "url": "/y"}]}),
+            "nikto",
+        )
+        self.assertEqual([(f.title, f.evidence) for f in nikto_shadowed], [("Real3", "/y")])
+        ffuf = import_output(
+            json.dumps({"results": {"url": "/admin", "status": 200, "length": 9}}),
+            "ffuf",
+        )
+        self.assertEqual(ffuf[0].severity, "medium")
+        self.assertEqual(ffuf[0].evidence, "/admin status=200 length=9")
+        self.assertEqual(import_output(json.dumps({"results": "junk"}), "ffuf"), [])
+        kept = import_output(
+            json.dumps({"vulnerabilities": [{"msg": "Real", "url": "/admin"}]}),
+            "nikto",
+        )
+        self.assertEqual([(f.title, f.evidence) for f in kept], [("Real", "/admin")])
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

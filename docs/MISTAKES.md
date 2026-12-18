@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Single-object import containers dropped the finding
+
+The Nikto and ffuf importers iterated their
+container directly, so vulnerabilities,
+findings or results holding one finding as a
+bare object was walked by key, every row read
+as a string, and the genuine finding was
+dropped; a garbage vulnerabilities value also
+shadowed a real findings list.
+
+- Rejected: no finding for
+  {"vulnerabilities": {"msg": "Real", ...}},
+  {"findings": {...}} and
+  {"results": {"url": "/admin", ...}}.
+- Corrected: a bare object container states
+  the same finding as a one-element list, and
+  a non-container alias is missing so the next
+  spelling is judged. Pinned by
+  `test_single_dict_import_containers_keep_the_finding`.
+
+Rule: one finding stated as an object is
+still one finding, never zero.
+
+## 2026-12-18 — Non-integer ffuf status and length repr-coerced, padded status missed
+
+The ffuf importer interpolated status and
+length directly and tested str(status) for the
+2xx severity, so status ["200"], true and
+200.0 and length {"n": 1}, [5] and 12.5 became
+repr titles and evidence, while a padded
+" 200 " failed the 2xx check and buried a
+discovered route at info.
+
+- Rejected: titles "Discovered route returned
+  HTTP ['200']", "... HTTP True" and
+  "... HTTP 200.0", evidence with repr length,
+  and info severity for status " 200 ".
+- Corrected: only a real count names a status
+  or length — an int or a digit string with
+  padding and leading zeros normalised — and
+  anything else is missing, never respelled.
+  Pinned by
+  `test_ffuf_non_integer_status_and_length_invent_no_repr_finding`.
+
+Rule: a value the output never stated as a
+count is unjudged, and a stated count is
+judged however it is padded.
+
 ## 2026-12-18 — Non-string ffuf url invented repr evidence
 
 The ffuf importer interpolated url/input
