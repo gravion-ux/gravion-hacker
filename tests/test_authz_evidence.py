@@ -376,6 +376,47 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evidence_findings(malformed)
 
+    def test_evidence_findings_forged_clean_verdict_still_flags_shapes(self):
+        # A clean verdict cannot silence recorded secret shapes: the
+        # shapes are the finding, whatever the verdict claims.
+        for verdict in ("clean", "ok", None):
+            entry = {"name": "cap.txt", "secret_shapes": ["AWS access key id"]}
+            if verdict is not None:
+                entry["redaction"] = verdict
+            findings = evidence_findings({"problems": [], "items": [entry]})
+            self.assertEqual(len(findings), 1, verdict)
+            self.assertEqual(findings[0].severity, "high")
+            self.assertIn("AWS access key id", findings[0].evidence)
+            self.assertIn("contradicts", findings[0].evidence)
+        # Bare-string shapes under a clean verdict flag the same way,
+        # and malformed shapes are rejected even under a clean verdict.
+        findings = evidence_findings(
+            {"problems": [], "items": [{"name": "a.txt", "redaction": "clean",
+                                        "secret_shapes": "api key"}]}
+        )
+        self.assertEqual(len(findings), 1)
+        with self.assertRaises(ValueError):
+            evidence_findings(
+                {"problems": [], "items": [{"name": "a.txt", "redaction": "clean",
+                                            "secret_shapes": 123}]}
+            )
+        # An unknown or missing verdict with no shapes is malformed,
+        # never read as clean.
+        for entry in ({"name": "a.txt", "redaction": "ok", "secret_shapes": []},
+                      {"name": "a.txt", "secret_shapes": []}):
+            with self.assertRaises(ValueError):
+                evidence_findings({"problems": [], "items": [entry]})
+        # Honest manifests are unchanged: clean stays silent and
+        # needs-review flags exactly once, with no contradiction note.
+        honest_clean = build_evidence_manifest([{"name": "a.txt", "content": "hello"}])
+        self.assertEqual(evidence_findings(honest_clean), [])
+        honest_flagged = build_evidence_manifest(
+            [{"name": "a.txt", "content": "AKIAIOSFODNN7EXAMPLE"}]
+        )
+        findings = evidence_findings(honest_flagged)
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn("contradicts", findings[0].evidence)
+
     def test_disclosure_rejects_garbage_date_and_bad_follow_up_window(self):
         with self.assertRaises(ValueError):
             disclosure_status(

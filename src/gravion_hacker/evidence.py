@@ -376,7 +376,12 @@ def evidence_findings(manifest: dict) -> list[Finding]:
     A bare string ``problems`` is one problem, not one finding per
     character; the same applies to a bare string ``secret_shapes``.
     Other malformed shapes are rejected by name instead of being
-    iterated into nonsense findings or skipped silently.
+    iterated into nonsense findings or skipped silently. The redaction
+    verdict is not trusted on its own: an entry recording secret
+    shapes is a finding whatever verdict it claims, so flipping
+    needs-review to clean while leaving the shapes recorded cannot
+    silence it, and a verdict that is neither clean nor needs-review
+    is rejected rather than read as clean.
     """
     if not isinstance(manifest, dict):
         raise ValueError("manifest must be an object")
@@ -406,25 +411,38 @@ def evidence_findings(manifest: dict) -> list[Finding]:
     for index, entry in enumerate(raw_items):
         if not isinstance(entry, dict):
             raise ValueError(f"manifest item {index}: must be an object")
-        if entry.get("redaction") == "needs-review":
-            raw_shapes = entry.get("secret_shapes", [])
-            if isinstance(raw_shapes, str):
-                raw_shapes = [raw_shapes] if raw_shapes.strip() else []
-            if not isinstance(raw_shapes, (list, tuple)) or not all(
-                isinstance(shape, str) for shape in raw_shapes
-            ):
-                raise ValueError(f"manifest item {index}: secret_shapes must be a list of names")
+        raw_shapes = entry.get("secret_shapes", [])
+        if isinstance(raw_shapes, str):
+            raw_shapes = [raw_shapes] if raw_shapes.strip() else []
+        if not isinstance(raw_shapes, (list, tuple)) or not all(
+            isinstance(shape, str) for shape in raw_shapes
+        ):
+            raise ValueError(f"manifest item {index}: secret_shapes must be a list of names")
+        verdict = entry.get("redaction")
+        if raw_shapes or verdict == "needs-review":
             shapes = ", ".join(raw_shapes) or "secret-shaped value"
+            contradiction = (
+                ""
+                if verdict == "needs-review"
+                else f" Its recorded redaction verdict {verdict!r} contradicts the recorded "
+                "secret shapes and cannot vouch for the capture."
+            )
             findings.append(
                 Finding(
                     "evidence",
                     f"Unredacted secret shape in evidence item: {entry.get('name', 'item')}",
                     "high",
                     f"{entry.get('name', 'item')} contains {shapes}; the manifest stores only its hash, "
-                    "but the underlying capture must be redacted before it is shared.",
+                    "but the underlying capture must be redacted before it is shared."
+                    + contradiction,
                     "Redact the secret from the capture, rotate it if it was ever shared, "
                     "and rebuild the evidence manifest.",
                     confidence=0.9,
                 )
+            )
+        elif verdict != "clean":
+            raise ValueError(
+                f"manifest item {index}: redaction must be 'clean' or 'needs-review', "
+                f"got {verdict!r}"
             )
     return findings

@@ -3,6 +3,63 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-17 — Clean verdict silenced recorded secret shapes
+
+Evidence findings keyed only on the
+redaction verdict: an entry claiming clean
+while still recording secret shapes produced
+no finding, an unknown or missing verdict
+read as clean the same way, and malformed
+secret_shapes under a clean verdict were
+never even validated. Verification
+recomputed the verdict, but the findings
+path trusted it.
+
+- Rejected: clean, unknown and missing
+  verdicts beside recorded shapes each
+  returned an empty finding list, and a
+  clean verdict hid malformed shapes.
+- Corrected: recorded shapes are a high
+  finding whatever verdict is claimed, with
+  the contradiction named; shapes are
+  validated under every verdict; an unknown
+  or missing verdict with no shapes is
+  rejected by name. Honest manifests are
+  unchanged and nothing double-reports.
+  Pinned by
+  `test_evidence_findings_forged_clean_verdict_still_flags_shapes`.
+
+Rule: recorded evidence outranks the
+verdict recorded beside it — a claim of
+clean never silences what the record itself
+shows.
+
+## 2026-12-17 — Scope edge tests never collected by CI
+
+Eight scope-validation edge tests were
+written as bare pytest-style functions in a
+suite CI runs with unittest discovery, so
+they never ran anywhere: blank targets,
+truthy non-true authorization, bare-string
+targets and the rest were asserted on
+paper only, and a regression in any of them
+would have shipped green.
+
+- Rejected: the eight functions sat
+  uncollected while the suite reported
+  success without them.
+- Corrected: the file is a unittest
+  TestCase in the repo's test style, so
+  discovery and CI run all eight; each
+  passed as written, so no behaviour was
+  bent to fit them. Pinned by
+  `ScopeValidationEdgeTests` in
+  `tests/test_scope_validation_edges.py`.
+
+Rule: a test that no runner collects is
+not coverage — match the suite's runner
+or the assertion does not exist.
+
 ## 2026-12-17 — Redaction verdict trusted from the manifest
 
 Manifest verification recomputed hashes and
