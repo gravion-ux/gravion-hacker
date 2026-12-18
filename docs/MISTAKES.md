@@ -3,6 +3,47 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Nuclei top-level JSON list dropped every finding
+
+The Nuclei importer read its input line by
+line only, so findings stated as one
+top-level JSON list never parsed as rows and
+every genuine finding in the list was
+dropped, compact or pretty-printed alike.
+
+- Rejected: no finding for
+  [{"template-id": "missing-hsts", ...},
+  {"template-id": "exposed-panel", ...}].
+- Corrected: a top-level list states the
+  same rows as the JSONL spelling, garbage
+  entries and an empty list invent nothing,
+  and a real row beside garbage is kept.
+  Pinned by
+  `test_nuclei_top_level_list_keeps_every_finding`.
+
+Rule: rows stated as one list are still the
+same rows, never zero findings.
+
+## 2026-12-18 — Nuclei pretty-printed object dropped the finding
+
+The Nuclei importer read its input line by
+line only, so one finding pretty-printed
+across lines never parsed as a row on any
+single line and was dropped whole, while
+the same finding on one line was kept.
+
+- Rejected: no finding for the indented,
+  multi-line spelling of
+  {"template-id": "exposed-panel", ...}.
+- Corrected: a whole-document object states
+  the same one row as its one-line spelling,
+  plain JSONL still reads row by row, and
+  garbage lines invent nothing. Pinned by
+  `test_nuclei_pretty_printed_object_keeps_the_finding`.
+
+Rule: whitespace layout never decides
+whether a stated finding exists.
+
 ## 2026-12-18 — Bare and top-level import rows dropped the finding
 
 The ffuf importer required a results

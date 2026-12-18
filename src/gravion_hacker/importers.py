@@ -124,8 +124,24 @@ def _finding(tool: str, title: str, severity: str, evidence: str, remediation: s
     )
 
 
-def parse_nuclei_jsonl(text: str) -> list[Finding]:
-    findings: list[Finding] = []
+def _nuclei_rows(text: str) -> list:
+    # The same findings may arrive as JSONL, one
+    # pretty-printed object spanning lines, or a
+    # top-level JSON list of rows; reading line by
+    # line alone dropped the last two spellings
+    # whole. A whole-document parse that succeeds
+    # states the rows directly; anything else
+    # falls back to per-line JSONL, so garbage
+    # lines stay unjudged and no row is invented.
+    stripped = text.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        if isinstance(data, (list, dict)):
+            return _rows(data)
+    rows: list = []
     for line in text.splitlines():
         line = line.strip()
         if not line:
@@ -138,6 +154,13 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
         # unparseable input, not a crash.
         except ValueError:
             continue
+        rows.append(row)
+    return rows
+
+
+def parse_nuclei_jsonl(text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for row in _nuclei_rows(text):
         if not isinstance(row, dict):
             continue
         info = row.get("info") if isinstance(row.get("info"), dict) else {}

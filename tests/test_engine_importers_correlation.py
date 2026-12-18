@@ -29,6 +29,72 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(findings[0].severity, "medium")
         self.assertEqual(findings[0].sources, ["nuclei"])
 
+    def test_nuclei_top_level_list_keeps_every_finding(self):
+        # Rows stated as one top-level JSON list
+        # were read line by line, so the whole list
+        # failed to parse as a row and every genuine
+        # finding in it was dropped.
+        rows = [
+            {
+                "template-id": "missing-hsts",
+                "info": {"name": "Missing HSTS", "severity": "medium"},
+                "matched-at": "https://lab.example",
+            },
+            {
+                "template-id": "exposed-panel",
+                "info": {"name": "Exposed Panel", "severity": "high"},
+                "matched-at": "https://lab.example/admin",
+            },
+        ]
+        for text in (json.dumps(rows), json.dumps(rows, indent=2)):
+            findings = import_output(text, "nuclei")
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [
+                    ("Missing HSTS", "medium", "missing-hsts https://lab.example"),
+                    ("Exposed Panel", "high", "exposed-panel https://lab.example/admin"),
+                ],
+                text,
+            )
+            self.assertEqual(
+                [f.title for f in import_output(text)],
+                ["Missing HSTS", "Exposed Panel"],
+                text,
+            )
+        # Garbage entries and an empty list invent
+        # no finding; a real row beside garbage in
+        # the same list is still kept.
+        self.assertEqual(import_output("[1, \"x\", null, true]", "nuclei"), [])
+        self.assertEqual(import_output("[]", "nuclei"), [])
+        mixed = import_output(json.dumps([1, rows[0], "x"]), "nuclei")
+        self.assertEqual([f.title for f in mixed], ["Missing HSTS"])
+
+    def test_nuclei_pretty_printed_object_keeps_the_finding(self):
+        # One finding pretty-printed across lines
+        # was read line by line, so no single line
+        # parsed as a row and the finding was
+        # dropped whole.
+        row = {
+            "template-id": "exposed-panel",
+            "info": {"name": "Exposed Panel", "severity": "high"},
+            "matched-at": "https://lab.example/admin",
+        }
+        for text in (json.dumps(row, indent=2), json.dumps(row, indent=4)):
+            findings = import_output(text, "nuclei")
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Exposed Panel", "high", "exposed-panel https://lab.example/admin")],
+                text,
+            )
+            self.assertEqual(import_output(text)[0].sources, ["nuclei"], text)
+        # Plain JSONL still reads row by row, and
+        # garbage lines beside a real row invent
+        # nothing and lose nothing.
+        jsonl = "\n".join((json.dumps(row), "not json", json.dumps(row)))
+        self.assertEqual(len(import_output(jsonl, "nuclei")), 2)
+        self.assertEqual(import_output("not json\n{broken", "nuclei"), [])
+        self.assertEqual(import_output("", "nuclei"), [])
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")
