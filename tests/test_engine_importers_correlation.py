@@ -200,6 +200,105 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(import_output(bom + "not json", tool), [], tool)
             self.assertEqual(import_output("", tool), [], tool)
 
+    def test_ffuf_and_nikto_json_beside_log_lines_and_concatenated_kept(self):
+        # A results or vulnerabilities document
+        # sitting beside log lines, or concatenated
+        # with the next run's document, parsed
+        # neither as one whole document nor as
+        # text, so every genuine route and finding
+        # was dropped; auto-detection also routed
+        # the ffuf spelling to Nikto because the
+        # file did not open with the document.
+        ffuf_docs = [
+            {"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]},
+            {"results": [{"url": "https://lab.example/backup", "status": 403, "length": 45}]},
+        ]
+        ffuf_expected = [
+            ("Discovered route returned HTTP 200", "medium", "https://lab.example/admin status=200 length=123"),
+            ("Discovered route returned HTTP 403", "info", "https://lab.example/backup status=403 length=45"),
+        ]
+        for text in (
+            "starting scan\n" + json.dumps(ffuf_docs[0]) + "\n" + json.dumps(ffuf_docs[1]) + "\ndone",
+            json.dumps(ffuf_docs[0]) + json.dumps(ffuf_docs[1]),
+            json.dumps(ffuf_docs[0], indent=2) + "\n" + json.dumps(ffuf_docs[1], indent=2),
+        ):
+            for tool in ("ffuf", "auto"):
+                findings = import_output(text, tool)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    ffuf_expected,
+                    (tool, text),
+                )
+                self.assertEqual([f.sources for f in findings], [["ffuf"], ["ffuf"]], (tool, text))
+        nikto_docs = [
+            {"vulnerabilities": [{"msg": "Server header leaks", "url": "https://lab.example"}]},
+            {"vulnerabilities": [{"msg": "X-Frame-Options missing", "url": "https://lab.example/login"}]},
+        ]
+        for text in (
+            "scan start\n" + json.dumps(nikto_docs[0]) + "\n" + json.dumps(nikto_docs[1]) + "\ndone",
+            json.dumps(nikto_docs[0]) + json.dumps(nikto_docs[1]),
+            json.dumps(nikto_docs[0], indent=2) + "\n" + json.dumps(nikto_docs[1], indent=2),
+        ):
+            for tool in ("nikto", "auto"):
+                findings = import_output(text, tool)
+                self.assertEqual(
+                    [f.title for f in findings],
+                    ["Server header leaks", "X-Frame-Options missing"],
+                    (tool, text),
+                )
+                self.assertEqual([f.sources for f in findings], [["nikto"], ["nikto"]], (tool, text))
+        # Garbage, an unrelated object, or a
+        # document buried inside a log line invents
+        # nothing and loses nothing beside real
+        # documents.
+        for tool, doc in (("ffuf", ffuf_docs[0]), ("nikto", nikto_docs[0])):
+            self.assertEqual(import_output("not json\n{broken", tool), [], tool)
+            self.assertEqual(import_output("", tool), [], tool)
+            self.assertEqual(import_output("log\n" + json.dumps({"foo": 1}), tool), [], tool)
+            self.assertEqual(import_output("not json " + json.dumps(doc), tool), [], tool)
+            mixed = "\n".join((json.dumps(doc), "not json", "{broken"))
+            self.assertEqual(len(import_output(mixed, tool)), 1, tool)
+
+    def test_nikto_jsonl_rows_keep_every_finding(self):
+        # One bare row per line stated the same
+        # findings as the vulnerabilities
+        # container, but the whole file parsed as
+        # neither one document nor text, so every
+        # row was dropped.
+        rows = [
+            {"msg": "Server header leaks", "url": "https://lab.example"},
+            {"msg": "X-Frame-Options missing", "url": "https://lab.example/login"},
+        ]
+        for text in (
+            "\n".join(json.dumps(row) for row in rows),
+            "\n".join(json.dumps({"vulnerabilities": [row]}) for row in rows),
+            json.dumps(rows[0], indent=2) + "\n" + json.dumps(rows[1], indent=2),
+        ):
+            for tool in ("nikto", "auto"):
+                findings = import_output(text, tool)
+                self.assertEqual(
+                    [(f.title, f.evidence) for f in findings],
+                    [
+                        ("Server header leaks", "https://lab.example"),
+                        ("X-Frame-Options missing", "https://lab.example/login"),
+                    ],
+                    (tool, text),
+                )
+        # The plain text spelling still reads, an
+        # empty JSON container beside text rows
+        # buries nothing, and garbage or empty
+        # input invents no finding.
+        self.assertEqual(
+            [f.title for f in import_output("+ Target IP: 192.0.2.1\n+ Server header leaks", "nikto")],
+            ["Server header leaks"],
+        )
+        self.assertEqual(
+            [f.title for f in import_output(json.dumps({"vulnerabilities": []}) + "\n+ Server header leaks", "nikto")],
+            ["Server header leaks"],
+        )
+        self.assertEqual(import_output("not json\n{broken", "nikto"), [])
+        self.assertEqual(import_output("", "nikto"), [])
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

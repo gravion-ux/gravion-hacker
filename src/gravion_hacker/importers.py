@@ -134,19 +134,21 @@ def _finding(tool: str, title: str, severity: str, evidence: str, remediation: s
     )
 
 
-def _nuclei_rows(text: str) -> list:
+def _json_documents(text: str) -> list:
     # The same findings may arrive as JSONL, one
     # pretty-printed object spanning lines, a
-    # top-level JSON list of rows, or several
+    # top-level JSON list of rows, several
     # pretty-printed objects concatenated in one
-    # file; reading line by line alone dropped
-    # every spelling past the first whole. A
-    # whole-document parse that succeeds states
-    # the rows directly; anything else is scanned
-    # document by document, each starting at a
-    # line start or right after the previous
-    # document, so garbage lines stay unjudged
-    # and no row is invented from inside one.
+    # file, or a JSON document sitting beside log
+    # lines; reading the whole file as one
+    # document alone dropped every spelling past
+    # the first whole. A whole-document parse
+    # that succeeds states the document directly;
+    # anything else is scanned document by
+    # document, each starting at a line start or
+    # right after the previous document, so
+    # garbage lines stay unjudged and no row is
+    # invented from inside one.
     text = _without_bom(text)
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
@@ -155,8 +157,8 @@ def _nuclei_rows(text: str) -> list:
         except ValueError:
             data = None
         if isinstance(data, (list, dict)):
-            return _rows(data)
-    rows: list = []
+            return [data]
+    documents: list = []
     decoder = json.JSONDecoder()
     pos = 0
     while pos < len(text):
@@ -186,12 +188,19 @@ def _nuclei_rows(text: str) -> list:
                     break
                 pos = newline + 1
                 continue
-            rows.extend(_rows(data))
+            documents.append(data)
             continue
         newline = text.find("\n", pos)
         if newline == -1:
             break
         pos = newline + 1
+    return documents
+
+
+def _nuclei_rows(text: str) -> list:
+    rows: list = []
+    for document in _json_documents(text):
+        rows.extend(_rows(document))
     return rows
 
 
@@ -221,16 +230,20 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
 
 
 def parse_ffuf_json(text: str) -> list[Finding]:
-    try:
-        data = json.loads(_without_bom(text))
-    except ValueError:
-        return []
-    if isinstance(data, list):
-        rows = data
-    elif isinstance(data, dict):
-        rows = _aliased_rows(data, ("results",), {"url", "input", "status"})
-    else:
-        rows = []
+    # A results document beside log lines, or
+    # several results documents concatenated in
+    # one file, states the same routes as the
+    # lone document; parsing the whole file as
+    # one document dropped every route in both
+    # spellings. Each scanned document is judged
+    # on its own shape, so a log line or an
+    # unrelated object invents no route.
+    rows: list = []
+    for data in _json_documents(text):
+        if isinstance(data, list):
+            rows.extend(data)
+        elif isinstance(data, dict):
+            rows.extend(_aliased_rows(data, ("results",), {"url", "input", "status"}))
     findings: list[Finding] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -272,36 +285,46 @@ def parse_gobuster_text(text: str) -> list[Finding]:
 
 def parse_nikto(text: str) -> list[Finding]:
     text = _without_bom(text)
-    stripped = text.strip()
-    if stripped.startswith("{") or stripped.startswith("["):
-        try:
-            data = json.loads(stripped)
-        except ValueError:
-            data = None
-        if data is not None:
-            if isinstance(data, list):
-                rows = data
-            else:
-                rows = _aliased_rows(
+    # JSONL rows, a JSON document beside log
+    # lines, and several JSON documents
+    # concatenated in one file state the same
+    # findings as the lone document; parsing the
+    # whole file as one document dropped every
+    # finding in those spellings and the text
+    # fallback never saw them either. Each
+    # scanned document is judged on its own
+    # shape, so a log line or an unrelated object
+    # invents no finding; with no JSON finding
+    # stated, the plain text spelling is judged
+    # exactly as before.
+    rows: list = []
+    for data in _json_documents(text):
+        if isinstance(data, list):
+            rows.extend(data)
+        elif isinstance(data, dict):
+            rows.extend(
+                _aliased_rows(
                     data,
                     ("vulnerabilities", "findings"),
                     {"msg", "message", "title", "url", "uri", "evidence"},
                 )
-            findings = []
-            for row in rows:
-                if isinstance(row, dict):
-                    title = _first_string(row, ("msg", "message", "title")) or "Nikto finding"
-                    findings.append(
-                        _finding(
-                            "nikto",
-                            title,
-                            _severity(row.get("severity"), "low"),
-                            _first_string(row, ("url", "uri", "evidence")),
-                            "Validate manually in scope and apply the vendor/configuration fix.",
-                            0.55,
-                        )
-                    )
-            return findings
+            )
+    findings = []
+    for row in rows:
+        if isinstance(row, dict):
+            title = _first_string(row, ("msg", "message", "title")) or "Nikto finding"
+            findings.append(
+                _finding(
+                    "nikto",
+                    title,
+                    _severity(row.get("severity"), "low"),
+                    _first_string(row, ("url", "uri", "evidence")),
+                    "Validate manually in scope and apply the vendor/configuration fix.",
+                    0.55,
+                )
+            )
+    if findings:
+        return findings
     findings = []
     for line in text.splitlines():
         clean = line.strip()
@@ -355,26 +378,32 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
 
 def detect_import_format(text: str) -> str:
     text = _without_bom(text)
-    stripped = text.strip()
     if '"template-id"' in text or '"matched-at"' in text:
         return "nuclei"
-    if stripped.startswith("{") and '"results"' in text:
+    # A results document beside log lines, or
+    # concatenated with the next run's document,
+    # is still ffuf output; requiring the file to
+    # open with the document routed it to Nikto,
+    # which dropped every route. The scanned
+    # documents are judged on shape, so a Nikto
+    # message merely mentioning results, and a
+    # bare or top-level ffuf row carrying a
+    # status and no message, route by what they
+    # state rather than by where they sit.
+    documents = _json_documents(text)
+    dict_rows = [
+        row
+        for document in documents
+        for row in _rows(document)
+        if isinstance(row, dict)
+    ]
+    if any(isinstance(document, dict) and isinstance(document.get("results"), (list, dict)) for document in documents):
         return "ffuf"
-    if stripped.startswith(("{", "[")):
-        try:
-            data = json.loads(stripped)
-        except ValueError:
-            data = None
-        rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
-        dict_rows = [row for row in rows if isinstance(row, dict)]
-        # A bare or top-level ffuf row carries a
-        # status and no message; routing it to
-        # Nikto mislabelled or dropped it.
-        if dict_rows and all(
-            ("status" in row or "length" in row) and not ({"msg", "message", "title"} & row.keys())
-            for row in dict_rows
-        ):
-            return "ffuf"
+    if dict_rows and all(
+        ("status" in row or "length" in row) and not ({"msg", "message", "title"} & row.keys())
+        for row in dict_rows
+    ):
+        return "ffuf"
     if "(status:" in text.lower():
         return "gobuster"
     if "sqlmap" in text.lower() or "back-end dbms" in text.lower():

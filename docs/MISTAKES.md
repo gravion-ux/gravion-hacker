@@ -12075,3 +12075,61 @@ score exactly as before. Pinned by
 Rule: an ambiguous response is never
 inflated into a bug, and a contradictory
 record is never read as a clean result.
+
+## 2026-12-18 — ffuf and Nikto JSON beside log lines dropped whole
+
+A ffuf results document or a Nikto
+vulnerabilities document sitting beside log
+lines, or concatenated with the next run's
+document in one file, was parsed as one
+whole document or not at all, so every
+genuine route and finding in the file was
+dropped; auto-detection also routed the
+ffuf spelling to Nikto because the file did
+not open with the document, losing the
+routes a second way.
+
+- Rejected: log lines around a results or
+vulnerabilities document, and two such
+documents concatenated with or without a
+newline, each imported zero findings while
+the lone document imported every one.
+
+- Corrected: each scanned JSON document is
+judged on its own shape and every stated
+route and finding is kept, in the named
+and auto spellings alike, while garbage, an
+unrelated object and a document buried
+inside a log line still invent nothing.
+Pinned by
+`test_ffuf_and_nikto_json_beside_log_lines_and_concatenated_kept`.
+
+Rule: where a document sits in the file
+never decides whether its findings exist;
+the shape it states does.
+
+## 2026-12-18 — Nikto JSONL rows dropped whole
+
+One bare Nikto row per line stated the same
+findings as the vulnerabilities container,
+but the whole file parsed as neither one
+document nor plain text, so every row was
+dropped and the text fallback never saw
+them either.
+
+- Rejected: JSONL bare rows, JSONL
+container documents and pretty-printed
+rows one after another each imported zero
+findings while the lone container imported
+every one.
+
+- Corrected: every stated row is kept in
+the named and auto spellings, the plain
+text spelling still reads, an empty JSON
+container beside text rows buries nothing,
+and garbage or empty input still invents
+no finding. Pinned by
+`test_nikto_jsonl_rows_keep_every_finding`.
+
+Rule: one finding per line states the same
+finding as the container that lists them.
