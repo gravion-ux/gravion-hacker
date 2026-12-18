@@ -3,6 +3,43 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Padded self-signed verdict missed
+
+The self-signed check lowercased without
+stripping, so " yes ", " YES", "True " and
+" 1" stated the verdict yet went unflagged.
+
+- Rejected: no finding for padded truthy
+  self_signed spellings.
+- Corrected: whitespace and case are
+  normalised before judging; "no", " false ",
+  false, 0 and containers stay unflagged,
+  while true and 1 still flag. Pinned by
+  `test_tls_padded_self_signed_still_flagged`.
+
+Rule: padding around a stated verdict is
+formatting, not a different verdict.
+
+## 2026-12-18 — Non-string Nikto title/url invented repr findings
+
+The Nikto importer wrapped title and url in
+str(), so msg 123, ["a"] and true became repr
+titles, url {"u": 1} and 456 became repr
+evidence, and a non-string first alias
+shadowed a real later spelling.
+
+- Rejected: titles "123", "['a']", "True" and
+  evidence "{'u': 1}", "456" for non-string
+  msg/url values.
+- Corrected: only a real string names a title
+  or location; a non-string alias is missing
+  and the next spelling is judged, falling
+  back to the generic title. Pinned by
+  `test_nikto_non_string_title_and_url_invent_no_repr_finding`.
+
+Rule: a value the output never stated as text
+is unjudged, never respelled into a finding.
+
 ## 2026-12-18 — Non-integer key size invented a small-key finding
 
 The key-size reader wrapped every value in

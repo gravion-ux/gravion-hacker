@@ -41,6 +41,31 @@ class ImporterTests(unittest.TestCase):
         findings = import_output(sqlmap, "sqlmap")
         self.assertTrue(any(f.severity == "high" for f in findings))
 
+    def test_nikto_non_string_title_and_url_invent_no_repr_finding(self):
+        # str() coercion turned msg 123, ["a"], true
+        # and url {"u": 1}, 456 into repr titles and
+        # evidence the output never stated, and a
+        # non-string first alias shadowed a real later
+        # spelling. Only strings name a title/location.
+        for row in (
+            {"msg": 123, "url": "/x"},
+            {"msg": ["a"], "url": {"u": 1}},
+            {"msg": True, "url": 456},
+            {"title": {"t": 1}},
+        ):
+            findings = import_output(json.dumps([row]), "nikto")
+            self.assertEqual(findings[0].title, "Nikto finding", repr(row))
+            self.assertNotIn("123", findings[0].evidence)
+            self.assertNotIn("{", findings[0].evidence)
+            self.assertNotIn("[", findings[0].evidence)
+        real = import_output(
+            json.dumps([{"msg": 123, "message": "Real msg", "url": 123, "uri": "/real"}]),
+            "nikto",
+        )
+        self.assertEqual((real[0].title, real[0].evidence), ("Real msg", "/real"))
+        kept = import_output(json.dumps([{"msg": "Real", "url": "/admin"}]), "nikto")
+        self.assertEqual((kept[0].title, kept[0].evidence), ("Real", "/admin"))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

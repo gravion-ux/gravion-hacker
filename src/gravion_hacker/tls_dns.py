@@ -321,7 +321,12 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 "Issue a certificate covering every served hostname.",
             )
         )
-    if str(data.get("self_signed", "")).lower() in ("true", "yes", "1"):
+    # Padded spellings (" yes ", "True ") state the
+    # same verdict as bare ones; normalise case and
+    # surrounding whitespace so they still flag,
+    # while "no"/" false " and non-string containers
+    # stay unflagged.
+    if str(data.get("self_signed", "")).strip().lower() in ("true", "yes", "1"):
         findings.append(
             Finding(
                 "tls",

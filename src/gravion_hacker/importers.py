@@ -33,6 +33,19 @@ def _clip(text: object, limit: int = 320) -> str:
     return value if len(value) <= limit else f"{value[: limit - 3]}..."
 
 
+def _first_string(row: dict, keys: tuple[str, ...]) -> str:
+    # Only a real string names a title or location:
+    # str() coercion turned 123, ["a"], {"u": 1} and
+    # true into repr findings the supplied output
+    # never stated. A non-string alias is missing,
+    # so a later spelling is judged instead.
+    for key in keys:
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
 def _finding(tool: str, title: str, severity: str, evidence: str, remediation: str, confidence: float) -> Finding:
     return Finding(
         module=f"import:{tool}",
@@ -136,13 +149,13 @@ def parse_nikto(text: str) -> list[Finding]:
             findings = []
             for row in rows:
                 if isinstance(row, dict):
-                    title = row.get("msg") or row.get("message") or row.get("title") or "Nikto finding"
+                    title = _first_string(row, ("msg", "message", "title")) or "Nikto finding"
                     findings.append(
                         _finding(
                             "nikto",
-                            str(title),
+                            title,
                             _severity(row.get("severity"), "low"),
-                            str(row.get("url") or row.get("uri") or row.get("evidence") or ""),
+                            _first_string(row, ("url", "uri", "evidence")),
                             "Validate manually in scope and apply the vendor/configuration fix.",
                             0.55,
                         )

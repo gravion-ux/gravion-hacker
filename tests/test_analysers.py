@@ -52532,6 +52532,21 @@ class TlsDnsScoringTests(unittest.TestCase):
         }))]
         self.assertNotIn("Certificate key is too small", sound)
 
+    def test_tls_padded_self_signed_still_flagged(self):
+        # " yes ", " YES", "True " and " 1" state the
+        # same verdict as bare spellings but were
+        # missed without whitespace normalisation.
+        for value in (" yes ", " YES", "True ", " 1", "yes", True, 1):
+            titles = [f.title for f in audit_tls_snapshot(
+                json.dumps({"self_signed": value})
+            )]
+            self.assertIn("Self-signed certificate", titles, repr(value))
+        for value in ("no", " false ", "0", False, 0, ["yes"], {"v": "yes"}):
+            titles = [f.title for f in audit_tls_snapshot(
+                json.dumps({"self_signed": value})
+            )]
+            self.assertNotIn("Self-signed certificate", titles, repr(value))
+
     def test_tls_weak_signature_and_small_key_flagged(self):
         # A certificate signed with MD5 or SHA-1 rests
         # on a broken hash, and a short key can be
