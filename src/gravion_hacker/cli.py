@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -28,6 +29,22 @@ from .scope import AuthorizationRecord, require_authorization
 from .secrets import scan_secrets
 from .source_audit import audit_source
 from .tls_dns import audit_dns_snapshot, audit_tls_snapshot
+
+
+def _row_number(row: dict, key: str, default: float) -> float:
+    # A hand-written findings file can carry NaN/Infinity (the
+    # JSON parser accepts both) or a non-numeric value: fall
+    # back to the default instead of crashing or, worse,
+    # reading NaN confidence as full certainty. A recorded 0
+    # is a real value and stays 0.
+    value = row.get(key, default)
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
 
 
 def _read(path: str | None) -> str:
@@ -198,9 +215,11 @@ def main(argv: list[str] | None = None) -> int:
                 severity=str(row.get("severity", "info")),
                 evidence=str(row.get("evidence", "")),
                 remediation=str(row.get("remediation", "")),
-                score=float(row.get("score", 0.0) or 0.0),
-                confidence=float(row.get("confidence", 0.6) or 0.6),
-                sources=list(row.get("sources", [])),
+                score=_row_number(row, "score", 0.0),
+                confidence=_row_number(row, "confidence", 0.6),
+                # Finding normalizes a bare string to one source;
+                # list() here would explode it into characters.
+                sources=row.get("sources", []),
             )
             for row in data.get("findings", [])
             if isinstance(row, dict)

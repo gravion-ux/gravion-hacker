@@ -3,6 +3,67 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — NaN confidence clamped to full certainty
+
+The finding model clamped confidence with
+min/max, and NaN keeps the bound, so a NaN
+confidence read as 1.0 — garbage scored as
+full certainty. A NaN score poisoned
+priority, sorting and JSON output the same
+way, an out-of-range score inflated priority
+past every real finding, and the CLI loader
+upgraded a recorded 0 confidence to the 0.6
+default while passing JSON NaN literals
+straight through. The cache loader already
+guarded all of this; the model boundary did
+not.
+
+- Rejected: NaN confidence reported 1.0,
+  NaN score produced NaN priority and invalid
+  JSON, score 99 outranked every honest
+  finding, and recorded 0 confidence loaded
+  as 0.6.
+- Corrected: non-finite or boolean score,
+  confidence and priority are rejected by
+  name, finite values clamp to the 0-10 /
+  0-1 scales, and the CLI loader falls back
+  to defaults for non-finite row values while
+  keeping a recorded 0. Pinned by
+  `test_non_finite_numbers_rejected_by_name`
+  and
+  `test_cli_ai_explain_survives_non_finite_and_bare_string_rows`.
+
+Rule: a number that is not a number never
+scores as certainty.
+
+## 2026-12-18 — Bare-string sources exploded into characters
+
+A finding built with a bare-string sources
+or references serialized as one entry per
+character, the report draft numbered a
+bare-string steps value one character per
+step, and the CLI loader exploded sources
+with list() before the model ever saw it.
+The cache loader and evidence findings
+already treated a bare string as one entry;
+these paths iterated it.
+
+- Rejected: sources "cors" exported as
+  ['c', 'o', 'r', 's'], a reference URL
+  exported character by character, and a
+  one-line reproduction exported as a dozen
+  one-letter steps.
+- Corrected: a bare string is one source,
+  reference or step everywhere, non-string
+  entries are dropped, and a non-list steps
+  value is rejected by name. Pinned by
+  `test_bare_string_sources_and_references_are_one_entry`
+  and
+  `test_report_draft_bare_string_steps_is_one_step`.
+
+Rule: a string is one entry, never a list
+of its characters.
+
 ## 2026-12-17 — Clean verdict silenced recorded secret shapes
 
 Evidence findings keyed only on the

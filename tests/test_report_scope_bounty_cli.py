@@ -53,6 +53,64 @@ class ScopeBountyTests(unittest.TestCase):
         self.assertEqual(len(SEVEN_QUESTION_GATE), 7)
 
 
+class FindingIntegrityTests(unittest.TestCase):
+    def test_non_finite_numbers_rejected_by_name(self):
+        # NaN confidence used to clamp to 1.0, reading garbage
+        # as full certainty; NaN score poisoned priority and
+        # JSON output. Both are rejected by name now, while
+        # finite out-of-range values still clamp.
+        for kwargs in (
+            {"confidence": float("nan")},
+            {"confidence": float("inf")},
+            {"confidence": True},
+            {"confidence": "high"},
+            {"score": float("nan")},
+            {"score": float("-inf")},
+            {"priority": float("nan")},
+        ):
+            with self.assertRaises(ValueError, msg=kwargs):
+                Finding("m", "t", "high", "e", "r", **kwargs)
+        clamped = Finding("m", "t", "high", "e", "r", score=99.0, confidence=2.0)
+        self.assertEqual((clamped.score, clamped.confidence, clamped.priority), (10.0, 1.0, 10.0))
+        zero = Finding("m", "t", "high", "e", "r", confidence=0.0)
+        self.assertEqual((zero.confidence, zero.priority), (0.0, 0.0))
+
+    def test_bare_string_sources_and_references_are_one_entry(self):
+        finding = Finding(
+            "m", "t", "high", "e", "r", sources="cors", references="https://example.invalid/advisory"
+        )
+        self.assertEqual(finding.to_dict()["sources"], ["cors"])
+        self.assertEqual(finding.to_dict()["references"], ["https://example.invalid/advisory"])
+        mixed = Finding("m", "t", "high", "e", "r", sources=["cors", 7, None], references=())
+        self.assertEqual(mixed.sources, ["cors"])
+        self.assertEqual(mixed.references, [])
+
+    def test_report_draft_bare_string_steps_is_one_step(self):
+        draft = report_draft(
+            title="Demo finding",
+            program="Lab program",
+            asset="localhost",
+            severity="low",
+            summary="Synthetic summary.",
+            steps="Open the local lab page.",
+            impact="No real-world impact.",
+            remediation="Apply the fix.",
+        )
+        self.assertIn("1. Open the local lab page.", draft)
+        self.assertNotIn("2. p", draft)
+        with self.assertRaises(ValueError):
+            report_draft(
+                title="t",
+                program="p",
+                asset="a",
+                severity="low",
+                summary="s",
+                steps=None,
+                impact="i",
+                remediation="r",
+            )
+
+
 class CliTests(unittest.TestCase):
     def test_cli_checklists(self):
         self.assertEqual(main(["checklists"]), 0)
@@ -90,6 +148,21 @@ class CliTests(unittest.TestCase):
             self.assertEqual(main(["authorize", "--file", str(path)]), 2)
             path.write_text(json.dumps(valid), encoding="utf-8")
             self.assertEqual(main(["authorize", "--file", str(path)]), 0)
+
+    def test_cli_ai_explain_survives_non_finite_and_bare_string_rows(self):
+        # The JSON parser accepts NaN/Infinity literals: a
+        # hand-written report carrying them (or a bare-string
+        # sources, or a recorded 0 confidence) must load with
+        # defaults/zeros intact, not crash or inflate.
+        payload = (
+            '{"findings": [{"module": "cors", "title": "Demo", "severity": "high",'
+            ' "evidence": "e", "remediation": "r", "score": NaN, "confidence": 0,'
+            ' "sources": "cors"}]}'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            path.write_text(payload, encoding="utf-8")
+            self.assertEqual(main(["ai", "explain", "--file", str(path)]), 0)
 
     def test_cli_jwt(self):
         token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJsYWIifQ.synthetic"

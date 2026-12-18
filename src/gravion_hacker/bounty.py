@@ -40,7 +40,17 @@ def report_draft(
     impact: str,
     remediation: str,
 ) -> str:
-    steps_md = "\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1))
+    # A bare string is one step, not one numbered step per
+    # character; anything that is not a list/tuple of steps is
+    # a caller error named here instead of iterated into a
+    # nonsense draft.
+    if isinstance(steps, str):
+        step_list = [steps] if steps.strip() else []
+    elif isinstance(steps, (list, tuple)):
+        step_list = list(steps)
+    else:
+        raise ValueError("steps must be a list of reproduction steps")
+    steps_md = "\n".join(f"{i}. {step}" for i, step in enumerate(step_list, 1))
     return (
         f"# {title}\n\n"
         f"**Program:** {program}\n\n"

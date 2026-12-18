@@ -2,12 +2,36 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 
 _SEVERITY_BASE = {"info": 0.0, "low": 3.0, "medium": 5.5, "high": 7.5, "critical": 9.0}
 _SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITIES)}
+
+
+def _finite_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a finite number, got {value!r}")
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise ValueError(f"{field_name} must be a finite number, got {value!r}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{field_name} must be a finite number, got {value!r}")
+    return number
+
+
+def _str_list(value: object) -> list[str]:
+    # A bare string is one source/reference, not a list of its
+    # characters; non-string entries are dropped, matching the
+    # cache loader's treatment of hand-edited rows.
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, str)]
+    return []
 
 
 @dataclass
@@ -29,11 +53,25 @@ class Finding:
             raise ValueError(f"unknown severity: {self.severity}")
         if not self.score:
             self.score = _SEVERITY_BASE[self.severity]
-        self.confidence = max(0.0, min(1.0, float(self.confidence)))
+        else:
+            # A non-finite score poisons priority, sorting and
+            # JSON output (NaN is not valid JSON), and an
+            # out-of-range score inflates priority past every
+            # real finding: reject the former by name, clamp
+            # the latter to the same 0-10 scale cvss_style_score
+            # already uses.
+            self.score = max(0.0, min(10.0, _finite_number(self.score, "score")))
+        # NaN confidence used to clamp to 1.0 (min/max with NaN
+        # keeps the bound), reading garbage as full certainty.
+        self.confidence = max(0.0, min(1.0, _finite_number(self.confidence, "confidence")))
+        self.sources = _str_list(self.sources)
         if not self.sources:
             self.sources = [self.module]
+        self.references = _str_list(self.references)
         if not self.priority:
             self.priority = round(float(self.score) * self.confidence, 2)
+        else:
+            self.priority = max(0.0, _finite_number(self.priority, "priority"))
 
     @property
     def severity_rank(self) -> int:
