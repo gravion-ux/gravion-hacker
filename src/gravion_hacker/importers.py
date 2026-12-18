@@ -112,6 +112,16 @@ def _aliased_rows(data: dict, keys: tuple[str, ...], bare_keys: set[str]) -> lis
     return []
 
 
+def _without_bom(text: str) -> str:
+    # A UTF-8 byte-order mark is an encoding
+    # artifact of the saved file, not content:
+    # left in place it stopped the JSON parsers
+    # and the Nikto text check from ever seeing
+    # the finding stated right after it, while
+    # the same output without it was kept.
+    return text.lstrip("\ufeff \t\r\n")
+
+
 def _finding(tool: str, title: str, severity: str, evidence: str, remediation: str, confidence: float) -> Finding:
     return Finding(
         module=f"import:{tool}",
@@ -126,13 +136,18 @@ def _finding(tool: str, title: str, severity: str, evidence: str, remediation: s
 
 def _nuclei_rows(text: str) -> list:
     # The same findings may arrive as JSONL, one
-    # pretty-printed object spanning lines, or a
-    # top-level JSON list of rows; reading line by
-    # line alone dropped the last two spellings
-    # whole. A whole-document parse that succeeds
-    # states the rows directly; anything else
-    # falls back to per-line JSONL, so garbage
-    # lines stay unjudged and no row is invented.
+    # pretty-printed object spanning lines, a
+    # top-level JSON list of rows, or several
+    # pretty-printed objects concatenated in one
+    # file; reading line by line alone dropped
+    # every spelling past the first whole. A
+    # whole-document parse that succeeds states
+    # the rows directly; anything else is scanned
+    # document by document, each starting at a
+    # line start or right after the previous
+    # document, so garbage lines stay unjudged
+    # and no row is invented from inside one.
+    text = _without_bom(text)
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
         try:
@@ -142,19 +157,41 @@ def _nuclei_rows(text: str) -> list:
         if isinstance(data, (list, dict)):
             return _rows(data)
     rows: list = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(text):
+        char = text[pos]
+        if char in " \t\r":
+            pos += 1
             continue
-        try:
-            row = json.loads(line)
-        # ValueError covers JSONDecodeError and the
-        # plain ValueError a number too long to
-        # convert raises: either way the line is
-        # unparseable input, not a crash.
-        except ValueError:
+        if char == "\n":
+            pos += 1
             continue
-        rows.append(row)
+        if char == "\ufeff":
+            # A merged file can carry the next
+            # file's byte-order mark between rows.
+            pos += 1
+            continue
+        if char in "{[":
+            try:
+                data, pos = decoder.raw_decode(text, pos)
+            except ValueError:
+                # ValueError covers JSONDecodeError
+                # and the plain ValueError a number
+                # too long to convert raises: either
+                # way this line is unparseable
+                # input, not a crash.
+                newline = text.find("\n", pos)
+                if newline == -1:
+                    break
+                pos = newline + 1
+                continue
+            rows.extend(_rows(data))
+            continue
+        newline = text.find("\n", pos)
+        if newline == -1:
+            break
+        pos = newline + 1
     return rows
 
 
@@ -185,7 +222,7 @@ def parse_nuclei_jsonl(text: str) -> list[Finding]:
 
 def parse_ffuf_json(text: str) -> list[Finding]:
     try:
-        data = json.loads(text)
+        data = json.loads(_without_bom(text))
     except ValueError:
         return []
     if isinstance(data, list):
@@ -234,6 +271,7 @@ def parse_gobuster_text(text: str) -> list[Finding]:
 
 
 def parse_nikto(text: str) -> list[Finding]:
+    text = _without_bom(text)
     stripped = text.strip()
     if stripped.startswith("{") or stripped.startswith("["):
         try:
@@ -316,6 +354,7 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
 
 
 def detect_import_format(text: str) -> str:
+    text = _without_bom(text)
     stripped = text.strip()
     if '"template-id"' in text or '"matched-at"' in text:
         return "nuclei"

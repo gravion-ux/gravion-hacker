@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Concatenated Nuclei objects dropped every finding
+
+The Nuclei importer parsed one whole
+document or single lines only, so several
+pretty-printed objects concatenated in one
+file parsed neither way and every genuine
+finding in the file was dropped, while each
+object alone was kept.
+
+- Rejected: no finding for
+  {"template-id": "exposed-panel", ...}
+  pretty-printed, then
+  {"template-id": "missing-hsts", ...}
+  pretty-printed in the same file.
+- Corrected: concatenated documents state
+  the same rows as their separate spellings,
+  garbage or a broken object beside real
+  rows invents nothing and loses nothing,
+  and an object buried inside a garbage
+  line is not a stated row. Pinned by
+  `test_nuclei_concatenated_objects_keep_every_finding`.
+
+Rule: how many documents share one file
+never decides whether a stated finding
+exists.
+
+## 2026-12-18 — Byte-order mark dropped the imported finding
+
+A UTF-8 byte-order mark saved at the head
+of the file stopped the Nuclei, ffuf and
+Nikto parsers from ever seeing the finding
+stated right after it, and auto-detection
+misrouted ffuf output, while the same
+output without the mark was kept.
+
+- Rejected: no finding for the mark ahead
+  of a Nuclei row, an ffuf results object
+  or a Nikto row, JSON or text alike.
+- Corrected: the mark is an encoding
+  artifact, not content, so the finding
+  after it reads exactly as stated, and a
+  mark alone or ahead of garbage invents
+  nothing. Pinned by
+  `test_bom_prefixed_imports_keep_the_finding`.
+
+Rule: file encoding artifacts never decide
+whether a stated finding exists.
+
 ## 2026-12-18 — Nuclei top-level JSON list dropped every finding
 
 The Nuclei importer read its input line by

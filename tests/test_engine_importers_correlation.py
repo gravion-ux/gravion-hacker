@@ -95,6 +95,111 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(import_output("not json\n{broken", "nuclei"), [])
         self.assertEqual(import_output("", "nuclei"), [])
 
+    def test_nuclei_concatenated_objects_keep_every_finding(self):
+        # Pretty-printed objects concatenated in
+        # one file parsed neither as one whole
+        # document nor line by line, so every
+        # genuine finding in the file was dropped.
+        rows = [
+            {
+                "template-id": "exposed-panel",
+                "info": {"name": "Exposed Panel", "severity": "high"},
+                "matched-at": "https://lab.example/admin",
+            },
+            {
+                "template-id": "missing-hsts",
+                "info": {"name": "Missing HSTS", "severity": "medium"},
+                "matched-at": "https://lab.example",
+            },
+        ]
+        expected = [
+            ("Exposed Panel", "high", "exposed-panel https://lab.example/admin"),
+            ("Missing HSTS", "medium", "missing-hsts https://lab.example"),
+        ]
+        for text in (
+            json.dumps(rows[0], indent=2) + "\n" + json.dumps(rows[1], indent=2),
+            json.dumps(rows[0]) + json.dumps(rows[1]),
+            json.dumps([rows[0]], indent=2) + "\n" + json.dumps(rows[1], indent=2),
+        ):
+            findings = import_output(text, "nuclei")
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                expected,
+                text,
+            )
+            self.assertEqual(
+                [f.title for f in import_output(text)],
+                ["Exposed Panel", "Missing HSTS"],
+                text,
+            )
+        # Garbage or a broken object beside real
+        # rows invents nothing and loses nothing;
+        # an object buried inside a garbage line
+        # is not a stated row.
+        mixed = "\n".join(
+            (json.dumps(rows[0], indent=2), "not json", "{broken", json.dumps(rows[1], indent=2))
+        )
+        self.assertEqual(
+            [f.title for f in import_output(mixed, "nuclei")],
+            ["Exposed Panel", "Missing HSTS"],
+        )
+        self.assertEqual(import_output("not json " + json.dumps(rows[0]), "nuclei"), [])
+        self.assertEqual(import_output("not json\n{broken", "nuclei"), [])
+        self.assertEqual(import_output("", "nuclei"), [])
+
+    def test_bom_prefixed_imports_keep_the_finding(self):
+        # A UTF-8 byte-order mark saved at the
+        # head of the file stopped the Nuclei,
+        # ffuf and Nikto parsers from ever seeing
+        # the finding stated right after it, and
+        # auto-detection misrouted ffuf output.
+        bom = "\ufeff"
+        nuclei = {
+            "template-id": "exposed-panel",
+            "info": {"name": "Exposed Panel", "severity": "high"},
+            "matched-at": "https://lab.example/admin",
+        }
+        for text in (
+            bom + json.dumps(nuclei),
+            bom + json.dumps(nuclei, indent=2),
+            bom + json.dumps([nuclei]),
+        ):
+            self.assertEqual(
+                [f.title for f in import_output(text, "nuclei")],
+                ["Exposed Panel"],
+                text,
+            )
+            self.assertEqual(import_output(text)[0].sources, ["nuclei"], text)
+        ffuf = bom + json.dumps(
+            {"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]}
+        )
+        for tool in ("ffuf", "auto"):
+            findings = import_output(ffuf, tool)
+            self.assertEqual(
+                [(f.severity, f.sources) for f in findings],
+                [("medium", ["ffuf"])],
+                tool,
+            )
+        nikto = bom + json.dumps(
+            {"vulnerabilities": [{"msg": "Server header leaks", "url": "https://lab.example"}]}
+        )
+        for tool in ("nikto", "auto"):
+            self.assertEqual(
+                [f.title for f in import_output(nikto, tool)],
+                ["Server header leaks"],
+                tool,
+            )
+        self.assertEqual(
+            [f.title for f in import_output(bom + "+ Server header leaks version", "nikto")],
+            ["Server header leaks version"],
+        )
+        # A byte-order mark alone, or ahead of
+        # garbage, invents no finding anywhere.
+        for tool in ("nuclei", "ffuf", "nikto"):
+            self.assertEqual(import_output(bom, tool), [], tool)
+            self.assertEqual(import_output(bom + "not json", tool), [], tool)
+            self.assertEqual(import_output("", tool), [], tool)
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")
