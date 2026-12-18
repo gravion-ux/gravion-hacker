@@ -65,6 +65,23 @@ def _row_severity(row: dict) -> str:
     raise ValueError(f"unknown severity: {value!r}")
 
 
+def _row_text(row: dict, key: str, default: str) -> str:
+    # Same str() trap as severity, one field over: the
+    # loader coerced text fields before the model saw
+    # them, so title null rendered as "None", module
+    # ["cors"] as "['cors']" and remediation 123 as
+    # "123" — values the model itself rejects by name.
+    # Null is missing, so it takes the field default;
+    # a real string (blank included) passes through;
+    # anything else is rejected by name.
+    value = row.get(key, default)
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value
+    raise ValueError(f"{key} must be a string, got {value!r}")
+
+
 def _read(path: str | None) -> str:
     if path:
         return Path(path).read_text(encoding="utf-8", errors="replace")
@@ -225,22 +242,45 @@ def main(argv: list[str] | None = None) -> int:
             problems = config.validate()
             print(json.dumps({"config": config.redacted(), "problems": problems}, indent=2))
             return 2 if problems else 0
-        data = json.loads(_read(args.file))
+        # The parse sat outside the try, so malformed
+        # JSON, a list/scalar top level and findings
+        # null each crashed with a bare traceback, while
+        # findings as a string or object silently loaded
+        # as zero findings. Every bad shape is now a
+        # named error with exit 2; findings null/missing
+        # is the empty default, like other null fields.
+        try:
+            data = json.loads(_read(args.file))
+        except OSError as exc:
+            print(f"ai: {exc}", file=sys.stderr)
+            return 2
+        except ValueError:
+            print("ai: report is not valid JSON", file=sys.stderr)
+            return 2
+        if not isinstance(data, dict):
+            print("ai: report must be a JSON object", file=sys.stderr)
+            return 2
+        rows = data.get("findings", [])
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list):
+            print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
+            return 2
         try:
             findings = [
                 Finding(
-                    module=str(row.get("module", "report")),
-                    title=str(row.get("title", "Finding")),
+                    module=_row_text(row, "module", "report"),
+                    title=_row_text(row, "title", "Finding"),
                     severity=_row_severity(row),
-                    evidence=str(row.get("evidence", "")),
-                    remediation=str(row.get("remediation", "")),
+                    evidence=_row_text(row, "evidence", ""),
+                    remediation=_row_text(row, "remediation", ""),
                     score=_row_number(row, "score", 0.0),
                     confidence=_row_number(row, "confidence", 0.6),
                     # Finding normalizes a bare string to one source;
                     # list() here would explode it into characters.
                     sources=row.get("sources", []),
                 )
-                for row in data.get("findings", [])
+                for row in rows
                 if isinstance(row, dict)
             ]
         except ValueError as exc:

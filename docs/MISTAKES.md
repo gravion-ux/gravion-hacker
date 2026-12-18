@@ -3,6 +3,52 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — CLI loader coerced null text fields to "None"
+
+The report loader wrapped text fields in
+str() before the model saw them, so title
+null rendered as "None", module ["cors"] as
+"['cors']" and remediation 123 as "123" —
+bypassing the model's own by-name text
+validation, one field over from the severity
+fix.
+
+- Rejected: null and non-string text values
+  were silently coerced into their spellings
+  and exported as if stated.
+- Corrected: null is missing and takes the
+  field default (report/Finding/empty), a
+  real string passes through, and a
+  non-string value is rejected by name with
+  exit 2. Pinned by
+  `test_cli_ai_loader_text_null_defaults_and_non_string_named`.
+
+Rule: never str()-coerce a field the model
+validates — pass it through or name it.
+
+## 2026-12-18 — CLI loader crashed on malformed or wrong-shape report
+
+The JSON parse sat outside the loader's
+try block: malformed JSON, a list or scalar
+top level and findings null each crashed
+with a bare traceback, while findings as a
+string or object silently loaded as zero
+findings.
+
+- Rejected: uncaught JSONDecodeError /
+  AttributeError / TypeError out of the CLI,
+  and silent empty loads for wrong-shape
+  findings.
+- Corrected: malformed JSON, non-object top
+  level and non-list findings are named
+  errors with exit 2 (missing file included);
+  findings null/missing is the empty default.
+  Pinned by
+  `test_cli_ai_loader_malformed_and_wrong_shape_clean_exit_2`.
+
+Rule: every loader shape error is a named
+exit 2, never a traceback or a silent empty.
+
 ## 2026-12-18 — CLI loader crashed on null or invented severity
 
 The report loader coerced severity with

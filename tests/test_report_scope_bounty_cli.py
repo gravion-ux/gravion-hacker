@@ -223,6 +223,69 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(rc, expected_rc, extra)
                 self.assertIn(expected_text, stdout.getvalue() + stderr.getvalue(), extra)
 
+    def test_cli_ai_loader_text_null_defaults_and_non_string_named(self):
+        # str() coercion rendered title null as "None",
+        # module ["cors"] as "['cors']" and remediation
+        # 123 as "123", bypassing the model's own
+        # by-name text validation. Null is missing and
+        # takes the field default; a non-string value
+        # is rejected by name with exit 2.
+        base = {"module": "cors", "title": "Demo", "severity": "high", "evidence": "e", "remediation": "r"}
+        cases = [
+            ({"title": None}, 0, "[high] Finding"),
+            ({"module": None, "evidence": None, "remediation": None}, 0, "[high] Demo"),
+            ({"title": 123}, 2, "title must be a string, got 123"),
+            ({"module": ["cors"]}, 2, "module must be a string, got ['cors']"),
+            ({"evidence": {"x": 1}}, 2, "evidence must be a string, got {'x': 1}"),
+            ({"remediation": True}, 2, "remediation must be a string, got True"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            for extra, expected_rc, expected_text in cases:
+                path.write_text(json.dumps({"findings": [{**base, **extra}]}), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    rc = main(["ai", "explain", "--file", str(path)])
+                self.assertEqual(rc, expected_rc, extra)
+                combined = stdout.getvalue() + stderr.getvalue()
+                self.assertIn(expected_text, combined, extra)
+                self.assertNotIn("None", combined, extra)
+
+    def test_cli_ai_loader_malformed_and_wrong_shape_clean_exit_2(self):
+        # The JSON parse sat outside the loader's try:
+        # malformed JSON, a list/scalar top level and
+        # findings null crashed with bare tracebacks,
+        # while findings as a string or object silently
+        # loaded as zero findings. All are now named
+        # errors with exit 2; findings null/missing is
+        # the empty default.
+        cases = [
+            ("{not json", 2, "ai: report is not valid JSON"),
+            ("[]", 2, "ai: report must be a JSON object"),
+            ('[{"title": "t"}]', 2, "ai: report must be a JSON object"),
+            ("42", 2, "ai: report must be a JSON object"),
+            ('"text"', 2, "ai: report must be a JSON object"),
+            ('{"findings": "abc"}', 2, "ai: findings must be a list, got 'abc'"),
+            ('{"findings": {"title": "t"}}', 2, "ai: findings must be a list"),
+            ('{"findings": 7}', 2, "ai: findings must be a list, got 7"),
+            ('{"findings": null}', 0, ""),
+            ("{}", 0, ""),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            for payload, expected_rc, expected_text in cases:
+                path.write_text(payload, encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    rc = main(["ai", "explain", "--file", str(path)])
+                self.assertEqual(rc, expected_rc, payload)
+                self.assertIn(expected_text, stdout.getvalue() + stderr.getvalue(), payload)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = main(["ai", "explain", "--file", str(Path(tmp) / "missing.json")])
+            self.assertEqual(rc, 2)
+            self.assertIn("ai: ", stderr.getvalue())
+
     def test_cli_jwt(self):
         token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJsYWIifQ.synthetic"
         self.assertEqual(main(["jwt", token]), 0)
