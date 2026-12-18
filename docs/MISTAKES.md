@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — CLI loader crashed on null or invented severity
+
+The report loader coerced severity with
+str() before the model saw it: null became
+"None", a blank stayed "", and 123 or
+["high"] became their spellings, so each
+crashed the CLI with a bare traceback —
+while a genuinely missing severity already
+defaulted to info.
+
+- Rejected: null, blank, non-string and
+  invented severities all raised uncaught
+  ValueError out of the loader.
+- Corrected: null/blank/missing takes the
+  info default, a real string still folds
+  case, and an invented or non-string value
+  is rejected by name with exit 2 instead of
+  silently downgrading to info. Pinned by
+  `test_cli_ai_loader_severity_null_blank_and_invented`.
+
+Rule: missing takes the default, invention
+is named — a stated severity is never
+silently rewritten.
+
+## 2026-12-18 — Text-field mutation crashed far from the write
+
+Post-init validation covered severity,
+effort, numbers and lists, but not the text
+fields: module=123, title=None and
+evidence=["x"] assigned cleanly, exported
+verbatim, then crashed sorting and
+correlation on .lower() far from the bad
+write; remediation=42 exported as a number.
+
+- Rejected: non-string text assigned and
+  exported as if triaged, crashing later.
+- Corrected: module, title, evidence and
+  remediation reject non-strings by name at
+  assignment — construction included — the
+  old value survives, and valid text (blank
+  included) still mutates. Pinned by
+  `test_text_field_mutation_rejects_non_strings`.
+
+Rule: validate every field at every write,
+text included; a type error belongs at the
+assignment, not downstream.
+
 ## 2026-12-18 — Post-init mutation bypassed finding validation
 
 Validation lived only in `__post_init__`, so

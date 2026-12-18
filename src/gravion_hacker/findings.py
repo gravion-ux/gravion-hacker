@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 REMEDIATION_EFFORTS = ("low", "medium", "high")
+_TEXT_FIELDS = ("module", "title", "evidence", "remediation")
 
 _SEVERITY_BASE = {"info": 0.0, "low": 3.0, "medium": 5.5, "high": 7.5, "critical": 9.0}
 _SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITIES)}
@@ -75,7 +76,19 @@ class Finding:
         # the invariant holds for the object's whole life, not
         # just its first moment. (Direct __dict__ writes remain
         # the caller's own doing.)
-        if name == "severity":
+        if name in _TEXT_FIELDS:
+            # The text fields were the one unvalidated
+            # surface left: title=None or module=123
+            # assigned cleanly, exported verbatim, then
+            # crashed sorting/correlation on .lower()
+            # far from the bad write. Reject by name at
+            # assignment (construction included, since
+            # the dataclass __init__ assigns through
+            # here); any real string, blank included,
+            # stays valid.
+            if not isinstance(value, str):
+                raise ValueError(f"{name} must be a string, got {value!r}")
+        elif name == "severity":
             value = _canonical(value, SEVERITIES, "severity")
         elif name == "remediation_effort":
             if value is None or (isinstance(value, str) and not value.strip()):

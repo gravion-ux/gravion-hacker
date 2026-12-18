@@ -18,7 +18,7 @@ from .correlate import correlate_findings
 from .cors import audit_cors
 from .engine import PRESETS, LocalAnalysisEngine, benchmark_json
 from .evidence import build_evidence_manifest, disclosure_status, evidence_findings
-from .findings import Finding
+from .findings import SEVERITIES, Finding
 from .headers import audit_headers
 from .importers import import_output
 from .jwt_audit import audit_jwt
@@ -45,6 +45,24 @@ def _row_number(row: dict, key: str, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return number if math.isfinite(number) else default
+
+
+def _row_severity(row: dict) -> str:
+    # A missing severity already defaulted to info, but
+    # str() coercion turned null into "None", a blank
+    # into "" and 123/["high"] into their spellings, so
+    # each crashed the loader with a bare traceback.
+    # Null/blank is missing, so it takes the same info
+    # default; a real string folds case in the model;
+    # an invented or non-string value is rejected by
+    # name instead of silently downgrading a severity
+    # the report actually stated.
+    value = row.get("severity", "info")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "info"
+    if isinstance(value, str) and value.strip().lower() in SEVERITIES:
+        return value
+    raise ValueError(f"unknown severity: {value!r}")
 
 
 def _read(path: str | None) -> str:
@@ -208,22 +226,26 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"config": config.redacted(), "problems": problems}, indent=2))
             return 2 if problems else 0
         data = json.loads(_read(args.file))
-        findings = [
-            Finding(
-                module=str(row.get("module", "report")),
-                title=str(row.get("title", "Finding")),
-                severity=str(row.get("severity", "info")),
-                evidence=str(row.get("evidence", "")),
-                remediation=str(row.get("remediation", "")),
-                score=_row_number(row, "score", 0.0),
-                confidence=_row_number(row, "confidence", 0.6),
-                # Finding normalizes a bare string to one source;
-                # list() here would explode it into characters.
-                sources=row.get("sources", []),
-            )
-            for row in data.get("findings", [])
-            if isinstance(row, dict)
-        ]
+        try:
+            findings = [
+                Finding(
+                    module=str(row.get("module", "report")),
+                    title=str(row.get("title", "Finding")),
+                    severity=_row_severity(row),
+                    evidence=str(row.get("evidence", "")),
+                    remediation=str(row.get("remediation", "")),
+                    score=_row_number(row, "score", 0.0),
+                    confidence=_row_number(row, "confidence", 0.6),
+                    # Finding normalizes a bare string to one source;
+                    # list() here would explode it into characters.
+                    sources=row.get("sources", []),
+                )
+                for row in data.get("findings", [])
+                if isinstance(row, dict)
+            ]
+        except ValueError as exc:
+            print(f"ai: {exc}", file=sys.stderr)
+            return 2
         if args.ai_command == "explain":
             print(explain_findings(findings))
             print("\nNext authorized checks:")

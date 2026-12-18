@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -190,6 +192,36 @@ class CliTests(unittest.TestCase):
             path = Path(tmp) / "report.json"
             path.write_text(payload, encoding="utf-8")
             self.assertEqual(main(["ai", "explain", "--file", str(path)]), 0)
+
+    def test_cli_ai_loader_severity_null_blank_and_invented(self):
+        # str() coercion turned a null severity into
+        # "None" and 123/["high"] into their spellings,
+        # crashing the loader with a bare traceback.
+        # Null/blank/missing is the info default, a real
+        # string folds case, and an invented or
+        # non-string value is rejected by name (exit 2)
+        # instead of silently downgrading to info.
+        base = {"module": "cors", "title": "Demo", "evidence": "e", "remediation": "r"}
+        cases = [
+            ({}, 0, "[info] Demo"),
+            ({"severity": None}, 0, "[info] Demo"),
+            ({"severity": ""}, 0, "[info] Demo"),
+            ({"severity": "  "}, 0, "[info] Demo"),
+            ({"severity": " High "}, 0, "[high] Demo"),
+            ({"severity": "severe"}, 2, "unknown severity: 'severe'"),
+            ({"severity": 123}, 2, "unknown severity: 123"),
+            ({"severity": True}, 2, "unknown severity: True"),
+            ({"severity": ["high"]}, 2, "unknown severity: ['high']"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            for extra, expected_rc, expected_text in cases:
+                path.write_text(json.dumps({"findings": [{**base, **extra}]}), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    rc = main(["ai", "explain", "--file", str(path)])
+                self.assertEqual(rc, expected_rc, extra)
+                self.assertIn(expected_text, stdout.getvalue() + stderr.getvalue(), extra)
 
     def test_cli_jwt(self):
         token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJsYWIifQ.synthetic"

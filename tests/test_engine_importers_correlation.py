@@ -110,6 +110,34 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         emptied.sources = []
         self.assertEqual(emptied.sources, ["m"])
 
+    def test_text_field_mutation_rejects_non_strings(self):
+        # The text fields were the unvalidated surface
+        # left: module=123/title=None/evidence=["x"]
+        # assigned cleanly, exported verbatim, then
+        # crashed sorting on .lower() far from the bad
+        # write. Non-strings are rejected by name at
+        # assignment (construction included), the old
+        # value survives, and valid text still mutates.
+        finding = Finding("m", "Missing header", "high", "ev", "fix header")
+        originals = {name: getattr(finding, name) for name in ("module", "title", "evidence", "remediation")}
+        for field, bad in (
+            ("module", 123),
+            ("title", None),
+            ("title", True),
+            ("evidence", ["x"]),
+            ("remediation", 42),
+        ):
+            with self.assertRaises(ValueError, msg=field) as caught:
+                setattr(finding, field, bad)
+            self.assertIn(f"{field} must be a string", str(caught.exception))
+            self.assertEqual(getattr(finding, field), originals[field])
+        with self.assertRaises(ValueError):
+            Finding(123, "t", "high", "e", "r")
+        finding.title = "Renamed header"
+        finding.evidence = ""
+        merged = correlate_findings([finding])[0]
+        self.assertEqual((merged.title, merged.evidence), ("Renamed header", ""))
+
     def test_unauthenticated_findings_keep_their_priority_boost(self):
         # "unauthenticated" contains "authenticated", so a
         # substring check wrongly applies the authenticated
