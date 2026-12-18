@@ -336,7 +336,8 @@ class ImporterTests(unittest.TestCase):
                 for chosen in (tool, "auto"):
                     findings = import_output(spelling, chosen)
                     self.assertEqual([f.evidence for f in findings], [evidence], (tool, chosen, spelling))
-            for spelling in (text + nbsp + text, text + zwsp + text, text + "\n" + nbsp + text, text + "\n" + zwsp + text):
+            spellings = (text + nbsp + text, text + zwsp + text, text + "\n" + nbsp + text, text + "\n" + zwsp + text)
+            for spelling in spellings:
                 findings = import_output(spelling, tool)
                 self.assertEqual([f.evidence for f in findings], [evidence, evidence], (tool, spelling))
             # The separator alone, ahead of garbage,
