@@ -50,8 +50,21 @@ class AnalysisCache:
         if rows is None:
             self.misses += 1
             return None
+        findings = [_finding_from_dict(row) for row in rows]
+        if any(finding is None for finding in findings):
+            # A row that is not an object, or carries no
+            # usable module/title, used to load as an
+            # invented "Cached finding" from module
+            # "cache" — a finding no analyser ever made,
+            # counted as a hit so the real analysis never
+            # re-ran. The entry is corrupt: evict it and
+            # report a miss so the caller re-analyses and
+            # overwrites it with real findings.
+            del self._store[key]
+            self.misses += 1
+            return None
         self.hits += 1
-        return [_finding_from_dict(row) for row in rows]
+        return [finding for finding in findings if finding is not None]
 
     def put(self, analyser: str, content: str, findings: list[Finding]) -> None:
         self._store[content_key(analyser, content)] = [f.to_dict() for f in findings]
@@ -70,6 +83,12 @@ class AnalysisCache:
 def _safe_float(value: object, default: float) -> float:
     # A hand-edited or older cache file can hold non-numeric
     # scores; one bad row must not crash the whole lookup.
+    # A bool is not a score either: float(True) read as
+    # score 1.0 at confidence 1.0, full certainty invented
+    # from a flag, where the model and CLI loader both
+    # reject bools by name.
+    if isinstance(value, bool):
+        return default
     try:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -103,15 +122,30 @@ def _safe_effort(value: object) -> str:
     return effort if effort in REMEDIATION_EFFORTS else "medium"
 
 
-def _finding_from_dict(row: dict) -> Finding:
+def _safe_text(value: object) -> str:
+    # str() coercion turned null evidence into "None",
+    # a list module into "['cors']" and remediation
+    # True into "True" — spellings exported as if the
+    # analyser wrote them. Only a real string is text;
+    # anything else is missing, so it reads empty.
+    return value if isinstance(value, str) else ""
+
+
+def _finding_from_dict(row: object) -> Finding | None:
     if not isinstance(row, dict):
-        row = {}
+        return None
+    module = row.get("module")
+    title = row.get("title")
+    if not (isinstance(module, str) and module.strip()):
+        return None
+    if not (isinstance(title, str) and title.strip()):
+        return None
     return Finding(
-        module=str(row.get("module", "cache")),
-        title=str(row.get("title", "Cached finding")),
+        module=module,
+        title=title,
         severity=_safe_severity(row.get("severity", "info")),
-        evidence=str(row.get("evidence", "")),
-        remediation=str(row.get("remediation", "")),
+        evidence=_safe_text(row.get("evidence", "")),
+        remediation=_safe_text(row.get("remediation", "")),
         score=_safe_float(row.get("score", 0.0), 0.0),
         references=_safe_str_list(row.get("references", [])),
         confidence=_safe_float(row.get("confidence", 0.6), 0.6),

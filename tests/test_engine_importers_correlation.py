@@ -178,7 +178,6 @@ class CorrelationCacheEngineTests(unittest.TestCase):
              "evidence": "e", "remediation": "r", "score": "high",
              "references": "https://example.com/ref", "confidence": None,
              "sources": ["lab", 7], "priority": "soon"},
-            "not-a-dict",
         ]
         from gravion_hacker.cache import content_key
         cache._store[content_key("headers", "Server: Demo/1.0")] = cache._store.pop("2:headers:deadbeef")
@@ -190,7 +189,57 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual(findings[0].priority, 1.8)
         self.assertEqual(findings[0].references, ["https://example.com/ref"])
         self.assertEqual(findings[0].sources, ["lab"])
-        self.assertEqual(findings[1].title, "Cached finding")
+        self.assertEqual(len(findings), 1)
+
+    def test_cache_unreadable_row_is_miss_not_invented_finding(self):
+        # A non-object row (or one with no usable
+        # module/title) loaded as an invented "Cached
+        # finding" from module "cache", counted as a
+        # hit so the real analysis never re-ran. The
+        # corrupt entry is evicted as a miss instead,
+        # even beside a valid row, so the caller
+        # re-analyses and overwrites it.
+        from gravion_hacker.cache import content_key
+        valid = {"module": "headers", "title": "Real row", "severity": "low",
+                 "evidence": "e", "remediation": "r"}
+        for bad in ("not-a-dict", 123, None, ["row"], {}, {"module": "headers"},
+                    {"title": "No module"}, {"module": " ", "title": "Blank module"},
+                    {"module": "headers", "title": "  "},
+                    {"module": "headers", "title": None},
+                    {"module": ["headers"], "title": "List module"}):
+            cache = AnalysisCache()
+            cache._store[content_key("headers", "Server: Demo/3.0")] = [valid, bad]
+            self.assertIsNone(cache.get("headers", "Server: Demo/3.0"), msg=repr(bad))
+            self.assertEqual(cache.stats(), {"hits": 0, "misses": 1, "entries": 0})
+        cache = AnalysisCache()
+        cache._store[content_key("headers", "Server: Demo/3.0")] = [valid]
+        findings = cache.get("headers", "Server: Demo/3.0")
+        self.assertEqual([f.title for f in findings], ["Real row"])
+        self.assertEqual(cache.stats()["hits"], 1)
+
+    def test_cache_text_and_bool_fields_not_coerced(self):
+        # str()/float() coercion exported null evidence
+        # as "None", a dict remediation as its repr and
+        # bool score/confidence as 1.0 at full certainty.
+        # Non-string text reads empty and a bool number
+        # takes the default, like the model and the CLI
+        # loader already treat them.
+        from gravion_hacker.cache import content_key
+        cache = AnalysisCache()
+        cache._store[content_key("headers", "Server: Demo/4.0")] = [
+            {"module": "headers", "title": "Coerced row", "severity": "low",
+             "evidence": None, "remediation": {"fix": "it"},
+             "score": True, "confidence": True, "priority": True},
+            {"module": "headers", "title": "Second row", "severity": "low",
+             "evidence": 123, "remediation": ["patch"]},
+        ]
+        findings = cache.get("headers", "Server: Demo/4.0")
+        self.assertEqual([(f.evidence, f.remediation) for f in findings],
+                         [("", ""), ("", "")])
+        # Score falls back through 0.0 to the low base,
+        # confidence to 0.6, priority to their product.
+        self.assertEqual((findings[0].score, findings[0].confidence,
+                          findings[0].priority), (3.0, 0.6, 1.8))
 
     def test_cache_tolerates_oversized_json_numbers(self):
         # A cache file carrying a number too long to

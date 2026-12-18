@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Cache coerced null text and bool scores
+
+The cache row loader wrapped text fields in
+str() and numbers in float(), so evidence
+null exported as "None", a dict remediation
+as its repr, and score/confidence true read
+as 1.0 at full certainty — values no
+analyser wrote, where the model and the CLI
+loader both reject those shapes by name.
+
+- Rejected: "None"/repr text and bool-as-1.0
+  certainty served from cache as if triaged.
+- Corrected: only a real string is text
+  (anything else reads empty) and a bool
+  number takes the field default; real
+  strings and numbers load exactly as
+  before. Pinned by
+  `test_cache_text_and_bool_fields_not_coerced`.
+
+Rule: a cached value keeps its type or
+takes the default; it is never respelled
+into a value nobody recorded.
+
+## 2026-12-18 — Cache invented a finding from an unreadable row
+
+A cache entry holding a non-object row
+("junk", 123, null) or an object with no
+usable module/title loaded as an invented
+"Cached finding" from module "cache",
+counted as a hit — so the real analysis
+never re-ran and the report carried a
+finding no analyser ever made.
+
+- Rejected: each unreadable row above
+  became the same fabricated info finding,
+  even beside a valid row.
+- Corrected: the corrupt entry is evicted
+  and reported as a miss, so the caller
+  re-analyses and overwrites it with real
+  findings; valid entries still hit exactly
+  as before. Pinned by
+  `test_cache_unreadable_row_is_miss_not_invented_finding`.
+
+Rule: a cache that cannot read its own row
+misses and recomputes; it never invents
+the finding it failed to store.
+
 ## 2026-12-18 — Non-object findings row silently dropped
 
 The report loader filtered findings rows
