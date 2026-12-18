@@ -112,14 +112,36 @@ def _aliased_rows(data: dict, keys: tuple[str, ...], bare_keys: set[str]) -> lis
     return []
 
 
+# Zero-width and other format characters a
+# copied or merged file can carry at its edges:
+# they state nothing, so they never decide
+# whether a stated finding exists.
+_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060\u00ad\u180e"
+
+
+def _is_separator(char: str) -> bool:
+    # Unicode whitespace (a non-breaking space
+    # included) and invisible format characters
+    # separate documents and pad lines exactly
+    # as an ordinary space does; treating only
+    # ASCII padding as a separator dropped the
+    # document or row stated right after them.
+    return char.isspace() or char in _INVISIBLE
+
+
 def _without_bom(text: str) -> str:
     # A UTF-8 byte-order mark is an encoding
-    # artifact of the saved file, not content:
-    # left in place it stopped the JSON parsers
-    # and the Nikto text check from ever seeing
-    # the finding stated right after it, while
-    # the same output without it was kept.
-    return text.lstrip("\ufeff \t\r\n")
+    # artifact of the saved file, not content,
+    # and a zero-width character copied ahead of
+    # the output is no more content than it is:
+    # left in place either stopped the JSON
+    # parsers and the Nikto text check from ever
+    # seeing the finding stated right after it,
+    # while the same output without it was kept.
+    pos = 0
+    while pos < len(text) and _is_separator(text[pos]):
+        pos += 1
+    return text[pos:]
 
 
 def _finding(tool: str, title: str, severity: str, evidence: str, remediation: str, confidence: float) -> Finding:
@@ -163,15 +185,15 @@ def _json_documents(text: str) -> list:
     pos = 0
     while pos < len(text):
         char = text[pos]
-        if char in " \t\r":
-            pos += 1
-            continue
-        if char == "\n":
-            pos += 1
-            continue
-        if char == "\ufeff":
+        if _is_separator(char):
             # A merged file can carry the next
-            # file's byte-order mark between rows.
+            # file's byte-order mark between rows,
+            # and a non-breaking or zero-width
+            # separator between concatenated
+            # documents or ahead of a JSONL row
+            # separates them the same way; reading
+            # it as a garbage line dropped every
+            # document stated after it.
             pos += 1
             continue
         if char in "{[":
@@ -266,7 +288,18 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 def parse_gobuster_text(text: str) -> list[Finding]:
     findings: list[Finding] = []
-    pattern = re.compile(r"^(\S+)\s+\(status:\s*(\d{3})\s*\)", re.IGNORECASE | re.MULTILINE)
+    # A line padded with ordinary indentation, a
+    # non-breaking space or a zero-width
+    # character states the same discovered path
+    # as the flush-left line; anchoring the path
+    # at the line start dropped the padded line
+    # whole, and a zero-width pad that did match
+    # was carried into the evidence as if the
+    # path stated it.
+    pattern = re.compile(
+        r"^(?:[^\S\n]|[" + _INVISIBLE + r"])*(\S+)\s+\(status:\s*(\d{3})\s*\)",
+        re.IGNORECASE | re.MULTILINE,
+    )
     for path, raw_status in pattern.findall(text):
         status = _digits(raw_status) or raw_status
         severity = "medium" if status.startswith("2") else "info"
@@ -327,7 +360,11 @@ def parse_nikto(text: str) -> list[Finding]:
         return findings
     findings = []
     for line in text.splitlines():
-        clean = line.strip()
+        # Padding ahead of the marker, zero-width
+        # characters included, is not content: a
+        # padded text row states the same finding
+        # as the flush-left row.
+        clean = line.strip().lstrip(_INVISIBLE).strip()
         if clean.startswith("+") and len(clean) > 3 and "Target" not in clean and "Start Time" not in clean:
             findings.append(
                 _finding(

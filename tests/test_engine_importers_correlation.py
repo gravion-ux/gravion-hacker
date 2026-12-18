@@ -299,6 +299,80 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(import_output("not json\n{broken", "nikto"), [])
         self.assertEqual(import_output("", "nikto"), [])
 
+    def test_invisible_and_nonbreaking_separators_keep_json_documents(self):
+        # A zero-width character copied ahead of a
+        # JSON document dropped it whole, and a
+        # non-breaking or zero-width separator
+        # between concatenated documents or ahead
+        # of a JSONL row dropped every document
+        # after it, while the same output with an
+        # ordinary space kept every finding.
+        zwsp = "\u200b"
+        nbsp = "\u00a0"
+        cases = (
+            (
+                "ffuf",
+                {"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]},
+                "https://lab.example/admin status=200 length=123",
+            ),
+            (
+                "nuclei",
+                {
+                    "template-id": "missing-hsts",
+                    "info": {"name": "Missing HSTS", "severity": "medium"},
+                    "matched-at": "https://lab.example",
+                },
+                "missing-hsts https://lab.example",
+            ),
+            (
+                "nikto",
+                {"vulnerabilities": [{"msg": "Server header leaks", "url": "https://lab.example"}]},
+                "https://lab.example",
+            ),
+        )
+        for tool, doc, evidence in cases:
+            text = json.dumps(doc)
+            for spelling in (zwsp + text, zwsp * 2 + text, nbsp + text):
+                for chosen in (tool, "auto"):
+                    findings = import_output(spelling, chosen)
+                    self.assertEqual([f.evidence for f in findings], [evidence], (tool, chosen, spelling))
+            for spelling in (text + nbsp + text, text + zwsp + text, text + "\n" + nbsp + text, text + "\n" + zwsp + text):
+                findings = import_output(spelling, tool)
+                self.assertEqual([f.evidence for f in findings], [evidence, evidence], (tool, spelling))
+            # The separator alone, ahead of garbage,
+            # or burying a document inside a log line
+            # invents no finding.
+            for spelling in (zwsp, nbsp, zwsp + "not json", nbsp + "{broken", "log line " + zwsp + text):
+                self.assertEqual(import_output(spelling, tool), [], (tool, spelling))
+
+    def test_padded_text_lines_keep_gobuster_and_nikto_findings(self):
+        # A gobuster line padded with indentation,
+        # a non-breaking space or a zero-width
+        # character was dropped whole (or carried
+        # the pad into the evidence), and a Nikto
+        # text row padded the same way after the
+        # first line was dropped, while the
+        # flush-left spellings were kept.
+        zwsp = "\u200b"
+        nbsp = "\u00a0"
+        for pad in ("  ", "\t", nbsp, zwsp, nbsp + zwsp):
+            findings = import_output(pad + "/admin (status: 200)", "gobuster")
+            self.assertEqual(
+                [(f.title, f.evidence) for f in findings],
+                [("Discovered path returned HTTP 200", "/admin status=200")],
+                repr(pad),
+            )
+            self.assertEqual(len(import_output(pad + "/admin (status: 200)")), 1, repr(pad))
+        findings = import_output("/admin (status: 200)\n" + nbsp + "/backup (status: 403)", "gobuster")
+        self.assertEqual([f.evidence for f in findings], ["/admin status=200", "/backup status=403"])
+        findings = import_output("+ Server header leaks\n" + zwsp + "+ X-Frame-Options missing", "nikto")
+        self.assertEqual([f.title for f in findings], ["Server header leaks", "X-Frame-Options missing"])
+        # Padding alone or ahead of garbage invents
+        # no finding in either text spelling.
+        for spelling in (zwsp, nbsp, zwsp + "not a path", nbsp + "+ "):
+            self.assertEqual(import_output(spelling, "gobuster"), [], repr(spelling))
+            self.assertEqual(import_output(spelling, "nikto"), [], repr(spelling))
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

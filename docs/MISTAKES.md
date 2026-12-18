@@ -12133,3 +12133,63 @@ no finding. Pinned by
 
 Rule: one finding per line states the same
 finding as the container that lists them.
+
+## 2026-12-18 — Zero-width and non-breaking separators dropped JSON documents whole
+
+A zero-width character copied ahead of a
+ffuf, Nuclei or Nikto JSON document dropped
+it whole, and a non-breaking or zero-width
+separator between concatenated documents or
+ahead of a JSONL row dropped every document
+stated after it, while the same output with
+an ordinary space kept every finding;
+auto-detection also routed the zero-width
+ffuf spelling to Nikto, losing the route a
+second way.
+
+- Rejected: a zero-width prefix imported
+zero findings in all three JSON spellings,
+and a non-breaking or zero-width separator
+between two documents, or ahead of the
+second JSONL row, imported only the first
+document's findings.
+
+- Corrected: Unicode whitespace and
+invisible format characters separate and
+pad documents exactly as an ordinary space
+does, in the named and auto spellings alike,
+while the separator alone, ahead of garbage,
+or burying a document inside a log line
+still invents nothing. Pinned by
+`test_invisible_and_nonbreaking_separators_keep_json_documents`.
+
+Rule: padding that states nothing never
+decides whether a stated finding exists.
+
+## 2026-12-18 — Padded gobuster and Nikto text lines dropped whole
+
+A gobuster line padded with indentation, a
+non-breaking space or a zero-width character
+was dropped whole, and a zero-width pad that
+did match was carried into the evidence as
+if the path stated it; a Nikto text row
+padded the same way after the first line was
+dropped too, while both flush-left spellings
+were kept.
+
+- Rejected: indented and non-breaking-space
+padded gobuster lines imported zero paths,
+a zero-width padded line stated evidence
+the path never carried, and a zero-width
+padded second Nikto text row was lost.
+
+- Corrected: line padding, zero-width
+characters included, is not content in
+either text spelling, the stated path and
+title read exactly as flush-left, and
+padding alone or ahead of garbage still
+invents no finding. Pinned by
+`test_padded_text_lines_keep_gobuster_and_nikto_findings`.
+
+Rule: where a stated line sits on its line
+never decides whether its finding exists.
