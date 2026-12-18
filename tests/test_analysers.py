@@ -52462,6 +52462,76 @@ class TlsDnsScoringTests(unittest.TestCase):
             titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
             self.assertIn(title, titles, repr(snapshot))
 
+    def test_tls_non_string_dates_invent_no_expiry_finding(self):
+        # str() coercion turned 123, a list, an
+        # object and true into unparseable text
+        # inventing a parse finding, and the number
+        # 20200101 into an expired certificate nobody
+        # stated. Only a real string names a date; a
+        # non-string alias does not shadow a later
+        # spelling, and real expired, future and
+        # unparseable strings still flag.
+        for snapshot in (
+            {"not_after": 123},
+            {"not_after": ["2020-01-01"]},
+            {"not_after": {"date": "2020-01-01"}},
+            {"not_after": True},
+            {"not_after": 20200101},
+            {"not_before": 123},
+            {"not_before": ["2999-01-01"]},
+            {"not_before": True},
+        ):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertEqual(titles, [], repr(snapshot))
+        valid = (
+            ({"not_after": "2020-01-01"}, "Certificate expired"),
+            (
+                {"not_after": "garbage"},
+                "Certificate expiry could not be parsed",
+            ),
+            ({"not_before": "2999-01-01"}, "Certificate is not yet valid"),
+            ({"not_after": 123, "expiry": "2020-01-01"}, "Certificate expired"),
+            (
+                {"not_before": ["x"], "valid_from": "2999-01-01"},
+                "Certificate is not yet valid",
+            ),
+        )
+        for snapshot, title in valid:
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertIn(title, titles, repr(snapshot))
+
+    def test_tls_non_integer_key_size_invents_no_small_key_finding(self):
+        # str() coercion read the first digits out
+        # of a list, an object and a float, so [512],
+        # {"bits": 512} and 512.9 flagged a small key
+        # the snapshot never stated as a size. Only a
+        # genuine integer or a string names a size; a
+        # non-integer alias does not shadow a later
+        # spelling, and real small keys still flag.
+        for size in ([512], {"bits": 512}, 512.0, 512.9, True):
+            titles = [f.title for f in audit_tls_snapshot(json.dumps({
+                "key_algorithm": "rsa",
+                "key_size": size,
+            }))]
+            self.assertNotIn(
+                "Certificate key is too small", titles, repr(size)
+            )
+        valid = (
+            {"key_algorithm": "rsa", "key_size": 512},
+            {"key_algorithm": "rsa", "key_size": "512 bits"},
+            {"key_algorithm": "rsa", "key_size": [2048], "key_bits": 512},
+        )
+        for snapshot in valid:
+            titles = [f.title for f in audit_tls_snapshot(json.dumps(snapshot))]
+            self.assertIn(
+                "Certificate key is too small", titles, repr(snapshot)
+            )
+        sound = [f.title for f in audit_tls_snapshot(json.dumps({
+            "key_algorithm": "rsa",
+            "key_size": 2048,
+        }))]
+        self.assertNotIn("Certificate key is too small", sound)
+
     def test_tls_weak_signature_and_small_key_flagged(self):
         # A certificate signed with MD5 or SHA-1 rests
         # on a broken hash, and a short key can be

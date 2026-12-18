@@ -165,11 +165,19 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
                 "Disable SSLv2/SSLv3/TLS 1.0/TLS 1.1; require TLS 1.2+.",
             )
         )
-    expiry = data.get("not_after") or data.get("expiry") or data.get("expires")
+    # Only a real string names a date: str()
+    # coercion turned 123, a list, an object and
+    # true into unparseable text inventing a parse
+    # finding, and the number 20200101 into an
+    # expired certificate nobody stated. A
+    # non-string alias is missing, so the next
+    # spelling is judged instead; a real string
+    # that does not parse still flags.
+    expiry = _first_string(data, ("not_after", "expiry", "expires"))
     expiry_dt: datetime | None = None
     if expiry:
         try:
-            expiry_dt = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+            expiry_dt = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
             if expiry_dt.tzinfo is None:
                 expiry_dt = expiry_dt.replace(tzinfo=timezone.utc)
             days = (expiry_dt - datetime.now(timezone.utc)).days
@@ -207,17 +215,14 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     # is rejected by clients exactly like an expired
     # one, so a future not-before date must not read as
     # a usable certificate beside a sound expiry.
-    not_before = (
-        data.get("not_before")
-        or data.get("notbefore")
-        or data.get("not before")
-        or data.get("valid_from")
-        or data.get("validfrom")
+    not_before = _first_string(
+        data,
+        ("not_before", "notbefore", "not before", "valid_from", "validfrom"),
     )
     start_dt: datetime | None = None
     if not_before:
         try:
-            start_dt = datetime.fromisoformat(str(not_before).replace("Z", "+00:00"))
+            start_dt = datetime.fromisoformat(not_before.replace("Z", "+00:00"))
             if start_dt.tzinfo is None:
                 start_dt = start_dt.replace(tzinfo=timezone.utc)
             if start_dt > datetime.now(timezone.utc):
@@ -362,20 +367,35 @@ def audit_tls_snapshot(text: str) -> list[Finding]:
     # family, but an unlabelled mid-range size could
     # be a sound curve key, so it stays unjudged
     # rather than risk a false positive.
-    raw_key_size = (
-        data.get("key_size")
-        or data.get("keysize")
-        or data.get("key size")
-        or data.get("key_bits")
-        or data.get("keybits")
-        or data.get("public_key_size")
-        or data.get("publickeysize")
-    )
+    # Only a genuine integer or a string names a
+    # key size: str() coercion read the first
+    # digits out of a list, an object and a float,
+    # so [512], {"bits": 512} and 512.9 flagged a
+    # small key the snapshot never stated as a
+    # size. A non-integer, non-string alias is
+    # missing, so the next spelling is judged.
+    raw_key_size = None
+    for size_key in (
+        "key_size",
+        "keysize",
+        "key size",
+        "key_bits",
+        "keybits",
+        "public_key_size",
+        "publickeysize",
+    ):
+        value = data.get(size_key)
+        if value and (
+            isinstance(value, str)
+            or (isinstance(value, int) and not isinstance(value, bool))
+        ):
+            raw_key_size = value
+            break
     key_bits: int | None = None
-    if isinstance(raw_key_size, int) and not isinstance(raw_key_size, bool):
+    if isinstance(raw_key_size, int):
         key_bits = raw_key_size
-    elif raw_key_size is not None:
-        size_match = re.search(r"\d+", str(raw_key_size))
+    elif isinstance(raw_key_size, str):
+        size_match = re.search(r"\d+", raw_key_size)
         if size_match:
             # A digit string too long to convert
             # still names a size past every

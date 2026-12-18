@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Non-integer key size invented a small-key finding
+
+The key-size reader wrapped every value in
+str() and read the first digits back out, so
+[512], {"bits": 512} and 512.9 flagged a small
+key the snapshot never stated as a size.
+
+- Rejected: "Certificate key is too small"
+  for key_size [512], {"bits": 512}, 512.0
+  and 512.9 beside an RSA key algorithm.
+- Corrected: only a genuine integer or a
+  string names a key size; a non-integer,
+  non-string alias is missing and the next
+  spelling is judged, while a real 512-bit
+  integer or "512 bits" string still flags.
+  Pinned by
+  `test_tls_non_integer_key_size_invents_no_small_key_finding`.
+
+Rule: digits inside another type are not a
+stated size; a value keeps its type or is
+ignored.
+
+## 2026-12-18 — Non-string certificate dates invented expiry findings
+
+The expiry and start-date readers wrapped
+every value in str(), so 123, a list, an
+object and true became unparseable text
+inventing a parse finding, and the number
+20200101 became an expired certificate
+nobody stated.
+
+- Rejected: parse findings for not_after
+  123, ["2020-01-01"], {"date": "2020-01-01"}
+  and true; "Certificate expired" for
+  not_after 20200101; a start-date parse
+  finding for not_before ["2999-01-01"].
+- Corrected: only a real string names a
+  date; a non-string alias is missing and
+  the next spelling is judged, while real
+  expired, future and unparseable strings
+  still flag. Pinned by
+  `test_tls_non_string_dates_invent_no_expiry_finding`.
+
+Rule: a date the snapshot never stated as
+text is unjudged, never respelled into an
+expiry verdict.
+
 ## 2026-12-18 — Non-string SAN entries invented coverage findings
 
 The SAN reader wrapped every list entry in
