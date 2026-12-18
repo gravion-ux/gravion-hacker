@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .findings import SEVERITIES, Finding
+from .findings import REMEDIATION_EFFORTS, SEVERITIES, Finding
 
 CACHE_VERSION = "2"
 
@@ -95,6 +95,14 @@ def _safe_severity(value: object) -> str:
     return severity if severity in SEVERITIES else "info"
 
 
+def _safe_effort(value: object) -> str:
+    # Same folding as severity: an invented or null effort in a
+    # hand-edited row degrades to the default instead of
+    # crashing the lookup or exporting verbatim.
+    effort = str(value or "").strip().lower()
+    return effort if effort in REMEDIATION_EFFORTS else "medium"
+
+
 def _finding_from_dict(row: dict) -> Finding:
     if not isinstance(row, dict):
         row = {}
@@ -109,5 +117,5 @@ def _finding_from_dict(row: dict) -> Finding:
         confidence=_safe_float(row.get("confidence", 0.6), 0.6),
         sources=_safe_str_list(row.get("sources", [])),
         priority=_safe_float(row.get("priority", 0.0), 0.0),
-        remediation_effort=str(row.get("remediation_effort", "medium")),
+        remediation_effort=_safe_effort(row.get("remediation_effort", "medium")),
     )

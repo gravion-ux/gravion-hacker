@@ -75,6 +75,33 @@ class FindingIntegrityTests(unittest.TestCase):
         zero = Finding("m", "t", "high", "e", "r", confidence=0.0)
         self.assertEqual((zero.confidence, zero.priority), (0.0, 0.0))
 
+    def test_severity_case_folds_and_effort_is_validated(self):
+        # "High" crashed the model (and any hand-written
+        # findings file the CLI loaded) while an invented
+        # remediation_effort exported verbatim and was priced
+        # as medium by correlation. Case folds, garbage is
+        # rejected by name, a missing effort is the default.
+        from gravion_hacker.findings import cvss_style_score
+
+        finding = Finding("m", "t", " High ", "e", "r", remediation_effort="LOW")
+        self.assertEqual((finding.severity, finding.remediation_effort), ("high", "low"))
+        self.assertEqual(finding.score, 7.5)
+        self.assertEqual(cvss_style_score("CRITICAL"), 9.0)
+        for effort in (None, "", "  "):
+            self.assertEqual(
+                Finding("m", "t", "low", "e", "r", remediation_effort=effort).remediation_effort,
+                "medium",
+            )
+        for kwargs in (
+            {"severity": "severe"},
+            {"severity": None},
+            {"remediation_effort": "banana"},
+            {"remediation_effort": 123},
+        ):
+            severity = kwargs.pop("severity", "low")
+            with self.assertRaises(ValueError, msg=kwargs):
+                Finding("m", "t", severity, "e", "r", **kwargs)
+
     def test_bare_string_sources_and_references_are_one_entry(self):
         finding = Finding(
             "m", "t", "high", "e", "r", sources="cors", references="https://example.invalid/advisory"

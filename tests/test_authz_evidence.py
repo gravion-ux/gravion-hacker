@@ -417,6 +417,31 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertNotIn("contradicts", findings[0].evidence)
 
+    def test_evidence_findings_blank_and_duplicate_shape_names(self):
+        # [""] under a clean verdict flagged a contradiction
+        # naming nothing (a bare "" meant no shapes), blank
+        # problems became findings with empty evidence, and a
+        # shape listed twice was named twice.
+        clean = {"problems": ["", "  "], "items": [
+            {"name": "a.txt", "redaction": "clean", "secret_shapes": ["", "  "]}]}
+        self.assertEqual(evidence_findings(clean), [])
+        findings = evidence_findings({"problems": ["", "real problem"], "items": [
+            {"name": "a.txt", "redaction": "needs-review",
+             "secret_shapes": ["api key", " api key ", "", "token"]}]})
+        self.assertEqual([f.evidence for f in findings if f.severity == "medium"],
+                         ["real problem"])
+        flagged = [f for f in findings if f.severity == "high"]
+        self.assertEqual(len(flagged), 1)
+        self.assertIn("contains api key, token;", flagged[0].evidence)
+        # needs-review with only blank names still flags, with
+        # the generic shape wording, and a blank item name
+        # falls back instead of leaving a dangling title.
+        findings = evidence_findings({"items": [
+            {"name": " ", "redaction": "needs-review", "secret_shapes": [""]}]})
+        self.assertEqual(len(findings), 1)
+        self.assertIn("secret-shaped value", findings[0].evidence)
+        self.assertTrue(findings[0].title.endswith(": item"))
+
     def test_disclosure_rejects_garbage_date_and_bad_follow_up_window(self):
         with self.assertRaises(ValueError):
             disclosure_status(

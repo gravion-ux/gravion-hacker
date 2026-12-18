@@ -3,6 +3,59 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-18 — Severity case crashed, invented effort exported
+
+The finding model rejected severity "High"
+outright — crashing any hand-written findings
+file the CLI loaded — while accepting any
+remediation_effort verbatim: "banana", empty,
+null and 123 all exported as-is, and
+correlation silently priced the invented
+values as medium. Cache and importer loaders
+already folded severity case; the model
+boundary did neither fold nor validation.
+
+- Rejected: "High" raised unknown severity,
+  effort "banana"/None/123 exported verbatim
+  and priced as medium.
+- Corrected: severity and effort fold case
+  and whitespace to the canonical value, an
+  invented value is rejected by name, a
+  missing effort is the medium default, and
+  the cache loader folds an invented effort
+  to medium instead of crashing. Pinned by
+  `test_severity_case_folds_and_effort_is_validated`
+  and `test_cache_folds_unknown_severities`.
+
+Rule: presentation folds, invention is
+rejected by name — never exported.
+
+## 2026-12-18 — Blank secret-shape names flagged nothing
+
+Evidence findings treated a secret_shapes
+list of blank names as recorded shapes: [""]
+under a clean verdict flagged a contradiction
+naming nothing, while a bare "" meant no
+shapes at all. Blank problem entries became
+findings with empty evidence, and a shape
+listed twice was named twice in the evidence
+text.
+
+- Rejected: clean verdict plus ["", "  "]
+  produced a high finding containing ",   ;",
+  blank problems produced empty-evidence
+  findings, duplicates repeated.
+- Corrected: blank shape names and blank
+  problems record nothing, shape names are
+  trimmed and deduplicated in order, and a
+  needs-review entry with only blank names
+  still flags with the generic wording.
+  Pinned by
+  `test_evidence_findings_blank_and_duplicate_shape_names`.
+
+Rule: a blank name records nothing; the
+same shape twice is one shape.
+
 ## 2026-12-18 — NaN confidence clamped to full certainty
 
 The finding model clamped confidence with

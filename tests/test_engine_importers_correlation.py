@@ -149,14 +149,20 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         from gravion_hacker.cache import content_key
         cache._store[content_key("headers", "Server: Demo/2.0")] = [
             {"module": "headers", "title": "Shouty row", "severity": "HIGH",
-             "evidence": "e", "remediation": "r"},
+             "evidence": "e", "remediation": "r", "remediation_effort": "LOW"},
             {"module": "headers", "title": "Invented row", "severity": "severe",
-             "evidence": "e", "remediation": "r"},
+             "evidence": "e", "remediation": "r", "remediation_effort": "banana"},
+            {"module": "headers", "title": "Null row", "severity": "low",
+             "evidence": "e", "remediation": "r", "remediation_effort": None},
         ]
         findings = cache.get("headers", "Server: Demo/2.0")
         self.assertIsNotNone(findings)
         self.assertEqual(findings[0].severity, "high")
         self.assertEqual(findings[1].severity, "info")
+        # Effort folds the same way instead of crashing the
+        # lookup or exporting an invented value.
+        self.assertEqual([f.remediation_effort for f in findings],
+                         ["low", "medium", "medium"])
 
     def test_presets_and_deterministic_order(self):
         self.assertIn("quick", PRESETS)

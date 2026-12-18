@@ -394,6 +394,11 @@ def evidence_findings(manifest: dict) -> list[Finding]:
     for index, problem in enumerate(raw_problems):
         if not isinstance(problem, str):
             raise ValueError(f"manifest problem {index}: must be text")
+        if not problem.strip():
+            # A blank entry records no problem; a bare blank
+            # string already meant none, so a blank list entry
+            # must not become a finding with empty evidence.
+            continue
         findings.append(
             Finding(
                 "evidence",
@@ -418,6 +423,13 @@ def evidence_findings(manifest: dict) -> list[Finding]:
             isinstance(shape, str) for shape in raw_shapes
         ):
             raise ValueError(f"manifest item {index}: secret_shapes must be a list of names")
+        # Blank names record no shape (a bare "" already meant
+        # none, yet [""] flagged a contradiction naming
+        # nothing), and the same shape listed twice — padded
+        # or not — is one shape, not two in the evidence text.
+        raw_shapes = list(
+            dict.fromkeys(shape.strip() for shape in raw_shapes if shape.strip())
+        )
         verdict = entry.get("redaction")
         if raw_shapes or verdict == "needs-review":
             shapes = ", ".join(raw_shapes) or "secret-shaped value"
@@ -427,12 +439,13 @@ def evidence_findings(manifest: dict) -> list[Finding]:
                 else f" Its recorded redaction verdict {verdict!r} contradicts the recorded "
                 "secret shapes and cannot vouch for the capture."
             )
+            name = _clean_label(entry.get("name"), "item")
             findings.append(
                 Finding(
                     "evidence",
-                    f"Unredacted secret shape in evidence item: {entry.get('name', 'item')}",
+                    f"Unredacted secret shape in evidence item: {name}",
                     "high",
-                    f"{entry.get('name', 'item')} contains {shapes}; the manifest stores only its hash, "
+                    f"{name} contains {shapes}; the manifest stores only its hash, "
                     "but the underlying capture must be redacted before it is shared."
                     + contradiction,
                     "Redact the secret from the capture, rotate it if it was ever shared, "

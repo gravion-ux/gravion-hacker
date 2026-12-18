@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+REMEDIATION_EFFORTS = ("low", "medium", "high")
 
 _SEVERITY_BASE = {"info": 0.0, "low": 3.0, "medium": 5.5, "high": 7.5, "critical": 9.0}
 _SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITIES)}
@@ -21,6 +22,21 @@ def _finite_number(value: object, field_name: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"{field_name} must be a finite number, got {value!r}")
     return number
+
+
+def _canonical(value: object, allowed: tuple[str, ...], field_name: str) -> str:
+    # Case and surrounding whitespace are presentation, not a
+    # different severity/effort: every loader (cache, importers)
+    # already folded them, but the model rejected "High" while
+    # accepting any invented remediation_effort verbatim, so a
+    # hand-written findings file crashed the CLI on severity yet
+    # exported garbage effort that correlation silently priced
+    # as medium.
+    if isinstance(value, str):
+        folded = value.strip().lower()
+        if folded in allowed:
+            return folded
+    raise ValueError(f"unknown {field_name}: {value}")
 
 
 def _str_list(value: object) -> list[str]:
@@ -49,8 +65,17 @@ class Finding:
     remediation_effort: str = "medium"
 
     def __post_init__(self) -> None:
-        if self.severity not in SEVERITIES:
-            raise ValueError(f"unknown severity: {self.severity}")
+        self.severity = _canonical(self.severity, SEVERITIES, "severity")
+        # A missing effort is the documented default, not an
+        # invented value to export or price.
+        if self.remediation_effort is None or (
+            isinstance(self.remediation_effort, str) and not self.remediation_effort.strip()
+        ):
+            self.remediation_effort = "medium"
+        else:
+            self.remediation_effort = _canonical(
+                self.remediation_effort, REMEDIATION_EFFORTS, "remediation_effort"
+            )
         if not self.score:
             self.score = _SEVERITY_BASE[self.severity]
         else:
@@ -102,8 +127,7 @@ def cvss_style_score(
     data_impact: bool = False,
 ) -> float:
     """Small CVSS-style helper for triage (not an official CVSS calculator)."""
-    if severity not in SEVERITIES:
-        raise ValueError(f"unknown severity: {severity}")
+    severity = _canonical(severity, SEVERITIES, "severity")
     score = _SEVERITY_BASE[severity]
     if network_reachable:
         score += 0.6
