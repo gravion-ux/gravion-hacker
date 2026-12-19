@@ -12710,3 +12710,77 @@ the same way.
 Rule: which control character was copied
 inside a word never decides whether a
 stated finding exists.
+
+## 2026-12-19 — C1 controls inside words dropped findings
+
+The C1 controls beside the next-line
+character -- which already read as a
+separator -- copied inside a JSON key or
+token value, the gobuster status word or
+the sqlmap phrases split it into a spelling
+no parser recognised: a results or
+vulnerabilities key dropped the finding, a
+status or severity key or value buried it
+at info, and the text phrases matched
+nothing, while the plain spelling was kept
+at its stated severity. Inside the Target
+or Start Time wording of a Nikto text row
+it hid the banner row from the guard that
+keeps banners out of the findings, so the
+banner was reported as a finding. The
+escaped spelling, which only appears once
+the JSON is decoded, failed the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated with one
+  inside it, and findings titled with the
+  banner wording carrying one.
+- Corrected: a character that states
+  nothing states nothing wherever it sits,
+  in the named and auto spellings alike,
+  while garbage, empty, log-buried and
+  squashed spellings still invent nothing.
+  Pinned by
+  `test_c1_controls_inside_words_keep_findings`.
+
+Rule: which control character was copied
+inside a word never decides whether a
+stated finding exists.
+
+## 2026-12-19 — Terminal escape sequences in text output dropped findings
+
+Colour and hyperlink sequences in copied
+gobuster and sqlmap text were read one
+character at a time: removing the escape
+character alone left its bracketed
+parameters behind, splitting the status
+word and clause and the vulnerable and
+back-end phrases so the stated finding was
+dropped, and where the line still matched
+the parameters were carried into the
+evidence as if the path or the database
+name stated them, while the plain spelling
+was kept at its stated severity with clean
+evidence. The single character control
+introducer with parameters stated failed
+the same way.
+
+- Rejected: zero findings for a coloured
+  status clause and a coloured vulnerable
+  phrase, and evidence reading
+  "[32m/admin[0m status=200" and
+  "back-end DBMS: [32mMySQL[0m".
+- Corrected: a terminal sequence states
+  nothing and is read whole to its final
+  byte or terminator, in the named and
+  auto spellings alike, while garbage,
+  empty, log-buried and squashed spellings
+  still invent nothing and an unterminated
+  sequence swallows no stated finding.
+  Pinned by
+  `test_ansi_sequences_in_text_output_keep_findings`.
+
+Rule: how the terminal coloured a stated
+finding never decides whether it exists.

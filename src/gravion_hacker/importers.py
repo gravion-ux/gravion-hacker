@@ -222,11 +222,19 @@ def _is_invisible(char: str) -> bool:
     # inside a JSON string broke the document
     # whole, and one inside the banner wording
     # hid the banner row from its guard. The
-    # newline alone still ends rows.
+    # newline alone still ends rows. The C1
+    # controls state nothing the same way:
+    # copied inside a word each dropped or
+    # buried the finding and hid the banner
+    # row from its guard; the next-line
+    # character alone keeps the separator
+    # reading it already had.
     return (
         char in "\x00\x01\x02\x03\x04\x05\x06\x07\x08"
         or char in "\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17"
         or char in "\x18\x19\x1a\x1b\x1f\x7f"
+        or "\u0080" <= char <= "\u0084"
+        or "\u0086" <= char <= "\u009f"
         or char in _INVISIBLE
         or char in "\u034f\u061c\u200e\u200f"
         or char in "\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800\ufffc"
@@ -266,6 +274,35 @@ def _without_invisible(text: str) -> str:
     # recognised, dropping or burying the
     # finding they sat inside.
     return "".join(char for char in text if not _is_invisible(char))
+
+
+# Terminal colour and hyperlink sequences in
+# copied text output state nothing either:
+# removing the escape character alone left
+# its bracketed parameters behind, splitting
+# the gobuster status word and clause and
+# the sqlmap phrases, or carried into the
+# evidence as if the path stated them, while
+# the plain spelling was kept. A sequence is
+# read whole -- a control sequence to its
+# final byte, a string sequence to its
+# terminator -- and an unterminated one is
+# left as it stands, so it swallows no
+# finding stated after it. The single
+# character control introducer is read as a
+# sequence only with parameters stated, so
+# the bare character copied inside a word
+# still states nothing on its own.
+_ANSI_ESCAPE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x1b\][^\x07\x1b\u009c]*(?:\x07|\x1b\\|\u009c)"
+    r"|\u009b[0-?]+[ -/]*[@-~]"
+    r"|\u009d[^\x07\x1b\u009c]*(?:\x07|\u009c)"
+)
+
+
+def _without_ansi(text: str) -> str:
+    return _ANSI_ESCAPE.sub("", text)
 
 
 def _unicode_space_inside_word(text: str) -> str:
@@ -609,6 +646,7 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     # status parenthesis ends that row, so the
     # path stated after it is its own row and
     # not part of the path before it.
+    text = _without_ansi(text)
     text = re.sub(
         r"(?<=[)\]])[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]", "\n", text
     )
@@ -810,7 +848,9 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # A fullwidth spelling of a stated phrase
     # states the same phrase, exactly as a
     # fullwidth key or severity does.
-    text = _without_invisible(text).translate(_FULLWIDTH_ASCII)
+    text = _without_invisible(
+        _without_ansi(text)
+    ).translate(_FULLWIDTH_ASCII)
     text = re.sub(
         r"[\u0085\u2028\u2029\v\f\r\x1c-\x1e](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
         "\n",
@@ -865,11 +905,16 @@ def detect_import_format(text: str) -> str:
     # on the joined spelling, where a Unicode
     # space inside a word states nothing; the
     # documents are judged on their cleaned
-    # shape below.
-    text = _without_invisible(_without_bom(text))
+    # shape below. Terminal sequences are
+    # read whole for the text markers only:
+    # inside a document the same characters
+    # are string content, judged cleaned.
     joined = _plain_status_clause(
-        _unicode_space_inside_word(text).lower()
+        _unicode_space_inside_word(
+            _without_invisible(_without_bom(_without_ansi(text)))
+        ).lower()
     ).translate(_FULLWIDTH_ASCII)
+    text = _without_invisible(_without_bom(text))
     if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
     # A results document beside log lines, or
