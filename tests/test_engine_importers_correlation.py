@@ -4197,6 +4197,146 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_quote_angle_wrapped_gobuster_status_clause_keeps_findings(self):
+        # A gobuster status clause itself stated
+        # quoted, backticked or angle-wrapped
+        # matched no clause and the row dropped
+        # whole, routed away from gobuster in
+        # the auto spelling too, while the plain
+        # parenthesised clause was kept at
+        # medium. A matching pair wrapping the
+        # whole clause states the same clause,
+        # however many pairs wrap it and however
+        # they combine, in the named and auto
+        # spellings alike, after a progress
+        # return and before a line separator
+        # alike.
+        for clause in (
+            "`(status: 200)`",
+            "'(status: 200)'",
+            '"(status: 200)"',
+            "<status: 200>",
+            "<(status: 200)>",
+            "``(status: 200)``",
+            "<<status: 200>>",
+            "‘(status: 200)’",
+            "“(status: 200)”",
+            "«(status: 200)»",
+            "`[status: 200]`",
+            "'<status: 200>'",
+            "'status: 200'",
+            "`(status: `200`)`",
+            "<status: <200>>",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin <status: 403>", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        after_return = import_output("progress\r/admin `(status: 200)`", "gobuster")
+        self.assertEqual([f.evidence for f in after_return], ["/admin status=200"])
+        before_separator = import_output(
+            "/admin `(status: 200)`\u2028/other (status: 403)", "gobuster"
+        )
+        self.assertEqual(
+            [f.evidence for f in before_separator],
+            ["/admin status=200", "/other status=403"],
+        )
+        # A mismatched or unbalanced clause
+        # pair, other text inside the wrapping
+        # pair or a different word states no
+        # clause, and garbage, commented-out
+        # and log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin `(status: 200)`",
+            "log line /admin `(status: 200)`",
+            "/admin `(status: 200)'",
+            "/admin '(status: 200)`",
+            "/admin <status: 200)",
+            "/admin (status: 200>",
+            "/admin `(status: 200) extra`",
+            "/admin <state: 200>",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_equals_space_and_quoted_key_gobuster_clause_keeps_findings(self):
+        # A gobuster status stated after an
+        # equals sign or a space instead of a
+        # colon, or with the status word itself
+        # quoted or wrapped, matched no clause
+        # and the row dropped whole, routed
+        # away from gobuster in the auto
+        # spelling too, while the plain colon
+        # spelling was kept at medium. The
+        # separator and the wrapping spelling
+        # of the word state the same clause, in
+        # the named and auto spellings alike.
+        for clause in (
+            "(status=200)",
+            "(status 200)",
+            "(status\t200)",
+            "(status\u00a0200)",
+            "(status = 200)",
+            "('status': 200)",
+            '("status": 200)',
+            "(`status`: 200)",
+            "(<status>: 200)",
+            "[status=200]",
+            "{status 200}",
+            "((status=200))",
+            "('status' = 200)",
+            "('status' 200)",
+            "((status): 200)",
+            "([status]: 200)",
+            "(``status``: 200)",
+            "(status＝200)",
+            "（status＝200）",
+            "`(status=200)`",
+            "<status=200>",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (status=403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # Another separator, no separator, a
+        # mismatched word pair, a count of the
+        # wrong length or other text inside
+        # the clause states no clause, and
+        # garbage, commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status=200)",
+            "log line /admin (status=200)",
+            "/admin (status:=200)",
+            "/admin (status-200)",
+            "/admin (status==200)",
+            "/admin (status\n200)",
+            "/admin ('status\": 200)",
+            "/admin (<status]: 200)",
+            "/admin (status)",
+            "/admin ('status'200)",
+            "/admin (status=20)",
+            "/admin (status=200 extra)",
+            "/admin status=200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

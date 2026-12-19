@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-20 — Quote- and angle-wrapped gobuster status clause dropped
+
+A gobuster status clause itself stated
+quoted, backticked or angle-wrapped
+matched no clause, so the row dropped
+whole and the auto spelling routed away
+from gobuster, while the plain
+parenthesised and bracketed clause
+spellings were kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a quoted, backticked or
+  angle-wrapped status clause.
+- Corrected: a matching pair wrapping the
+  whole clause states the same clause,
+  however many pairs wrap it and however
+  they combine, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and a
+  mismatched or unbalanced clause pair,
+  other text inside the wrapping pair or
+  a different word states no clause.
+  Pinned by
+  `test_quote_angle_wrapped_gobuster_status_clause_keeps_findings`.
+
+Rule: which quoting spelling a stated
+status clause was copied in never
+decides whether the finding exists.
+
+## 2026-12-20 — Equals, space and quoted-key gobuster clause dropped
+
+A gobuster status stated after an equals
+sign or a space instead of a colon, or
+with the status word itself quoted or
+wrapped, matched no clause, so the row
+dropped whole and the auto spelling
+routed away from gobuster, while the
+plain colon spelling was kept.
+
+- Rejected: zero findings for a gobuster
+  row stating an equals, space or
+  quoted-key status clause.
+- Corrected: the separator spelling and
+  the wrapping spelling of the status
+  word state the same clause, in the
+  named and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and another separator, no
+  separator, a mismatched word pair, a
+  count of the wrong length or other
+  text inside the clause states no
+  clause. Pinned by
+  `test_equals_space_and_quoted_key_gobuster_clause_keeps_findings`.
+
+Rule: which separator spelling a stated
+status clause was copied in never
+decides whether the finding exists.
+
 ## 2026-12-20 — Nested-wrapped gobuster status dropped
 
 A gobuster status stated wrapped in

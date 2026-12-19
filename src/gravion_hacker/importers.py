@@ -1052,67 +1052,126 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # matching pairs inside the clause, however
 # many pairs wrap it, states the same count
 # as in a judged count field, and a clause
-# itself stated bracketed, braced or wrapped
-# in further matching pairs states the same
-# clause, while a mismatched or unbalanced
-# pair, an unknown word or a wrapped token
-# beside other text states no count. A
-# circled digit in the path before the
-# clause is never respelled.
-_CLAUSE_PAIRS = {"(": ")", "[": "]", "{": "}", "\uff08": ")", "\uff3b": "]", "\uff5b": "}"}
-_CLAUSE_CLOSERS = {")": ")", "\uff09": ")", "]": "]", "\uff3d": "]", "}": "}", "\uff5d": "}"}
-_CLAUSE_WORD = re.compile(r"[^\s:\uff1a()\[\]{}<>'\"`]+")
+# itself stated bracketed, braced, quoted,
+# backticked or angle-wrapped, or wrapped
+# in further matching pairs, states the
+# same clause, while a mismatched or
+# unbalanced pair, an unknown word or a
+# wrapped token beside other text states
+# no count. The status word itself stated
+# quoted or wrapped, and a count stated
+# after an equals sign or a space instead
+# of a colon, states the same clause the
+# same way, while another separator or no
+# separator states no clause. A circled
+# digit in the path before the clause is
+# never respelled.
+_CLAUSE_PAIRS = {
+    "(": ")", "[": "]", "{": "}", "\uff08": ")", "\uff3b": "]", "\uff5b": "}",
+    "'": "'", '"': '"', "`": "`", "<": ">",
+    "\u2018": "\u2019", "\u201c": "\u201d", "\u00ab": "\u00bb",
+    "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1c": ">",
+}
+_CLAUSE_CLOSERS = {
+    ")": ")", "\uff09": ")", "]": "]", "\uff3d": "]", "}": "}", "\uff5d": "}",
+    "'": "'", '"': '"', "`": "`", ">": ">",
+    "\u2019": "\u2019", "\u201d": "\u201d", "\u00bb": "\u00bb",
+    "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1e": ">",
+}
+_CLAUSE_WORD = re.compile(
+    r"[^\s:\uff1a=\uff1d()\[\]{}<>'\"`"
+    r"\u2018\u2019\u201c\u201d\u00ab\u00bb"
+    r"\uff07\uff02\uff40\uff1c\uff1e\uff08\uff09\uff3b\uff3d\uff5b\uff5d]+"
+)
 _CLAUSE_LIMIT = 160
+_CLAUSE_SPACES = " \t\v\f" + "".join(
+    char for char in _UNICODE_SPACES if char not in "\r\x1c\x1d\x1e\u0085\u2028\u2029"
+)
 
 
 def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     # Read one status clause starting at an
-    # opening bracket: matching pairs wrapping
-    # the whole clause, the status word and
-    # colon, then the stated count, itself
-    # wrapped however many pairs wrap it.
+    # opening pair: matching pairs wrapping
+    # the whole clause, the status word,
+    # itself possibly quoted or wrapped, a
+    # colon, equals sign or space, then the
+    # stated count, itself wrapped however
+    # many pairs wrap it. The opening pairs
+    # may wrap the clause, the word, or both,
+    # so each split of them is read in turn.
     # Anything else states no clause here.
     index = start
     closers: list[str] = []
     while index < len(text) and text[index] in _CLAUSE_PAIRS:
+        if index - start > _CLAUSE_LIMIT:
+            return None
         closers.append(_CLAUSE_PAIRS[text[index]])
         index += 1
-        while index < len(text) and text[index] in " \t":
+        while index < len(text) and text[index] in _CLAUSE_SPACES:
             index += 1
     word = _CLAUSE_WORD.match(text, index)
     if not word or _plain_word(word.group(0)).lower() != "status":
         return None
-    index = word.end()
-    while index < len(text) and text[index] in " \t":
+    for outer in range(len(closers), 0, -1):
+        clause = _status_clause_tail(text, start, closers, outer, word.end())
+        if clause is not None:
+            return clause
+    return None
+
+
+def _status_clause_tail(
+    text: str, start: int, closers: list[str], outer: int, index: int
+) -> tuple[int, str] | None:
+    # Read the rest of one clause whose first
+    # ``outer`` opening pairs wrap the whole
+    # clause and whose remaining pairs wrap
+    # the status word: the word's closers, the
+    # separator, then the stated count up to
+    # the clause closers.
+    for expected_closer in reversed(closers[outer:]):
+        while index < len(text) and text[index] in _CLAUSE_SPACES:
+            index += 1
+        if index >= len(text) or _CLAUSE_CLOSERS.get(text[index]) != expected_closer:
+            return None
         index += 1
-    if index >= len(text) or text[index] not in ":\uff1a":
+    spaced = index
+    while index < len(text) and text[index] in _CLAUSE_SPACES:
+        index += 1
+    if index < len(text) and text[index] in ":\uff1a=\uff1d":
+        token_start = index + 1
+    elif index > spaced:
+        token_start = index
+    else:
         return None
-    token_start = index + 1
     nested: list[str] = []
-    expected = list(reversed(closers))
+    expected = list(reversed(closers[:outer]))
+    token_end = token_start
     index = token_start
     while index < len(text) and index - start <= _CLAUSE_LIMIT:
         char = text[index]
-        if char in _CLAUSE_PAIRS:
-            nested.append(_CLAUSE_PAIRS[char])
-        elif char in _CLAUSE_CLOSERS:
-            closer = _CLAUSE_CLOSERS[char]
-            if nested:
-                if nested.pop() != closer:
-                    return None
-            elif expected and expected[0] == closer:
-                if len(expected) == len(closers):
-                    token_end = index
-                expected.pop(0)
-                if not expected:
-                    status = _unwrapped(
-                        _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS)
-                    )
-                    if len(status) == 3 and all(char.isdecimal() for char in status):
-                        return index + 1, status
-                    return None
-            else:
+        closer = _CLAUSE_CLOSERS.get(char)
+        if len(expected) < outer and char not in _CLAUSE_SPACES and closer != expected[0]:
+            # Other text between the clause
+            # closers states no clause: only
+            # spacing may sit between them.
+            return None
+        if nested and closer is not None and nested[-1] == closer:
+            nested.pop()
+        elif not nested and expected and closer == expected[0]:
+            if len(expected) == outer:
+                token_end = index
+            expected.pop(0)
+            if not expected:
+                status = _unwrapped(
+                    _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS)
+                )
+                if len(status) == 3 and all(char.isdecimal() for char in status):
+                    return index + 1, status
                 return None
+        elif char in _CLAUSE_PAIRS:
+            nested.append(_CLAUSE_PAIRS[char])
+        elif closer is not None:
+            return None
         index += 1
     return None
 
@@ -1161,16 +1220,29 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     # it is a path or the return does not
     # sit between two word characters.
     text = re.sub(
-        r"\r(?=[ \t]*/[^\s\r\n]*[ \t]+[(\uff08])"
-        r"|(?<![^\W_])\r(?=[ \t]*[^\s\r\n]+[ \t]+[(\uff08])",
+        r"\r(?=[ \t]*/[^\s\r\n]*[ \t]+"
+        r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\uff3b\uff5b\uff1c\uff02\uff07\uff40])"
+        r"|(?<![^\W_])\r(?=[ \t]*[^\s\r\n]+[ \t]+"
+        r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\uff3b\uff5b\uff1c\uff02\uff07\uff40])",
         "\n",
         text,
     )
     text = re.sub(
-        r"(?<=[)\]])[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]", "\n", text
+        r"(?<=[)\]}>'\"`\u2019\u201d\u00bb\uff09\uff3d\uff5d\uff1e\uff02\uff07\uff40])"
+        r"[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]",
+        "\n",
+        text,
     )
+    # The clause is respelled before and
+    # after Unicode spaces inside a word are
+    # removed: a tab or Unicode space stated
+    # as the clause separator states the
+    # separator, while one inside the status
+    # word or the count states nothing.
     text = _plain_status_clause(
-        _unicode_space_inside_word(_without_invisible(text))
+        _unicode_space_inside_word(
+            _plain_status_clause(_without_invisible(text))
+        )
     )
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
@@ -1438,7 +1510,9 @@ def detect_import_format(text: str) -> str:
     joined = _plain_word(
         _plain_status_clause(
             _unicode_space_inside_word(
-                _without_invisible(_without_bom(_without_ansi(text)))
+                _plain_status_clause(
+                    _without_invisible(_without_bom(_without_ansi(text)))
+                )
             )
         )
     ).lower()
