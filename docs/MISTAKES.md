@@ -12193,3 +12193,64 @@ invents no finding. Pinned by
 
 Rule: where a stated line sits on its line
 never decides whether its finding exists.
+
+## 2026-12-19 — Invisible characters inside JSON keys and values dropped or buried findings
+
+A zero-width or format character copied
+inside a JSON key or string value split it
+into a spelling no parser recognised: a
+results, vulnerabilities or msg key dropped
+the finding whole, a status or severity key
+or value buried it at info, the evidence
+carried the character as if stated, and
+auto-detection lost the template-id route,
+while the same output without the character
+kept every finding at its stated severity.
+The escaped spelling, which only appears
+once the JSON is decoded, failed the same
+way.
+
+- Rejected: zero findings for a results key
+  carrying the character, info severity for
+  a status stated "2<zwsp>00" and a severity
+  stated "hi<zwsp>gh", and no route for a
+  template-id key carrying it.
+- Corrected: format characters state
+  nothing wherever they sit, in keys, values
+  and the punctuation between them, literal
+  or escaped, in the named and auto spellings
+  alike, while garbage, empty and log-buried
+  spellings still invent nothing. Pinned by
+  `test_invisible_inside_json_keys_and_values_keeps_findings`.
+
+Rule: a character that states nothing never
+decides whether a stated finding exists, or
+at what severity.
+
+## 2026-12-19 — Invisible characters inside gobuster and sqlmap words dropped findings
+
+A zero-width or format character copied
+inside the gobuster status word matched
+nothing, inside the path it was carried
+into the evidence, and inside the sqlmap
+vulnerable, injection and back-end phrases
+it lost the stated finding whole, while
+both plain spellings were kept;
+auto-detection routed both spellings away
+as well.
+
+- Rejected: no finding for
+  "/admin (sta<zwsp>tus: 200)", for a
+  parameter stated "is vul<zwsp>nerable",
+  and for "back-end DB<zwsp>MS: MySQL".
+- Corrected: the character is removed
+  before either text spelling is read, so
+  the stated path, status and phrases read
+  exactly as plain, in the named and auto
+  spellings alike, while garbage and
+  log-buried spellings still invent no
+  finding. Pinned by
+  `test_invisible_inside_gobuster_and_sqlmap_words_keeps_findings`.
+
+Rule: a character that states nothing never
+splits a stated word into no word at all.

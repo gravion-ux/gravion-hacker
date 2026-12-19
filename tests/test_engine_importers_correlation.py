@@ -374,6 +374,126 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(import_output(spelling, "gobuster"), [], repr(spelling))
             self.assertEqual(import_output(spelling, "nikto"), [], repr(spelling))
 
+    def test_invisible_inside_json_keys_and_values_keeps_findings(self):
+        # A zero-width or format character copied
+        # inside a JSON key or string value split
+        # it into a spelling no parser recognised:
+        # a results or msg key dropped the finding
+        # whole, a status or severity key or value
+        # buried it at info, and auto-detection
+        # lost the template-id route, while the
+        # same output without the character kept
+        # every finding at its stated severity.
+        zwsp = "\u200b"
+        fmt = "\u2060"
+        ffuf = (
+            '{"res' + zwsp + 'ults":[{"ur' + zwsp + 'l":"/ad' + zwsp
+            + 'min","sta' + zwsp + 'tus":"2' + zwsp + '00","length":10}]}'
+        )
+        # The escaped spelling only appears once
+        # the JSON is decoded, and reads the same.
+        escaped = (
+            r'{"results":[{"url":"/admin",'
+            r'"sta\u200btus":"2\u200b00","length":10}]}'
+        )
+        for spelling in (ffuf, escaped):
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, spelling),
+                )
+        nuclei = (
+            '{"template' + zwsp + '-id":"exposed-panel","info":'
+            '{"name":"Panel","seve' + fmt + 'rity":"hi' + zwsp
+            + 'gh"},"matched-at":"https://lab.example/admin"}'
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Panel", "high",
+                  "exposed-panel https://lab.example/admin")],
+                chosen,
+            )
+        nikto = (
+            '{"vulner' + zwsp + 'abilities":[{"ms' + zwsp
+            + 'g":"Real issue","url":"/x","severity":"hi'
+            + zwsp + 'gh"}]}'
+        )
+        findings = import_output(nikto, "nikto")
+        self.assertEqual(
+            [(f.title, f.severity, f.evidence) for f in findings],
+            [("Real issue", "high", "/x")],
+        )
+        # Garbage, empty and log-buried spellings
+        # carrying the character invent nothing.
+        for tool in ("ffuf", "nuclei", "nikto"):
+            for spelling in ("", zwsp, "gar" + zwsp + "bage",
+                             "log line " + ffuf, "log line " + nuclei):
+                self.assertEqual(
+                    import_output(spelling, tool), [], (tool, spelling)
+                )
+        self.assertEqual(
+            import_output('{"res' + zwsp + 'ults":[]}', "ffuf"), []
+        )
+
+    def test_invisible_inside_gobuster_and_sqlmap_words_keeps_findings(self):
+        # A zero-width or format character copied
+        # inside the gobuster status word matched
+        # nothing, and inside the sqlmap phrases
+        # lost the stated finding, while both
+        # plain spellings were kept; auto-detection
+        # routed both spellings away as well.
+        zwsp = "\u200b"
+        fmt = "\u2060"
+        shy = "\u00ad"
+        gobuster = "/ad" + zwsp + "min (st" + fmt + "at" + shy + "us: 200)"
+        for chosen in ("gobuster", "auto"):
+            findings = import_output(gobuster, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered path returned HTTP 200",
+                  "medium", "/admin status=200")],
+                chosen,
+            )
+        sqlmap = (
+            "sql" + zwsp + "map output\n"
+            "Parameter 'id' is vul" + zwsp + "nerable\n"
+            "back-end DB" + zwsp + "MS: MySQL"
+        )
+        for chosen in ("sqlmap", "auto"):
+            findings = import_output(sqlmap, chosen)
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("high", "Parameter 'id' is vulnerable"),
+                 ("info", "back-end DBMS: MySQL")],
+                chosen,
+            )
+        injection = import_output(
+            "possible SQL inj" + zwsp + "ection found", "sqlmap"
+        )
+        self.assertEqual([f.severity for f in injection], ["medium"])
+        # Garbage and log-buried spellings carrying
+        # the character invent no finding.
+        self.assertEqual(
+            import_output("gar" + zwsp + "bage (sta" + zwsp + "tus: abc)",
+                          "gobuster"),
+            [],
+        )
+        self.assertEqual(
+            import_output("log /admin (sta" + zwsp + "tus: 200)",
+                          "gobuster"),
+            [],
+        )
+        self.assertEqual(
+            import_output("nothing vul" + zwsp + "nerable-ish", "sqlmap"),
+            [],
+        )
+        self.assertEqual(import_output(zwsp, "sqlmap"), [])
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

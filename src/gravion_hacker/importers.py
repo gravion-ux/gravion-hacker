@@ -129,6 +129,51 @@ def _is_separator(char: str) -> bool:
     return char.isspace() or char in _INVISIBLE
 
 
+def _without_invisible(text: str) -> str:
+    # The same characters copied inside a word
+    # state nothing either: left in place they
+    # split a JSON key, a status or severity
+    # value, the gobuster status word and the
+    # sqlmap phrases into spellings no parser
+    # recognised, dropping or burying the
+    # finding they sat inside.
+    return "".join(char for char in text if char not in _INVISIBLE)
+
+
+def _clean_json(value: object) -> object:
+    # A format character escaped in the file
+    # only appears once the JSON is decoded, in
+    # a key or a string value, so decoded
+    # documents are cleaned the same way the
+    # literal spelling is before parsing.
+    # Walked with a stack, not recursion, so a
+    # deeply nested document the parser accepted
+    # is cleaned, not crashed on.
+    if isinstance(value, str):
+        return _without_invisible(value)
+    if not isinstance(value, (list, dict)):
+        return value
+    root: object = [] if isinstance(value, list) else {}
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        items = enumerate(source) if isinstance(source, list) else source.items()
+        for key, item in items:
+            if isinstance(item, (list, dict)):
+                child: object = [] if isinstance(item, list) else {}
+            elif isinstance(item, str):
+                child = _without_invisible(item)
+            else:
+                child = item
+            if isinstance(target, list):
+                target.append(child)
+            else:
+                target[_without_invisible(str(key))] = child
+            if isinstance(item, (list, dict)):
+                stack.append((item, child))
+    return root
+
+
 def _without_bom(text: str) -> str:
     # A UTF-8 byte-order mark is an encoding
     # artifact of the saved file, not content,
@@ -171,7 +216,13 @@ def _json_documents(text: str) -> list:
     # right after the previous document, so
     # garbage lines stay unjudged and no row is
     # invented from inside one.
-    text = _without_bom(text)
+    # Literal format characters anywhere in
+    # the file, inside a key, a value or the
+    # punctuation between them, state nothing
+    # and are removed before parsing; a log
+    # line burying a document stays a log line,
+    # so no row is invented from inside one.
+    text = _without_invisible(_without_bom(text))
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
         try:
@@ -179,7 +230,7 @@ def _json_documents(text: str) -> list:
         except ValueError:
             data = None
         if isinstance(data, (list, dict)):
-            return [data]
+            return [_clean_json(data)]
     documents: list = []
     decoder = json.JSONDecoder()
     pos = 0
@@ -210,7 +261,7 @@ def _json_documents(text: str) -> list:
                     break
                 pos = newline + 1
                 continue
-            documents.append(data)
+            documents.append(_clean_json(data))
             continue
         newline = text.find("\n", pos)
         if newline == -1:
@@ -287,6 +338,12 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 
 def parse_gobuster_text(text: str) -> list[Finding]:
+    # A format character copied inside the
+    # status word, or inside the path itself,
+    # states nothing: left in place the line
+    # matched nothing, or the character was
+    # carried into the evidence.
+    text = _without_invisible(text)
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
     # non-breaking space or a zero-width
@@ -380,6 +437,11 @@ def parse_nikto(text: str) -> list[Finding]:
 
 
 def parse_sqlmap_text(text: str) -> list[Finding]:
+    # A format character copied inside the
+    # vulnerable, injection or back-end phrase
+    # states nothing: left in place no phrase
+    # matched and the stated finding was lost.
+    text = _without_invisible(text)
     findings: list[Finding] = []
     lower = text.lower()
     if "is vulnerable" in lower or "sql injection" in lower:
@@ -414,7 +476,11 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
 
 
 def detect_import_format(text: str) -> str:
-    text = _without_bom(text)
+    # Routing reads the same cleaned spelling
+    # the parsers do, so a format character
+    # inside template-id, the status word or
+    # the tool name routes by what is stated.
+    text = _without_invisible(_without_bom(text))
     if '"template-id"' in text or '"matched-at"' in text:
         return "nuclei"
     # A results document beside log lines, or
