@@ -12388,3 +12388,91 @@ the same way.
 Rule: which space was copied inside a word
 never decides whether a stated finding
 exists.
+
+## 2026-12-19 — Tag, letter-mark, operator and joiner characters inside words dropped findings
+
+A tag character, the Arabic letter mark,
+an invisible operator or the combining
+grapheme joiner copied inside a JSON key
+or token value, the gobuster status word
+or the sqlmap phrases split it into a
+spelling no parser recognised: a results,
+vulnerabilities or template-id key dropped
+or misrouted the finding, a status or
+severity key or value buried it at info,
+one between JSON tokens broke the document
+whole, and the text phrases matched
+nothing, while the zero-width and plain
+spellings were kept at their stated
+severity. Inside the Target or Start Time
+wording of a Nikto text row it hid the
+banner row from the guard that keeps
+banners out of the findings, so the banner
+was reported as a finding. The escaped
+spelling, which only appears once the
+JSON is decoded, failed the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated
+  "hi<tag>gh", and findings titled
+  "Tar<tag>get IP: 192.0.2.1" and
+  "Start<operator> Time: now".
+- Corrected: a character that states
+  nothing states nothing wherever it sits,
+  in the named and auto spellings alike,
+  while garbage, empty and log-buried
+  spellings still invent nothing. Pinned by
+  `test_tag_alm_invisible_operators_and_cgj_inside_words`.
+
+Rule: which invisible character was copied
+inside a word never decides whether a
+stated finding exists.
+
+## 2026-12-19 — Line separators inside words dropped findings
+
+A line or paragraph separator or the next
+line character copied inside a JSON key
+or token value, the gobuster status word
+or the sqlmap phrases split it into a
+spelling no parser recognised: a results,
+vulnerabilities or template-id key dropped
+or misrouted the finding, a status or
+severity key or value buried it at info,
+one between JSON tokens broke the document
+whole, and the text phrases matched
+nothing, while the other Unicode space
+and plain spellings were kept at their
+stated severity. Inside a Nikto text row
+it cut the row into a fragment title, and
+inside the Target or Start Time wording
+the fragment hid the banner row from the
+guard that keeps banners out of the
+findings, so the banner was reported as a
+finding. The escaped spelling, which only
+appears once the JSON is decoded, failed
+the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated
+  "hi<line-separator>gh", and fragment
+  findings titled "Server", "Tar" and
+  "Start".
+- Corrected: every line separator is read
+  as the other Unicode spaces already
+  were — removed from a key, token or
+  stated word it split, kept as the
+  separator it states between words or
+  tokens, and ending the row it follows
+  between rows — in the named and auto
+  spellings alike, while garbage, empty
+  and log-buried spellings still invent
+  nothing. Pinned by
+  `test_line_separators_inside_words_keep_findings`.
+
+Rule: a line separator stated inside a
+word never decides whether a stated
+finding exists.

@@ -133,11 +133,20 @@ _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060\u00ad\u180e"
 # it looks like, exactly as a non-breaking
 # space was already read. Reading only the
 # non-breaking spelling dropped or buried
-# every finding carrying any other one.
+# every finding carrying any other one. The
+# line and paragraph separators and the next
+# line character read the same way inside a
+# word or between words: left out, each split
+# a key, a status word and the sqlmap phrases
+# like any other space, and split a Nikto
+# text row into a fragment title that hid the
+# banner wording from its guard.
 _UNICODE_SPACES = (
     "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
     "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+    "\u0085\u2028\u2029"
 )
+
 
 
 def _without_unicode_spaces(text: str) -> str:
@@ -159,13 +168,20 @@ def _is_invisible(char: str) -> bool:
     # gobuster status word and the sqlmap
     # phrases into spellings no parser
     # recognised, exactly as a zero-width
-    # character did.
+    # character did. Tag characters, the
+    # Arabic letter mark, the invisible
+    # operators and the combining grapheme
+    # joiner state nothing the same way, and
+    # hid a Nikto banner row from its guard.
     return (
         char in _INVISIBLE
-        or char in "\u200e\u200f"
+        or char in "\u034f\u061c\u200e\u200f"
         or "\u202a" <= char <= "\u202e"
+        or "\u2061" <= char <= "\u2064"
         or "\u2066" <= char <= "\u2069"
         or "\ufe00" <= char <= "\ufe0f"
+        or char == "\U000e0001"
+        or "\U000e0020" <= char <= "\U000e007f"
         or "\U000e0100" <= char <= "\U000e01ef"
     )
 
@@ -482,7 +498,13 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     # character was carried into the evidence.
     # A Unicode space separating the path from
     # the status parenthesis still separates
-    # them.
+    # them. A line separator after a complete
+    # status parenthesis ends that row, so the
+    # path stated after it is its own row and
+    # not part of the path before it.
+    text = re.sub(
+        r"(?<=[)\]])[\u0085\u2028\u2029]", "\n", text
+    )
     text = _unicode_space_inside_word(_without_invisible(text))
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
@@ -564,8 +586,17 @@ def parse_nikto(text: str) -> list[Finding]:
             )
     if findings:
         return findings
+    # A line separator ahead of the next row
+    # marker ends the row before it, exactly
+    # as a newline does; one inside a row is
+    # read with the row below, so the banner
+    # guard judges the whole stated row and
+    # not the fragment before the separator.
+    text = re.sub(
+        r"[\u0085\u2028\u2029](?=[ \t]*\+)", "\n", text
+    )
     findings = []
-    for line in text.splitlines():
+    for line in re.split(r"\r\n|[\r\n\v\f\x1c\x1d\x1e]", text):
         # Padding ahead of the marker, zero-width
         # characters included, is not content: a
         # padded text row states the same finding
@@ -653,8 +684,18 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # matched and the stated finding was lost.
     # A Unicode space copied inside a word of
     # the phrase, or separating its words, lost
-    # it the same way.
+    # it the same way. A line separator ahead
+    # of the next stated line ends the line
+    # before it; one inside a phrase is read
+    # with the phrase, so the evidence states
+    # the whole line and not a fragment of it.
     text = _without_invisible(text)
+    text = re.sub(
+        r"[\u0085\u2028\u2029](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
+        "\n",
+        text,
+    )
+    lines = re.split(r"\r\n|[\r\n\v\f\x1c\x1d\x1e]", text)
     findings: list[Finding] = []
     vulnerable = bool(_SQLMAP_VULNERABLE.search(text))
     if vulnerable or _SQLMAP_INJECTION.search(text):
@@ -662,7 +703,7 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
         severity = "high" if vulnerable else "medium"
         evidence_lines = [
             _sqlmap_evidence(line)
-            for line in text.splitlines()
+            for line in lines
             if "vulnerable" in _without_unicode_spaces(line.lower())
             or "parameter" in line.lower()
         ]
@@ -678,7 +719,7 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
         )
     if _SQLMAP_DBMS.search(text):
         line = next(
-            (_sqlmap_evidence(item) for item in text.splitlines() if _SQLMAP_DBMS.search(item)),
+            (_sqlmap_evidence(item) for item in lines if _SQLMAP_DBMS.search(item)),
             "",
         )
         findings.append(
