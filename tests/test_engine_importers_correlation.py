@@ -2544,6 +2544,220 @@ class ImporterTests(unittest.TestCase):
             [],
         )
 
+    def test_carriage_return_progress_line_keeps_findings(self):
+        # A progress line ends at its carriage
+        # return, so the row or document stated
+        # after one starts its own line, exactly
+        # as after a newline. Reading the return
+        # as a space buried a gobuster row inside
+        # the progress line and dropped every
+        # ffuf, nuclei and Nikto finding in a
+        # document stated after one, while the
+        # same spellings after a newline were
+        # kept at their stated severity.
+        gobuster = (
+            "Progress: 10/100\rProgress: 50/100\r"
+            "/admin (Status: 200)\n"
+        )
+        for chosen in ("gobuster", "auto"):
+            findings = import_output(gobuster, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Discovered path returned HTTP 200",
+                  "medium", "/admin status=200")],
+                chosen,
+            )
+        ffuf = (
+            'Progress: 1/2\r{"results":[{"url":"/admin",'
+            '"status":200,"length":10}]}\n'
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Discovered route returned HTTP 200",
+                  "medium", "/admin status=200 length=10")],
+                chosen,
+            )
+        nuclei = (
+            'progress\r{"template-id":"exposed-panel",'
+            '"info":{"name":"Panel","severity":"high"},'
+            '"matched-at":"https://lab.example/admin"}'
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Panel", "high",
+                  "exposed-panel https://lab.example/admin")],
+                chosen,
+            )
+        nikto = (
+            'progress\r{"vulnerabilities":[{"msg":"Real issue",'
+            '"url":"/x","severity":"high"}]}'
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(nikto, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Real issue", "high", "/x")],
+                chosen,
+            )
+        # A return inside a word still states
+        # nothing, and a carriage-return line
+        # ending still ends its row.
+        findings = import_output(
+            "/ad\rmin (Status: 200)", "gobuster"
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200")],
+        )
+        findings = import_output(
+            "/admin (Sta\rtus: 200)", "gobuster"
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200")],
+        )
+        findings = import_output(
+            "Progress: 10\r\n/admin (Status: 200)\r\n",
+            "gobuster",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200")],
+        )
+        # Garbage, empty, log-buried, squashed
+        # and banner spellings invent no finding:
+        # a row or document buried after a space
+        # on the same line stays buried.
+        self.assertEqual(
+            import_output("Progress: 10/100\rhello", "auto"), []
+        )
+        self.assertEqual(import_output("\r", "auto"), [])
+        self.assertEqual(
+            import_output(
+                "log /admin (Status: 200)", "gobuster"
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output(
+                'log {"results":[{"url":"/admin",'
+                '"status":200}]}',
+                "ffuf",
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output(
+                "Parameter: id isvulnerable", "sqlmap"
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output(
+                "progress\r+ Target IP: 192.0.2.1", "nikto"
+            ),
+            [],
+        )
+
+    def test_ligature_letters_in_keys_keep_findings(self):
+        # A ligature letter copied into a judged
+        # word states the letters it joins:
+        # left in place a findings key dropped
+        # the Nikto finding whole and a status
+        # key or status word buried or dropped
+        # the route, while the plain spelling
+        # was kept at its stated severity. Free
+        # text and paths state what they stated
+        # and stay as stated.
+        nikto = (
+            '{"\ufb01ndings":[{"msg":"\ufb01le issue",'
+            '"url":"/x","severity":"high"}]}'
+        )
+        escaped = (
+            r'{"\ufb01ndings":[{"msg":"Real issue",'
+            r'"url":"/x","severity":"high"}]}'
+        )
+        for spelling, title in (
+            (nikto, "\ufb01le issue"),
+            (escaped, "Real issue"),
+        ):
+            for chosen in ("nikto", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [(title, "high", "/x")],
+                    (chosen, repr(spelling)),
+                )
+        ffuf = (
+            '{"results":[{"url":"/admin",'
+            '"\ufb06atus":200,"length":10}]}'
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Discovered route returned HTTP 200",
+                  "medium", "/admin status=200 length=10")],
+                chosen,
+            )
+        for chosen in ("gobuster", "auto"):
+            findings = import_output(
+                "/\ufb01le (\ufb06atus: 200)", chosen
+            )
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("medium", "/\ufb01le status=200")],
+                chosen,
+            )
+        # Garbage, empty, log-buried, squashed
+        # and banner spellings invent no
+        # finding, a superscript digit states no
+        # count, and a symbol whose plain form
+        # spells a word states no severity.
+        self.assertEqual(
+            import_output("\ufb01le hello", "auto"), []
+        )
+        self.assertEqual(
+            import_output('{"\ufb01ndings":[]}', "nikto"), []
+        )
+        self.assertEqual(
+            import_output("log " + nikto, "nikto"), []
+        )
+        self.assertEqual(
+            import_output(
+                "Parameter: id isvulnerable", "sqlmap"
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output("+ Target IP: 192.0.2.1", "nikto"),
+            [],
+        )
+        superscript = import_output(
+            '{"results":[{"url":"/a","status":"\u00b2\u2070\u2070"}]}',
+            "ffuf",
+        )
+        self.assertEqual(
+            (superscript[0].title, superscript[0].severity),
+            ("Discovered route returned HTTP", "info"),
+        )
+        symbol = import_output(
+            '{"template-id":"t","info":{"name":"X",'
+            '"severity":"\u2122"}}',
+            "nuclei",
+        )
+        self.assertEqual(symbol[0].severity, "info")
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

@@ -39,11 +39,22 @@ def _plain_letters(text: str) -> str:
     # is one ASCII letter is respelled, so a
     # superscript or circled digit, which
     # states no count, is never respelled
-    # into one.
+    # into one. A ligature letter states the
+    # letters it joins the same way: copied
+    # into a findings or status key it matched
+    # nothing and dropped or buried the
+    # finding, while the plain spelling was
+    # kept. Only a letter respells to several
+    # letters, so a symbol or numeral whose
+    # plain form spells a word is never
+    # respelled into one.
     chars: list[str] = []
     for char in text:
         plain = unicodedata.normalize("NFKC", char)
-        if len(plain) == 1 and plain.isascii() and plain.isalpha():
+        if plain.isascii() and plain.isalpha() and (
+            len(plain) == 1
+            or unicodedata.category(char).startswith("L")
+        ):
             chars.append(plain)
         else:
             chars.append(char)
@@ -492,6 +503,16 @@ def _unicode_space_outside_strings(text: str) -> str:
         elif char in ('"', "\uff02"):
             quote = char
             chars.append('"')
+        elif char == "\r":
+            # A carriage return ending a progress
+            # line starts the document stated
+            # after it on its own line, exactly as
+            # a newline does; respelling it as a
+            # space buried that document inside
+            # the progress line and dropped every
+            # finding in it. Between tokens it is
+            # whitespace the grammar already reads.
+            chars.append(char)
         elif char in _UNICODE_SPACES:
             chars.append(" ")
         else:
@@ -656,18 +677,27 @@ def _json_documents(text: str) -> list:
                 # and the plain ValueError a number
                 # too long to convert raises: either
                 # way this line is unparseable
-                # input, not a crash.
-                newline = text.find("\n", pos)
-                if newline == -1:
+                # input, not a crash. A carriage
+                # return ends the unparseable line
+                # the same way a newline does, so a
+                # document stated after a progress
+                # line is still judged on its own.
+                line_end = re.search(r"[\r\n]", text[pos:])
+                if line_end is None:
                     break
-                pos = newline + 1
+                pos += line_end.end()
                 continue
             documents.append(_clean_json(data))
             continue
-        newline = text.find("\n", pos)
-        if newline == -1:
+        # A progress line ends at its carriage
+        # return: the document stated after it
+        # sits on its own line, while one buried
+        # after a space on the same line stays
+        # buried and invents nothing.
+        line_end = re.search(r"[\r\n]", text[pos:])
+        if line_end is None:
             break
-        pos = newline + 1
+        pos += line_end.end()
     return documents
 
 
@@ -769,6 +799,27 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     # path stated after it is its own row and
     # not part of the path before it.
     text = _without_ansi(text)
+    # A progress line ends at its carriage
+    # return, so a discovered path stated
+    # after one starts its own row, exactly
+    # as after a newline; reading the return
+    # as a space inside the progress line
+    # dropped that row whole, while the same
+    # row after a newline was kept. A return
+    # inside a word states nothing and is
+    # left for the reading below, and a row
+    # buried after a space on a log line
+    # stays buried. A return inside a path
+    # is inside a word the same way, so a
+    # following token only starts a row when
+    # it is a path or the return does not
+    # sit between two word characters.
+    text = re.sub(
+        r"\r(?=[ \t]*/[^\s\r\n]*[ \t]+[(\uff08])"
+        r"|(?<![^\W_])\r(?=[ \t]*[^\s\r\n]+[ \t]+[(\uff08])",
+        "\n",
+        text,
+    )
     text = re.sub(
         r"(?<=[)\]])[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]", "\n", text
     )

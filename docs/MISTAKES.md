@@ -12916,3 +12916,65 @@ stated severity with the banner kept out.
 Rule: an accent copied inside a word
 never decides whether a stated finding
 exists.
+
+## 2026-12-19 — Carriage-return progress line buried findings
+
+A progress line ends at its carriage
+return, so the row or document stated
+after one starts its own line, exactly
+as after a newline. Reading the return
+as a space buried a gobuster row inside
+the progress line and dropped every
+ffuf, nuclei and Nikto finding in a
+document stated after one, while the
+same spellings after a newline were
+kept at their stated severity.
+
+- Rejected: zero findings for a path
+  stated after a progress return, and
+  zero findings for a results, template
+  and vulnerabilities document stated
+  after one.
+- Corrected: a progress return ends its
+  line in the named and auto spellings
+  alike, while garbage, empty, log-buried,
+  squashed and banner spellings still
+  invent nothing and a return inside a
+  word still states nothing. Pinned by
+  `test_carriage_return_progress_line_keeps_findings`.
+
+Rule: how a progress line ended never
+decides whether a stated finding exists.
+
+## 2026-12-19 — Ligature letters in keys dropped findings
+
+A ligature letter copied into a judged
+word states the letters it joins: left
+in place a findings key dropped the
+Nikto finding whole and a status key
+or status word buried or dropped the
+route, while the plain spelling was
+kept at its stated severity. The same
+spelling in free text and paths is
+stated text and was already kept
+exactly as stated.
+
+- Rejected: zero findings for a findings
+  key carrying the fi ligature, and info
+  severity or zero findings for a status
+  stated with the st ligature.
+- Corrected: a ligature letter states
+  the letters it joins wherever a word
+  is judged, in the named and auto
+  spellings alike, while garbage, empty,
+  log-buried, squashed and banner
+  spellings still invent nothing, free
+  text and paths stay as stated, and a
+  superscript digit or a symbol spelling
+  a word is never respelled into a count
+  or a severity. Pinned by
+  `test_ligature_letters_in_keys_keep_findings`.
+
+Rule: which joined spelling a stated
+word was copied in never decides
+whether the finding exists.
