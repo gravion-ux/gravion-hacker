@@ -152,35 +152,51 @@ _SEVERITY_MAP = {
 }
 
 
-def _severity(value: object, default: str = "info") -> str:
-    # A severity is one stated word: a format
-    # character or Unicode space copied inside
-    # it states nothing and never buries the
-    # finding at the default severity. The
-    # same word stated parenthesised or
-    # bracketed -- "(high)", "[critical]" --
-    # states that severity too: left wrapped
-    # it matched nothing and the finding was
-    # buried at the default, while the plain
-    # spelling was kept at its stated
-    # severity. Only a matching pair wrapping
-    # the whole word is unwrapped, however
-    # many pairs wrap it, so an unbalanced or
-    # mismatched spelling, or a bracketed
-    # word beside other text, states no
-    # severity and keeps the default.
-    cleaned = _plain_word(
-        _without_unicode_spaces(
-            _without_invisible(_without_ansi(str(value or "")))
-        )
-    ).strip()
-    pairs = {"(": ")", "[": "]", "{": "}"}
+def _unwrapped(text: str) -> str:
+    # A judged word or count stated wrapped
+    # in a matching pair -- parenthesised,
+    # bracketed or quoted, "(high)",
+    # "[critical]", "'high'", '"200"' --
+    # states the same word or count: left
+    # wrapped it matched nothing, so the
+    # finding was buried at the default or
+    # dropped whole, while the plain
+    # spelling was kept. Only a matching
+    # pair wrapping the whole token is
+    # unwrapped, however many pairs wrap
+    # it, so an unbalanced or mismatched
+    # spelling, or a wrapped token beside
+    # other text, states nothing extra and
+    # keeps the default.
+    pairs = {
+        "(": ")", "[": "]", "{": "}",
+        "'": "'", '"': '"',
+        "\u2018": "\u2019", "\u201c": "\u201d",
+        "\u00ab": "\u00bb",
+    }
+    cleaned = text.strip()
     while (
         len(cleaned) >= 2
         and cleaned[0] in pairs
         and cleaned[-1] == pairs[cleaned[0]]
     ):
         cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def _severity(value: object, default: str = "info") -> str:
+    # A severity is one stated word: a format
+    # character or Unicode space copied inside
+    # it states nothing and never buries the
+    # finding at the default severity, and a
+    # wrapped spelling states the same word.
+    cleaned = _unwrapped(
+        _plain_word(
+            _without_unicode_spaces(
+                _without_invisible(_without_ansi(str(value or "")))
+            )
+        )
+    )
     return _SEVERITY_MAP.get(cleaned.lower(), default)
 
 
@@ -217,11 +233,13 @@ def _whole_number(value: object) -> str:
         return str(value) if value >= 0 else ""
     if isinstance(value, str):
         digits = _digits(
-            _without_combining_marks(
-                _without_unicode_spaces(
-                    _without_invisible(_without_ansi(value))
+            _unwrapped(
+                _without_combining_marks(
+                    _without_unicode_spaces(
+                        _without_invisible(_without_ansi(value))
+                    )
                 )
-            ).strip()
+            )
         )
         if digits:
             return digits.lstrip("0") or "0"
@@ -242,10 +260,17 @@ def _whole_number(value: object) -> str:
 # stating two digits at once, is no plain
 # count and stays unjudged, and a circled
 # digit in a path or free text states
-# what it stated and is kept.
+# what it stated and is kept. A double-
+# circled digit states its digit the same
+# way: copied into a status it matched no
+# count and dropped or buried the finding
+# the same way, while the double-circled
+# ten stating two digits at once and the
+# negative circled zero stay unjudged.
 _CIRCLED_DIGITS = str.maketrans(
     {"\u24ea": "0"}
     | {chr(0x2460 + offset): str(offset + 1) for offset in range(9)}
+    | {chr(0x24F5 + offset): str(offset + 1) for offset in range(9)}
 )
 
 
@@ -1003,8 +1028,18 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # respelled, so a gobuster path or a log
 # line carrying fullwidth characters states
 # what it stated.
-_PARENTHESISED = re.compile(r"[\uff08(][^\uff08\uff09()]*[\uff09)]")
-_PLAIN_STATUS = re.compile(r"\(\s*status\s*:\s*(\d{3})\s*\)", re.IGNORECASE)
+_PARENTHESISED = re.compile(
+    r"[\uff08(](?:[^\uff08\uff09()]"
+    r"|[\uff08(][^\uff08\uff09()]*[\uff09)])*[\uff09)]"
+)
+_PLAIN_STATUS = re.compile(
+    r"\(\s*status\s*:\s*(?:(\d{3})"
+    r"|\(\s*(\d{3})\s*\)|\[\s*(\d{3})\s*\]|\{\s*(\d{3})\s*\}"
+    r"|'\s*(\d{3})\s*'|\"\s*(\d{3})\s*\""
+    r"|\u2018\s*(\d{3})\s*\u2019|\u201c\s*(\d{3})\s*\u201d"
+    r"|\u00ab\s*(\d{3})\s*\u00bb)\s*\)",
+    re.IGNORECASE,
+)
 
 
 def _plain_status_clause(text: str) -> str:
@@ -1013,11 +1048,18 @@ def _plain_status_clause(text: str) -> str:
         # reads as the plain count inside the
         # clause, exactly as in a judged count
         # field; a circled digit in the path
-        # before it is never respelled.
+        # before it is never respelled. A
+        # status stated wrapped in a matching
+        # pair inside the clause states the
+        # same count the same way, while a
+        # mismatched pair states no count.
         plain = _PLAIN_STATUS.fullmatch(
             _plain_word(match.group(0)).translate(_CIRCLED_DIGITS)
         )
-        return f"(status: {plain.group(1)})" if plain else match.group(0)
+        if not plain:
+            return match.group(0)
+        status = next(group for group in plain.groups() if group)
+        return f"(status: {status})"
 
     return _PARENTHESISED.sub(respell, text)
 

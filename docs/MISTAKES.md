@@ -13222,3 +13222,68 @@ its stated severity.
 Rule: which bracketing spelling a
 stated severity was copied in never
 decides the severity it states.
+
+## 2026-12-19 — Quoted severities and wrapped statuses buried
+
+A severity stated quoted matched no
+severity word and a status stated
+wrapped in parentheses, brackets or
+quotes matched no count, so nuclei and
+Nikto findings were buried at the
+default, the ffuf route was buried at
+info with no status stated and the
+gobuster row dropped whole, while the
+plain spellings were kept.
+
+- Rejected: info and low severity for a
+  quoted high and critical severity,
+  info with no status for a wrapped ffuf
+  status, and zero findings for a
+  gobuster row stating a wrapped status.
+- Corrected: a matching pair wrapping
+  the whole judged token states that
+  word or count, however many pairs wrap
+  it, in the named and auto spellings
+  alike, while garbage, empty,
+  commented-out and log-buried spellings
+  still invent nothing, and an unbalanced
+  or mismatched spelling, an empty pair,
+  an unknown word or a wrapped token
+  beside other text keeps the default.
+  Pinned by
+  `test_quoted_severity_and_wrapped_status_keep_findings`.
+
+Rule: which wrapping spelling a stated
+severity or status was copied in never
+decides whether the finding exists.
+
+## 2026-12-19 — Double-circled-digit statuses dropped or buried
+
+A status stated in double-circled
+digits matched no count, so the
+gobuster row dropped whole and the ffuf
+route was buried at info with no status
+stated, while the plain and circled
+spellings were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stated with a
+  double-circled status, and info
+  severity with no status for the same
+  ffuf route.
+- Corrected: a double-circled digit
+  states the digit it circles in a
+  judged count field, alone or mixed
+  with plain or circled digits, in the
+  named and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and the double-circled ten
+  stating two digits at once or the
+  negative circled zero stays unjudged.
+  Pinned by
+  `test_double_circled_digit_status_keeps_findings`.
+
+Rule: which digit spelling a stated
+status was copied in never decides
+whether the finding exists.
