@@ -27,10 +27,10 @@ _SEVERITY_MAP = {
 
 def _severity(value: object, default: str = "info") -> str:
     # A severity is one stated word: a format
-    # character or non-breaking space copied
-    # inside it states nothing and never buries
-    # the finding at the default severity.
-    cleaned = _without_invisible(str(value or "")).replace("\u00a0", "")
+    # character or Unicode space copied inside
+    # it states nothing and never buries the
+    # finding at the default severity.
+    cleaned = _without_unicode_spaces(_without_invisible(str(value or "")))
     return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
 
 
@@ -66,7 +66,9 @@ def _whole_number(value: object) -> str:
     if isinstance(value, int):
         return str(value) if value >= 0 else ""
     if isinstance(value, str):
-        digits = _digits(_without_invisible(value).replace("\u00a0", "").strip())
+        digits = _digits(
+            _without_unicode_spaces(_without_invisible(value)).strip()
+        )
         if digits:
             return digits.lstrip("0") or "0"
     return ""
@@ -123,6 +125,30 @@ def _aliased_rows(data: dict, keys: tuple[str, ...], bare_keys: set[str]) -> lis
 # whether a stated finding exists.
 _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060\u00ad\u180e"
 
+# The Unicode space separators beside the
+# ordinary space: a non-breaking, em, thin,
+# narrow or ideographic space copied inside a
+# word, a key or a token states nothing, and
+# between words or tokens it is the separator
+# it looks like, exactly as a non-breaking
+# space was already read. Reading only the
+# non-breaking spelling dropped or buried
+# every finding carrying any other one.
+_UNICODE_SPACES = (
+    "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+)
+
+
+def _without_unicode_spaces(text: str) -> str:
+    return "".join(char for char in text if char not in _UNICODE_SPACES)
+
+
+def _unicode_spaces_as_space(text: str) -> str:
+    return "".join(
+        " " if char in _UNICODE_SPACES else char for char in text
+    )
+
 
 def _is_invisible(char: str) -> bool:
     # Direction marks, bidi embeddings,
@@ -165,19 +191,19 @@ def _without_invisible(text: str) -> str:
     return "".join(char for char in text if not _is_invisible(char))
 
 
-def _nbsp_inside_word(text: str) -> str:
-    # A non-breaking space copied inside a
-    # token states nothing either, but between
-    # tokens it is the separator it looks like:
-    # removing every one joined a path to the
-    # status parenthesis stated after it, and
-    # keeping every one split the status word
-    # itself. Inside a word, or against the
-    # punctuation closing it, it is removed;
-    # anywhere else it reads as ordinary space.
+def _unicode_space_inside_word(text: str) -> str:
+    # A Unicode space copied inside a token
+    # states nothing either, but between tokens
+    # it is the separator it looks like: removing
+    # every one joined a path to the status
+    # parenthesis stated after it, and keeping
+    # every one split the status word itself.
+    # Inside a word, or against the punctuation
+    # closing it, it is removed; anywhere else
+    # it reads as ordinary space.
     chars: list[str] = []
     for index, char in enumerate(text):
-        if char != "\u00a0":
+        if char not in _UNICODE_SPACES:
             chars.append(char)
             continue
         before = text[index - 1] if index else ""
@@ -189,9 +215,9 @@ def _nbsp_inside_word(text: str) -> str:
     return "".join(chars)
 
 
-def _nbsp_outside_strings(text: str) -> str:
-    # Between JSON tokens a non-breaking space
-    # is a separator the JSON grammar does not
+def _unicode_space_outside_strings(text: str) -> str:
+    # Between JSON tokens a Unicode space is a
+    # separator the JSON grammar does not
     # accept, so it reads as ordinary space;
     # inside a string it is left for the decoded
     # cleaning, which knows whether the string
@@ -216,7 +242,7 @@ def _nbsp_outside_strings(text: str) -> str:
         elif char == '"':
             in_string = True
             chars.append(char)
-        elif char == "\u00a0":
+        elif char in _UNICODE_SPACES:
             chars.append(" ")
         else:
             chars.append(char)
@@ -224,9 +250,9 @@ def _nbsp_outside_strings(text: str) -> str:
 
 
 # String values stated as free text: a
-# non-breaking space between their words is
-# the space it looks like, while in a key or
-# a token value (a status, severity, route or
+# Unicode space between their words is the
+# space it looks like, while in a key or a
+# token value (a status, severity, route or
 # template name) one copied inside the token
 # states nothing.
 _FREE_TEXT_KEYS = {"name", "msg", "message", "title", "evidence"}
@@ -234,10 +260,10 @@ _FREE_TEXT_KEYS = {"name", "msg", "message", "title", "evidence"}
 
 def _clean_json_string(value: str, key: object = None) -> str:
     cleaned = _without_invisible(value)
-    cleaned_key = _without_invisible(str(key)).replace("\u00a0", "")
+    cleaned_key = _without_unicode_spaces(_without_invisible(str(key)))
     if key is None or cleaned_key in _FREE_TEXT_KEYS:
-        return cleaned.replace("\u00a0", " ")
-    return cleaned.replace("\u00a0", "")
+        return _unicode_spaces_as_space(cleaned)
+    return _without_unicode_spaces(cleaned)
 
 
 def _clean_json(value: object) -> object:
@@ -246,9 +272,9 @@ def _clean_json(value: object) -> object:
     # a key or a string value, so decoded
     # documents are cleaned the same way the
     # literal spelling is before parsing. A
-    # non-breaking space is judged by where it
-    # sits: removed from a key or token value
-    # it split, kept as the space it states in
+    # Unicode space is judged by where it sits:
+    # removed from a key or token value it
+    # split, kept as the space it states in
     # free text.
     # Walked with a stack, not recursion, so a
     # deeply nested document the parser accepted
@@ -272,7 +298,10 @@ def _clean_json(value: object) -> object:
             if isinstance(target, list):
                 target.append(child)
             else:
-                target[_without_invisible(str(key)).replace("\u00a0", "")] = child
+                clean_key = _without_unicode_spaces(
+                    _without_invisible(str(key))
+                )
+                target[clean_key] = child
             if isinstance(item, (list, dict)):
                 stack.append((item, child))
     return root
@@ -324,11 +353,13 @@ def _json_documents(text: str) -> list:
     # the file, inside a key, a value or the
     # punctuation between them, state nothing
     # and are removed before parsing, and a
-    # non-breaking space between tokens reads
-    # as the separator it is; a log line
+    # Unicode space between tokens reads as
+    # the separator it is; a log line
     # burying a document stays a log line, so
     # no row is invented from inside one.
-    text = _nbsp_outside_strings(_without_invisible(_without_bom(text)))
+    text = _unicode_space_outside_strings(
+        _without_invisible(_without_bom(text))
+    )
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
         try:
@@ -345,7 +376,7 @@ def _json_documents(text: str) -> list:
         if _is_separator(char):
             # A merged file can carry the next
             # file's byte-order mark between rows,
-            # and a non-breaking or zero-width
+            # and a Unicode-space or zero-width
             # separator between concatenated
             # documents or ahead of a JSONL row
             # separates them the same way; reading
@@ -444,18 +475,18 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 
 def parse_gobuster_text(text: str) -> list[Finding]:
-    # A format character or non-breaking space
+    # A format character or Unicode space
     # copied inside the status word, or inside
     # the path itself, states nothing: left in
     # place the line matched nothing, or the
     # character was carried into the evidence.
-    # A non-breaking space separating the path
-    # from the status parenthesis still
-    # separates them.
-    text = _nbsp_inside_word(_without_invisible(text))
+    # A Unicode space separating the path from
+    # the status parenthesis still separates
+    # them.
+    text = _unicode_space_inside_word(_without_invisible(text))
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
-    # non-breaking space or a zero-width
+    # Unicode space or a zero-width
     # character states the same discovered path
     # as the flush-left line; anchoring the path
     # at the line start dropped the padded line
@@ -538,15 +569,30 @@ def parse_nikto(text: str) -> list[Finding]:
         # Padding ahead of the marker, zero-width
         # characters included, is not content: a
         # padded text row states the same finding
-        # as the flush-left row.
+        # as the flush-left row. A Unicode space
+        # separating the title's words reads as
+        # the space it states, and the banner
+        # guard judges the joined spelling too:
+        # one copied inside the Target or Start
+        # Time wording hid the banner row from
+        # the guard, so the banner was reported
+        # as a finding while the plain spelling
+        # was kept out.
         clean = line.strip().lstrip(_INVISIBLE).strip()
-        if clean.startswith("+") and len(clean) > 3 and "Target" not in clean and "Start Time" not in clean:
+        spaced = _unicode_spaces_as_space(clean)
+        joined = _without_unicode_spaces(clean)
+        banner = (
+            "Target" in joined
+            or "Start Time" in joined
+            or "StartTime" in joined
+        )
+        if spaced.startswith("+") and len(spaced) > 3 and not banner:
             findings.append(
                 _finding(
                     "nikto",
-                    clean[1:].strip(),
+                    spaced[1:].strip(),
                     "low",
-                    clean,
+                    spaced,
                     "Validate manually in scope and apply the vendor/configuration fix.",
                     0.5,
                 )
@@ -555,19 +601,20 @@ def parse_nikto(text: str) -> list[Finding]:
 
 
 def _flexible_word(word: str) -> str:
-    # A non-breaking space copied inside a
-    # stated word states nothing, so the word
-    # is matched with one allowed between any
-    # two of its letters; an ordinary space
-    # inside it is a different spelling and
-    # stays unjudged, exactly as before.
-    return "\u00a0?".join(re.escape(char) for char in word)
+    # A Unicode space copied inside a stated
+    # word states nothing, so the word is
+    # matched with one allowed between any two
+    # of its letters; an ordinary space inside
+    # it is a different spelling and stays
+    # unjudged, exactly as before.
+    gap = "[" + _UNICODE_SPACES + "]?"
+    return gap.join(re.escape(char) for char in word)
 
 
 # The stated phrases, each word allowed to
-# carry a copied non-breaking space inside it
-# and the words separated by ordinary or
-# non-breaking space alike. The separator is
+# carry a copied Unicode space inside it and
+# the words separated by ordinary or Unicode
+# space alike. The separator is
 # still required, so a squashed spelling the
 # output never stated invents no finding.
 _SQLMAP_VULNERABLE = re.compile(
@@ -577,7 +624,8 @@ _SQLMAP_INJECTION = re.compile(
     r"\bsql[^\S\n]+" + _flexible_word("injection") + r"\b", re.IGNORECASE
 )
 _SQLMAP_DBMS = re.compile(
-    _flexible_word("back") + r"\u00a0?-\u00a0?" + _flexible_word("end")
+    _flexible_word("back") + "[" + _UNICODE_SPACES + "]?-"
+    + "[" + _UNICODE_SPACES + "]?" + _flexible_word("end")
     + r"[^\S\n]+" + _flexible_word("dbms") + r"\b",
     re.IGNORECASE,
 )
@@ -586,16 +634,16 @@ _SQLMAP_DBMS = re.compile(
 def _sqlmap_evidence(line: str) -> str:
     # Evidence reads as the plain spelling
     # states it: the copied character leaves
-    # the phrase it split, and a non-breaking
-    # space separating words reads as space.
+    # the phrase it split, and a Unicode space
+    # separating words reads as space.
     def respell(match: re.Match, split: int) -> str:
-        stated = match.group(0).replace("\u00a0", "")
+        stated = _without_unicode_spaces(match.group(0))
         return stated[:split].rstrip() + " " + stated[split:].lstrip()
 
     line = _SQLMAP_VULNERABLE.sub(lambda match: respell(match, 2), line)
     line = _SQLMAP_INJECTION.sub(lambda match: respell(match, 3), line)
     line = _SQLMAP_DBMS.sub(lambda match: respell(match, -4), line)
-    return line.replace("\u00a0", " ").strip()
+    return _unicode_spaces_as_space(line).strip()
 
 
 def parse_sqlmap_text(text: str) -> list[Finding]:
@@ -603,9 +651,9 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # vulnerable, injection or back-end phrase
     # states nothing: left in place no phrase
     # matched and the stated finding was lost.
-    # A non-breaking space copied inside a word
-    # of the phrase, or separating its words,
-    # lost it the same way.
+    # A Unicode space copied inside a word of
+    # the phrase, or separating its words, lost
+    # it the same way.
     text = _without_invisible(text)
     findings: list[Finding] = []
     vulnerable = bool(_SQLMAP_VULNERABLE.search(text))
@@ -615,7 +663,7 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
         evidence_lines = [
             _sqlmap_evidence(line)
             for line in text.splitlines()
-            if "vulnerable" in line.lower().replace("\u00a0", "")
+            if "vulnerable" in _without_unicode_spaces(line.lower())
             or "parameter" in line.lower()
         ]
         findings.append(
@@ -649,15 +697,15 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
 def detect_import_format(text: str) -> str:
     # Routing reads the same cleaned spelling
     # the parsers do, so a format character or
-    # non-breaking space inside template-id,
-    # the status word or the tool name routes
-    # by what is stated. The text markers are
-    # read on the joined spelling, where a
-    # non-breaking space inside a word states
-    # nothing; the documents are judged on
-    # their cleaned shape below.
+    # Unicode space inside template-id, the
+    # status word or the tool name routes by
+    # what is stated. The text markers are read
+    # on the joined spelling, where a Unicode
+    # space inside a word states nothing; the
+    # documents are judged on their cleaned
+    # shape below.
     text = _without_invisible(_without_bom(text))
-    joined = _nbsp_inside_word(text).lower()
+    joined = _unicode_space_inside_word(text).lower()
     if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
     # A results document beside log lines, or

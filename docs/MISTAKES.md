@@ -12320,3 +12320,71 @@ JSON is decoded, failed the same way.
 Rule: a character that states nothing, and
 a space stated inside a word, never decide
 whether a stated finding exists.
+
+## 2026-12-19 — Unicode spaces inside Nikto text evaded the banner guard
+
+A non-breaking or other Unicode space
+copied inside the Target or Start Time
+wording of a Nikto text row hid the banner
+row from the guard that keeps banners out
+of the findings, so the banner was reported
+as a finding while the plain spelling was
+kept out, and one separating the title's
+words was carried into the title and
+evidence as if stated.
+
+- Rejected: findings titled "Tar<nbsp>get
+  IP: 192.0.2.1" and "Start<em-space>Time:
+  now", and a title stated with the
+  character between its words.
+- Corrected: the banner guard judges the
+  joined spelling, so the banner is kept
+  out wherever the character sits inside
+  its wording, and a Unicode space
+  separating the title's words reads as
+  the space it states, in the named and
+  auto spellings alike, while banner-only,
+  garbage, empty and log-buried spellings
+  still invent no finding. Pinned by
+  `test_unicode_spaces_inside_nikto_text_title_and_banner_guard`.
+
+Rule: a space stated inside a banner's
+wording never hides the banner from its
+guard.
+
+## 2026-12-19 — Other Unicode spaces inside words dropped findings
+
+An em, thin, narrow, ideographic or ogham
+space copied inside a JSON key or token
+value, the gobuster status word or the
+sqlmap phrases split it into a spelling no
+parser recognised: a results,
+vulnerabilities or template-id key dropped
+or misrouted the finding, a status or
+severity key or value buried it at info,
+one between JSON tokens broke the document
+whole, and the text phrases matched
+nothing, while the non-breaking and plain
+spellings were kept at their stated
+severity. The escaped spelling, which only
+appears once the JSON is decoded, failed
+the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, and info
+  severity for a severity stated
+  "hi<em-space>gh".
+- Corrected: every Unicode space separator
+  is read as the non-breaking space already
+  was — removed from a key, token or stated
+  word it split, kept as the separator it
+  states between words or tokens — in the
+  named and auto spellings alike, while
+  garbage, empty and log-buried spellings
+  still invent nothing. Pinned by
+  `test_other_unicode_spaces_inside_words_keep_findings`.
+
+Rule: which space was copied inside a word
+never decides whether a stated finding
+exists.

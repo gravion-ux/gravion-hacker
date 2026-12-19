@@ -668,6 +668,184 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(import_output("isvulnerable", "sqlmap"), [])
         self.assertEqual(import_output("is vul nerable", "sqlmap"), [])
 
+    def test_unicode_spaces_inside_nikto_text_title_and_banner_guard(self):
+        # A non-breaking or other Unicode space
+        # copied inside the Target or Start Time
+        # wording hid the banner row from the
+        # guard that keeps banners out of the
+        # findings, so the banner was reported
+        # as a finding while the plain spelling
+        # was kept out, and one separating the
+        # title's words was carried into the
+        # title and evidence as stated.
+        for char in ("\u00a0", "\u2003", "\u202f", "\u3000"):
+            text = (
+                "+ Server" + char + "header leaks\n"
+                "+ Tar" + char + "get IP: 192.0.2.1\n"
+                "+ Start" + char + "Time: now\n"
+                "+ Sta" + char + "rt Time: now\n"
+                "+ X-Frame-Options" + char + "missing"
+            )
+            for chosen in ("nikto", "auto"):
+                findings = import_output(text, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    [("Server header leaks", "low",
+                      "+ Server header leaks"),
+                     ("X-Frame-Options missing", "low",
+                      "+ X-Frame-Options missing")],
+                    (chosen, repr(char)),
+                )
+            # Banner rows alone, garbage, empty
+            # and log-buried spellings carrying
+            # the character invent no finding.
+            for spelling in (
+                "+ Tar" + char + "get IP: 192.0.2.1",
+                "+ Start" + char + "Time: now",
+                "+ Sta" + char + "rt Time: now",
+                "", char, "gar" + char + "bage",
+                "log line + Server" + char + "header leaks",
+            ):
+                self.assertEqual(
+                    import_output(spelling, "nikto"), [], repr(spelling)
+                )
+
+    def test_other_unicode_spaces_inside_words_keep_findings(self):
+        # An em, thin, narrow, ideographic or
+        # ogham space copied inside a JSON key
+        # or token value, the gobuster status
+        # word or the sqlmap phrases split it
+        # into a spelling no parser recognised:
+        # the finding dropped, or a severity
+        # carrying one buried it at info, while
+        # the non-breaking and plain spellings
+        # were kept at their stated severity.
+        # Between words or tokens the same
+        # character still separates them.
+        chars = ("\u2003", "\u2009", "\u202f", "\u3000", "\u1680")
+        for char in chars:
+            ffuf = (
+                '{"res' + char + 'ults":[{"ur' + char + 'l":"/ad' + char
+                + 'min","sta' + char + 'tus":"2' + char
+                + '00","length":10}]}'
+            )
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(ffuf, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, repr(char)),
+                )
+            nuclei = (
+                '{"template' + char + '-id":"exposed-panel","info":'
+                '{"name":"Panel","seve' + char + 'rity":"hi' + char
+                + 'gh"},"mat' + char + 'ched-at":'
+                '"https://lab.example/admin"}'
+            )
+            for chosen in ("nuclei", "auto"):
+                findings = import_output(nuclei, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    [("Panel", "high",
+                      "exposed-panel https://lab.example/admin")],
+                    (chosen, repr(char)),
+                )
+            nikto = (
+                '{"vulner' + char + 'abilities":[{"ms' + char
+                + 'g":"Real' + char + 'issue here","url":"/x",'
+                '"severity":"hi' + char + 'gh"}]}'
+            )
+            findings = import_output(nikto, "nikto")
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Real issue here", "high", "/x")],
+                repr(char),
+            )
+            gobuster = "/ad" + char + "min (sta" + char + "tus: 200)"
+            for chosen in ("gobuster", "auto"):
+                findings = import_output(gobuster, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence) for f in findings],
+                    [("Discovered path returned HTTP 200",
+                      "medium", "/admin status=200")],
+                    (chosen, repr(char)),
+                )
+            sqlmap = (
+                "sql" + char + "map output\n"
+                "Parameter 'id' is vul" + char + "nerable\n"
+                "back-end DB" + char + "MS: MySQL"
+            )
+            for chosen in ("sqlmap", "auto"):
+                findings = import_output(sqlmap, chosen)
+                self.assertEqual(
+                    [(f.severity, f.evidence) for f in findings],
+                    [("high", "Parameter 'id' is vulnerable"),
+                     ("info", "back-end DBMS: MySQL")],
+                    (chosen, repr(char)),
+                )
+            # Garbage, empty and log-buried
+            # spellings carrying the character
+            # invent no finding.
+            self.assertEqual(import_output("log line " + ffuf, "ffuf"), [])
+            self.assertEqual(
+                import_output('{"res' + char + 'ults":[]}', "ffuf"), []
+            )
+            self.assertEqual(
+                import_output("log /admin (sta" + char + "tus: 200)",
+                              "gobuster"),
+                [],
+            )
+            self.assertEqual(
+                import_output("nothing vul" + char + "nerable-ish",
+                              "sqlmap"),
+                [],
+            )
+            self.assertEqual(import_output(char, "auto"), [])
+        # The escaped spelling only appears once
+        # the JSON is decoded, and reads the same.
+        for escape in (r"\u2003", r"\u202f", r"\u3000"):
+            escaped = (
+                r'{"results":[{"url":"/admin","sta' + escape
+                + r'tus":"2' + escape + r'00","length":10}]}'
+            )
+            findings = import_output(escaped, "ffuf")
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("medium", "/admin status=200 length=10")],
+                escape,
+            )
+        # A Unicode space separating words or
+        # tokens is the space it states: the path
+        # and status parenthesis, the sqlmap
+        # phrase words and the JSON tokens around
+        # a document all read plain.
+        em = "\u2003"
+        findings = import_output(
+            "/admin" + em + "(status:" + em + "200)", "gobuster"
+        )
+        self.assertEqual([f.evidence for f in findings],
+                         ["/admin status=200"])
+        sqlmap = (
+            "Parameter 'id' is" + em + "vul" + em + "nerable\n"
+            "back-end" + em + "DBMS: MySQL\n"
+            "possible SQL" + em + "inj" + em + "ection found"
+        )
+        findings = import_output(sqlmap, "sqlmap")
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("high", "Parameter 'id' is vulnerable"),
+             ("info", "back-end DBMS: MySQL")],
+        )
+        findings = import_output(
+            '{"results":' + em + '[{"url":"/a","status":200}]}', "ffuf"
+        )
+        self.assertEqual([f.severity for f in findings], ["medium"])
+        # A squashed or ordinarily split phrase
+        # the output never stated invents nothing.
+        self.assertEqual(import_output("isvulnerable", "sqlmap"), [])
+        self.assertEqual(import_output("is vul nerable", "sqlmap"), [])
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")
