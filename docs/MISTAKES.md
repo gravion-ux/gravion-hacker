@@ -12634,3 +12634,79 @@ the JSON is decoded, failed the same way.
 Rule: which invisible character was copied
 inside a word never decides whether a
 stated finding exists.
+
+## 2026-12-19 — Fullwidth keys, severity and phrases dropped findings
+
+Past the gobuster status clause, a
+fullwidth spelling still matched nothing:
+a results, template-id or vulnerabilities
+key dropped the finding or misrouted it, a
+status or severity key or value buried it
+at info or low, the sqlmap phrases matched
+nothing, and a fullwidth Target or Start
+Time wording hid the Nikto banner row from
+the guard that keeps banners out of the
+findings, so the banner was reported as a
+finding, while the plain spelling was kept
+at its stated severity. The escaped
+spelling, which only appears once the JSON
+is decoded, failed the same way.
+
+- Rejected: zero findings for a fullwidth
+  results key and a fullwidth vulnerable
+  phrase, info severity for a severity
+  stated fullwidth, and a finding titled
+  with the fullwidth Target banner wording.
+- Corrected: a fullwidth key, token value
+  or stated phrase reads as the plain
+  spelling it states, in the named and auto
+  spellings alike, while free text states
+  what it stated and garbage, empty,
+  log-buried and squashed spellings still
+  invent nothing. Pinned by
+  `test_fullwidth_keys_severity_and_phrases_keep_findings`.
+
+Rule: which width a stated word was copied
+in never decides whether a stated finding
+exists.
+
+## 2026-12-19 — Remaining C0 controls and DEL inside words dropped findings
+
+The last control characters still splitting
+a word -- every C0 control beside the
+separators and the newline, and DEL --
+copied inside a JSON key or token value,
+the gobuster status word or the sqlmap
+phrases split it into a spelling no parser
+recognised: a results or vulnerabilities
+key dropped the finding, a status or
+severity key or value buried it at info, a
+literal one inside a JSON string broke the
+document whole, and the text phrases
+matched nothing, while the plain spelling
+was kept at its stated severity. Inside the
+Target or Start Time wording of a Nikto
+text row it hid the banner row from the
+guard that keeps banners out of the
+findings, so the banner was reported as a
+finding. The escaped spelling, which only
+appears once the JSON is decoded, failed
+the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated with one
+  inside it, and findings titled with the
+  banner wording carrying one.
+- Corrected: a character that states
+  nothing states nothing wherever it sits,
+  in the named and auto spellings alike,
+  while garbage, empty, log-buried and
+  squashed spellings still invent nothing.
+  Pinned by
+  `test_c0_controls_and_del_inside_words_keep_findings`.
+
+Rule: which control character was copied
+inside a word never decides whether a
+stated finding exists.

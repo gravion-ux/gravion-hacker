@@ -13,6 +13,18 @@ import unicodedata
 
 from .findings import Finding
 
+# Fullwidth spellings of the ASCII letters,
+# digits and punctuation state the same word:
+# copied output carrying a fullwidth key, a
+# severity or a phrase matched nothing and
+# dropped or buried the finding, while the
+# plain spelling was kept. Keys and token
+# values are respelled; free text and paths
+# state what they stated and are kept.
+_FULLWIDTH_ASCII = str.maketrans(
+    {0xFF01 + offset: chr(0x21 + offset) for offset in range(0x5E)}
+)
+
 _SEVERITY_MAP = {
     "critical": "critical",
     "high": "high",
@@ -30,7 +42,9 @@ def _severity(value: object, default: str = "info") -> str:
     # character or Unicode space copied inside
     # it states nothing and never buries the
     # finding at the default severity.
-    cleaned = _without_unicode_spaces(_without_invisible(str(value or "")))
+    cleaned = _without_unicode_spaces(
+        _without_invisible(str(value or ""))
+    ).translate(_FULLWIDTH_ASCII)
     return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
 
 
@@ -201,9 +215,19 @@ def _is_invisible(char: str) -> bool:
     # -- state nothing the same way, and were
     # the last of their kind still splitting
     # a key, a status word and the banner
-    # wording.
+    # wording. The remaining C0 controls and
+    # DEL state nothing the same way: copied
+    # inside a key, a status word or a phrase
+    # each dropped the finding, a literal one
+    # inside a JSON string broke the document
+    # whole, and one inside the banner wording
+    # hid the banner row from its guard. The
+    # newline alone still ends rows.
     return (
-        char in _INVISIBLE
+        char in "\x00\x01\x02\x03\x04\x05\x06\x07\x08"
+        or char in "\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17"
+        or char in "\x18\x19\x1a\x1b\x1f\x7f"
+        or char in _INVISIBLE
         or char in "\u034f\u061c\u200e\u200f"
         or char in "\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800\ufffc"
         or char in "\u06dd\u070f\u0890\u0891\u08e2"
@@ -335,10 +359,14 @@ _FREE_TEXT_KEYS = {"name", "msg", "message", "title", "evidence"}
 
 def _clean_json_string(value: str, key: object = None) -> str:
     cleaned = _without_invisible(value)
-    cleaned_key = _without_unicode_spaces(_without_invisible(str(key)))
+    cleaned_key = _without_unicode_spaces(
+        _without_invisible(str(key))
+    ).translate(_FULLWIDTH_ASCII)
     if key is None or cleaned_key in _FREE_TEXT_KEYS:
         return _unicode_spaces_as_space(cleaned)
-    return _without_unicode_spaces(cleaned)
+    return _without_unicode_spaces(cleaned).translate(
+        _FULLWIDTH_ASCII
+    )
 
 
 def _clean_json(value: object) -> object:
@@ -375,7 +403,7 @@ def _clean_json(value: object) -> object:
             else:
                 clean_key = _without_unicode_spaces(
                     _without_invisible(str(key))
-                )
+                ).translate(_FULLWIDTH_ASCII)
                 target[clean_key] = child
             if isinstance(item, (list, dict)):
                 stack.append((item, child))
@@ -550,19 +578,11 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 
 
-# Fullwidth spellings of the ASCII letters,
-# digits and punctuation in a gobuster status
-# clause state the same clause: copied output
-# carrying fullwidth parentheses, colon or
-# status letters matched nothing and dropped
-# the discovered path, while the plain clause
-# was kept. Only a parenthesised clause that
-# reads as a status clause once respelled is
-# respelled, so a path or a log line carrying
-# fullwidth characters states what it stated.
-_FULLWIDTH_ASCII = str.maketrans(
-    {0xFF01 + offset: chr(0x21 + offset) for offset in range(0x5E)}
-)
+# Only a parenthesised clause that reads as
+# a status clause once respelled is
+# respelled, so a gobuster path or a log
+# line carrying fullwidth characters states
+# what it stated.
 _PARENTHESISED = re.compile(r"[\uff08(][^\uff08\uff09()]*[\uff09)]")
 _PLAIN_STATUS = re.compile(r"\(\s*status\s*:\s*(\d{3})\s*\)", re.IGNORECASE)
 
@@ -705,12 +725,17 @@ def parse_nikto(text: str) -> list[Finding]:
         clean = line.strip().lstrip(_INVISIBLE).strip()
         spaced = _unicode_spaces_as_space(clean)
         joined = _without_unicode_spaces(clean)
+        plain_joined = joined.translate(_FULLWIDTH_ASCII)
         banner = (
-            "Target" in joined
-            or "Start Time" in joined
-            or "StartTime" in joined
+            "Target" in plain_joined
+            or "Start Time" in plain_joined
+            or "StartTime" in plain_joined
         )
-        if spaced.startswith("+") and len(spaced) > 3 and not banner:
+        if (
+            spaced[:1] in ("+", "\uff0b")
+            and len(spaced) > 3
+            and not banner
+        ):
             findings.append(
                 _finding(
                     "nikto",
@@ -782,7 +807,10 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # before it; one inside a phrase is read
     # with the phrase, so the evidence states
     # the whole line and not a fragment of it.
-    text = _without_invisible(text)
+    # A fullwidth spelling of a stated phrase
+    # states the same phrase, exactly as a
+    # fullwidth key or severity does.
+    text = _without_invisible(text).translate(_FULLWIDTH_ASCII)
     text = re.sub(
         r"[\u0085\u2028\u2029\v\f\r\x1c-\x1e](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
         "\n",
@@ -841,7 +869,7 @@ def detect_import_format(text: str) -> str:
     text = _without_invisible(_without_bom(text))
     joined = _plain_status_clause(
         _unicode_space_inside_word(text).lower()
-    )
+    ).translate(_FULLWIDTH_ASCII)
     if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
     # A results document beside log lines, or

@@ -1677,6 +1677,238 @@ class ImporterTests(unittest.TestCase):
                 escape,
             )
 
+    def test_fullwidth_keys_severity_and_phrases_keep_findings(self):
+        # Fullwidth spellings past the gobuster
+        # clause -- a results, template-id or
+        # vulnerabilities key, a status or
+        # severity key or value, the sqlmap
+        # phrases and the Nikto row marker --
+        # matched nothing and dropped or buried
+        # the finding, and a fullwidth Target or
+        # Start Time wording hid the banner row
+        # from its guard, while the plain
+        # spelling was kept at its stated
+        # severity with the banner kept out.
+        def fw(text):
+            return text.translate({
+                ord(char): (
+                    chr(0xFF01 + ord(char) - 0x21)
+                    if 0x21 <= ord(char) <= 0x7E else 0x3000
+                )
+                for char in set(text) if char != "\n"
+            })
+
+        ffuf = (
+            '{"' + fw("results") + '":[{"' + fw("url") + '":"'
+            + fw("https://lab.example/admin") + '","'
+            + fw("status") + '":200,"' + fw("length") + '":10}]}'
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200", "medium",
+                  "https://lab.example/admin status=200 length=10")],
+                chosen,
+            )
+        nuclei = (
+            '{"' + fw("template-id") + '":"' + fw("exposed-panel")
+            + '","' + fw("info") + '":{"' + fw("name")
+            + '":"Panel","' + fw("severity") + '":"' + fw("high")
+            + '"},"' + fw("matched-at")
+            + '":"https://lab.example/admin"}'
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Panel", "high",
+                  "exposed-panel https://lab.example/admin")],
+                chosen,
+            )
+        nikto = (
+            '{"' + fw("vulnerabilities") + '":[{"' + fw("msg")
+            + '":"Real issue","' + fw("url") + '":"/x","'
+            + fw("severity") + '":"' + fw("high") + '"}]}'
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(nikto, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Real issue", "high", "/x")],
+                chosen,
+            )
+        sqlmap = fw(
+            "sqlmap output\nParameter 'id' is vulnerable\n"
+            "back-end DBMS: MySQL"
+        )
+        for chosen in ("sqlmap", "auto"):
+            findings = import_output(sqlmap, chosen)
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("high", "Parameter 'id' is vulnerable"),
+                 ("info", "back-end DBMS: MySQL")],
+                chosen,
+            )
+        text = (
+            fw("+ Server header leaks") + "\n"
+            "+ " + fw("Target IP") + ": 192.0.2.1\n"
+            "+ " + fw("Start Time") + ": now"
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(text, chosen)
+            self.assertEqual(
+                [(f.title, f.severity) for f in findings],
+                [(fw("Server") + " " + fw("header") + " "
+                      + fw("leaks"), "low")],
+                chosen,
+            )
+        # The escaped spelling only appears once
+        # the JSON is decoded, and reads the same.
+        escaped = (
+            r'{"\uff52\uff45\uff53\uff55\uff4c\uff54\uff53":'
+            r'[{"url":"/admin","status":200,"length":10}]}'
+        )
+        findings = import_output(escaped, "ffuf")
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200 length=10")],
+        )
+        # Garbage, empty, log-buried and squashed
+        # spellings invent no finding.
+        self.assertEqual(import_output("log line " + ffuf, "ffuf"), [])
+        self.assertEqual(
+            import_output('{"' + fw("results") + '":[]}', "ffuf"), []
+        )
+        self.assertEqual(
+            import_output(fw("Parameter 'id' isvulnerable"), "sqlmap"),
+            [],
+        )
+        self.assertEqual(import_output(fw("garbage"), "auto"), [])
+
+    def test_c0_controls_and_del_inside_words_keep_findings(self):
+        # The remaining C0 controls and DEL --
+        # every control beside the separators and
+        # the newline -- copied inside a JSON key
+        # or token value, the gobuster status
+        # word or the sqlmap phrases dropped or
+        # buried the finding, a literal one inside
+        # a JSON string broke the document whole,
+        # and one inside the Nikto Target or Start
+        # Time wording hid the banner row from its
+        # guard, while the plain spelling was kept
+        # at its stated severity, banner kept out.
+        chars = [chr(cp) for cp in range(0x09)]
+        chars += [chr(cp) for cp in range(0x0E, 0x1C)]
+        chars += ["\x1f", "\x7f"]
+        for char in chars:
+            ffuf = (
+                '{"res' + char + 'ults":[{"ur' + char + 'l":"/ad'
+                + char + 'min","sta' + char + 'tus":"2' + char
+                + '00","length":10}]}'
+            )
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(ffuf, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, repr(char)),
+                )
+            nuclei = (
+                '{"template' + char + '-id":"exposed-panel","info":'
+                '{"name":"Panel","seve' + char + 'rity":"hi' + char
+                + 'gh"},"mat' + char + 'ched-at":'
+                '"https://lab.example/admin"}'
+            )
+            for chosen in ("nuclei", "auto"):
+                findings = import_output(nuclei, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Panel", "high",
+                      "exposed-panel https://lab.example/admin")],
+                    (chosen, repr(char)),
+                )
+            nikto = (
+                '{"vulner' + char + 'abilities":[{"ms' + char
+                + 'g":"Real issue","url":"/x","severity":"hi'
+                + char + 'gh"}]}'
+            )
+            findings = import_output(nikto, "nikto")
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Real issue", "high", "/x")],
+                repr(char),
+            )
+            gobuster = "/ad" + char + "min (sta" + char + "tus: 200)"
+            for chosen in ("gobuster", "auto"):
+                findings = import_output(gobuster, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Discovered path returned HTTP 200",
+                      "medium", "/admin status=200")],
+                    (chosen, repr(char)),
+                )
+            sqlmap = (
+                "sql" + char + "map output\n"
+                "Parameter 'id' is vul" + char + "nerable\n"
+                "back-end DB" + char + "MS: MySQL"
+            )
+            for chosen in ("sqlmap", "auto"):
+                findings = import_output(sqlmap, chosen)
+                self.assertEqual(
+                    [(f.severity, f.evidence) for f in findings],
+                    [("high", "Parameter 'id' is vulnerable"),
+                     ("info", "back-end DBMS: MySQL")],
+                    (chosen, repr(char)),
+                )
+            text = (
+                "+ Ser" + char + "ver header leaks\n"
+                "+ Tar" + char + "get IP: 192.0.2.1\n"
+                "+ Start" + char + " Time: now"
+            )
+            for chosen in ("nikto", "auto"):
+                findings = import_output(text, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Server header leaks", "low",
+                      "+ Server header leaks")],
+                    (chosen, repr(char)),
+                )
+            # Garbage, empty and log-buried
+            # spellings carrying the character
+            # invent no finding, and one squashing
+            # two stated words together states no
+            # phrase the output never stated.
+            self.assertEqual(import_output("log line " + ffuf, "ffuf"), [])
+            self.assertEqual(
+                import_output('{"res' + char + 'ults":[]}', "ffuf"), []
+            )
+            self.assertEqual(
+                import_output(
+                    "Parameter 'id' is" + char + "vulnerable", "sqlmap"
+                ),
+                [],
+            )
+            self.assertEqual(import_output(char, "auto"), [])
+        # The escaped spelling only appears once
+        # the JSON is decoded, and reads the same.
+        for escape in (r"\u0000", r"\u0007", r"\u001b", r"\u001f"):
+            escaped = (
+                r'{"results":[{"url":"/admin","sta' + escape
+                + r'tus":"2' + escape + r'00","length":10}]}'
+            )
+            findings = import_output(escaped, "ffuf")
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("medium", "/admin status=200 length=10")],
+                escape,
+            )
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")
