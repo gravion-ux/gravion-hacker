@@ -140,9 +140,21 @@ _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060\u00ad\u180e"
 # a key, a status word and the sqlmap phrases
 # like any other space, and split a Nikto
 # text row into a fragment title that hid the
-# banner wording from its guard.
+# banner wording from its guard. So do the
+# ASCII separators beside the ordinary space
+# and the newline -- tab, vertical tab, form
+# feed, carriage return and the file, group
+# and record separators: copied inside a
+# word each dropped the finding the same way,
+# and inside the Nikto banner wording each
+# hid the banner row from its guard, while
+# between words each is the separator it
+# looks like. The newline alone still ends
+# rows, exactly as it always has.
+_CONTROL_SEPARATORS = "\t\v\f\r\x1c\x1d\x1e"
 _UNICODE_SPACES = (
-    "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    _CONTROL_SEPARATORS
+    + "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
     "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
     "\u0085\u2028\u2029"
 )
@@ -182,15 +194,27 @@ def _is_invisible(char: str) -> bool:
     # place each split a key, a status word
     # and the sqlmap phrases the same way,
     # and hid the banner row from its guard.
+    # The remaining format characters -- the
+    # Arabic and Kaithi number signs, the
+    # end-of-ayah and abbreviation marks and
+    # the Egyptian hieroglyph format controls
+    # -- state nothing the same way, and were
+    # the last of their kind still splitting
+    # a key, a status word and the banner
+    # wording.
     return (
         char in _INVISIBLE
         or char in "\u034f\u061c\u200e\u200f"
         or char in "\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800\ufffc"
+        or char in "\u06dd\u070f\u0890\u0891\u08e2"
+        or "\u0600" <= char <= "\u0605"
         or "\u202a" <= char <= "\u202e"
         or "\u2061" <= char <= "\u2064"
         or "\u2066" <= char <= "\u206f"
         or "\ufe00" <= char <= "\ufe0f"
         or "\ufff9" <= char <= "\ufffb"
+        or char in "\U000110bd\U000110cd"
+        or "\U00013430" <= char <= "\U0001343f"
         or "\U0001bca0" <= char <= "\U0001bca3"
         or "\U0001d173" <= char <= "\U0001d17a"
         or char == "\U000e0001"
@@ -235,8 +259,20 @@ def _unicode_space_inside_word(text: str) -> str:
         if char not in _UNICODE_SPACES:
             chars.append(char)
             continue
-        before = text[index - 1] if index else ""
-        after = text[index + 1] if index + 1 < len(text) else ""
+        # A run of separators copied inside a
+        # word states nothing as a run: judged
+        # one character at a time, the first of
+        # the run saw a separator after it and
+        # read as a word break, splitting the
+        # word it sat inside.
+        before_index = index - 1
+        while before_index >= 0 and text[before_index] in _UNICODE_SPACES:
+            before_index -= 1
+        after_index = index + 1
+        while after_index < len(text) and text[after_index] in _UNICODE_SPACES:
+            after_index += 1
+        before = text[before_index] if before_index >= 0 else ""
+        after = text[after_index] if after_index < len(text) else ""
         before_word = before.isalnum() or before in "/-._"
         after_word = after.isalnum() or after in "/-._"
         inside = (before_word and after_word) or after in ":)" or before == "("
@@ -259,6 +295,16 @@ def _unicode_space_outside_strings(text: str) -> str:
     escaped = False
     for char in text:
         if in_string:
+            # A literal ASCII separator inside a
+            # string is a control character the
+            # JSON grammar does not accept at
+            # all, so the whole document failed
+            # to parse; copied inside a key or a
+            # word it states nothing, exactly as
+            # the escaped spelling is read once
+            # decoded.
+            if char in _CONTROL_SEPARATORS and not escaped:
+                continue
             chars.append(char)
             if escaped:
                 escaped = False
@@ -544,7 +590,7 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     # path stated after it is its own row and
     # not part of the path before it.
     text = re.sub(
-        r"(?<=[)\]])[\u0085\u2028\u2029]", "\n", text
+        r"(?<=[)\]])[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]", "\n", text
     )
     text = _plain_status_clause(
         _unicode_space_inside_word(_without_invisible(text))
@@ -635,11 +681,15 @@ def parse_nikto(text: str) -> list[Finding]:
     # read with the row below, so the banner
     # guard judges the whole stated row and
     # not the fragment before the separator.
+    # The ASCII separators read the same way:
+    # splitting on every one cut a banner row
+    # carrying one inside its Target wording
+    # into a fragment the guard never saw.
     text = re.sub(
-        r"[\u0085\u2028\u2029](?=[ \t]*\+)", "\n", text
+        r"[\u0085\u2028\u2029\v\f\r\x1c-\x1e](?=[ \t]*\+)", "\n", text
     )
     findings = []
-    for line in re.split(r"\r\n|[\r\n\v\f\x1c\x1d\x1e]", text):
+    for line in re.split(r"\r\n|\n", text):
         # Padding ahead of the marker, zero-width
         # characters included, is not content: a
         # padded text row states the same finding
@@ -681,7 +731,7 @@ def _flexible_word(word: str) -> str:
     # of its letters; an ordinary space inside
     # it is a different spelling and stays
     # unjudged, exactly as before.
-    gap = "[" + _UNICODE_SPACES + "]?"
+    gap = "[" + _UNICODE_SPACES + "]*"
     return gap.join(re.escape(char) for char in word)
 
 
@@ -734,11 +784,11 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # the whole line and not a fragment of it.
     text = _without_invisible(text)
     text = re.sub(
-        r"[\u0085\u2028\u2029](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
+        r"[\u0085\u2028\u2029\v\f\r\x1c-\x1e](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
         "\n",
         text,
     )
-    lines = re.split(r"\r\n|[\r\n\v\f\x1c\x1d\x1e]", text)
+    lines = re.split(r"\r\n|\n", text)
     findings: list[Finding] = []
     vulnerable = bool(_SQLMAP_VULNERABLE.search(text))
     if vulnerable or _SQLMAP_INJECTION.search(text):

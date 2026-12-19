@@ -12547,3 +12547,90 @@ the same way.
 Rule: which invisible character was copied
 inside a word never decides whether a
 stated finding exists.
+
+## 2026-12-19 — ASCII separators inside words dropped findings
+
+A tab, vertical tab, form feed, carriage
+return or file, group or record separator
+copied inside a JSON key or token value,
+the gobuster status word or the sqlmap
+phrases split it into a spelling no parser
+recognised: a results, vulnerabilities or
+template-id key dropped or misrouted the
+finding, a status or severity key or value
+buried it at info, a literal one inside a
+JSON string broke the document whole, and
+the text phrases matched nothing, while
+the plain spelling was kept at its stated
+severity. Inside the Target or Start Time
+wording of a Nikto text row it cut the
+banner row into a fragment the guard never
+saw, so the banner was reported as a
+finding. The escaped spelling, which only
+appears once the JSON is decoded, failed
+the same way. A run of separators inside a
+word, and one ending a complete gobuster
+row ahead of the next path, dropped the
+finding stated after it too.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the separator, info
+  severity for a severity stated
+  "hi<separator>gh", and a finding titled
+  "Tar" for a banner row carrying one
+  inside its Target wording.
+- Corrected: a separator copied inside a
+  word states nothing, between words it is
+  the separator it looks like, and after a
+  complete row it ends the row, in the
+  named and auto spellings alike, while
+  garbage, empty, log-buried and squashed
+  spellings still invent nothing. Pinned
+  by `test_ascii_separators_inside_words_keep_findings`.
+
+Rule: which separator was copied inside a
+word never decides whether a stated
+finding exists.
+
+## 2026-12-19 — Remaining format characters inside words dropped findings
+
+The last format characters still splitting
+a word -- the Arabic and Kaithi number
+signs, the end-of-ayah and abbreviation
+marks and the Egyptian hieroglyph format
+controls -- copied inside a JSON key or
+token value, the gobuster status word or
+the sqlmap phrases split it into a
+spelling no parser recognised: a results,
+vulnerabilities or template-id key dropped
+or misrouted the finding, a status or
+severity key or value buried it at info,
+one between JSON tokens broke the document
+whole, and the text phrases matched
+nothing, while the plain spelling was kept
+at its stated severity. Inside the Target
+or Start Time wording of a Nikto text row
+it hid the banner row from the guard that
+keeps banners out of the findings, so the
+banner was reported as a finding. The
+escaped spelling, which only appears once
+the JSON is decoded, failed the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated
+  "hi<format>gh", and findings titled
+  "Tar<format>get IP: 192.0.2.1" and
+  "Start<format> Time: now".
+- Corrected: a character that states
+  nothing states nothing wherever it sits,
+  in the named and auto spellings alike,
+  while garbage, empty and log-buried
+  spellings still invent nothing. Pinned
+  by `test_remaining_format_characters_inside_words`.
+
+Rule: which invisible character was copied
+inside a word never decides whether a
+stated finding exists.
