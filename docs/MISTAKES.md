@@ -3,6 +3,60 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-20 — Nested-wrapped gobuster status dropped
+
+A gobuster status stated wrapped in
+nested matching pairs inside the clause
+matched no count, so the row dropped
+whole, while the same nested spelling in
+a judged ffuf count field and the singly
+wrapped clause spelling were kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a nested-wrapped status.
+- Corrected: however many matching pairs
+  wrap the stated count inside the clause,
+  it states that count, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and a
+  mismatched or unbalanced pair, a count
+  of the wrong length, an unknown word or
+  a wrapped token beside other text states
+  no count. Pinned by
+  `test_nested_wrapped_gobuster_status_keeps_findings`.
+
+Rule: how many wrapping pairs a stated
+status was copied in never decides
+whether the finding exists.
+
+## 2026-12-20 — Wrapped gobuster status clause dropped
+
+A gobuster status clause itself stated
+bracketed, braced or wrapped in further
+matching pairs matched no clause, so the
+row dropped whole and the auto spelling
+routed away from gobuster, while the
+plain parenthesised clause was kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a wrapped status clause.
+- Corrected: a matching pair wrapping the
+  whole clause states the same clause,
+  however many pairs wrap it, in the named
+  and auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and a
+  mismatched or unbalanced clause pair,
+  other text inside the clause or a
+  different word states no clause. Pinned
+  by
+  `test_wrapped_gobuster_status_clause_keeps_findings`.
+
+Rule: which wrapping spelling a stated
+status clause was copied in never
+decides whether the finding exists.
+
 ## 2026-12-20 — Backtick- and angle-wrapped severities and statuses buried
 
 A severity or status stated backtick- or

@@ -4094,6 +4094,109 @@ class ImporterTests(unittest.TestCase):
                 repr(status),
             )
 
+    def test_nested_wrapped_gobuster_status_keeps_findings(self):
+        # A gobuster status stated wrapped in
+        # nested matching pairs inside the clause
+        # matched no count and the row dropped
+        # whole, while the same nested spelling
+        # in a judged ffuf count field and the
+        # singly wrapped clause spelling were
+        # kept at medium. However many matching
+        # pairs wrap the stated count, it states
+        # that count, in the named and auto
+        # spellings alike.
+        for status in (
+            "((200))",
+            "([200])",
+            "[(200)]",
+            "``200``",
+            "<<200>>",
+            "(`200`)",
+            "['200']",
+            "{[(200)]}",
+            "(((200)))",
+            "（（200））",
+            "((②⓪⓪))",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin (Status: {status})"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, status),
+                )
+        kept = import_output("/admin (Status: ((403)))", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A mismatched or unbalanced pair, a
+        # count of the wrong length, an unknown
+        # word or a wrapped token beside other
+        # text states no count, and garbage,
+        # commented-out and log-buried spellings
+        # still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (Status: ((200)))",
+            "log line /admin (Status: ([200]))",
+            "/admin (Status: ([200)])",
+            "/admin (Status: ((200))",
+            "/admin (Status: ((9999)))",
+            "/admin (Status: ((20)))",
+            "/admin (Status: ((abc)))",
+            "/admin (Status: ((200) x))",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_wrapped_gobuster_status_clause_keeps_findings(self):
+        # A gobuster status clause itself stated
+        # bracketed, braced or wrapped in further
+        # matching pairs matched no clause and
+        # the row dropped whole, routed away
+        # from gobuster in the auto spelling too,
+        # while the plain parenthesised clause
+        # was kept at medium. A matching pair
+        # wrapping the whole clause states the
+        # same clause, however many pairs wrap
+        # it, in the named and auto spellings
+        # alike.
+        for clause in (
+            "((status: 200))",
+            "[status: 200]",
+            "{status: 200}",
+            "[[status: 200]]",
+            "([status: 200])",
+            "［status：200］",
+            "((status: ((200))))",
+            "[status: [200]]",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin [status: 403]", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A mismatched or unbalanced clause
+        # pair, other text inside the clause or
+        # a different word states no clause, and
+        # garbage, commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin [status: 200]",
+            "log line /admin ((status: 200))",
+            "/admin ((status: 200]",
+            "/admin [status: 200)",
+            "/admin (status: 200, size: 12)",
+            "/admin (status-page: 200)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

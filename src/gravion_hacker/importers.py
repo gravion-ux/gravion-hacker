@@ -1044,46 +1044,92 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 
 
-# Only a parenthesised clause that reads as
-# a status clause once respelled is
-# respelled, so a gobuster path or a log
-# line carrying fullwidth characters states
-# what it stated.
-_PARENTHESISED = re.compile(
-    r"[\uff08(](?:[^\uff08\uff09()]"
-    r"|[\uff08(][^\uff08\uff09()]*[\uff09)])*[\uff09)]"
-)
-_PLAIN_STATUS = re.compile(
-    r"\(\s*status\s*:\s*(?:(\d{3})"
-    r"|\(\s*(\d{3})\s*\)|\[\s*(\d{3})\s*\]|\{\s*(\d{3})\s*\}"
-    r"|'\s*(\d{3})\s*'|\"\s*(\d{3})\s*\""
-    r"|`\s*(\d{3})\s*`|<\s*(\d{3})\s*>"
-    r"|\u2018\s*(\d{3})\s*\u2019|\u201c\s*(\d{3})\s*\u201d"
-    r"|\u00ab\s*(\d{3})\s*\u00bb)\s*\)",
-    re.IGNORECASE,
-)
+# Only a clause that reads as a status
+# clause once respelled is respelled, so a
+# gobuster path or a log line carrying
+# fullwidth characters states what it
+# stated. A status stated wrapped in
+# matching pairs inside the clause, however
+# many pairs wrap it, states the same count
+# as in a judged count field, and a clause
+# itself stated bracketed, braced or wrapped
+# in further matching pairs states the same
+# clause, while a mismatched or unbalanced
+# pair, an unknown word or a wrapped token
+# beside other text states no count. A
+# circled digit in the path before the
+# clause is never respelled.
+_CLAUSE_PAIRS = {"(": ")", "[": "]", "{": "}", "\uff08": ")", "\uff3b": "]", "\uff5b": "}"}
+_CLAUSE_CLOSERS = {")": ")", "\uff09": ")", "]": "]", "\uff3d": "]", "}": "}", "\uff5d": "}"}
+_CLAUSE_WORD = re.compile(r"[^\s:\uff1a()\[\]{}<>'\"`]+")
+_CLAUSE_LIMIT = 160
+
+
+def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
+    # Read one status clause starting at an
+    # opening bracket: matching pairs wrapping
+    # the whole clause, the status word and
+    # colon, then the stated count, itself
+    # wrapped however many pairs wrap it.
+    # Anything else states no clause here.
+    index = start
+    closers: list[str] = []
+    while index < len(text) and text[index] in _CLAUSE_PAIRS:
+        closers.append(_CLAUSE_PAIRS[text[index]])
+        index += 1
+        while index < len(text) and text[index] in " \t":
+            index += 1
+    word = _CLAUSE_WORD.match(text, index)
+    if not word or _plain_word(word.group(0)).lower() != "status":
+        return None
+    index = word.end()
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    if index >= len(text) or text[index] not in ":\uff1a":
+        return None
+    token_start = index + 1
+    nested: list[str] = []
+    expected = list(reversed(closers))
+    index = token_start
+    while index < len(text) and index - start <= _CLAUSE_LIMIT:
+        char = text[index]
+        if char in _CLAUSE_PAIRS:
+            nested.append(_CLAUSE_PAIRS[char])
+        elif char in _CLAUSE_CLOSERS:
+            closer = _CLAUSE_CLOSERS[char]
+            if nested:
+                if nested.pop() != closer:
+                    return None
+            elif expected and expected[0] == closer:
+                if len(expected) == len(closers):
+                    token_end = index
+                expected.pop(0)
+                if not expected:
+                    status = _unwrapped(
+                        _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS)
+                    )
+                    if len(status) == 3 and all(char.isdecimal() for char in status):
+                        return index + 1, status
+                    return None
+            else:
+                return None
+        index += 1
+    return None
 
 
 def _plain_status_clause(text: str) -> str:
-    def respell(match: re.Match) -> str:
-        # A status stated in circled digits
-        # reads as the plain count inside the
-        # clause, exactly as in a judged count
-        # field; a circled digit in the path
-        # before it is never respelled. A
-        # status stated wrapped in a matching
-        # pair inside the clause states the
-        # same count the same way, while a
-        # mismatched pair states no count.
-        plain = _PLAIN_STATUS.fullmatch(
-            _plain_word(match.group(0)).translate(_CIRCLED_DIGITS)
-        )
-        if not plain:
-            return match.group(0)
-        status = next(group for group in plain.groups() if group)
-        return f"(status: {status})"
-
-    return _PARENTHESISED.sub(respell, text)
+    pieces: list[str] = []
+    index = 0
+    while index < len(text):
+        clause = _status_clause_at(text, index) if text[index] in _CLAUSE_PAIRS else None
+        if clause is None:
+            pieces.append(text[index])
+            index += 1
+        else:
+            end, status = clause
+            pieces.append(f"(status: {status})")
+            index = end
+    return "".join(pieces)
 
 
 def parse_gobuster_text(text: str) -> list[Finding]:
