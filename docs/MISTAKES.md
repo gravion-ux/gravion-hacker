@@ -12849,3 +12849,70 @@ exactly as stated.
 Rule: which width the punctuation was
 copied in never decides whether a stated
 finding exists.
+
+## 2026-12-19 — Decorative letters in JSON keys and severity buried findings
+
+Mathematical bold and circled letters
+copied into a JSON key or severity value
+matched nothing: a results or template key
+dropped the finding whole and a stated
+high severity was buried at the default,
+while the plain spelling was kept at its
+stated severity. The same spelling in the
+gobuster status word and the sqlmap
+phrases dropped those findings, and in
+the Nikto Target wording it hid the banner
+row from its guard, so a banner was
+reported as a finding.
+
+- Rejected: zero findings for a circled
+  results key and a mathematical template
+  key, info severity for a severity stated
+  in mathematical or circled letters, and
+  a banner titled with the Target wording
+  in mathematical letters.
+- Corrected: a decorative letter states
+  the letter it looks like wherever a word
+  is judged, in the named and auto
+  spellings alike, while garbage, empty,
+  log-buried, squashed and banner
+  spellings still invent nothing, free
+  text and paths stay as stated, and a
+  superscript digit is never respelled
+  into a count. Pinned by
+  `test_decorative_letters_in_keys_and_severity_keep_findings`.
+
+Rule: which decorative spelling a stated
+word was copied in never decides whether
+the finding exists.
+
+## 2026-12-19 — Combining marks inside words dropped findings
+
+A combining mark copied inside a word
+split a JSON key, a severity or status
+value, the gobuster status word and the
+sqlmap phrases into spellings no parser
+recognised, dropping or burying the
+finding, and one inside the Nikto Target
+wording hid the banner row from its guard,
+while the plain spelling was kept at its
+stated severity with the banner kept out.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the mark, info severity
+  for a severity stated with one inside
+  it, and a banner titled with the Target
+  wording carrying one.
+- Corrected: a mark between two letters
+  of a judged word states nothing, in the
+  named and auto spellings alike, while
+  garbage, empty, log-buried, squashed and
+  banner spellings still invent nothing
+  and a mark closing a word in free text
+  stays as stated. Pinned by
+  `test_combining_marks_inside_words_keep_findings`.
+
+Rule: an accent copied inside a word
+never decides whether a stated finding
+exists.

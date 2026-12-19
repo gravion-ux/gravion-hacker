@@ -25,6 +25,77 @@ _FULLWIDTH_ASCII = str.maketrans(
     {0xFF01 + offset: chr(0x21 + offset) for offset in range(0x5E)}
 )
 
+
+def _plain_letters(text: str) -> str:
+    # Decorative spellings of a letter -- a
+    # mathematical bold or circled letter
+    # copied into a key, a severity or a
+    # phrase -- state the same letter as the
+    # plain spelling: left in place a stated
+    # high severity was buried at the default
+    # and a results or template key matched
+    # nothing, while the plain spelling was
+    # kept. Only a character whose plain form
+    # is one ASCII letter is respelled, so a
+    # superscript or circled digit, which
+    # states no count, is never respelled
+    # into one.
+    chars: list[str] = []
+    for char in text:
+        plain = unicodedata.normalize("NFKC", char)
+        if len(plain) == 1 and plain.isascii() and plain.isalpha():
+            chars.append(plain)
+        else:
+            chars.append(char)
+    return "".join(chars)
+
+
+def _without_combining_marks(text: str) -> str:
+    # A combining mark copied inside a word
+    # -- between two letters or digits of a
+    # key, a severity, a status word or a
+    # phrase -- split the word into a
+    # spelling no parser recognised, dropping
+    # or burying the finding and hiding a
+    # banner row from its guard, while the
+    # plain spelling was kept. A mark closing
+    # a word is part of its last letter as
+    # stated and stays, so free text keeps
+    # its accents exactly as stated.
+    chars: list[str] = []
+    for index, char in enumerate(text):
+        if unicodedata.category(char) in ("Mn", "Me"):
+            before_index = index - 1
+            while before_index >= 0 and unicodedata.category(
+                text[before_index]
+            ) in ("Mn", "Me"):
+                before_index -= 1
+            after_index = index + 1
+            while after_index < len(text) and unicodedata.category(
+                text[after_index]
+            ) in ("Mn", "Me"):
+                after_index += 1
+            before = text[before_index] if before_index >= 0 else ""
+            after = text[after_index] if after_index < len(text) else ""
+            if before.isalnum() and after.isalnum():
+                continue
+        chars.append(char)
+    return "".join(chars)
+
+
+def _plain_word(text: str) -> str:
+    # A word judged as a key, a token or a
+    # phrase reads in its plain spelling:
+    # decorative and fullwidth letters state
+    # the letters they look like, and a
+    # combining mark inside the word states
+    # nothing. Free text and paths are never
+    # read through here; they state what
+    # they stated and are kept.
+    return _without_combining_marks(_plain_letters(text)).translate(
+        _FULLWIDTH_ASCII
+    )
+
 _SEVERITY_MAP = {
     "critical": "critical",
     "high": "high",
@@ -42,9 +113,11 @@ def _severity(value: object, default: str = "info") -> str:
     # character or Unicode space copied inside
     # it states nothing and never buries the
     # finding at the default severity.
-    cleaned = _without_unicode_spaces(
-        _without_invisible(_without_ansi(str(value or "")))
-    ).translate(_FULLWIDTH_ASCII)
+    cleaned = _plain_word(
+        _without_unicode_spaces(
+            _without_invisible(_without_ansi(str(value or "")))
+        )
+    )
     return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
 
 
@@ -81,8 +154,10 @@ def _whole_number(value: object) -> str:
         return str(value) if value >= 0 else ""
     if isinstance(value, str):
         digits = _digits(
-            _without_unicode_spaces(
-                _without_invisible(_without_ansi(value))
+            _without_combining_marks(
+                _without_unicode_spaces(
+                    _without_invisible(_without_ansi(value))
+                )
             ).strip()
         )
         if digits:
@@ -442,14 +517,14 @@ def _clean_json_string(value: str, key: object = None) -> str:
     # splitting the word, burying the finding
     # at the default severity.
     cleaned = _without_invisible(_without_ansi(value))
-    cleaned_key = _without_unicode_spaces(
-        _without_invisible(_without_ansi(str(key)))
-    ).translate(_FULLWIDTH_ASCII)
+    cleaned_key = _plain_word(
+        _without_unicode_spaces(
+            _without_invisible(_without_ansi(str(key)))
+        )
+    )
     if key is None or cleaned_key in _FREE_TEXT_KEYS:
         return _unicode_spaces_as_space(cleaned)
-    return _without_unicode_spaces(cleaned).translate(
-        _FULLWIDTH_ASCII
-    )
+    return _plain_word(_without_unicode_spaces(cleaned))
 
 
 def _clean_json(value: object) -> object:
@@ -484,9 +559,11 @@ def _clean_json(value: object) -> object:
             if isinstance(target, list):
                 target.append(child)
             else:
-                clean_key = _without_unicode_spaces(
-                    _without_invisible(_without_ansi(str(key)))
-                ).translate(_FULLWIDTH_ASCII)
+                clean_key = _plain_word(
+                    _without_unicode_spaces(
+                        _without_invisible(_without_ansi(str(key)))
+                    )
+                )
                 target[clean_key] = child
             if isinstance(item, (list, dict)):
                 stack.append((item, child))
@@ -673,9 +750,7 @@ _PLAIN_STATUS = re.compile(r"\(\s*status\s*:\s*(\d{3})\s*\)", re.IGNORECASE)
 
 def _plain_status_clause(text: str) -> str:
     def respell(match: re.Match) -> str:
-        plain = _PLAIN_STATUS.fullmatch(
-            match.group(0).translate(_FULLWIDTH_ASCII)
-        )
+        plain = _PLAIN_STATUS.fullmatch(_plain_word(match.group(0)))
         return f"(status: {plain.group(1)})" if plain else match.group(0)
 
     return _PARENTHESISED.sub(respell, text)
@@ -814,7 +889,7 @@ def parse_nikto(text: str) -> list[Finding]:
         clean = line.strip().lstrip(_INVISIBLE).strip()
         spaced = _unicode_spaces_as_space(clean)
         joined = _without_unicode_spaces(clean)
-        plain_joined = joined.translate(_FULLWIDTH_ASCII)
+        plain_joined = _plain_word(joined)
         banner = (
             "Target" in plain_joined
             or "Start Time" in plain_joined
@@ -899,9 +974,7 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
     # A fullwidth spelling of a stated phrase
     # states the same phrase, exactly as a
     # fullwidth key or severity does.
-    text = _without_invisible(
-        _without_ansi(text)
-    ).translate(_FULLWIDTH_ASCII)
+    text = _plain_word(_without_invisible(_without_ansi(text)))
     text = re.sub(
         r"[\u0085\u2028\u2029\v\f\r\x1c-\x1e](?=[ \t]*(?:\[|(?i:parameter|back-end|sqlmap)\b))",
         "\n",
@@ -960,11 +1033,13 @@ def detect_import_format(text: str) -> str:
     # read whole for the text markers, and
     # inside a document judged cleaned the
     # same way by the document scan below.
-    joined = _plain_status_clause(
-        _unicode_space_inside_word(
-            _without_invisible(_without_bom(_without_ansi(text)))
-        ).lower()
-    ).translate(_FULLWIDTH_ASCII)
+    joined = _plain_word(
+        _plain_status_clause(
+            _unicode_space_inside_word(
+                _without_invisible(_without_bom(_without_ansi(text)))
+            )
+        )
+    ).lower()
     text = _without_invisible(_without_bom(text))
     if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
