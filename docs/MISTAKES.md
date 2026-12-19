@@ -12476,3 +12476,74 @@ the same way.
 Rule: a line separator stated inside a
 word never decides whether a stated
 finding exists.
+
+## 2026-12-19 — Fullwidth gobuster status clause dropped findings
+
+Fullwidth parentheses, colon, status
+letters or digits copied into the gobuster
+status clause matched nothing, so the
+discovered path was dropped in the named
+and auto spellings alike, while the plain
+clause was kept at its stated severity.
+
+- Rejected: zero findings for a path whose
+  status clause was stated with fullwidth
+  punctuation, letters or digits.
+- Corrected: a parenthesised clause that
+  reads as a status clause once its
+  fullwidth letters, digits and punctuation
+  are respelled plain is read as that
+  clause, in the named and auto spellings
+  alike, while the path is carried as
+  stated and garbage, empty, log-buried,
+  squashed and non-status clauses still
+  invent nothing. Pinned by
+  `test_fullwidth_gobuster_status_clause_keeps_finding`.
+
+Rule: which width the status clause was
+copied in never decides whether a stated
+finding exists.
+
+## 2026-12-19 — Other format and blank characters inside words dropped findings
+
+A deprecated format character, an
+interlinear annotation mark, a shorthand
+or musical format character, a Khmer
+inherent vowel, a blank Hangul or braille
+filler or the object replacement character
+copied inside a JSON key or token value,
+the gobuster status word or the sqlmap
+phrases split it into a spelling no parser
+recognised: a results, vulnerabilities or
+template-id key dropped or misrouted the
+finding, a status or severity key or value
+buried it at info, one between JSON tokens
+broke the document whole, and the text
+phrases matched nothing, while the
+zero-width and plain spellings were kept
+at their stated severity. Inside the
+Target or Start Time wording of a Nikto
+text row it hid the banner row from the
+guard that keeps banners out of the
+findings, so the banner was reported as a
+finding. The escaped spelling, which only
+appears once the JSON is decoded, failed
+the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, info
+  severity for a severity stated
+  "hi<blank-filler>gh", and findings titled
+  "Tar<blank-filler>get IP: 192.0.2.1" and
+  "Start<format> Time: now".
+- Corrected: a character that states
+  nothing states nothing wherever it sits,
+  in the named and auto spellings alike,
+  while garbage, empty and log-buried
+  spellings still invent nothing. Pinned by
+  `test_other_format_and_blank_characters_inside_words`.
+
+Rule: which invisible character was copied
+inside a word never decides whether a
+stated finding exists.

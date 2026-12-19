@@ -173,13 +173,26 @@ def _is_invisible(char: str) -> bool:
     # operators and the combining grapheme
     # joiner state nothing the same way, and
     # hid a Nikto banner row from its guard.
+    # So do the deprecated format characters,
+    # the interlinear annotation marks, the
+    # shorthand and musical format characters,
+    # the Khmer inherent vowels, the blank
+    # Hangul and braille fillers and the
+    # object replacement character: left in
+    # place each split a key, a status word
+    # and the sqlmap phrases the same way,
+    # and hid the banner row from its guard.
     return (
         char in _INVISIBLE
         or char in "\u034f\u061c\u200e\u200f"
+        or char in "\u17b4\u17b5\u115f\u1160\u3164\uffa0\u2800\ufffc"
         or "\u202a" <= char <= "\u202e"
         or "\u2061" <= char <= "\u2064"
-        or "\u2066" <= char <= "\u2069"
+        or "\u2066" <= char <= "\u206f"
         or "\ufe00" <= char <= "\ufe0f"
+        or "\ufff9" <= char <= "\ufffb"
+        or "\U0001bca0" <= char <= "\U0001bca3"
+        or "\U0001d173" <= char <= "\U0001d17a"
         or char == "\U000e0001"
         or "\U000e0020" <= char <= "\U000e007f"
         or "\U000e0100" <= char <= "\U000e01ef"
@@ -490,6 +503,34 @@ def parse_ffuf_json(text: str) -> list[Finding]:
     return findings
 
 
+
+# Fullwidth spellings of the ASCII letters,
+# digits and punctuation in a gobuster status
+# clause state the same clause: copied output
+# carrying fullwidth parentheses, colon or
+# status letters matched nothing and dropped
+# the discovered path, while the plain clause
+# was kept. Only a parenthesised clause that
+# reads as a status clause once respelled is
+# respelled, so a path or a log line carrying
+# fullwidth characters states what it stated.
+_FULLWIDTH_ASCII = str.maketrans(
+    {0xFF01 + offset: chr(0x21 + offset) for offset in range(0x5E)}
+)
+_PARENTHESISED = re.compile(r"[\uff08(][^\uff08\uff09()]*[\uff09)]")
+_PLAIN_STATUS = re.compile(r"\(\s*status\s*:\s*(\d{3})\s*\)", re.IGNORECASE)
+
+
+def _plain_status_clause(text: str) -> str:
+    def respell(match: re.Match) -> str:
+        plain = _PLAIN_STATUS.fullmatch(
+            match.group(0).translate(_FULLWIDTH_ASCII)
+        )
+        return f"(status: {plain.group(1)})" if plain else match.group(0)
+
+    return _PARENTHESISED.sub(respell, text)
+
+
 def parse_gobuster_text(text: str) -> list[Finding]:
     # A format character or Unicode space
     # copied inside the status word, or inside
@@ -505,7 +546,9 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     text = re.sub(
         r"(?<=[)\]])[\u0085\u2028\u2029]", "\n", text
     )
-    text = _unicode_space_inside_word(_without_invisible(text))
+    text = _plain_status_clause(
+        _unicode_space_inside_word(_without_invisible(text))
+    )
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
     # Unicode space or a zero-width
@@ -746,7 +789,9 @@ def detect_import_format(text: str) -> str:
     # documents are judged on their cleaned
     # shape below.
     text = _without_invisible(_without_bom(text))
-    joined = _unicode_space_inside_word(text).lower()
+    joined = _plain_status_clause(
+        _unicode_space_inside_word(text).lower()
+    )
     if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
     # A results document beside log lines, or
