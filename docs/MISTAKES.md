@@ -13043,3 +13043,68 @@ severity.
 Rule: which quoting spelling a stated
 document was copied in never decides
 whether the finding exists.
+
+## 2026-12-19 — Small capital words dropped or buried
+
+A small capital letter copied into a
+judged word matched nothing, so a
+results, findings or template key
+dropped the finding whole, a high or
+critical severity was buried at the
+default, the gobuster status word and
+the sqlmap vulnerable phrase matched
+nothing, and the banner wording hid its
+row from the guard, while the plain
+spelling was kept at its stated
+severity.
+
+- Rejected: zero findings for a results
+  and a status word stated in small
+  capitals, info and low severity for a
+  high and a critical severity stated in
+  small capitals, and a banner titled
+  with the Target wording stated in
+  small capitals.
+- Corrected: a small capital letter
+  states its letter wherever a word is
+  judged, in the named and auto
+  spellings alike, while garbage, empty,
+  log-buried, squashed and banner
+  spellings still invent nothing, free
+  text and paths stay as stated, and a
+  hooked small capital states no plain
+  letter. Pinned by
+  `test_small_capital_words_keep_findings`.
+
+Rule: which small capital spelling a
+stated word was copied in never decides
+whether the finding exists.
+
+## 2026-12-19 — Curly-quoted documents dropped
+
+A document copied with curly quotes
+delimiting its strings, the double or
+the single pair, failed the whole
+parse, so every ffuf, nuclei and Nikto
+finding in it dropped, while the plain
+spelling was kept at its stated
+severity.
+
+- Rejected: zero findings for a results,
+  template and vulnerabilities document
+  stated with curly-quoted strings.
+- Corrected: the curly delimiters read
+  as the plain spelling states them, in
+  the named and auto spellings alike,
+  while garbage, empty, log-buried and
+  banner spellings still invent nothing,
+  a curly quote or an apostrophe inside
+  a string stays as stated, and a
+  doubled or missing comma or an
+  unquoted key still states no document.
+  Pinned by
+  `test_curly_quoted_json_keeps_findings`.
+
+Rule: which quoting spelling a stated
+document was copied in never decides
+whether the finding exists.

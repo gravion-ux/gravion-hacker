@@ -26,6 +26,35 @@ _FULLWIDTH_ASCII = str.maketrans(
 )
 
 
+# Small capital letters state the letter
+# they are the small capital of: copied
+# into a severity, a status word, a key
+# or a phrase each matched nothing, so a
+# stated high or critical severity was
+# buried at the default, a gobuster row
+# dropped whole and a banner row hid from
+# its guard, while the plain spelling was
+# kept. No plain-form decomposition
+# respells them, so they are named here,
+# in the lowercase spelling the judged
+# words are stated in; a turned, reversed
+# or hooked small capital states no plain
+# letter and is never respelled into one.
+_SMALL_CAPITALS = str.maketrans(
+    {
+        "\u1d00": "a", "\u0299": "b", "\u1d04": "c",
+        "\u1d05": "d", "\u1d07": "e", "\ua730": "f",
+        "\u0262": "g", "\u029c": "h", "\u026a": "i",
+        "\u1d0a": "j", "\u1d0b": "k", "\u029f": "l",
+        "\u1d0d": "m", "\u0274": "n", "\u1d0f": "o",
+        "\u1d18": "p", "\ua7af": "q", "\u0280": "r",
+        "\ua731": "s", "\u1d1b": "t", "\u1d1c": "u",
+        "\u1d20": "v", "\u1d21": "w", "\u028f": "y",
+        "\u1d22": "z",
+    }
+)
+
+
 def _plain_letters(text: str) -> str:
     # Decorative spellings of a letter -- a
     # mathematical bold or circled letter
@@ -47,9 +76,11 @@ def _plain_letters(text: str) -> str:
     # kept. Only a letter respells to several
     # letters, so a symbol or numeral whose
     # plain form spells a word is never
-    # respelled into one.
+    # respelled into one. A small capital
+    # letter states its letter the same way
+    # and is respelled above.
     chars: list[str] = []
-    for char in text:
+    for char in text.translate(_SMALL_CAPITALS):
         plain = unicodedata.normalize("NFKC", char)
         if plain.isascii() and plain.isalpha() and (
             len(plain) == 1
@@ -506,12 +537,40 @@ def _unicode_space_outside_strings(text: str) -> str:
     # comma is dropped only where the
     # closing bracket follows it, so a
     # doubled or leading comma still states
-    # no document.
+    # no document. A document copied with
+    # curly quotes delimiting its strings --
+    # the double or the single pair a word
+    # processor states -- reads the same
+    # way: left in place the whole document
+    # failed to parse and every finding in
+    # it dropped, while the plain spelling
+    # was kept. Only a curly pair delimiting
+    # a string is respelled, so a curly
+    # quote or an apostrophe inside a
+    # plainly quoted string is stated text
+    # and stays, a double quote inside a
+    # curly-quoted string is escaped, an
+    # escaped closing quote reads as the
+    # quote it states, and a closing single
+    # quote between two letters is the
+    # apostrophe it states, never the end
+    # of the string.
     chars: list[str] = []
     quote = ""
     escaped = False
+    closers = {"\u201c": "\u201d", "\u2018": "\u2019"}
     for index, char in enumerate(text):
         if quote:
+            closer = closers.get(quote, quote)
+            apostrophe = (
+                quote == "\u2018"
+                and char == closer
+                and not escaped
+                and index > 0
+                and text[index - 1].isalnum()
+                and index + 1 < len(text)
+                and text[index + 1].isalnum()
+            )
             # A literal ASCII separator inside a
             # string is a control character the
             # JSON grammar does not accept at
@@ -522,13 +581,17 @@ def _unicode_space_outside_strings(text: str) -> str:
             # decoded.
             if char in _CONTROL_SEPARATORS and not escaped:
                 continue
-            if quote == "'" and char == "'" and escaped:
+            if (
+                (quote == "'" or quote in closers)
+                and char == closer
+                and escaped
+            ):
                 if chars and chars[-1] == "\\":
                     chars.pop()
                 chars.append(char)
-            elif quote == "'" and char == '"' and not escaped:
+            elif quote != '"' and char == '"' and not escaped:
                 chars.append('\\"')
-            elif char == quote:
+            elif char == closer and not apostrophe:
                 chars.append('"')
                 if not escaped:
                     quote = ""
@@ -540,7 +603,7 @@ def _unicode_space_outside_strings(text: str) -> str:
                 escaped = True
             elif char == "\n":
                 quote = ""
-        elif char in ('"', "\uff02", "'"):
+        elif char in ('"', "\uff02", "'", "\u201c", "\u2018"):
             quote = char
             chars.append('"')
         elif char in (",", "\uff0c"):
@@ -989,11 +1052,16 @@ def parse_nikto(text: str) -> list[Finding]:
         clean = line.strip().lstrip(_INVISIBLE).strip()
         spaced = _unicode_spaces_as_space(clean)
         joined = _without_unicode_spaces(clean)
-        plain_joined = _plain_word(joined)
+        # The banner wording stated in small
+        # capitals respells lowercase, so the
+        # guard judges it in any case: a
+        # banner is a banner however its
+        # wording was copied.
+        plain_joined = _plain_word(joined).lower()
         banner = (
-            "Target" in plain_joined
-            or "Start Time" in plain_joined
-            or "StartTime" in plain_joined
+            "target" in plain_joined
+            or "start time" in plain_joined
+            or "starttime" in plain_joined
         )
         if (
             spaced[:1] in ("+", "\uff0b")
