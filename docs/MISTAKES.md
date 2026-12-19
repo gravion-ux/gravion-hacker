@@ -12254,3 +12254,69 @@ as well.
 
 Rule: a character that states nothing never
 splits a stated word into no word at all.
+
+## 2026-12-19 — Invisible characters inside Nikto text evaded the banner guard
+
+A zero-width or format character copied
+inside a Nikto text row was carried into
+the title and evidence as if stated, and
+inside the Target or Start Time wording it
+hid the banner row from the guard that
+keeps banners out of the findings, so the
+banner was reported as a finding while the
+plain spelling was kept out and the plain
+title read clean.
+
+- Rejected: a finding titled
+  "Tar<zwsp>get IP: 192.0.2.1" and a title
+  stated "Ser<zwsp>ver header leaks"
+  carrying the character.
+- Corrected: the whole Nikto output is
+  read cleaned, in the JSON and text
+  spellings alike, so the stated title
+  reads exactly as plain and the banner
+  guard judges the wording stated, while
+  banner-only, garbage, empty and
+  log-buried spellings still invent no
+  finding. Pinned by
+  `test_invisible_inside_nikto_text_title_and_banner_guard`.
+
+Rule: a character that states nothing never
+hides a banner from its guard, or rides
+into a stated title.
+
+## 2026-12-19 — Non-breaking, bidi and variation-selector characters inside words dropped findings
+
+A non-breaking space, bidi control or
+variation selector copied inside a JSON
+key or token value, the gobuster status
+word or the sqlmap phrases split it into
+a spelling no parser recognised: a
+results, vulnerabilities or template-id
+key dropped or misrouted the finding, a
+status or severity key or value buried it
+at info, and the text phrases matched
+nothing, while the plain spellings were
+kept at their stated severity. The escaped
+spelling, which only appears once the
+JSON is decoded, failed the same way.
+
+- Rejected: zero findings for a results
+  key, a status word and a vulnerable
+  phrase carrying the character, and info
+  severity for a severity stated
+  "hi<nbsp>gh".
+- Corrected: bidi controls and variation
+  selectors state nothing wherever they
+  sit, and a non-breaking space inside a
+  key, token or stated word states nothing
+  either, in the named and auto spellings
+  alike, while one separating words or
+  tokens still separates them and garbage,
+  empty and log-buried spellings still
+  invent nothing. Pinned by
+  `test_nbsp_bidi_and_variation_selectors_inside_words_keep_findings`.
+
+Rule: a character that states nothing, and
+a space stated inside a word, never decide
+whether a stated finding exists.

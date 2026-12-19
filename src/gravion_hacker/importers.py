@@ -26,7 +26,12 @@ _SEVERITY_MAP = {
 
 
 def _severity(value: object, default: str = "info") -> str:
-    return _SEVERITY_MAP.get(str(value or "").strip().lower(), default)
+    # A severity is one stated word: a format
+    # character or non-breaking space copied
+    # inside it states nothing and never buries
+    # the finding at the default severity.
+    cleaned = _without_invisible(str(value or "")).replace("\u00a0", "")
+    return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
 
 
 def _clip(text: object, limit: int = 320) -> str:
@@ -61,7 +66,7 @@ def _whole_number(value: object) -> str:
     if isinstance(value, int):
         return str(value) if value >= 0 else ""
     if isinstance(value, str):
-        digits = _digits(value.strip())
+        digits = _digits(_without_invisible(value).replace("\u00a0", "").strip())
         if digits:
             return digits.lstrip("0") or "0"
     return ""
@@ -119,6 +124,26 @@ def _aliased_rows(data: dict, keys: tuple[str, ...], bare_keys: set[str]) -> lis
 _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060\u00ad\u180e"
 
 
+def _is_invisible(char: str) -> bool:
+    # Direction marks, bidi embeddings,
+    # overrides and isolates, and variation
+    # selectors state nothing in copied output
+    # either: left in place each split a JSON
+    # key, a status or severity value, the
+    # gobuster status word and the sqlmap
+    # phrases into spellings no parser
+    # recognised, exactly as a zero-width
+    # character did.
+    return (
+        char in _INVISIBLE
+        or char in "\u200e\u200f"
+        or "\u202a" <= char <= "\u202e"
+        or "\u2066" <= char <= "\u2069"
+        or "\ufe00" <= char <= "\ufe0f"
+        or "\U000e0100" <= char <= "\U000e01ef"
+    )
+
+
 def _is_separator(char: str) -> bool:
     # Unicode whitespace (a non-breaking space
     # included) and invisible format characters
@@ -126,7 +151,7 @@ def _is_separator(char: str) -> bool:
     # as an ordinary space does; treating only
     # ASCII padding as a separator dropped the
     # document or row stated right after them.
-    return char.isspace() or char in _INVISIBLE
+    return char.isspace() or _is_invisible(char)
 
 
 def _without_invisible(text: str) -> str:
@@ -137,7 +162,82 @@ def _without_invisible(text: str) -> str:
     # sqlmap phrases into spellings no parser
     # recognised, dropping or burying the
     # finding they sat inside.
-    return "".join(char for char in text if char not in _INVISIBLE)
+    return "".join(char for char in text if not _is_invisible(char))
+
+
+def _nbsp_inside_word(text: str) -> str:
+    # A non-breaking space copied inside a
+    # token states nothing either, but between
+    # tokens it is the separator it looks like:
+    # removing every one joined a path to the
+    # status parenthesis stated after it, and
+    # keeping every one split the status word
+    # itself. Inside a word, or against the
+    # punctuation closing it, it is removed;
+    # anywhere else it reads as ordinary space.
+    chars: list[str] = []
+    for index, char in enumerate(text):
+        if char != "\u00a0":
+            chars.append(char)
+            continue
+        before = text[index - 1] if index else ""
+        after = text[index + 1] if index + 1 < len(text) else ""
+        before_word = before.isalnum() or before in "/-._"
+        after_word = after.isalnum() or after in "/-._"
+        inside = (before_word and after_word) or after in ":)" or before == "("
+        chars.append("" if inside else " ")
+    return "".join(chars)
+
+
+def _nbsp_outside_strings(text: str) -> str:
+    # Between JSON tokens a non-breaking space
+    # is a separator the JSON grammar does not
+    # accept, so it reads as ordinary space;
+    # inside a string it is left for the decoded
+    # cleaning, which knows whether the string
+    # is a key, a token or free text. A literal
+    # newline ends any string a valid document
+    # could state, so a stray quote on a log
+    # line never swallows the document after it.
+    chars: list[str] = []
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            chars.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            elif char == "\n":
+                in_string = False
+        elif char == '"':
+            in_string = True
+            chars.append(char)
+        elif char == "\u00a0":
+            chars.append(" ")
+        else:
+            chars.append(char)
+    return "".join(chars)
+
+
+# String values stated as free text: a
+# non-breaking space between their words is
+# the space it looks like, while in a key or
+# a token value (a status, severity, route or
+# template name) one copied inside the token
+# states nothing.
+_FREE_TEXT_KEYS = {"name", "msg", "message", "title", "evidence"}
+
+
+def _clean_json_string(value: str, key: object = None) -> str:
+    cleaned = _without_invisible(value)
+    cleaned_key = _without_invisible(str(key)).replace("\u00a0", "")
+    if key is None or cleaned_key in _FREE_TEXT_KEYS:
+        return cleaned.replace("\u00a0", " ")
+    return cleaned.replace("\u00a0", "")
 
 
 def _clean_json(value: object) -> object:
@@ -145,12 +245,16 @@ def _clean_json(value: object) -> object:
     # only appears once the JSON is decoded, in
     # a key or a string value, so decoded
     # documents are cleaned the same way the
-    # literal spelling is before parsing.
+    # literal spelling is before parsing. A
+    # non-breaking space is judged by where it
+    # sits: removed from a key or token value
+    # it split, kept as the space it states in
+    # free text.
     # Walked with a stack, not recursion, so a
     # deeply nested document the parser accepted
     # is cleaned, not crashed on.
     if isinstance(value, str):
-        return _without_invisible(value)
+        return _clean_json_string(value)
     if not isinstance(value, (list, dict)):
         return value
     root: object = [] if isinstance(value, list) else {}
@@ -162,13 +266,13 @@ def _clean_json(value: object) -> object:
             if isinstance(item, (list, dict)):
                 child: object = [] if isinstance(item, list) else {}
             elif isinstance(item, str):
-                child = _without_invisible(item)
+                child = _clean_json_string(item, key if isinstance(source, dict) else None)
             else:
                 child = item
             if isinstance(target, list):
                 target.append(child)
             else:
-                target[_without_invisible(str(key))] = child
+                target[_without_invisible(str(key)).replace("\u00a0", "")] = child
             if isinstance(item, (list, dict)):
                 stack.append((item, child))
     return root
@@ -219,10 +323,12 @@ def _json_documents(text: str) -> list:
     # Literal format characters anywhere in
     # the file, inside a key, a value or the
     # punctuation between them, state nothing
-    # and are removed before parsing; a log
-    # line burying a document stays a log line,
-    # so no row is invented from inside one.
-    text = _without_invisible(_without_bom(text))
+    # and are removed before parsing, and a
+    # non-breaking space between tokens reads
+    # as the separator it is; a log line
+    # burying a document stays a log line, so
+    # no row is invented from inside one.
+    text = _nbsp_outside_strings(_without_invisible(_without_bom(text)))
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
         try:
@@ -338,12 +444,15 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 
 
 def parse_gobuster_text(text: str) -> list[Finding]:
-    # A format character copied inside the
-    # status word, or inside the path itself,
-    # states nothing: left in place the line
-    # matched nothing, or the character was
-    # carried into the evidence.
-    text = _without_invisible(text)
+    # A format character or non-breaking space
+    # copied inside the status word, or inside
+    # the path itself, states nothing: left in
+    # place the line matched nothing, or the
+    # character was carried into the evidence.
+    # A non-breaking space separating the path
+    # from the status parenthesis still
+    # separates them.
+    text = _nbsp_inside_word(_without_invisible(text))
     findings: list[Finding] = []
     # A line padded with ordinary indentation, a
     # non-breaking space or a zero-width
@@ -374,7 +483,16 @@ def parse_gobuster_text(text: str) -> list[Finding]:
 
 
 def parse_nikto(text: str) -> list[Finding]:
-    text = _without_bom(text)
+    # A format character copied inside a text
+    # row states nothing: left in place it was
+    # carried into the title and evidence, and
+    # inside the Target or Start Time wording
+    # it hid the banner row from the guard that
+    # keeps banners out of the findings, so a
+    # banner was reported as a finding. The
+    # whole output is read cleaned, in the JSON
+    # and text spellings alike.
+    text = _without_invisible(_without_bom(text))
     # JSONL rows, a JSON document beside log
     # lines, and several JSON documents
     # concatenated in one file state the same
@@ -436,19 +554,69 @@ def parse_nikto(text: str) -> list[Finding]:
     return findings
 
 
+def _flexible_word(word: str) -> str:
+    # A non-breaking space copied inside a
+    # stated word states nothing, so the word
+    # is matched with one allowed between any
+    # two of its letters; an ordinary space
+    # inside it is a different spelling and
+    # stays unjudged, exactly as before.
+    return "\u00a0?".join(re.escape(char) for char in word)
+
+
+# The stated phrases, each word allowed to
+# carry a copied non-breaking space inside it
+# and the words separated by ordinary or
+# non-breaking space alike. The separator is
+# still required, so a squashed spelling the
+# output never stated invents no finding.
+_SQLMAP_VULNERABLE = re.compile(
+    r"\bis[^\S\n]+" + _flexible_word("vulnerable") + r"\b", re.IGNORECASE
+)
+_SQLMAP_INJECTION = re.compile(
+    r"\bsql[^\S\n]+" + _flexible_word("injection") + r"\b", re.IGNORECASE
+)
+_SQLMAP_DBMS = re.compile(
+    _flexible_word("back") + r"\u00a0?-\u00a0?" + _flexible_word("end")
+    + r"[^\S\n]+" + _flexible_word("dbms") + r"\b",
+    re.IGNORECASE,
+)
+
+
+def _sqlmap_evidence(line: str) -> str:
+    # Evidence reads as the plain spelling
+    # states it: the copied character leaves
+    # the phrase it split, and a non-breaking
+    # space separating words reads as space.
+    def respell(match: re.Match, split: int) -> str:
+        stated = match.group(0).replace("\u00a0", "")
+        return stated[:split].rstrip() + " " + stated[split:].lstrip()
+
+    line = _SQLMAP_VULNERABLE.sub(lambda match: respell(match, 2), line)
+    line = _SQLMAP_INJECTION.sub(lambda match: respell(match, 3), line)
+    line = _SQLMAP_DBMS.sub(lambda match: respell(match, -4), line)
+    return line.replace("\u00a0", " ").strip()
+
+
 def parse_sqlmap_text(text: str) -> list[Finding]:
     # A format character copied inside the
     # vulnerable, injection or back-end phrase
     # states nothing: left in place no phrase
     # matched and the stated finding was lost.
+    # A non-breaking space copied inside a word
+    # of the phrase, or separating its words,
+    # lost it the same way.
     text = _without_invisible(text)
     findings: list[Finding] = []
-    lower = text.lower()
-    if "is vulnerable" in lower or "sql injection" in lower:
+    vulnerable = bool(_SQLMAP_VULNERABLE.search(text))
+    if vulnerable or _SQLMAP_INJECTION.search(text):
         title = "Possible SQL injection reported by supplied sqlmap output"
-        severity = "high" if "is vulnerable" in lower else "medium"
+        severity = "high" if vulnerable else "medium"
         evidence_lines = [
-            line.strip() for line in text.splitlines() if "vulnerable" in line.lower() or "parameter" in line.lower()
+            _sqlmap_evidence(line)
+            for line in text.splitlines()
+            if "vulnerable" in line.lower().replace("\u00a0", "")
+            or "parameter" in line.lower()
         ]
         findings.append(
             _finding(
@@ -460,8 +628,11 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
                 0.72,
             )
         )
-    if "back-end dbms" in lower:
-        line = next((item.strip() for item in text.splitlines() if "back-end dbms" in item.lower()), "")
+    if _SQLMAP_DBMS.search(text):
+        line = next(
+            (_sqlmap_evidence(item) for item in text.splitlines() if _SQLMAP_DBMS.search(item)),
+            "",
+        )
         findings.append(
             _finding(
                 "sqlmap",
@@ -477,11 +648,17 @@ def parse_sqlmap_text(text: str) -> list[Finding]:
 
 def detect_import_format(text: str) -> str:
     # Routing reads the same cleaned spelling
-    # the parsers do, so a format character
-    # inside template-id, the status word or
-    # the tool name routes by what is stated.
+    # the parsers do, so a format character or
+    # non-breaking space inside template-id,
+    # the status word or the tool name routes
+    # by what is stated. The text markers are
+    # read on the joined spelling, where a
+    # non-breaking space inside a word states
+    # nothing; the documents are judged on
+    # their cleaned shape below.
     text = _without_invisible(_without_bom(text))
-    if '"template-id"' in text or '"matched-at"' in text:
+    joined = _nbsp_inside_word(text).lower()
+    if '"template-id"' in joined or '"matched-at"' in joined:
         return "nuclei"
     # A results document beside log lines, or
     # concatenated with the next run's document,
@@ -500,6 +677,11 @@ def detect_import_format(text: str) -> str:
         for row in _rows(document)
         if isinstance(row, dict)
     ]
+    # A key stated with the character escaped
+    # only reads as template-id once decoded,
+    # so the cleaned documents route it too.
+    if any({"template-id", "matched-at"} & row.keys() for row in dict_rows):
+        return "nuclei"
     if any(isinstance(document, dict) and isinstance(document.get("results"), (list, dict)) for document in documents):
         return "ffuf"
     if dict_rows and all(
@@ -507,9 +689,9 @@ def detect_import_format(text: str) -> str:
         for row in dict_rows
     ):
         return "ffuf"
-    if "(status:" in text.lower():
+    if "(status:" in joined:
         return "gobuster"
-    if "sqlmap" in text.lower() or "back-end dbms" in text.lower():
+    if "sqlmap" in joined or "back-end dbms" in joined or "back-enddbms" in joined:
         return "sqlmap"
     return "nikto"
 
