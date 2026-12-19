@@ -2758,6 +2758,229 @@ class ImporterTests(unittest.TestCase):
         )
         self.assertEqual(symbol[0].severity, "info")
 
+    def test_single_character_terminal_sequences_keep_findings(self):
+        # A single-character terminal sequence
+        # -- a reset or a line move -- was read
+        # one character at a time: removing the
+        # escape alone left its final letter
+        # ahead of the status word, a severity,
+        # the sqlmap phrases and the Nikto row
+        # marker, and ahead of the Target
+        # wording it hid the banner row from
+        # its guard, so a banner was reported
+        # as a finding, while the plain
+        # spelling was kept at its stated
+        # severity.
+        esc = "\x1b"
+        for chosen in ("gobuster", "auto"):
+            findings = import_output(
+                "/admin (" + esc + "cStatus: 200)", chosen
+            )
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("medium", "/admin status=200")],
+                chosen,
+            )
+        findings = import_output(
+            esc + "c/admin" + esc + "D (Status" + esc + "c: 200)",
+            "gobuster",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200")],
+        )
+        findings = import_output(
+            "Parameter 'id' is " + esc + "cvulnerable\n"
+            "back-" + esc + "cend DBMS: MySQL",
+            "sqlmap",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("high", "Parameter 'id' is vulnerable"),
+             ("info", "back-end DBMS: MySQL")],
+        )
+        findings = import_output(
+            "+ " + esc + "cTarget IP: 192.0.2.1\n"
+            + esc + "c+ /admin: found",
+            "nikto",
+        )
+        self.assertEqual(
+            [(f.title, f.severity, f.evidence) for f in findings],
+            [("/admin: found", "low", "+ /admin: found")],
+        )
+        nuclei = (
+            '{"template-id":"exposed-panel","info":'
+            '{"name":"Panel","severity":"' + esc + 'chigh"},'
+            '"matched-at":"https://lab.example/admin"}'
+        )
+        escaped = (
+            r'{"template-id":"exposed-panel","info":'
+            r'{"name":"Panel","severity":"\u001bchigh"},'
+            r'"matched-at":"https://lab.example/admin"}'
+        )
+        for spelling in (nuclei, escaped):
+            for chosen in ("nuclei", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Panel", "high",
+                      "exposed-panel https://lab.example/admin")],
+                    (chosen, repr(spelling)),
+                )
+        ffuf = (
+            r'{"\u001bcresults":[{"url":"/admin",'
+            r'"status":200,"length":10}]}'
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.severity, f.evidence) for f in findings],
+                [("medium", "/admin status=200 length=10")],
+                chosen,
+            )
+        # Garbage, empty, log-buried, squashed
+        # and banner spellings invent no
+        # finding, and a bare escape copied
+        # inside a word, whose next letter
+        # states the word, still states
+        # nothing on its own.
+        self.assertEqual(
+            import_output(esc + "chello world", "gobuster"), []
+        )
+        self.assertEqual(import_output(esc + "c", "auto"), [])
+        self.assertEqual(
+            import_output(
+                "log /admin (" + esc + "cStatus: 200)", "gobuster"
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output(
+                "Parameter 'id' is" + esc + "cvulnerable",
+                "sqlmap",
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output("+ Target IP: 192.0.2.1", "nikto"), []
+        )
+        findings = import_output(
+            "/admin (Sta" + esc + "tus: 2" + esc + "00)",
+            "gobuster",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200")],
+        )
+
+    def test_single_quoted_and_trailing_comma_json_keep_findings(self):
+        # A document copied with single-quoted
+        # strings, or a comma trailing the last
+        # member or element, failed the whole
+        # parse, so every finding in it dropped,
+        # while the plain spelling was kept at
+        # its stated severity. An apostrophe or
+        # a comma inside a string is stated
+        # text and stays.
+        ffuf = (
+            "{'results':[{'url':'/admin','status':200,"
+            "'length':10}]}"
+        )
+        trailing = (
+            '{\n "results": [\n'
+            '  {"url": "/admin", "status": 200, "length": 10,},\n'
+            " ],\n}"
+        )
+        for spelling in (ffuf, trailing):
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, repr(spelling)),
+                )
+        nuclei = (
+            "{'template-id':'exposed-panel','info':"
+            "{'name':'Panel','severity':'high'},"
+            "'matched-at':'https://lab.example/admin',}"
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Panel", "high",
+                  "exposed-panel https://lab.example/admin")],
+                chosen,
+            )
+        nikto = (
+            r"{'vulnerabilities':[{'msg':'It\'s real',"
+            r"'url':'/x','severity':'high',}]}"
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(nikto, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("It's real", "high", "/x")],
+                chosen,
+            )
+        findings = import_output(
+            '{"results":[{"url":"/admin, }","status":200}],'
+            '"note":"it\'s fine"}',
+            "ffuf",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin, } status=200 length=")],
+        )
+        # Garbage, empty, log-buried and
+        # banner spellings invent no finding,
+        # and a doubled or leading comma, a
+        # missing comma, an unquoted key or a
+        # literal the grammar never stated
+        # still states no document.
+        self.assertEqual(
+            import_output("{'hello':'world'}", "auto"), []
+        )
+        self.assertEqual(
+            import_output('{"hello":"world",}', "auto"), []
+        )
+        self.assertEqual(import_output("{'results':[]}", "auto"), [])
+        self.assertEqual(
+            import_output("log " + ffuf, "ffuf"), []
+        )
+        self.assertEqual(
+            import_output(
+                "log " + trailing.replace("\n", " "), "ffuf"
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output(
+                "don't " + trailing.replace("\n", " ") + " can't",
+                "ffuf",
+            ),
+            [],
+        )
+        self.assertEqual(
+            import_output("+ Target IP: 192.0.2.1", "nikto"), []
+        )
+        for spelling in (
+            '{"results":[{"url":"/admin",,"status":200}]}',
+            '{"results":[,{"url":"/admin","status":200}]}',
+            '{"results":[{"url":"/admin" "status":200}]}',
+            "{results:[{url:'/admin',status:200}]}",
+            "{'results':[{'url':'/admin','status':200,"
+            "'ok':True,'x':None}]}",
+        ):
+            self.assertEqual(
+                import_output(spelling, "ffuf"), [], repr(spelling)
+            )
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

@@ -396,6 +396,22 @@ def _without_invisible(text: str) -> str:
 # across the punctuation stated after it,
 # and a charset switch is read only
 # through the intermediates that name one.
+# A single-character sequence -- a reset,
+# a line move or a locking shift -- states
+# nothing the same way: removing the
+# escape character alone left its final
+# letter behind, ahead of the status word,
+# a severity, the sqlmap phrases and the
+# Nikto row marker, and ahead of the
+# Target wording it hid the banner row
+# from its guard, while the plain spelling
+# was kept. Only a final a terminal
+# actually states is read as one, and only
+# at a word boundary: inside a word the
+# same letter may state the word itself,
+# so a bare escape copied there still
+# states nothing on its own, exactly as a
+# bare introducer does.
 _ANSI_ESCAPE = re.compile(
     r"\x1b\[[0-?]*[ -/]?[@-~]"
     r"|\x1b\][^\x07\x1b\u009c\n]*(?:\x07|\x1b\\|\u009c)"
@@ -403,6 +419,8 @@ _ANSI_ESCAPE = re.compile(
     r"|\x1b[()*+#%][0-~]"
     r"|\x1b [FGLMN]"
     r"|\x1b[78=>]"
+    r"|(?<![A-Za-z0-9])\x1b[cDEHMZ\\`|~}]"
+    r"|\x1b[cDEHMZ\\`|~}](?![A-Za-z0-9])"
     r"|\u009b[0-?]+[ -/]?[@-~]"
     r"|\u009d[^\x07\x1b\u009c\n]*(?:\x07|\u009c)"
     r"|[\u0090\u0098\u009e\u009f][^\x07\x1b\u009c\n]*\u009c"
@@ -472,11 +490,27 @@ def _unicode_space_outside_strings(text: str) -> str:
     # state what they stated; a fullwidth
     # digit or letter between tokens can only
     # be part of a number or literal there and
-    # reads the same way.
+    # reads the same way. A document copied
+    # with single-quoted strings, or a comma
+    # trailing the last member or element,
+    # states the same rows as the plain
+    # spelling: left in place the whole
+    # document failed to parse and every
+    # finding in it dropped. Only the
+    # delimiters are respelled -- a double
+    # quote inside a single-quoted string is
+    # escaped, an escaped single quote reads
+    # as the apostrophe it states, and an
+    # apostrophe or a comma inside a string
+    # is stated text and stays -- and a
+    # comma is dropped only where the
+    # closing bracket follows it, so a
+    # doubled or leading comma still states
+    # no document.
     chars: list[str] = []
     quote = ""
     escaped = False
-    for char in text:
+    for index, char in enumerate(text):
         if quote:
             # A literal ASCII separator inside a
             # string is a control character the
@@ -488,7 +522,13 @@ def _unicode_space_outside_strings(text: str) -> str:
             # decoded.
             if char in _CONTROL_SEPARATORS and not escaped:
                 continue
-            if char == quote:
+            if quote == "'" and char == "'" and escaped:
+                if chars and chars[-1] == "\\":
+                    chars.pop()
+                chars.append(char)
+            elif quote == "'" and char == '"' and not escaped:
+                chars.append('\\"')
+            elif char == quote:
                 chars.append('"')
                 if not escaped:
                     quote = ""
@@ -500,9 +540,18 @@ def _unicode_space_outside_strings(text: str) -> str:
                 escaped = True
             elif char == "\n":
                 quote = ""
-        elif char in ('"', "\uff02"):
+        elif char in ('"', "\uff02", "'"):
             quote = char
             chars.append('"')
+        elif char in (",", "\uff0c"):
+            following = index + 1
+            while following < len(text) and (
+                text[following].isspace()
+                or text[following] in _UNICODE_SPACES
+            ):
+                following += 1
+            if following >= len(text) or text[following] not in "}]\uff5d\uff3d":
+                chars.append(",")
         elif char == "\r":
             # A carriage return ending a progress
             # line starts the document stated

@@ -12978,3 +12978,68 @@ exactly as stated.
 Rule: which joined spelling a stated
 word was copied in never decides
 whether the finding exists.
+
+## 2026-12-19 — Single-character terminal sequences left residue
+
+A single-character terminal sequence --
+a reset or a line move -- was read one
+character at a time, so removing the
+escape alone left its final letter ahead
+of the gobuster status word, a severity,
+the sqlmap phrases and the Nikto row
+marker, and ahead of the Target wording
+it hid the banner row from its guard,
+while the plain spelling was kept at its
+stated severity with the banner kept out.
+
+- Rejected: zero findings for a status
+  word and a vulnerable phrase stated
+  after the sequence, info severity for a
+  severity stated after one, and a banner
+  titled with the Target wording stated
+  after one.
+- Corrected: a sequence a terminal
+  actually states is read whole at a word
+  boundary, in the named and auto
+  spellings alike, while garbage, empty,
+  log-buried, squashed and banner
+  spellings still invent nothing and a
+  bare escape inside a word, whose next
+  letter states the word, still states
+  nothing on its own. Pinned by
+  `test_single_character_terminal_sequences_keep_findings`.
+
+Rule: which terminal sequence copied
+output carries never decides whether a
+stated finding exists.
+
+## 2026-12-19 — Single-quoted and trailing-comma documents dropped
+
+A document copied with single-quoted
+strings, or a comma trailing the last
+member or element, failed the whole
+parse, so every ffuf, nuclei and Nikto
+finding in it dropped, while the plain
+spelling was kept at its stated
+severity.
+
+- Rejected: zero findings for a results,
+  template and vulnerabilities document
+  stated with single quotes or a trailing
+  comma.
+- Corrected: the delimiters read as the
+  plain spelling states them and a comma
+  before a closing bracket states
+  nothing, in the named and auto
+  spellings alike, while garbage, empty,
+  log-buried and banner spellings still
+  invent nothing, an apostrophe or comma
+  inside a string stays as stated, and a
+  doubled or leading comma, a missing
+  comma or an unquoted key still states
+  no document. Pinned by
+  `test_single_quoted_and_trailing_comma_json_keep_findings`.
+
+Rule: which quoting spelling a stated
+document was copied in never decides
+whether the finding exists.
