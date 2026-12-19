@@ -554,12 +554,41 @@ def _unicode_space_outside_strings(text: str) -> str:
     # quote it states, and a closing single
     # quote between two letters is the
     # apostrophe it states, never the end
-    # of the string.
+    # of the string. A comment stated
+    # between tokens -- a line or block
+    # comment a copied document can carry
+    # -- states nothing either: left in
+    # place the whole document failed to
+    # parse and every finding in it
+    # dropped, while the plain spelling
+    # was kept. Only outside a string is
+    # one removed, so a comment marker
+    # inside a string is stated text and
+    # stays, a document stated inside a
+    # comment stays commented out, and an
+    # unterminated block comment is left
+    # as it stands, so it swallows no
+    # document stated after it. A literal
+    # stated in the capitalised spelling
+    # -- True, False or None between
+    # tokens -- reads as the plain
+    # spelling states it the same way:
+    # left in place the whole document
+    # failed to parse and dropped, while
+    # the same word inside a string is
+    # stated text and stays, and a longer
+    # word carrying it states that word,
+    # never the literal.
     chars: list[str] = []
     quote = ""
     escaped = False
+    skip = 0
     closers = {"\u201c": "\u201d", "\u2018": "\u2019"}
+    literals = {"True": "true", "False": "false", "None": "null"}
     for index, char in enumerate(text):
+        if skip:
+            skip -= 1
+            continue
         if quote:
             closer = closers.get(quote, quote)
             apostrophe = (
@@ -603,16 +632,58 @@ def _unicode_space_outside_strings(text: str) -> str:
                 escaped = True
             elif char == "\n":
                 quote = ""
+        elif char == "/" and text[index + 1 : index + 2] == "/":
+            line_end = text.find("\n", index)
+            skip = (
+                len(text) - index - 1
+                if line_end < 0
+                else line_end - index - 1
+            )
+        elif char == "/" and text[index + 1 : index + 2] == "*":
+            comment_end = text.find("*/", index + 2)
+            if comment_end < 0:
+                chars.append(char)
+            else:
+                chars.append(" ")
+                skip = comment_end + 2 - index - 1
+        elif any(
+            text.startswith(word, index)
+            and not (index and (text[index - 1].isalnum() or text[index - 1] == "_"))
+            and not (
+                index + len(word) < len(text)
+                and (
+                    text[index + len(word)].isalnum()
+                    or text[index + len(word)] == "_"
+                )
+            )
+            for word in literals
+        ):
+            word = next(
+                word for word in literals if text.startswith(word, index)
+            )
+            chars.append(literals[word])
+            skip = len(word) - 1
         elif char in ('"', "\uff02", "'", "\u201c", "\u2018"):
             quote = char
             chars.append('"')
         elif char in (",", "\uff0c"):
             following = index + 1
-            while following < len(text) and (
-                text[following].isspace()
-                or text[following] in _UNICODE_SPACES
-            ):
-                following += 1
+            while following < len(text):
+                if (
+                    text[following].isspace()
+                    or text[following] in _UNICODE_SPACES
+                ):
+                    following += 1
+                elif text.startswith("//", following):
+                    line_end = text.find("\n", following)
+                    following = len(text) if line_end < 0 else line_end + 1
+                elif text.startswith("/*", following):
+                    comment_end = text.find("*/", following + 2)
+                    if comment_end < 0:
+                        break
+                    following = comment_end + 2
+                else:
+                    break
             if following >= len(text) or text[following] not in "}]\uff5d\uff3d":
                 chars.append(",")
         elif char == "\r":

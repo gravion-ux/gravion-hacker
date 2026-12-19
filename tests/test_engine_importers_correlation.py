@@ -2975,7 +2975,7 @@ class ImporterTests(unittest.TestCase):
             '{"results":[{"url":"/admin" "status":200}]}',
             "{results:[{url:'/admin',status:200}]}",
             "{'results':[{'url':'/admin','status':200,"
-            "'ok':True,'x':None}]}",
+            "'ok':undefined}]}",
         ):
             self.assertEqual(
                 import_output(spelling, "ffuf"), [], repr(spelling)
@@ -3250,6 +3250,184 @@ class ImporterTests(unittest.TestCase):
             "\u201c/admin\u201d \u201cstatus\u201d:200}]}",
             "{results:[{\u201curl\u201d:\u201c/admin\u201d,"
             "\u201cstatus\u201d:200}]}",
+        ):
+            self.assertEqual(
+                import_output(spelling, "ffuf"), [],
+                repr(spelling),
+            )
+
+    def test_commented_json_keeps_findings(self):
+        # A line or block comment stated
+        # between tokens dropped the whole
+        # document, while the plain spelling
+        # was kept at its stated severity.
+        ffuf = (
+            '{"results": /* routes */ [{"url":'
+            '"/admin", // hit\n"status":200,'
+            '"length":10}]}'
+        )
+        for spelling in (
+            ffuf,
+            "/* run */ " + ffuf,
+            "// run\n" + ffuf,
+            '{"results":[{"url":"/admin",'
+            '"status":200,"length":10, /*x*/}]}',
+        ):
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, repr(spelling)),
+                )
+        nuclei = (
+            '// run\n{"template-id":"t","info":'
+            '{"name":"Panel","severity":"high"},'
+            '"matched-at":"https://lab.example/admin"}'
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Panel", "high",
+                  "t https://lab.example/admin")],
+                chosen,
+            )
+        # A comment marker inside a string is
+        # stated text and stays verbatim.
+        nikto = (
+            '{"vulnerabilities":[{"msg":'
+            '"see http://lab.example // note /*x*/",'
+            '"url":"/x","severity":"high"}]}'
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(nikto, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("see http://lab.example // note /*x*/",
+                  "high", "/x")],
+                chosen,
+            )
+        # An unterminated block comment
+        # swallows no document stated after it.
+        findings = import_output(
+            "/* open\n"
+            '{"results":[{"url":"/admin",'
+            '"status":200,"length":10}]}',
+            "auto",
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200 length=10")],
+        )
+        # Garbage, empty, commented-out,
+        # log-buried and banner spellings
+        # invent no finding.
+        plain = (
+            '{"results":[{"url":"/admin",'
+            '"status":200,"length":10}]}'
+        )
+        self.assertEqual(import_output("/*x*/", "auto"), [])
+        self.assertEqual(
+            import_output('{"results":[]} /*x*/', "auto"), []
+        )
+        self.assertEqual(import_output("// " + plain, "ffuf"), [])
+        self.assertEqual(
+            import_output("/* " + plain + " */", "ffuf"), []
+        )
+        self.assertEqual(
+            import_output("log /*x*/ " + plain, "ffuf"), []
+        )
+        self.assertEqual(
+            import_output("+ Target IP: 192.0.2.1", "nikto"), []
+        )
+
+    def test_capitalised_literal_json_keeps_findings(self):
+        # A True, False or None literal stated
+        # between tokens dropped the whole
+        # document, while the plain spelling
+        # was kept at its stated severity.
+        ffuf = (
+            '{"results":[{"url":"/admin",'
+            '"status":200,"length":10,'
+            '"ok":True,"bad":False,"note":None}]}'
+        )
+        single = (
+            "{'results':[{'url':'/admin',"
+            "'status':200,'length':10,"
+            "'ok':True,'note':None}]}"
+        )
+        for spelling in (ffuf, single):
+            for chosen in ("ffuf", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Discovered route returned HTTP 200",
+                      "medium", "/admin status=200 length=10")],
+                    (chosen, repr(spelling)),
+                )
+        nuclei = (
+            '{"template-id":"t","info":'
+            '{"name":"Panel","severity":"high"},'
+            '"matched-at":"https://lab.example/admin",'
+            '"verified":True,"note":None}'
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("Panel", "high",
+                  "t https://lab.example/admin")],
+                chosen,
+            )
+        # The same word inside a string is
+        # stated text and stays verbatim, and
+        # a None severity states no severity,
+        # so the default stands.
+        nikto = (
+            '{"vulnerabilities":[{"msg":'
+            '"True None False","url":"/x",'
+            '"severity":None}]}'
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(nikto, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence)
+                 for f in findings],
+                [("True None False", "low", "/x")],
+                chosen,
+            )
+        # Garbage, empty, log-buried and
+        # banner spellings invent no finding,
+        # and a longer word carrying the
+        # literal, or an unquoted key, still
+        # states no document.
+        self.assertEqual(
+            import_output('{"hello":True}', "auto"), []
+        )
+        self.assertEqual(
+            import_output('{"results":[],"ok":True}', "auto"),
+            [],
+        )
+        self.assertEqual(
+            import_output("log " + ffuf, "ffuf"), []
+        )
+        self.assertEqual(
+            import_output("+ Target IP: 192.0.2.1", "nikto"), []
+        )
+        for spelling in (
+            '{"results":[{"url":"/admin",'
+            '"status":200,"ok":Truex}]}',
+            '{"results":[{"url":"/admin",'
+            '"status":200,"ok":xNone}]}',
+            '{results:[{"url":"/admin",'
+            '"status":200,"ok":True}]}',
         ):
             self.assertEqual(
                 import_output(spelling, "ffuf"), [],

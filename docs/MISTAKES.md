@@ -13108,3 +13108,57 @@ severity.
 Rule: which quoting spelling a stated
 document was copied in never decides
 whether the finding exists.
+
+## 2026-12-19 — Commented documents dropped
+
+A line or block comment stated between
+tokens of a copied document failed the
+whole parse, so every ffuf, nuclei and
+Nikto finding in it dropped, while the
+plain spelling was kept at its stated
+severity.
+
+- Rejected: zero findings for a results,
+  template and vulnerabilities document
+  stated with comments between tokens.
+- Corrected: a comment between tokens
+  states nothing, in the named and auto
+  spellings alike, while garbage, empty,
+  commented-out, log-buried and banner
+  spellings still invent nothing, a
+  comment marker inside a string stays
+  as stated, and an unterminated block
+  comment swallows no document stated
+  after it. Pinned by
+  `test_commented_json_keeps_findings`.
+
+Rule: which commenting spelling a stated
+document was copied in never decides
+whether the finding exists.
+
+## 2026-12-19 — Capitalised-literal documents dropped
+
+A True, False or None literal stated
+between tokens of a copied document
+failed the whole parse, so every ffuf,
+nuclei and Nikto finding in it dropped,
+while the plain spelling was kept at
+its stated severity.
+
+- Rejected: zero findings for a results,
+  template and vulnerabilities document
+  stated with capitalised literals.
+- Corrected: the capitalised literal
+  reads as the plain spelling states it,
+  in the named and auto spellings alike,
+  while garbage, empty, log-buried and
+  banner spellings still invent nothing,
+  the same word inside a string stays
+  as stated, and a longer word carrying
+  it or an unquoted key still states no
+  document. Pinned by
+  `test_capitalised_literal_json_keeps_findings`.
+
+Rule: which literal spelling a stated
+document was copied in never decides
+whether the finding exists.
