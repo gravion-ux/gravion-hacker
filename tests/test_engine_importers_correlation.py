@@ -3681,7 +3681,10 @@ class ImporterTests(unittest.TestCase):
                 [("Discovered route returned HTTP 200", "medium", "/admin status=200 length=12")],
                 repr(status),
             )
-            self.assertEqual(import_output(json.dumps({"results": [{"url": "/admin", "status": status}]}))[0].severity, "medium")
+            auto = import_output(
+                json.dumps({"results": [{"url": "/admin", "status": status}]})
+            )
+            self.assertEqual(auto[0].severity, "medium")
             for tool in ("gobuster", "auto"):
                 line = f"/admin (Status: {status})"
                 findings = (
