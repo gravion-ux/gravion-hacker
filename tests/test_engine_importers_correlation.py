@@ -2135,6 +2135,177 @@ class ImporterTests(unittest.TestCase):
             [("medium", "/admin status=200")],
         )
 
+    def test_ansi_sequences_in_nikto_and_json_keep_findings(self):
+        # Terminal sequences in Nikto text rows
+        # were read one character at a time: the
+        # parameters were carried into the title
+        # and evidence, one around the row marker
+        # dropped the row whole, and a charset
+        # switch left its set name behind. Inside
+        # a JSON key or severity value, literal
+        # or escaped, the parameters split the
+        # word and buried the finding at the
+        # default severity, while the plain
+        # spelling was kept at its stated one.
+        esc = "\x1b"
+        text = (
+            esc + "[32m+" + esc + "[0m " + esc + "[31m/ad"
+            + esc + "[31mmin" + esc + "(B: Directory indexing"
+            + esc + "[0m\n"
+            "+ Tar" + esc + "[31mget IP: 192.0.2.1" + esc + "[0m\n"
+            "+ " + esc + "]8;;https://lab.example/x\x07/server-status"
+            + esc + "]8;;\x07: Status page found"
+        )
+        for chosen in ("nikto", "auto"):
+            findings = import_output(text, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("/admin: Directory indexing", "low",
+                  "+ /admin: Directory indexing"),
+                 ("/server-status: Status page found", "low",
+                  "+ /server-status: Status page found")],
+                chosen,
+            )
+        nuclei = (
+            '{"templ' + esc + '[31mate-id":"exposed-panel","info":'
+            '{"name":"Panel","seve' + esc + '[31mrity":"hi'
+            + esc + '[31mgh"},"matched-at":'
+            '"https://lab.example/admin"}'
+        )
+        escaped = (
+            r'{"templ\u001b[31mate-id":"exposed-panel","info":'
+            r'{"name":"Panel","seve\u001b[31mrity":"hi'
+            r'\u001b[31mgh"},"matched-at":'
+            r'"https://lab.example/admin"}'
+        )
+        for spelling in (nuclei, escaped):
+            for chosen in ("nuclei", "auto"):
+                findings = import_output(spelling, chosen)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence)
+                     for f in findings],
+                    [("Panel", "high",
+                      "exposed-panel https://lab.example/admin")],
+                    (chosen, repr(spelling)),
+                )
+        ffuf = (
+            r'{"results":[{"url":"/admin",'
+            r'"sta\u001b[31mtus":"2\u001b[31m00","length":10}]}'
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200",
+                  "medium", "/admin status=200 length=10")],
+                chosen,
+            )
+        nikto = (
+            r'{"vulnerabilities":[{"msg":"Real '
+            r'\u001b[31missue\u001b[0m","url":"/x",'
+            r'"severity":"hi\u001b[31mgh"}]}'
+        )
+        findings = import_output(nikto, "nikto")
+        self.assertEqual(
+            [(f.title, f.severity, f.evidence) for f in findings],
+            [("Real issue", "high", "/x")],
+        )
+        # Garbage, empty, log-buried and banner
+        # spellings invent no finding, and a
+        # sequence left unterminated on the
+        # banner row swallows no finding stated
+        # on the row after it.
+        self.assertEqual(
+            import_output(esc + "[31mhello world" + esc + "[0m",
+                          "nikto"),
+            [],
+        )
+        self.assertEqual(
+            import_output(esc + "[31m" + esc + "[0m", "auto"), []
+        )
+        self.assertEqual(
+            import_output("log " + ffuf, "ffuf"), []
+        )
+        self.assertEqual(
+            import_output(
+                "+ " + esc + "[31mTarget IP: 192.0.2.1" + esc + "[0m",
+                "nikto",
+            ),
+            [],
+        )
+        findings = import_output(
+            "+ Target: lab " + esc + "]8;;https://lab.example\n"
+            "+ /admin: found\x07",
+            "nikto",
+        )
+        self.assertEqual(
+            [(f.title, f.evidence) for f in findings],
+            [("/admin: found", "+ /admin: found")],
+        )
+
+    def test_fullwidth_json_structure_keeps_findings(self):
+        # Fullwidth structural punctuation in a
+        # copied JSON document -- braces,
+        # brackets, colon, comma, the quote
+        # delimiting a string and the digits of
+        # a number between tokens -- failed the
+        # whole parse, so every finding in the
+        # document dropped, while the plain
+        # spelling was kept at its stated
+        # severity. Inside a string the same
+        # characters are stated text and stay.
+        ffuf = (
+            "｛＂results＂：［｛＂url＂：＂/admin＂，"
+            "＂status＂：２００，＂length＂：１０｝］｝"
+        )
+        for chosen in ("ffuf", "auto"):
+            findings = import_output(ffuf, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200",
+                  "medium", "/admin status=200 length=10")],
+                chosen,
+            )
+        nuclei = (
+            "｛\"template-id\"：\"exposed-panel\"，\"info\"："
+            "｛\"name\"：\"Panel\"，\"severity\"：\"high\"｝，"
+            "\"matched-at\"：\"https://lab.example/admin\"｝"
+        )
+        for chosen in ("nuclei", "auto"):
+            findings = import_output(nuclei, chosen)
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Panel", "high",
+                  "exposed-panel https://lab.example/admin")],
+                chosen,
+            )
+        nikto = (
+            "｛\"vulnerabilities\"：［｛\"msg\"：\"a：b，｛c｝\"，"
+            "\"url\"：\"/x\"，\"severity\"：\"high\"｝］｝"
+        )
+        findings = import_output(nikto, "nikto")
+        self.assertEqual(
+            [(f.title, f.severity, f.evidence) for f in findings],
+            [("a：b，｛c｝", "high", "/x")],
+        )
+        # A document beside log lines states the
+        # same routes; garbage, empty and
+        # log-buried spellings invent nothing.
+        findings = import_output(
+            "starting scan\n" + ffuf + "\ndone", "ffuf"
+        )
+        self.assertEqual(
+            [(f.severity, f.evidence) for f in findings],
+            [("medium", "/admin status=200 length=10")],
+        )
+        self.assertEqual(import_output("｛hello｝", "auto"), [])
+        self.assertEqual(
+            import_output("｛＂results＂：［］｝", "ffuf"), []
+        )
+        self.assertEqual(
+            import_output("log " + ffuf, "ffuf"), []
+        )
+
     def test_ffuf_and_gobuster_imports(self):
         ffuf = json.dumps({"results": [{"url": "https://lab.example/admin", "status": 200, "length": 123}]})
         self.assertEqual(import_output(ffuf, "ffuf")[0].severity, "medium")

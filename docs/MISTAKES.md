@@ -12784,3 +12784,68 @@ the same way.
 
 Rule: how the terminal coloured a stated
 finding never decides whether it exists.
+
+## 2026-12-19 — Terminal sequences in Nikto rows and JSON keys buried findings
+
+Colour, hyperlink and charset-switch
+sequences in copied Nikto text rows were
+read one character at a time: removing the
+escape character alone left the bracketed
+parameters in the title and evidence, a
+sequence around the row marker dropped the
+row whole, and a charset switch left its
+set name behind. Inside a JSON key or
+severity value, literal or escaped, the
+parameters split the word the same way, so
+a template key was lost and a stated high
+severity was buried at info, while the
+plain spelling was kept at its stated
+severity with clean evidence.
+
+- Rejected: a Nikto row titled
+  "[31m/admin[0m", zero findings for a
+  coloured row marker, and info severity
+  for a severity stated with a sequence
+  inside it.
+- Corrected: a terminal sequence states
+  nothing wherever it sits and is read
+  whole, in the named and auto spellings
+  alike, while garbage, empty, log-buried
+  and banner spellings still invent
+  nothing and an unterminated sequence
+  swallows no stated finding. Pinned by
+  `test_ansi_sequences_in_nikto_and_json_keep_findings`.
+
+Rule: how the terminal coloured a stated
+finding never decides whether it exists.
+
+## 2026-12-19 — Fullwidth JSON structure dropped every finding
+
+Fullwidth structural punctuation in a
+copied JSON document -- the braces,
+brackets, colon and comma between tokens,
+a fullwidth quote delimiting a string and
+fullwidth digits in a number -- failed the
+whole parse, so every ffuf, nuclei and
+Nikto finding in the document dropped,
+while the plain spelling was kept at its
+stated severity. The same characters
+inside a string are stated text, and a
+message carrying them was already kept
+exactly as stated.
+
+- Rejected: zero findings for a results,
+  template and vulnerabilities document
+  whose structure was spelled fullwidth.
+- Corrected: structure spelled fullwidth
+  states the same structure, respelled
+  only between tokens so stated text
+  stays, in the named and auto spellings
+  alike, while garbage, empty and
+  log-buried spellings still invent
+  nothing. Pinned by
+  `test_fullwidth_json_structure_keeps_findings`.
+
+Rule: which width the punctuation was
+copied in never decides whether a stated
+finding exists.

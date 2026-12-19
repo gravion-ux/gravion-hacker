@@ -43,7 +43,7 @@ def _severity(value: object, default: str = "info") -> str:
     # it states nothing and never buries the
     # finding at the default severity.
     cleaned = _without_unicode_spaces(
-        _without_invisible(str(value or ""))
+        _without_invisible(_without_ansi(str(value or "")))
     ).translate(_FULLWIDTH_ASCII)
     return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
 
@@ -81,7 +81,9 @@ def _whole_number(value: object) -> str:
         return str(value) if value >= 0 else ""
     if isinstance(value, str):
         digits = _digits(
-            _without_unicode_spaces(_without_invisible(value)).strip()
+            _without_unicode_spaces(
+                _without_invisible(_without_ansi(value))
+            ).strip()
         )
         if digits:
             return digits.lstrip("0") or "0"
@@ -277,27 +279,47 @@ def _without_invisible(text: str) -> str:
 
 
 # Terminal colour and hyperlink sequences in
-# copied text output state nothing either:
+# copied output state nothing either:
 # removing the escape character alone left
 # its bracketed parameters behind, splitting
 # the gobuster status word and clause and
-# the sqlmap phrases, or carried into the
-# evidence as if the path stated them, while
-# the plain spelling was kept. A sequence is
-# read whole -- a control sequence to its
-# final byte, a string sequence to its
-# terminator -- and an unterminated one is
-# left as it stands, so it swallows no
-# finding stated after it. The single
-# character control introducer is read as a
-# sequence only with parameters stated, so
-# the bare character copied inside a word
-# still states nothing on its own.
+# the sqlmap phrases, carried into a Nikto
+# text row's title and evidence (or hiding
+# its row marker, dropping the row whole),
+# and inside a JSON key or severity value
+# burying the finding at the default
+# severity, while the plain spelling was
+# kept. A sequence is read whole -- a
+# control sequence to its final byte, a
+# string sequence to its terminator, a
+# charset switch through its intermediate
+# characters to the set it names -- and an
+# unterminated one is left as it stands, so
+# it swallows no finding stated after it; a
+# string sequence never crosses a newline,
+# so one left open on a banner row cannot
+# swallow the finding stated on the next.
+# The single character control introducer
+# is read as a sequence only with
+# parameters stated, so the bare character
+# copied inside a word still states nothing
+# on its own; likewise a control sequence
+# carries at most the one intermediate
+# character terminals state, so a bare
+# introducer inside a word is never read
+# across the punctuation stated after it,
+# and a charset switch is read only
+# through the intermediates that name one.
 _ANSI_ESCAPE = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"
-    r"|\x1b\][^\x07\x1b\u009c]*(?:\x07|\x1b\\|\u009c)"
-    r"|\u009b[0-?]+[ -/]*[@-~]"
-    r"|\u009d[^\x07\x1b\u009c]*(?:\x07|\u009c)"
+    r"\x1b\[[0-?]*[ -/]?[@-~]"
+    r"|\x1b\][^\x07\x1b\u009c\n]*(?:\x07|\x1b\\|\u009c)"
+    r"|\x1b[PX^_][^\x07\x1b\u009c\n]*(?:\x07|\x1b\\|\u009c)"
+    r"|\x1b[()*+#%][0-~]"
+    r"|\x1b [FGLMN]"
+    r"|\x1b[78=>]"
+    r"|\u009b[0-?]+[ -/]?[@-~]"
+    r"|\u009d[^\x07\x1b\u009c\n]*(?:\x07|\u009c)"
+    r"|[\u0090\u0098\u009e\u009f][^\x07\x1b\u009c\n]*\u009c"
 )
 
 
@@ -351,11 +373,25 @@ def _unicode_space_outside_strings(text: str) -> str:
     # newline ends any string a valid document
     # could state, so a stray quote on a log
     # line never swallows the document after it.
+    # Fullwidth structural punctuation between
+    # tokens -- the braces, brackets, colon and
+    # comma a copied document can carry, and a
+    # fullwidth quote delimiting a string --
+    # states the same structure as the plain
+    # spelling: left in place the whole
+    # document failed to parse and every
+    # finding in it dropped, while the plain
+    # spelling was kept. Only outside a string
+    # is it respelled, so free text and paths
+    # state what they stated; a fullwidth
+    # digit or letter between tokens can only
+    # be part of a number or literal there and
+    # reads the same way.
     chars: list[str] = []
-    in_string = False
+    quote = ""
     escaped = False
     for char in text:
-        if in_string:
+        if quote:
             # A literal ASCII separator inside a
             # string is a control character the
             # JSON grammar does not accept at
@@ -366,22 +402,25 @@ def _unicode_space_outside_strings(text: str) -> str:
             # decoded.
             if char in _CONTROL_SEPARATORS and not escaped:
                 continue
-            chars.append(char)
+            if char == quote:
+                chars.append('"')
+                if not escaped:
+                    quote = ""
+            else:
+                chars.append(char)
             if escaped:
                 escaped = False
             elif char == "\\":
                 escaped = True
-            elif char == '"':
-                in_string = False
             elif char == "\n":
-                in_string = False
-        elif char == '"':
-            in_string = True
-            chars.append(char)
+                quote = ""
+        elif char in ('"', "\uff02"):
+            quote = char
+            chars.append('"')
         elif char in _UNICODE_SPACES:
             chars.append(" ")
         else:
-            chars.append(char)
+            chars.append(char.translate(_FULLWIDTH_ASCII))
     return "".join(chars)
 
 
@@ -395,9 +434,16 @@ _FREE_TEXT_KEYS = {"name", "msg", "message", "title", "evidence"}
 
 
 def _clean_json_string(value: str, key: object = None) -> str:
-    cleaned = _without_invisible(value)
+    # A terminal sequence escaped in the file
+    # only appears once decoded, inside a key
+    # or a severity value, and states nothing
+    # there either: removing the escape
+    # character alone left its parameters
+    # splitting the word, burying the finding
+    # at the default severity.
+    cleaned = _without_invisible(_without_ansi(value))
     cleaned_key = _without_unicode_spaces(
-        _without_invisible(str(key))
+        _without_invisible(_without_ansi(str(key)))
     ).translate(_FULLWIDTH_ASCII)
     if key is None or cleaned_key in _FREE_TEXT_KEYS:
         return _unicode_spaces_as_space(cleaned)
@@ -439,7 +485,7 @@ def _clean_json(value: object) -> object:
                 target.append(child)
             else:
                 clean_key = _without_unicode_spaces(
-                    _without_invisible(str(key))
+                    _without_invisible(_without_ansi(str(key)))
                 ).translate(_FULLWIDTH_ASCII)
                 target[clean_key] = child
             if isinstance(item, (list, dict)):
@@ -492,13 +538,14 @@ def _json_documents(text: str) -> list:
     # Literal format characters anywhere in
     # the file, inside a key, a value or the
     # punctuation between them, state nothing
-    # and are removed before parsing, and a
-    # Unicode space between tokens reads as
-    # the separator it is; a log line
+    # and are removed before parsing, a
+    # terminal sequence likewise read whole,
+    # and a Unicode space between tokens
+    # reads as the separator it is; a log line
     # burying a document stays a log line, so
     # no row is invented from inside one.
     text = _unicode_space_outside_strings(
-        _without_invisible(_without_bom(text))
+        _without_invisible(_without_bom(_without_ansi(text)))
     )
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
@@ -691,8 +738,12 @@ def parse_nikto(text: str) -> list[Finding]:
     # keeps banners out of the findings, so a
     # banner was reported as a finding. The
     # whole output is read cleaned, in the JSON
-    # and text spellings alike.
-    text = _without_invisible(_without_bom(text))
+    # and text spellings alike. A terminal
+    # sequence in a text row states nothing
+    # either: its parameters were carried into
+    # the title and evidence, and one around
+    # the row marker dropped the row whole.
+    text = _without_invisible(_without_bom(_without_ansi(text)))
     # JSONL rows, a JSON document beside log
     # lines, and several JSON documents
     # concatenated in one file state the same
@@ -906,9 +957,9 @@ def detect_import_format(text: str) -> str:
     # space inside a word states nothing; the
     # documents are judged on their cleaned
     # shape below. Terminal sequences are
-    # read whole for the text markers only:
-    # inside a document the same characters
-    # are string content, judged cleaned.
+    # read whole for the text markers, and
+    # inside a document judged cleaned the
+    # same way by the document scan below.
     joined = _plain_status_clause(
         _unicode_space_inside_word(
             _without_invisible(_without_bom(_without_ansi(text)))
