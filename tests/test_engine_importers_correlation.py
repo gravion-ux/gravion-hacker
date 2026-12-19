@@ -3779,7 +3779,7 @@ class ImporterTests(unittest.TestCase):
             "(severe)",
             "(high) extra",
             "extra (high)",
-            "<high>",
+            "<high]",
         ):
             nuclei = json.dumps(
                 {
@@ -3944,6 +3944,147 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
         for status in ("⓾⓪", "⓿⓪⓪"):
+            findings = import_output(
+                json.dumps({"results": [{"url": "/a", "status": status}]}), "ffuf"
+            )
+            self.assertEqual(
+                (findings[0].title, findings[0].severity),
+                ("Discovered route returned HTTP", "info"),
+                repr(status),
+            )
+
+    def test_backtick_and_angle_wrapped_severity_and_status_keep_findings(self):
+        # A severity or status stated backtick-
+        # or angle-wrapped, copied from markdown
+        # or a placeholder, matched no word or
+        # count: the nuclei and Nikto findings
+        # were buried at the default, the ffuf
+        # route was buried at info with no
+        # status stated and the gobuster row
+        # dropped whole, while the plain and
+        # quoted spellings were kept. Only a
+        # matching pair wrapping the whole token
+        # is unwrapped, in the named and auto
+        # spellings alike.
+        for severity, expected in (
+            ("`high`", "high"),
+            ("<critical>", "critical"),
+            ("``medium``", "medium"),
+            ("<`low`>", "low"),
+        ):
+            nuclei = json.dumps(
+                {
+                    "template-id": "t1",
+                    "info": {"name": "X", "severity": severity},
+                    "matched-at": "https://lab.example",
+                }
+            )
+            self.assertEqual(import_output(nuclei, "nuclei")[0].severity, expected, severity)
+            self.assertEqual(import_output(nuclei)[0].severity, expected, severity)
+            nikto = json.dumps(
+                {"vulnerabilities": [{"msg": "X", "severity": severity, "url": "/x"}]}
+            )
+            self.assertEqual(import_output(nikto, "nikto")[0].severity, expected, severity)
+            self.assertEqual(import_output(nikto)[0].severity, expected, severity)
+        for status in ("`200`", "<200>", "``200``", "<`200`>"):
+            findings = import_output(
+                json.dumps(
+                    {"results": [{"url": "/admin", "status": status, "length": "`12`"}]}
+                ),
+                "ffuf",
+            )
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200", "medium", "/admin status=200 length=12")],
+                repr(status),
+            )
+            auto = import_output(json.dumps({"results": [{"url": "/admin", "status": status}]}))
+            self.assertEqual(auto[0].severity, "medium", repr(status))
+            if status not in ("`200`", "<200>"):
+                continue
+            for tool in ("gobuster", "auto"):
+                line = f"/admin (Status: {status})"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, status),
+                )
+        # A mismatched pair, an empty pair, an
+        # unknown word or a wrapped token beside
+        # other text keeps the default, and
+        # garbage, commented-out and log-buried
+        # spellings still invent nothing.
+        for severity in ("`high>", "<high`", "<>", "<unknownx>", "<high> extra"):
+            nuclei = json.dumps(
+                {
+                    "template-id": "t1",
+                    "info": {"name": "X", "severity": severity},
+                    "matched-at": "https://lab.example",
+                }
+            )
+            self.assertEqual(import_output(nuclei, "nuclei")[0].severity, "info", severity)
+        for text in (
+            "",
+            "garbage",
+            "# /admin (Status: `200`)",
+            "log line /admin (Status: <200>)",
+            "/admin (Status: `200>)",
+            "/admin (Status: <20x>)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_dingbat_circled_digit_status_keeps_findings(self):
+        # A status stated in dingbat circled
+        # digits -- negative, sans-serif or
+        # negative sans-serif -- matched no
+        # count: the gobuster row dropped whole
+        # and the ffuf route was buried at info
+        # with no status stated, while the
+        # plain, circled and double-circled
+        # spellings were kept at medium. A
+        # dingbat circled digit states the digit
+        # it circles, alone or mixed with plain
+        # or circled digits, in the named and
+        # auto spellings alike.
+        for status in ("❷00", "➁⓪⓪", "➋00"):
+            findings = import_output(
+                json.dumps(
+                    {"results": [{"url": "/admin", "status": status, "length": "➀➁"}]}
+                ),
+                "ffuf",
+            )
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200", "medium", "/admin status=200 length=12")],
+                repr(status),
+            )
+            auto = import_output(json.dumps({"results": [{"url": "/admin", "status": status}]}))
+            self.assertEqual(auto[0].severity, "medium", repr(status))
+            for tool in ("gobuster", "auto"):
+                line = f"/admin (Status: {status})"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, status),
+                )
+        kept = import_output("/admin (Status: ❹⓪➂)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # Garbage, empty, commented-out and
+        # log-buried spellings still invent
+        # nothing, and a dingbat ten stating two
+        # digits at once is no plain count.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (Status: ❷00)",
+            "log line /admin (Status: ➁⓪⓪)",
+            "/admin (Status: ❿0)",
+            "/admin (Status: ➉0)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+        for status in ("❿0", "➉0"):
             findings = import_output(
                 json.dumps({"results": [{"url": "/a", "status": status}]}), "ffuf"
             )

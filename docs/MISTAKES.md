@@ -3,6 +3,69 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-20 — Backtick- and angle-wrapped severities and statuses buried
+
+A severity or status stated backtick- or
+angle-wrapped, copied from markdown or a
+placeholder, matched no word or count, so
+nuclei and Nikto findings were buried at
+the default, the ffuf route was buried at
+info with no status stated and the
+gobuster row dropped whole, while the
+plain and quoted spellings were kept.
+
+- Rejected: info severity for a backtick-
+  wrapped high and an angle-wrapped
+  critical severity, info with no status
+  for a wrapped ffuf status, and zero
+  findings for a gobuster row stating a
+  wrapped status.
+- Corrected: a matching backtick or angle
+  pair wrapping the whole judged token
+  states that word or count, however many
+  pairs wrap it, in the named and auto
+  spellings alike, while garbage, empty,
+  commented-out and log-buried spellings
+  still invent nothing, and a mismatched
+  spelling, an empty pair, an unknown
+  word or a wrapped token beside other
+  text keeps the default. Pinned by
+  `test_backtick_and_angle_wrapped_severity_and_status_keep_findings`.
+
+Rule: which wrapping spelling a stated
+severity or status was copied in never
+decides whether the finding exists.
+
+## 2026-12-20 — Dingbat circled-digit statuses dropped or buried
+
+A status stated in dingbat circled digits
+-- negative, sans-serif or negative
+sans-serif -- matched no count, so the
+gobuster row dropped whole and the ffuf
+route was buried at info with no status
+stated, while the plain, circled and
+double-circled spellings were kept at
+medium.
+
+- Rejected: zero findings for a gobuster
+  row stated with a dingbat circled
+  status, and info severity with no
+  status for the same ffuf route.
+- Corrected: a dingbat circled digit
+  states the digit it circles in a judged
+  count field, alone or mixed with plain
+  or circled digits, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and a
+  dingbat ten stating two digits at once
+  stays unjudged. Pinned by
+  `test_dingbat_circled_digit_status_keeps_findings`.
+
+Rule: which digit spelling a stated
+status was copied in never decides
+whether the finding exists.
+
 ## 2026-12-18 — Concatenated Nuclei objects dropped every finding
 
 The Nuclei importer parsed one whole

@@ -168,9 +168,18 @@ def _unwrapped(text: str) -> str:
     # spelling, or a wrapped token beside
     # other text, states nothing extra and
     # keeps the default.
+    # A backtick- or angle-wrapped spelling
+    # states the same word or count the
+    # same way: copied from markdown or a
+    # placeholder, "`high`", "<critical>"
+    # and "`200`" matched nothing and
+    # buried or dropped the finding, while
+    # the plain and quoted spellings were
+    # kept.
     pairs = {
         "(": ")", "[": "]", "{": "}",
-        "'": "'", '"': '"',
+        "'": "'", '"': '"', "`": "`",
+        "<": ">",
         "\u2018": "\u2019", "\u201c": "\u201d",
         "\u00ab": "\u00bb",
     }
@@ -267,10 +276,22 @@ def _whole_number(value: object) -> str:
 # the same way, while the double-circled
 # ten stating two digits at once and the
 # negative circled zero stay unjudged.
+# A dingbat circled digit -- negative,
+# sans-serif or negative sans-serif --
+# states its digit the same way: copied
+# into a status it matched no count and
+# dropped or buried the finding, while
+# the plain, circled and double-circled
+# spellings were kept, and the dingbat
+# tens stating two digits at once stay
+# unjudged like the other tens.
 _CIRCLED_DIGITS = str.maketrans(
     {"\u24ea": "0"}
     | {chr(0x2460 + offset): str(offset + 1) for offset in range(9)}
     | {chr(0x24F5 + offset): str(offset + 1) for offset in range(9)}
+    | {chr(0x2776 + offset): str(offset + 1) for offset in range(9)}
+    | {chr(0x2780 + offset): str(offset + 1) for offset in range(9)}
+    | {chr(0x278A + offset): str(offset + 1) for offset in range(9)}
 )
 
 
@@ -1036,6 +1057,7 @@ _PLAIN_STATUS = re.compile(
     r"\(\s*status\s*:\s*(?:(\d{3})"
     r"|\(\s*(\d{3})\s*\)|\[\s*(\d{3})\s*\]|\{\s*(\d{3})\s*\}"
     r"|'\s*(\d{3})\s*'|\"\s*(\d{3})\s*\""
+    r"|`\s*(\d{3})\s*`|<\s*(\d{3})\s*>"
     r"|\u2018\s*(\d{3})\s*\u2019|\u201c\s*(\d{3})\s*\u201d"
     r"|\u00ab\s*(\d{3})\s*\u00bb)\s*\)",
     re.IGNORECASE,
