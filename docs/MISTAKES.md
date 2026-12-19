@@ -13162,3 +13162,63 @@ its stated severity.
 Rule: which literal spelling a stated
 document was copied in never decides
 whether the finding exists.
+
+## 2026-12-19 — Circled-digit statuses dropped or buried
+
+A status stated in circled digits
+matched no count, so the gobuster row
+dropped whole and the ffuf route was
+buried at info with no status stated,
+while the plain spelling was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stated with a circled
+  status, and info severity with no
+  status for the same ffuf route.
+- Corrected: a circled digit states
+  the digit it circles in a judged
+  count field, alone or mixed with
+  plain digits, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, a
+  superscript, subscript, parenthesised
+  or full-stop digit or a circled
+  number stating two digits at once
+  stays unjudged, and a circled digit
+  in a path stays as stated. Pinned by
+  `test_circled_digit_status_keeps_findings`.
+
+Rule: which digit spelling a stated
+status was copied in never decides
+whether the finding exists.
+
+## 2026-12-19 — Bracketed severities buried
+
+A severity stated parenthesised or
+bracketed matched no severity word, so
+every nuclei and Nikto finding stating
+one was buried at the default severity,
+while the plain spelling was kept at
+its stated severity.
+
+- Rejected: info and low severity for
+  a high and a critical severity stated
+  in parentheses or brackets.
+- Corrected: a matching pair wrapping
+  the whole severity word states that
+  severity, however many pairs wrap it,
+  in the named and auto spellings
+  alike, while garbage, empty and
+  commented-out spellings still invent
+  nothing, and an unbalanced or
+  mismatched spelling, an empty pair,
+  an unknown word or a bracketed word
+  beside other text keeps the default.
+  Pinned by
+  `test_bracketed_severity_keeps_findings`.
+
+Rule: which bracketing spelling a
+stated severity was copied in never
+decides the severity it states.

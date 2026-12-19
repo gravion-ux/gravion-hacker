@@ -3659,6 +3659,144 @@ class ImporterTests(unittest.TestCase):
         kept = import_output("/a (status: 403)", "gobuster")
         self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
 
+    def test_circled_digit_status_keeps_findings(self):
+        # A status stated in circled digits
+        # matched no count: the gobuster row
+        # dropped whole and the ffuf route was
+        # buried at info with no status stated,
+        # while the plain spelling was kept at
+        # medium. A circled digit states the
+        # digit it circles, alone or mixed with
+        # plain digits, in the named and auto
+        # spellings alike.
+        for status in ("②00", "②⓪⓪"):
+            findings = import_output(
+                json.dumps(
+                    {"results": [{"url": "/admin", "status": status, "length": "①②"}]}
+                ),
+                "ffuf",
+            )
+            self.assertEqual(
+                [(f.title, f.severity, f.evidence) for f in findings],
+                [("Discovered route returned HTTP 200", "medium", "/admin status=200 length=12")],
+                repr(status),
+            )
+            self.assertEqual(import_output(json.dumps({"results": [{"url": "/admin", "status": status}]}))[0].severity, "medium")
+            for tool in ("gobuster", "auto"):
+                line = f"/admin (Status: {status})"
+                findings = (
+                    import_output(line, tool) if tool != "auto" else import_output(line)
+                )
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, status),
+                )
+        kept = import_output("/admin (Status: ④⓪③)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A circled digit in the path states
+        # what it stated and is kept as stated.
+        path = import_output("/②admin (Status: 200)", "gobuster")
+        self.assertEqual(path[0].evidence, "/②admin status=200")
+        # Garbage, empty, commented-out and
+        # log-buried spellings still invent
+        # nothing, and a superscript, subscript,
+        # parenthesised or full-stop digit, or a
+        # circled number stating two digits at
+        # once, is no plain count.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (Status: ②⓪⓪)",
+            "log line /admin (Status: ②⓪⓪)",
+            "/admin (Status: ②⓪)",
+            "/admin (Status: ②⓪⓪⓪)",
+            "/admin (Status: ²⁰⁰)",
+            "/admin (Status: ₂₀₀)",
+            "/admin (Status: ⑵⓪⓪)",
+            "/admin (Status: ⒉⓪⓪)",
+            "/admin (Status: ⑩⓪)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+        for status in ("²⁰⁰", "₂₀₀", "⑵⓪⓪", "⒉⓪⓪", "⑩⓪"):
+            findings = import_output(
+                json.dumps({"results": [{"url": "/a", "status": status}]}), "ffuf"
+            )
+            self.assertEqual(
+                (findings[0].title, findings[0].severity),
+                ("Discovered route returned HTTP", "info"),
+                repr(status),
+            )
+
+    def test_bracketed_severity_keeps_findings(self):
+        # A severity stated parenthesised or
+        # bracketed matched no severity word,
+        # so the finding was buried at the
+        # default while the plain spelling was
+        # kept at its stated severity. Only a
+        # matching pair wrapping the whole word
+        # is unwrapped, in the named and auto
+        # spellings alike.
+        for severity, expected in (
+            ("(high)", "high"),
+            ("[critical]", "critical"),
+            ("{medium}", "medium"),
+            ("((high))", "high"),
+            ("([high])", "high"),
+            ("( high )", "high"),
+            ("（high）", "high"),
+            ("［low］", "low"),
+        ):
+            nuclei = json.dumps(
+                {
+                    "template-id": "t1",
+                    "info": {"name": "X", "severity": severity},
+                    "matched-at": "https://lab.example",
+                }
+            )
+            self.assertEqual(import_output(nuclei, "nuclei")[0].severity, expected, severity)
+            self.assertEqual(import_output(nuclei)[0].severity, expected, severity)
+            nikto = json.dumps(
+                {"vulnerabilities": [{"msg": "X", "severity": severity, "url": "/x"}]}
+            )
+            self.assertEqual(import_output(nikto, "nikto")[0].severity, expected, severity)
+            self.assertEqual(import_output(nikto)[0].severity, expected, severity)
+        # An unbalanced or mismatched spelling,
+        # an empty pair, an unknown word, or a
+        # bracketed word beside other text
+        # states no severity and keeps the
+        # default; garbage and empty input
+        # still invent nothing.
+        for severity in (
+            "(high",
+            "high)",
+            "[high)",
+            "(high]",
+            "()",
+            "(severe)",
+            "(high) extra",
+            "extra (high)",
+            "<high>",
+        ):
+            nuclei = json.dumps(
+                {
+                    "template-id": "t1",
+                    "info": {"name": "X", "severity": severity},
+                    "matched-at": "https://lab.example",
+                }
+            )
+            self.assertEqual(import_output(nuclei, "nuclei")[0].severity, "info", severity)
+            nikto = json.dumps(
+                {"vulnerabilities": [{"msg": "X", "severity": severity, "url": "/x"}]}
+            )
+            self.assertEqual(import_output(nikto, "nikto")[0].severity, "low", severity)
+        self.assertEqual(import_output("", "nuclei"), [])
+        self.assertEqual(import_output("garbage", "nikto"), [])
+        self.assertEqual(
+            import_output('// {"template-id": "t1", "info": {"severity": "(high)"}}', "nuclei"),
+            [],
+        )
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

@@ -66,9 +66,11 @@ def _plain_letters(text: str) -> str:
     # nothing, while the plain spelling was
     # kept. Only a character whose plain form
     # is one ASCII letter is respelled, so a
-    # superscript or circled digit, which
-    # states no count, is never respelled
-    # into one. A ligature letter states the
+    # superscript digit, which states no
+    # count, is never respelled into one;
+    # a circled digit reads as its digit
+    # only in a judged count field below,
+    # never inside a word. A ligature letter states the
     # letters it joins the same way: copied
     # into a findings or status key it matched
     # nothing and dropped or buried the
@@ -154,13 +156,32 @@ def _severity(value: object, default: str = "info") -> str:
     # A severity is one stated word: a format
     # character or Unicode space copied inside
     # it states nothing and never buries the
-    # finding at the default severity.
+    # finding at the default severity. The
+    # same word stated parenthesised or
+    # bracketed -- "(high)", "[critical]" --
+    # states that severity too: left wrapped
+    # it matched nothing and the finding was
+    # buried at the default, while the plain
+    # spelling was kept at its stated
+    # severity. Only a matching pair wrapping
+    # the whole word is unwrapped, however
+    # many pairs wrap it, so an unbalanced or
+    # mismatched spelling, or a bracketed
+    # word beside other text, states no
+    # severity and keeps the default.
     cleaned = _plain_word(
         _without_unicode_spaces(
             _without_invisible(_without_ansi(str(value or "")))
         )
-    )
-    return _SEVERITY_MAP.get(cleaned.strip().lower(), default)
+    ).strip()
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    while (
+        len(cleaned) >= 2
+        and cleaned[0] in pairs
+        and cleaned[-1] == pairs[cleaned[0]]
+    ):
+        cleaned = cleaned[1:-1].strip()
+    return _SEVERITY_MAP.get(cleaned.lower(), default)
 
 
 def _clip(text: object, limit: int = 320) -> str:
@@ -207,6 +228,27 @@ def _whole_number(value: object) -> str:
     return ""
 
 
+# A circled digit states the digit it
+# circles: copied into a status or length
+# field -- "②⓪⓪" for 200 -- it matched no
+# count, so the gobuster row dropped whole
+# and the ffuf route was buried at info
+# with no status stated, while the plain
+# spelling was kept. Only the single
+# circled zero to nine read this way, and
+# only in a judged count field: a
+# superscript, subscript, parenthesised
+# or full-stop digit, or a circled number
+# stating two digits at once, is no plain
+# count and stays unjudged, and a circled
+# digit in a path or free text states
+# what it stated and is kept.
+_CIRCLED_DIGITS = str.maketrans(
+    {"\u24ea": "0"}
+    | {chr(0x2460 + offset): str(offset + 1) for offset in range(9)}
+)
+
+
 def _digits(text: str) -> str:
     # A count stated in fullwidth or other
     # Unicode decimal digits states the same
@@ -214,6 +256,10 @@ def _digits(text: str) -> str:
     # 2xx check missed it and buried the route
     # at info, while superscript "²⁰⁰" is not a
     # decimal count at all and stays unjudged.
+    # A circled digit states its digit the
+    # same way, alone or mixed with plain
+    # digits in the one count.
+    text = text.translate(_CIRCLED_DIGITS)
     if text and all(char.isdecimal() for char in text):
         return "".join(str(unicodedata.decimal(char)) for char in text)
     return ""
@@ -963,7 +1009,14 @@ _PLAIN_STATUS = re.compile(r"\(\s*status\s*:\s*(\d{3})\s*\)", re.IGNORECASE)
 
 def _plain_status_clause(text: str) -> str:
     def respell(match: re.Match) -> str:
-        plain = _PLAIN_STATUS.fullmatch(_plain_word(match.group(0)))
+        # A status stated in circled digits
+        # reads as the plain count inside the
+        # clause, exactly as in a judged count
+        # field; a circled digit in the path
+        # before it is never respelled.
+        plain = _PLAIN_STATUS.fullmatch(
+            _plain_word(match.group(0)).translate(_CIRCLED_DIGITS)
+        )
         return f"(status: {plain.group(1)})" if plain else match.group(0)
 
     return _PARENTHESISED.sub(respell, text)
