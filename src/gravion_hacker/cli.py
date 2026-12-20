@@ -1,10 +1,11 @@
-"""CLI for local file/snapshot checks. Offline by design; no network calls."""
+"""CLI: offline local checks plus the scope-gated planner/live engine."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -22,8 +23,10 @@ from .findings import SEVERITIES, Finding
 from .headers import audit_headers
 from .importers import import_output
 from .jwt_audit import audit_jwt
+from .live import CHECKS, ScopeBlocked
 from .manifests import audit_manifest
 from .password_policy import audit_password_policy
+from .planner import PlannerSession
 from .report import ETHICAL_NOTE, report_json, report_markdown
 from .scope import AuthorizationRecord, require_authorization
 from .secrets import scan_secrets
@@ -233,6 +236,51 @@ def build_parser() -> argparse.ArgumentParser:
     disclosure_cmd.add_argument("--file", required=True, help="JSON list of {stage, date} events")
     disclosure_cmd.add_argument("--today", help="Override today (YYYY-MM-DD) for follow-up calculation")
     disclosure_cmd.add_argument("--follow-up-days", type=int, default=14)
+
+    plan_cmd = sub.add_parser(
+        "plan", help="Guided planner + authorized live checks inside a declared scope"
+    )
+    plan_sub = plan_cmd.add_subparsers(dest="plan_command", required=True)
+    plan_start = plan_sub.add_parser("start", help="Start a scope-gated planner session")
+    plan_start.add_argument("--session", required=True, help="Session JSON file to create")
+    plan_start.add_argument("--scope-name", required=True)
+    plan_start.add_argument("--owner", required=True, help="Asset owner / programme name")
+    plan_start.add_argument("--target", action="append", required=True,
+                            help="In-scope target: host, *.domain, host/path or URL (repeatable)")
+    plan_start.add_argument("--base-url", required=True)
+    plan_start.add_argument("--notes", default="")
+    plan_start.add_argument("--authorized-confirm", action="store_true",
+                            help="Confirm explicit authorization for every target")
+    for name in ("status", "next", "report"):
+        cmd = plan_sub.add_parser(name)
+        cmd.add_argument("--session", required=True)
+    plan_run = plan_sub.add_parser("run", help="Run one live check inside the session scope")
+    plan_run.add_argument("--session", required=True)
+    plan_run.add_argument("--check", choices=tuple(CHECKS), required=True)
+    plan_run.add_argument("--authorized-confirm", action="store_true",
+                          help="Re-confirm authorization before live requests")
+    plan_run.add_argument("--rate", type=float, default=2.0, help="Max requests per second (default 2)")
+    plan_run.add_argument("--max-requests", type=int, default=200)
+    plan_run.add_argument("--url", default="", help="Endpoint URL for parameter checks")
+    plan_run.add_argument("--param", default="", help="Query parameter for parameter checks")
+    plan_run.add_argument("--protected-url", default="")
+    plan_run.add_argument("--object-url", default="")
+    plan_run.add_argument("--marker", default="", help="Own test-object marker for the idor check")
+    plan_run.add_argument("--token-env", default="GRAVION_TEST_JWT", help="Env var holding your test JWT")
+    plan_run.add_argument("--cookie-env", default="GRAVION_COOKIE_A", help="Env var holding test account A cookie")
+    plan_run.add_argument("--cookie-b-env", default="GRAVION_COOKIE_B", help="Env var holding test account B cookie")
+    plan_run.add_argument("--lab", action="store_true", help="Confirm a local lab target (ssrf-lab check)")
+    for name, status in (("done", "done"), ("skip", "skipped"), ("block", "blocked")):
+        cmd = plan_sub.add_parser(name)
+        cmd.add_argument("--session", required=True)
+        cmd.add_argument("task")
+        cmd.add_argument("--note", default="")
+    plan_import = plan_sub.add_parser("import", help="Feed authorized tool output into the session")
+    plan_import.add_argument("--session", required=True)
+    plan_import.add_argument("--tool", choices=("auto", "nuclei", "ffuf", "gobuster", "nikto", "sqlmap"),
+                             default="auto")
+    plan_import.add_argument("--file", required=True)
+    plan_import.add_argument("--authorized-confirm", action="store_true")
     return parser
 
 
@@ -241,6 +289,105 @@ def _parse_import_spec(spec: str) -> tuple[str, str]:
         tool, path = spec.split(":", 1)
         return tool, path
     return "auto", spec
+
+
+def _plan(args: argparse.Namespace) -> int:
+    if args.plan_command == "start":
+        try:
+            session = PlannerSession.start(
+                scope_name=args.scope_name,
+                owner=args.owner,
+                targets=args.target,
+                base_url=args.base_url,
+                authorized=args.authorized_confirm,
+                notes=args.notes,
+            )
+        except (PermissionError, ValueError) as exc:
+            print(f"plan: {exc}", file=sys.stderr)
+            return 2
+        session.save(args.session)
+        print(json.dumps(session.status_summary(), indent=2))
+        return 0
+    try:
+        session = PlannerSession.load(args.session)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"plan: cannot load session: {exc}", file=sys.stderr)
+        return 2
+    if args.plan_command == "status":
+        print(json.dumps(session.status_summary(), indent=2))
+        return 0
+    if args.plan_command == "next":
+        for step in session.next_steps(limit=3):
+            print(f"[{step['phase']}] {step['id']}: {step['title']}")
+            print(f"  why: {step['reason']}")
+            print(f"  safe confirmation: {step['safe_confirmation']}")
+            print(f"  stop: {step['stop_criteria']}")
+        if not session.next_steps(limit=1):
+            print("Plan complete. Run: plan report")
+        return 0
+    if args.plan_command == "report":
+        print(session.report("json" if args.format == "json" else "markdown"))
+        return 0
+    if args.plan_command in ("done", "skip", "block"):
+        status = {"done": "done", "skip": "skipped", "block": "blocked"}[args.plan_command]
+        try:
+            session.mark(args.task, status, note=args.note)
+        except ValueError as exc:
+            print(f"plan: {exc}", file=sys.stderr)
+            return 2
+        session.save(args.session)
+        print(json.dumps(session.status_summary(), indent=2))
+        return 0
+    if args.plan_command == "import":
+        blocked = _require_import_authorization(args)
+        if blocked is not None:
+            return blocked
+        text = _read_named("plan import", args.file)
+        if text is None:
+            return 2
+        try:
+            added = session.import_tool_output(text, args.tool)
+        except ValueError as exc:
+            print(f"plan: {exc}", file=sys.stderr)
+            return 2
+        session.save(args.session)
+        print(f"Imported {added} new finding(s) into the session.")
+        return 0
+    if args.plan_command == "run":
+        if not args.authorized_confirm:
+            print(
+                "Live checks send real requests. Re-run with --authorized-confirm only inside "
+                "your declared scope (own system, lab, or in-scope programme).",
+                file=sys.stderr,
+            )
+            return 2
+        params: dict = {}
+        if args.check == "jwt":
+            params["token"] = os.environ.get(args.token_env, "")
+        elif args.check == "auth-session":
+            params = {"protected_url": args.protected_url, "cookie": os.environ.get(args.cookie_env, "")}
+        elif args.check == "idor":
+            params = {
+                "object_url": args.object_url,
+                "cookie_a": os.environ.get(args.cookie_env, ""),
+                "cookie_b": os.environ.get(args.cookie_b_env, ""),
+                "marker": args.marker,
+            }
+        elif args.check in ("reflected-xss", "sqli-error", "ssrf-lab"):
+            params = {"url": args.url, "param": args.param or ("q" if args.check == "reflected-xss" else "id")}
+            if args.check == "ssrf-lab":
+                params["param"] = args.param or "url"
+                params["lab"] = args.lab
+        client = session.client(rate_per_second=args.rate, max_requests=args.max_requests)
+        try:
+            findings = session.run_check(args.check, client=client, **params)
+        except (ScopeBlocked, ValueError, OSError) as exc:
+            session.save(args.session)
+            print(f"plan: {exc}", file=sys.stderr)
+            return 2
+        session.save(args.session)
+        return _emit(findings, args.format, session.scope_name, authorized=True)
+    return 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -472,6 +619,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps(status, indent=2))
         return 0
+    if command == "plan":
+        return _plan(args)
     if command == "jwt":
         return _emit(audit_jwt(args.token), args.format, args.scope)
     if command == "manifest":

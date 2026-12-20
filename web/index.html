@@ -135,6 +135,19 @@ mode: offline local analysis
       </article>
     </section>
 
+    <section class="card planner-panel">
+      <h2>Planner &amp; authorized live checks</h2>
+      <p class="muted">Guided session: recon → enumeration → analysis → validation → reporting.
+        Live checks run from the CLI inside your declared scope only (scope allowlist, safe methods,
+        conservative rate). Load a session file here to see the plan, next step and findings.</p>
+      <div class="console">gravion-hacker plan start --session lab.json --scope-name local-lab --owner "Your Name" --target 127.0.0.1:8080 --base-url http://127.0.0.1:8080/ --authorized-confirm
+gravion-hacker plan next --session lab.json
+gravion-hacker plan run --session lab.json --check headers --authorized-confirm
+gravion-hacker plan report --session lab.json</div>
+      <label>Session JSON <input id="planner-session-file" type="file" accept="application/json"></label>
+      <div class="console" id="planner-output" aria-live="polite">No planner session loaded.</div>
+    </section>
+
     <section class="card results">
       <h2>Findings</h2>
       <div class="actions">

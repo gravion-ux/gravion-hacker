@@ -30,9 +30,14 @@ act on. Gravion Hacker packages that workflow into one offline-first suite with 
 - **Offline/local by default.** Analysers work on data you supply: pasted headers, uploaded snapshots,
   local files, synthetic lab data.
 - **Authorization gate.** Scope records must name the scope, owner and targets and carry an explicit
-  authorization confirmation. The web UI keeps the URL field locked until that gate is satisfied, and
-  even then it performs no scanning — you paste headers captured from your own authorized session.
+  authorization confirmation. The web UI keeps the URL field locked until that gate is satisfied.
   Importing tool outputs that describe live targets also requires an explicit authorization confirmation.
+- **Planner live checks stay inside the declared scope.** The guided planner sends real HTTP requests
+  only to allowlisted hosts/paths (out-of-scope requests are hard-blocked and logged), only with safe
+  methods (GET/HEAD/OPTIONS), at a conservative default rate, with a request budget and redacted
+  evidence log. Every check carries safe-confirmation and stop criteria: minimal proof, no data
+  extraction, no destructive payloads, no brute force, no state-changing requests. Authenticated
+  checks use only your own test accounts.
 - **Read-only checks only.** Headers, cookie flags, CORS policy, TLS/DNS snapshots, JWT structure,
   dependency manifests, local source review, password policy.
 - **Redacted evidence.** Secret findings never print the secret itself.
@@ -94,6 +99,7 @@ offline and family-friendly.
 | Workflow | Bug bounty helpers | Scope checklist, dedupe checklist, 7-question gate, report draft template |
 | Auth | Authorization matrix | Recorded IDOR/BOLA, unauthenticated and privilege-escalation observations scored offline; safe own-accounts test plan (sends no requests) |
 | Evidence | Evidence + disclosure | SHA-256 evidence manifest with redaction gate and chain-of-custody checks; disclosure timeline validation, follow-up and retest next actions |
+| Planner | Guided session + live engine | Scope-gated task tree (recon → reporting), next-step suggestions with reasons, authorized live checks: headers/cookies/CORS/TLS/methods, exposed files, directory listing, auth session, two-account IDOR, reflected-marker, SQL error surface, lab SSRF listener; save/resume, evidence log, report |
 
 ## Quick start
 
@@ -126,6 +132,17 @@ gravion-hacker authz --plan invoice
 gravion-hacker authz --file examples/authz-observations-sample.json
 gravion-hacker evidence --file evidence-items.json   # exit 2 until every item is redaction-clean
 gravion-hacker disclosure --file examples/disclosure-sample.json
+# Guided planner against your own lab (authorized scope only):
+gravion-hacker plan start --session lab.json --scope-name local-lab \
+  --owner "Priyanshu Kumar Thakur" --target 127.0.0.1:8080 \
+  --base-url http://127.0.0.1:8080/ --authorized-confirm
+gravion-hacker plan next --session lab.json
+gravion-hacker plan run --session lab.json --check headers --authorized-confirm
+gravion-hacker plan run --session lab.json --check exposed-files --authorized-confirm
+GRAVION_COOKIE_A='session=...' GRAVION_COOKIE_B='session=...' \
+  gravion-hacker plan run --session lab.json --check idor \
+  --object-url http://127.0.0.1:8080/api/orders/1 --marker my-test-order --authorized-confirm
+gravion-hacker plan report --session lab.json
 ```
 
 Without installing:

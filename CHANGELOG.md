@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Planner + authorized live engine (`plan start/next/run/done/skip/import/report`): scope-gated
+  guided session with a phase task tree (recon → enumeration → analysis → validation → reporting),
+  offline next-step suggestions with reasons and stop criteria, save/resume, and real HTTP checks
+  that only run inside the declared allowlist (out-of-scope hard-blocked and logged, GET/HEAD/OPTIONS
+  only, conservative rate, request budget, redacted evidence). Checks: headers, cookies, CORS, TLS,
+  advertised methods, exposed sensitive files (marker only, content never stored), directory listing,
+  JWT, auth-session, two-own-account IDOR, reflected-marker encoding, SQL error surface (no
+  extraction) and a lab-only SSRF listener. Findings flow into the existing correlation and
+  executive/technical reports; the web UI gained a planner panel that loads session files.
+
 - Authorization matrix (`authz`): offline scoring of recorded IDOR/BOLA, unauthenticated-access and
   privilege-escalation observations, with inconclusive responses kept as retest notes (never inflated
   into bugs), duplicate collapsing, report-safe labels and a safe own-accounts manual test plan.

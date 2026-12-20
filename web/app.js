@@ -402,6 +402,25 @@ function wire() {
     if (el) el.addEventListener("change", render);
   });
 
+  const plannerFile = document.getElementById("planner-session-file");
+  if (plannerFile) plannerFile.addEventListener("change", async () => {
+    const output = document.getElementById("planner-output");
+    try {
+      const session = JSON.parse(await plannerFile.files[0].text());
+      const tasks = session.tasks || [];
+      const next = tasks.filter((t) => t.status === "pending")
+        .sort((a, b) => a.priority - b.priority)[0];
+      const lines = [
+        `Scope: ${session.scope_name} · Phase: ${session.phase || "recon"} · Findings: ${(session.findings || []).length}`,
+        ...tasks.map((t) => `[${t.status}] ${t.phase} · ${t.id}: ${t.title}`),
+        next ? `Next: ${next.id} — ${next.reason}` : "Plan complete. Run: plan report",
+      ];
+      output.textContent = lines.join("\n");
+    } catch (err) {
+      output.textContent = "Could not read that session file (expected planner session JSON).";
+    }
+  });
+
   document.getElementById("clear-results").addEventListener("click", () => { findings = []; render(); });
   const copyBounty = document.getElementById("copy-bounty");
   if (copyBounty) copyBounty.addEventListener("click", async () => {
