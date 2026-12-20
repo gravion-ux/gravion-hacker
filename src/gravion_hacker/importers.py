@@ -1507,11 +1507,11 @@ def _clause_prefix_item_at(
             pos += 1
         if pos < len(text) and text[pos] == closer:
             return pos + 1, seen, reason
-        if pos < len(text) and text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+        if pos < len(text) and text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
             pos += 1
             while pos < len(text) and text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos >= len(text) or text[pos] in ",;|&+*\\#/^~@_.%$:!?=" or text[pos] == closer:
+            if pos >= len(text) or text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>" or text[pos] == closer:
                 return None
         elif pos == spaced:
             return None
@@ -1568,11 +1568,11 @@ def _extra_before_status_clause(
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+        if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+            if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
                 return None
         elif pos == spaced:
             return None
@@ -1724,9 +1724,9 @@ _CLAUSE_EXTRA_FIELD = re.compile(
     r"(content[-_ ]length|content[-_ ]type|size|length|words|lines|chars"
     r"|bytes|type|server|charset|location|redirect)"
     r"\s*(?::=|::|[:=~]|\s)\s*"
-    r"(?:'([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
-    r"|\"([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~]*[A-Za-z0-9/]|[/A-Za-z0-9])\""
-    r"|([/A-Za-z0-9](?:[A-Za-z0-9._+\-/:?=&%#$!]*[A-Za-z0-9/])?))"
+    r"(?:'([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
+    r"|\"([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>]*[A-Za-z0-9/]|[/A-Za-z0-9])\""
+    r"|([/A-Za-z0-9](?:[A-Za-z0-9._+\-/:?=&%#$!<>]*[A-Za-z0-9/])?))"
     r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=~]))?",
     re.IGNORECASE,
 )
@@ -1751,7 +1751,7 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
     key = re.sub(r"[-_ ]", "_", field.group(1).lower())
     value = field.group(2) or field.group(3) or field.group(4)
     end = field.end()
-    if field.group(4) and any(char in "&+#/^_.%$!" for char in value):
+    if field.group(4) and any(char in "&+#/^_.%$!-<>" for char in value):
         # An ampersand, a plus, a hash, a
         # slash, a caret, an underscore,
         # a dot, a percent or a dollar
@@ -1776,7 +1776,7 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
         # the same.
         start = field.start(4)
         for offset, char in enumerate(value):
-            if char not in "&+#/^_.%$!" or offset == 0:
+            if char not in "&+#/^_.%$!-<>" or offset == 0:
                 continue
             tail = text[start + offset + 1:]
             if char == "." and tail[:1].isdigit():
@@ -1793,14 +1793,14 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
                 or (
                     key in _CLAUSE_NUMERIC_FIELDS
                     and re.match(
-                        r"\d{3}(?=$|[\s,;|&+*#/^~@_.%$:!?=\\)\]}>'\"\`\u2019\u201d\u00bb])",
+                        r"\d{3}(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"\`\u2019\u201d\u00bb])",
                         tail,
                     )
                 )
                 or any(
                     tail.lower().startswith(status_key)
                     and tail[len(status_key):len(status_key) + 1]
-                    in " \t:=~-|/;,~>@&+*\\#^_.%$!?"
+                    in " \t:=~-|/;,~>@&+*\\#^_.%$!?<"
                     for status_key in _CLAUSE_KEYS
                 )
             ):
@@ -1815,7 +1815,7 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
     ):
         return None
     elif key not in ("location", "redirect") and (
-        value.startswith("/") or any(char in ":?=&%#$!~" for char in value)
+        value.startswith("/") or any(char in ":?=&%#$!~<>" for char in value)
     ):
         return None
     return key, end
@@ -1876,11 +1876,11 @@ def _clause_suffix_fields(
             index += 1
         if index >= len(text):
             return True
-        if text[index] in ",;|&+*\\#/^~@_.%$:!?=":
+        if text[index] in ",;|&+*\\#/^~@_.%$:!?=-<>":
             index += 1
             while index < len(text) and text[index] in _CLAUSE_SPACES:
                 index += 1
-            if index >= len(text) or text[index] in ",;|&+*\\#/^~@_.%$:!?=":
+            if index >= len(text) or text[index] in ",;|&+*\\#/^~@_.%$:!?=-<>":
                 return False
         elif index == spaced:
             return False
@@ -1907,7 +1907,7 @@ def _stated_reason_phrase(
                 continue
             stated = re.match(
                 re.escape(opening) + pattern + re.escape(closing)
-                + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\\)\]}>'\"`\u2019\u201d\u00bb])",
+                + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"`\u2019\u201d\u00bb])",
                 rest,
                 re.IGNORECASE,
             )
@@ -1950,14 +1950,37 @@ def _clause_value_prefix_items(
             pos += 1
         if pos >= len(text):
             return "", seen, reason
-        if text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+        if text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
             pos += 1
             while pos < len(text) and text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos >= len(text) or text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+            if pos >= len(text) or text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
                 return False
         elif pos == spaced:
             return False
+
+
+def _suffix_after_item_separator(
+    text: str, seen: set[str] | None, reason: str | None, digits: str
+) -> bool:
+    # Suffix items stated after one item
+    # separator, or stated in a bracketed
+    # group opening with a less-than sign
+    # where that sign might otherwise read
+    # as the separator itself: the group
+    # reading is tried first, so a group
+    # stated beside the count keeps
+    # stating its items, while a less-than
+    # sign opening no such group states
+    # the separator before the items.
+    if _clause_suffix_fields(text, seen, reason, digits):
+        return True
+    if text and text[0] in ",;|&+*\\#/^~@_.%$:!?=-<>":
+        remainder = text[1:].strip()
+        return bool(remainder) and _clause_suffix_fields(
+            remainder, seen, reason, digits
+        )
+    return False
 
 
 def _clause_status_value(
@@ -2039,9 +2062,7 @@ def _clause_status_value(
         remainder = rest[end:].strip()
         if not remainder:
             return _REASON_ONLY[phrase]
-        if remainder[0] in ",;|&+*\\#/^~@_.%$:!?=":
-            remainder = remainder[1:].strip()
-        if remainder and _clause_suffix_fields(
+        if _suffix_after_item_separator(
             remainder, seen, phrase, _REASON_ONLY[phrase]
         ):
             return _REASON_ONLY[phrase]
@@ -2059,7 +2080,11 @@ def _clause_status_value(
     rest = text.strip()
     if not rest:
         return digits
-    if rest[0] in ",;|&+*\\#/^~@_.%$:!?=":
+    if rest[0] == "<" and _clause_suffix_fields(
+        rest, seen, reason_before, digits
+    ):
+        return digits
+    if rest[0] in ",;|&+*\\#/^~@_.%$:!?=-<>":
         remainder = rest[1:].strip()
         stated = _stated_reason_phrase(
             remainder, _REASON_PHRASES.get(digits, ()), quoted_only=True
@@ -2070,9 +2095,7 @@ def _clause_status_value(
             after = remainder[stated[1]:].strip()
             if not after:
                 return digits
-            if after[0] in ",;|&+*\\#/^~@_.%$:!?=":
-                after = after[1:].strip()
-            return digits if after and _clause_suffix_fields(
+            return digits if _suffix_after_item_separator(
                 after, seen, stated[0], digits
             ) else None
         return digits if _clause_suffix_fields(
@@ -2085,9 +2108,7 @@ def _clause_status_value(
         remainder = rest[stated[1]:].strip()
         if not remainder:
             return digits
-        if remainder[0] in ",;|&+*\\#/^~@_.%$:!?=":
-            remainder = remainder[1:].strip()
-        return digits if remainder and _clause_suffix_fields(
+        return digits if _suffix_after_item_separator(
             remainder, seen, stated[0], digits
         ) else None
     return digits if _clause_suffix_fields(
@@ -2119,7 +2140,7 @@ def _status_clause_tail(
         token_start = index + 2
     elif index < len(text) and (
         text[index] in ":\uff1a=\uff1d"
-        or _plain_word(text[index]).lower() in "-|/;,~>@&+*\\#^_.%$!?"
+        or _plain_word(text[index]).lower() in "-|/;,~>@&+*\\#^_.%$!?<"
     ):
         token_start = index + 1
     elif index > spaced:
@@ -2150,6 +2171,47 @@ def _status_clause_tail(
             # closers states no clause: only
             # spacing may sit between them.
             return None
+        if char in "<>\uff1c\uff1e" and not (
+            (nested and nested[-1] == closer)
+            or (not nested and expected and closer == expected[0])
+        ):
+            # A less-than or greater-than
+            # sign that closes no wrapping
+            # pair stated here states the
+            # separator between clause
+            # items, so it neither opens a
+            # pair of its own nor mismatches
+            # the pair wrapping the clause;
+            # the stated token still decides
+            # whether the items beside it
+            # state a clause at all. A
+            # less-than sign wrapping a
+            # stated token in its own pair,
+            # with a greater-than sign to
+            # close that pair beyond the
+            # closers already expected,
+            # still opens the pair instead:
+            # "<status: <200>>" states the
+            # count angle-wrapped inside an
+            # angle-wrapped clause.
+            if char in "<\uff1c":
+                following = index + 1
+                while following < len(text) and text[following] in _CLAUSE_SPACES:
+                    following += 1
+                ahead = text[index + 1:start + _CLAUSE_LIMIT + 1]
+                if (
+                    following < len(text)
+                    and text[following] not in ",;|&+*\\#/^~@_.%$:!?=-<>"
+                    and text[following] not in _CLAUSE_PAIRS
+                    and _CLAUSE_CLOSERS.get(text[following]) is None
+                    and ahead.count(">") + ahead.count("\uff1e")
+                    > expected.count(">") + nested.count(">")
+                ):
+                    nested.append(_CLAUSE_PAIRS[char])
+                    index += 1
+                    continue
+            index += 1
+            continue
         if nested and closer is not None and nested[-1] == closer:
             nested.pop()
         elif not nested and expected and closer == expected[0]:
@@ -2242,11 +2304,11 @@ def _prefix_before_bracketed_clause(
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+        if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=":
+            if pos < len(plain_text) and plain_text[pos] in ",;|&+*\\#/^~@_.%$:!?=-<>":
                 return None
         elif pos == spaced:
             return None

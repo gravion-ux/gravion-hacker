@@ -14869,3 +14869,113 @@ bang, a question mark or a
 percent beside the status key,
 never decides whether the finding
 exists.
+
+## 2026-12-20 — Hyphen/greater-than-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a hyphen or a
+greater-than sign matched no
+clause, so the row dropped whole
+and routed away from gobuster in
+the auto spelling too, while the
+same items separated by a percent
+were kept at medium and a hyphen
+or a greater-than sign beside the
+status key already stated its
+count.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a hyphen or a
+  greater-than sign.
+- Corrected: a hyphen or a
+  greater-than sign separates
+  clause items wherever a percent
+  or another stated separator
+  does, in the named and auto
+  spellings alike, while one
+  inside an address value states
+  part of that value as written, a
+  greater-than sign closing an
+  angle-bracketed group still
+  closes it, garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing hyphen or greater-than
+  sign, an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  an angle-bracket pair stating no
+  items between its signs or never
+  closed states no clause. Pinned
+  by
+  `test_hyphen_greater_than_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a hyphen, a
+greater-than sign or a percent
+never decides whether the finding
+exists.
+
+## 2026-12-20 — Less-than gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a less-than
+sign, or its count after a
+less-than sign beside the status
+key, matched no clause, so the
+row dropped whole and routed away
+from gobuster in the auto
+spelling too, while the same
+items separated by a percent and
+the same count after a percent
+beside the key were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a less-than
+  sign, or its count after a
+  less-than sign beside the status
+  key.
+- Corrected: a less-than sign
+  separates clause items, and the
+  status key or a key variant of
+  it from its count or reason
+  phrase, wherever a percent or
+  another stated separator does,
+  in the named and auto spellings
+  alike, while a less-than sign
+  inside an address value states
+  part of that value as written,
+  one opening an angle-bracketed
+  group still opens it, garbage,
+  empty, commented-out and
+  log-buried spellings still
+  invent nothing, and a doubled,
+  leading or trailing less-than
+  sign, a doubled less-than sign
+  after the key, an unknown,
+  repeated or non-numeric item
+  beside one, a phrase belonging
+  to another count, an unquoted
+  phrase after one beside its
+  count, address punctuation in a
+  word value, no count or an
+  unknown word after the key, an
+  unknown key or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_less_than_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a less-than sign
+or a percent, or a copied count
+was stated after a less-than sign
+or a percent beside the status
+key, never decides whether the
+finding exists.
