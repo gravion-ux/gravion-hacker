@@ -182,8 +182,8 @@ def _unwrapped(text: str) -> str:
         "<": ">",
         "\u2018": "\u2019", "\u201c": "\u201d",
         "\u00ab": "\u00bb", "\u2039": "\u203a", "\u3008": "\u3009", "\u300a": "\u300b",
-        "\u3010": "\u3011", "\u3014": "\u3015", "\u3016": "\u3017",
-        "\u300c": "\u300d", "\u201a": "\u2018", "\u201e": "\u201c",
+        "\u3010": "\u3011", "\u3014": "\u3015", "\u3016": "\u3017", "\u300c": "\u300d",
+        "\u300e": "\u300f", "\u3018": "\u3019", "\u201a": "\u2018", "\u201e": "\u201c",
     }
     cleaned = text.strip()
     while (
@@ -1501,7 +1501,8 @@ _CLAUSE_PAIRS = {
     "'": "'", '"': '"', "`": "`", "<": ">",
     "\u2018": "\u2019", "\u201c": "\u201d", "\u00ab": "\u00bb", "\u2039": "\u203a",
     "\u3008": "\u3009", "\u300a": "\u300b", "\u3010": "\u3011",
-    "\u3014": "\u3015", "\u3016": "\u3017", "\u300c": "\u300d", "\u201a": "\u2018", "\u201e": "\u201c",
+    "\u3014": "\u3015", "\u3016": "\u3017", "\u300c": "\u300d",
+    "\u300e": "\u300f", "\u3018": "\u3019", "\u201a": "\u2018", "\u201e": "\u201c",
     "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1c": ">",
 }
 _CLAUSE_CLOSERS = {
@@ -1509,13 +1510,14 @@ _CLAUSE_CLOSERS = {
     "'": "'", '"': '"', "`": "`", ">": ">",
     "\u2019": "\u2019", "\u201d": "\u201d", "\u00bb": "\u00bb", "\u203a": "\u203a",
     "\u3009": "\u3009", "\u300b": "\u300b", "\u3011": "\u3011",
-    "\u3015": "\u3015", "\u3017": "\u3017", "\u300d": "\u300d", "\u2018": "\u2018", "\u201c": "\u201c",
+    "\u3015": "\u3015", "\u3017": "\u3017", "\u300d": "\u300d",
+    "\u300f": "\u300f", "\u3019": "\u3019", "\u2018": "\u2018", "\u201c": "\u201c",
     "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1e": ">",
 }
 _CLAUSE_WORD = re.compile(
     r"[^\s:\uff1a=\uff1d()\[\]{}<>'\"`"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
-    r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e"
+    r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e"
     r"\uff07\uff02\uff40\uff1c\uff1e\uff08\uff09\uff3b\uff3d\uff5b\uff5d]+"
 )
 _CLAUSE_LIMIT = 160
@@ -1540,7 +1542,7 @@ _CLAUSE_SPACES = " \t\v\f" + "".join(
 # item beside the count.
 _QUOTE_CHARS = (
     "\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
-    "\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e"
+    "\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e"
 )
 _ITEM_SEPARATORS = ",;|&+*\\#/^~@_.%$:!?=-<>`\"'([{]}" + _QUOTE_CHARS
 
@@ -1635,7 +1637,7 @@ def _doubled_item_separator(
     # group states no clause.
     if pos >= len(text) or text[pos] not in _ITEM_SEPARATORS:
         return False
-    if text[pos] not in "`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e":
+    if text[pos] not in "`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e":
         return True
     if _clause_prefix_item_at(text, pos, seen, reason) is not None:
         return False
@@ -1667,7 +1669,7 @@ def _opener_group_at(
     # such group states the separator.
     return (
         pos < len(text)
-        and text[pos] in "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+        and text[pos] in "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
         and _clause_prefix_item_at(text, pos, seen, reason) is not None
     )
 
@@ -1696,7 +1698,7 @@ def _clause_group_items(
         while pos < len(text) and text[pos] in _CLAUSE_SPACES:
             pos += 1
         if pos < len(text) and text[pos] == closer:
-            if closer in "`\"'\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017\u300d\u2018\u201c]}":
+            if closer in "`\"'\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017\u300d\u300f\u3019\u2018\u201c]}":
                 nxt = pos + 1
                 while nxt < len(text) and text[nxt] in _CLAUSE_SPACES:
                     nxt += 1
@@ -1713,7 +1715,7 @@ def _clause_group_items(
                         return continued
             return pos + 1, seen, reason
         if pos < len(text) and text[pos] in (
-            "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+            "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
         ) and _opener_group_at(
             text, pos, seen, reason
         ) and closer in text[
@@ -1731,7 +1733,7 @@ def _clause_group_items(
                     text[pos] == closer
                     and text[pos] not in (
                         "`\"'\u2019\u201d\u00bb\u203a\u3009\u300b"
-                        "\u3011\u3015\u3017\u300d\u2018\u201c]}"
+                        "\u3011\u3015\u3017\u300d\u300f\u3019\u2018\u201c]}"
                     )
                 )
             ):
@@ -1991,14 +1993,14 @@ _CLAUSE_EXTRA_FIELD = re.compile(
     r"\s*(?::=|::|[:=~]|\s)\s*"
     r"(?:'([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>`\"([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
-    r"\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
+    r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
     r"|\"([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>`'([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
-    r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e]"
+    r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e]"
     r"*[A-Za-z0-9/]|[/A-Za-z0-9])\""
     r"|([/A-Za-z0-9](?:[A-Za-z0-9._+\-/:?=&%#$!<>`\"'([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
-    r"\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e]*[A-Za-z0-9/])?))"
+    r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e]*[A-Za-z0-9/])?))"
     r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=~]))?",
     re.IGNORECASE,
 )
@@ -2073,7 +2075,7 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
                     and re.match(
                         r"\d{3}(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"\`"
                         + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
-                        r"\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e])",
+                        r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e])",
                         tail,
                     )
                 )
@@ -2177,8 +2179,8 @@ _REASON_PHRASE_PAIRS = (
     ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
     ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
     ("\u2039", "\u203a"), ("\u3008", "\u3009"), ("\u300a", "\u300b"),
-    ("\u3010", "\u3011"), ("\u3014", "\u3015"), ("\u3016", "\u3017"),
-    ("\u300c", "\u300d"), ("\u201a", "\u2018"), ("\u201e", "\u201c"),
+    ("\u3010", "\u3011"), ("\u3014", "\u3015"), ("\u3016", "\u3017"), ("\u300c", "\u300d"),
+    ("\u300e", "\u300f"), ("\u3018", "\u3019"), ("\u201a", "\u2018"), ("\u201e", "\u201c"),
 )
 # Compiled reason-phrase patterns, kept
 # for the life of the process: one pattern
@@ -2201,7 +2203,7 @@ def _reason_phrase_re(phrase: str, opening: str, closing: str) -> re.Pattern:
             re.escape(opening) + pattern + re.escape(closing)
             + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"`"
             + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
-            r"\u3014\u3015\u3016\u3017\u300c\u300d\u201a\u201e])",
+            r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019\u201a\u201e])",
             re.IGNORECASE,
         )
         _REASON_PHRASE_RES[key] = compiled
@@ -2348,7 +2350,8 @@ def _clause_status_value(
         "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "`": "`", "<": ">",
         "\u2018": "\u2019", "\u201c": "\u201d", "\u00ab": "\u00bb", "\u2039": "\u203a",
         "\u3008": "\u3009", "\u300a": "\u300b", "\u3010": "\u3011",
-        "\u3014": "\u3015", "\u3016": "\u3017", "\u300c": "\u300d", "\u201a": "\u2018", "\u201e": "\u201c",
+        "\u3014": "\u3015", "\u3016": "\u3017", "\u300c": "\u300d",
+    "\u300e": "\u300f", "\u3018": "\u3019", "\u201a": "\u2018", "\u201e": "\u201c",
     }
     closers: list[str] = []
     while text and text[0] in pairs:
@@ -2400,7 +2403,7 @@ def _clause_status_value(
     if not rest:
         return digits
     if rest[0] in (
-        "<`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+        "<`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
     ) and _clause_suffix_fields(
         rest, seen, reason_before, digits
     ):
@@ -2534,7 +2537,7 @@ def _status_clause_tail(
                     continue
             index += 1
             continue
-        if char in "\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e" and not (
+        if char in "\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e" and not (
             not nested and expected and expected[0] == char
         ):
             if nested and nested[-1] == char:
@@ -2574,7 +2577,7 @@ def _status_clause_tail(
                     text[following]
                     in (
                         "([{<`\"'\uff08\uff3b\uff5b\u2018\u201c\u00ab\u2039"
-                        "\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+                        "\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
                     )
                     or (
                         text[following] not in _ITEM_SEPARATORS
@@ -2681,7 +2684,7 @@ def _status_clause_tail(
                 index += 1
                 continue
         if closer is not None and closer in (
-            "]}\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017\u300d\u2018\u201c"
+            "]}\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017\u300d\u300f\u3019\u2018\u201c"
         ) and not (
             (nested and nested[-1] == closer)
             or (not nested and expected and closer == expected[0])
@@ -2805,7 +2808,9 @@ def _prefix_before_bracketed_clause(
             and plain_text[pos] in _ITEM_SEPARATORS
             and not _opener_group_at(plain_text, pos, seen, reason)
             and not (
-                plain_text[pos] in "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+                plain_text[pos] in (
+                    "([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
+                )
                 and (
                     _status_clause_at(text, offsets[pos], seen, reason)
                     is not None
@@ -2846,7 +2851,9 @@ def _plain_status_clause(text: str) -> str:
             stated = _plain_word(text[index:index + 24]).lower()
             if (
                 text[index] in _CLAUSE_PAIRS
-                or stated[:1] in "'\"`\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u201a\u201e"
+                or stated[:1] in (
+                    "'\"`\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\u201a\u201e"
+                )
                 or stated.startswith(_PREFIX_STARTERS)
             ):
                 clause = _prefix_before_bracketed_clause(text, index)
@@ -2894,16 +2901,16 @@ def parse_gobuster_text(text: str) -> list[Finding]:
     text = re.sub(
         r"\r(?=[ \t]*/[^\s\r\n]*[ \t]+"
         r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\u2039\u3008\u300a\u3010"
-        r"\u3014\u3016\u300c\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])"
+        r"\u3014\u3016\u300c\u300e\u3018\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])"
         r"|(?<![^\W_])\r(?=[ \t]*[^\s\r\n]+[ \t]+"
         r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\u2039\u3008\u300a\u3010"
-        r"\u3014\u3016\u300c\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])",
+        r"\u3014\u3016\u300c\u300e\u3018\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])",
         "\n",
         text,
     )
     text = re.sub(
         r"(?<=[)\]}>'\"`\u2019\u201d\u00bb\u203a\u3009\u300b\u3011"
-        r"\u3015\u3017\u300d\u2018\u201c\uff09\uff3d\uff5d\uff1e\uff02\uff07\uff40])"
+        r"\u3015\u3017\u300d\u300f\u3019\u2018\u201c\uff09\uff3d\uff5d\uff1e\uff02\uff07\uff40])"
         r"[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]",
         "\n",
         text,
