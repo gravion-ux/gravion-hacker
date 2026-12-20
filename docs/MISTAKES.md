@@ -14979,3 +14979,117 @@ was stated after a less-than sign
 or a percent beside the status
 key, never decides whether the
 finding exists.
+
+## 2026-12-20 — Backtick gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a backtick, or
+its count after a backtick beside
+the status key, matched no clause,
+so the row dropped whole and
+routed away from gobuster in the
+auto spelling too, while the same
+items separated by a percent and
+the same count after a percent
+beside the key were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a backtick,
+  or its count after a backtick
+  beside the status key.
+- Corrected: a backtick separates
+  clause items, and the status key
+  or a key variant of it from its
+  count or reason phrase, wherever
+  a percent or another stated
+  separator does, in the named and
+  auto spellings alike, while a
+  backtick inside an address value
+  states part of that value as
+  written, one opening or closing
+  a backtick-quoted group, phrase
+  or count still opens or closes
+  it, garbage, empty, commented-out
+  and log-buried spellings still
+  invent nothing, and a doubled,
+  leading or trailing backtick, a
+  doubled backtick after the key,
+  an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value, no
+  count or an unknown word after
+  the key, an unknown key or a
+  count of the wrong length states
+  no clause. Pinned by
+  `test_backtick_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a backtick or a
+percent, or a copied count was
+stated after a backtick or a
+percent beside the status key,
+never decides whether the finding
+exists.
+
+## 2026-12-20 — Double-quote gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a double quote,
+or its count after a double quote
+beside the status key, matched no
+clause, so the row dropped whole
+and routed away from gobuster in
+the auto spelling too, while the
+same items separated by a percent
+and the same count after a percent
+beside the key were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a double
+  quote, or its count after a
+  double quote beside the status
+  key.
+- Corrected: a double quote
+  separates clause items, and the
+  status key or a key variant of
+  it from its count or reason
+  phrase, wherever a percent or
+  another stated separator does,
+  in the named and auto spellings
+  alike, while a double quote
+  inside an address value states
+  part of that value as written,
+  one opening or closing a
+  double-quoted group, phrase or
+  count still opens or closes it,
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing double quote, a
+  doubled double quote after the
+  key, an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value, no
+  count or an unknown word after
+  the key, an unknown key or a
+  count of the wrong length states
+  no clause. Pinned by
+  `test_double_quote_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a double quote
+or a percent, or a copied count
+was stated after a double quote
+or a percent beside the status
+key, never decides whether the
+finding exists.
