@@ -13970,3 +13970,79 @@ Rule: whether a copied reason phrase
 was stated before or after the status
 never decides whether the finding
 exists.
+
+## 2026-12-20 — Bracketed or quoted group before gobuster status dropped
+
+A gobuster row stating a known extra
+field or its reason phrase in a
+bracketed or quoted group of its own
+before the status, inside the clause
+or before the bracketed clause,
+matched no clause, so the row dropped
+whole and routed away from gobuster
+in the auto spelling too, while the
+same items stated without the group
+were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a known extra
+  field or reason phrase grouped
+  before its status.
+- Corrected: a bracketed or quoted
+  group of known extra fields and the
+  reason phrase stated before the
+  status states the same items in the
+  named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still
+  invent nothing, and an unknown,
+  repeated or non-numeric item inside
+  a group, an empty or mismatched
+  group, a field or phrase repeated
+  beside it, a trailing separator
+  inside one, other text before the
+  clause or a count of the wrong
+  length states no clause. Pinned by
+  `test_grouped_extra_or_reason_before_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied extra field or
+reason phrase stated before the
+status carries a bracketed or quoted
+group of its own never decides
+whether the finding exists.
+
+## 2026-12-20 — Pipe-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a pipe, before or
+after the status or before the
+bracketed clause, matched no clause,
+so the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same items
+separated by a comma were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating pipe-separated
+  clause items.
+- Corrected: a pipe separates clause
+  items wherever a comma or semicolon
+  separates them, in the named and
+  auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading or
+  trailing pipe, an unknown, repeated
+  or non-numeric item beside one, a
+  phrase belonging to another count,
+  an unquoted phrase after a pipe
+  beside its count or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_pipe_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a pipe or a comma
+never decides whether the finding
+exists.

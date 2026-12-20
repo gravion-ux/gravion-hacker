@@ -1141,7 +1141,21 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # belonging to another count or stated
 # twice, a trailing separator, or other
 # text before the clause states no
-# clause. A circled
+# clause. A known extra field or a
+# reason phrase stated in a bracketed
+# or quoted group of its own before
+# the status, inside the clause or
+# before the bracketed clause, and
+# clause items separated by a pipe
+# wherever a comma or semicolon
+# separates them, state the same
+# clause the same way, while a
+# mismatched or empty group, an
+# unknown or repeated item inside
+# one, a doubled or trailing pipe, or
+# an unquoted phrase after a pipe
+# beside its count states no clause.
+# A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1238,6 +1252,62 @@ def _status_clause_at(
     return None
 
 
+def _clause_prefix_item_at(
+    text: str, pos: int, seen: set[str], reason: str | None
+) -> tuple[int, set[str], str | None] | None:
+    # One item stated before the status: a
+    # known extra field, the reason
+    # phrase, or a bracketed or quoted
+    # group of such items stated in a
+    # matching pair of its own --
+    # "[size: 12]", "'size: 12'" or
+    # "(OK, size: 12)" -- states the same
+    # items as the same spelling without
+    # the group, while an empty or
+    # mismatched group, an unknown or
+    # repeated item inside one, or a
+    # trailing or doubled separator
+    # inside one states no item. The
+    # caller's seen set is never mutated,
+    # so a failed item states nothing.
+    seen = set(seen)
+    field = _clause_extra_field_at(text, pos)
+    if field is not None:
+        key, end = field
+        if key in seen:
+            return None
+        seen.add(key)
+        return end, seen, reason
+    if reason is None and (
+        stated := _stated_reason_phrase(text[pos:], _REASON_PHRASE_SET)
+    ) is not None:
+        return pos + stated[1], seen, stated[0]
+    if pos >= len(text) or text[pos] not in _CLAUSE_PAIRS:
+        return None
+    closer = _CLAUSE_PAIRS[text[pos]]
+    pos += 1
+    while pos < len(text) and text[pos] in _CLAUSE_SPACES:
+        pos += 1
+    while True:
+        item = _clause_prefix_item_at(text, pos, seen, reason)
+        if item is None:
+            return None
+        pos, seen, reason = item
+        spaced = pos
+        while pos < len(text) and text[pos] in _CLAUSE_SPACES:
+            pos += 1
+        if pos < len(text) and text[pos] == closer:
+            return pos + 1, seen, reason
+        if pos < len(text) and text[pos] in ",;|":
+            pos += 1
+            while pos < len(text) and text[pos] in _CLAUSE_SPACES:
+                pos += 1
+            if pos >= len(text) or text[pos] in ",;|" or text[pos] == closer:
+                return None
+        elif pos == spaced:
+            return None
+
+
 def _extra_before_status_clause(
     text: str, start: int, closers: list[str], index: int,
     seen: set[str] | None = None, reason_before: str | None = None,
@@ -1250,12 +1320,18 @@ def _extra_before_status_clause(
     # status, quoted or not and beside
     # such fields -- "(OK, status: 200)"
     # or "('OK', size: 12, status: 200)" --
-    # state the same clause as the same
-    # fields and phrase after the count,
-    # while an unknown or repeated field,
-    # a value of the wrong kind for its
-    # field, a phrase belonging to another
-    # count or stated twice, or other text
+    # and either stated in a bracketed or
+    # quoted group of its own, with the
+    # items separated by a pipe wherever
+    # a comma or semicolon separates
+    # them, state the same clause as the
+    # same fields and phrase after the
+    # count, while an unknown or repeated
+    # field, a value of the wrong kind
+    # for its field, a phrase belonging
+    # to another count or stated twice,
+    # a mismatched group, a doubled or
+    # trailing pipe, or other text
     # before the status, states no clause.
     # The prefix is read in its plain
     # spelling, mapped back to the stated
@@ -1276,32 +1352,29 @@ def _extra_before_status_clause(
     reason = reason_before
     pos = 0
     while True:
-        field = _clause_extra_field_at(plain_text, pos)
-        if field is not None:
-            key, pos = field
-            if key in seen:
-                return None
-            seen.add(key)
-        elif reason is None and (
-            stated := _stated_reason_phrase(plain_text[pos:], _REASON_PHRASE_SET)
-        ) is not None:
-            reason, pos = stated[0], pos + stated[1]
-        else:
+        item = _clause_prefix_item_at(plain_text, pos, seen, reason)
+        if item is None:
             return None
+        pos, seen, reason = item
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;":
+        if pos < len(plain_text) and plain_text[pos] in ",;|":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
+            if pos < len(plain_text) and plain_text[pos] in ",;|":
+                return None
         elif pos == spaced:
             return None
-        # The next stated word is either
+        # The next stated item is either
         # another extra field, the reason
-        # phrase, or the status key itself,
-        # itself possibly wrapped in its own
+        # phrase, or a group of them, or
+        # the status key itself, itself
+        # possibly wrapped in its own
         # matching pairs.
+        if _clause_prefix_item_at(plain_text, pos, seen, reason) is not None:
+            continue
         inner: list[str] = []
         word_pos = pos
         while word_pos < len(plain_text) and plain_text[word_pos] in _CLAUSE_PAIRS:
@@ -1313,21 +1386,6 @@ def _extra_before_status_clause(
         if word is None:
             return None
         plain_word = word.group(0).lower()
-        if not inner and (
-            _clause_extra_field_at(plain_text, pos)
-            or (
-                reason is None
-                and _stated_reason_phrase(plain_text[pos:], _REASON_PHRASE_SET)
-            )
-        ):
-            continue
-        if inner and reason is None and _stated_reason_phrase(
-            plain_text[pos:], _REASON_PHRASE_SET
-        ):
-            # A quoted reason phrase stated
-            # before the status, as in
-            # "('OK', status: 200)".
-            continue
         if plain_word in _CLAUSE_KEYS:
             tail_index = offsets[word.end()]
         else:
@@ -1493,10 +1551,11 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
 
 def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
     # One or more known extra fields,
-    # separated by a comma, a semicolon or
-    # spacing, stated once each and nothing
-    # else: a trailing separator, a repeated
-    # field or other text states no clause.
+    # separated by a comma, a semicolon, a
+    # pipe or spacing, stated once each
+    # and nothing else: a trailing or
+    # doubled separator, a repeated field
+    # or other text states no clause.
     index = 0
     seen = set(seen or ())
     while index < len(text):
@@ -1511,7 +1570,7 @@ def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
             index += 1
         if index >= len(text):
             return True
-        if text[index] in ",;":
+        if text[index] in ",;|":
             index += 1
             while index < len(text) and text[index] in _CLAUSE_SPACES:
                 index += 1
@@ -1539,7 +1598,8 @@ def _stated_reason_phrase(
             if quoted_only and not opening:
                 continue
             stated = re.match(
-                re.escape(opening) + pattern + re.escape(closing) + r"(?=$|[\s,;])",
+                re.escape(opening) + pattern + re.escape(closing)
+                + r"(?=$|[\s,;|)\]}>'\"`\u2019\u201d\u00bb])",
                 rest,
                 re.IGNORECASE,
             )
@@ -1606,7 +1666,7 @@ def _clause_status_value(
         remainder = rest[end:].strip()
         if not remainder:
             return _REASON_ONLY[phrase]
-        if remainder[0] in ",;":
+        if remainder[0] in ",;|":
             remainder = remainder[1:].strip()
         if remainder and _clause_extra_fields(remainder, seen):
             return _REASON_ONLY[phrase]
@@ -1624,7 +1684,7 @@ def _clause_status_value(
     rest = text.strip()
     if not rest:
         return digits
-    if rest[0] in ",;":
+    if rest[0] in ",;|":
         remainder = rest[1:].strip()
         stated = _stated_reason_phrase(
             remainder, _REASON_PHRASES.get(digits, ()), quoted_only=True
@@ -1635,7 +1695,7 @@ def _clause_status_value(
             after = remainder[stated[1]:].strip()
             if not after:
                 return digits
-            if after[0] in ",;":
+            if after[0] in ",;|":
                 after = after[1:].strip()
             return digits if after and _clause_extra_fields(after, seen) else None
         return digits if _clause_extra_fields(remainder, seen) else None
@@ -1646,7 +1706,7 @@ def _clause_status_value(
         remainder = rest[stated[1]:].strip()
         if not remainder:
             return digits
-        if remainder[0] in ",;":
+        if remainder[0] in ",;|":
             remainder = remainder[1:].strip()
         return digits if remainder and _clause_extra_fields(remainder, seen) else None
     return digits if _clause_extra_fields(rest, seen) else None
@@ -1747,13 +1807,20 @@ def _prefix_before_bracketed_clause(
     # stated before the bracketed clause
     # without brackets of their own --
     # "/admin size: 12 (status: 200)" or
-    # "/admin 'OK' (status: 200)" -- state
-    # the same clause as the same fields
-    # and phrase inside it, while an unknown
-    # or repeated field, a phrase belonging
-    # to another count or stated twice, a
-    # trailing separator, or other text
-    # before the clause states no clause.
+    # "/admin 'OK' (status: 200)" -- or in
+    # a bracketed or quoted group of
+    # their own -- "/admin (size: 12)
+    # (status: 200)" -- with the items
+    # separated by a pipe wherever a
+    # comma or semicolon separates them,
+    # state the same clause as the same
+    # fields and phrase inside it, while
+    # an unknown or repeated field, a
+    # phrase belonging to another count
+    # or stated twice, a mismatched
+    # group, a doubled or trailing pipe,
+    # or other text before the clause
+    # states no clause.
     # Only a lone path token stated before
     # the prefix on its line states a row,
     # so a commented-out or log-buried row
@@ -1785,38 +1852,34 @@ def _prefix_before_bracketed_clause(
     reason: str | None = None
     pos = 0
     while True:
-        field = _clause_extra_field_at(plain_text, pos)
-        if field is not None:
-            key, pos = field
-            if key in seen:
-                return None
-            seen.add(key)
-        elif reason is None and (
-            stated := _stated_reason_phrase(plain_text[pos:], _REASON_PHRASE_SET)
-        ) is not None:
-            reason, pos = stated[0], pos + stated[1]
-        else:
+        item = _clause_prefix_item_at(plain_text, pos, seen, reason)
+        if item is None:
             return None
+        pos, seen, reason = item
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;":
+        if pos < len(plain_text) and plain_text[pos] in ",;|":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
+            if pos < len(plain_text) and plain_text[pos] in ",;|":
+                return None
         elif pos == spaced:
             return None
         if pos < len(plain_text) and plain_text[pos] in _CLAUSE_PAIRS:
             clause = _status_clause_at(text, offsets[pos], seen, reason)
             if clause is not None:
                 return clause
+            if _clause_prefix_item_at(plain_text, pos, seen, reason) is not None:
+                # A further bracketed or quoted
+                # group stated before the
+                # bracketed clause itself.
+                continue
             alone = _status_clause_at(text, offsets[pos])
             if alone is not None:
                 return alone[0]
-        if _clause_extra_field_at(plain_text, pos) or (
-            reason is None
-            and _stated_reason_phrase(plain_text[pos:], _REASON_PHRASE_SET)
-        ):
+        if _clause_prefix_item_at(plain_text, pos, seen, reason) is not None:
             continue
         return None
 
@@ -1828,8 +1891,10 @@ def _plain_status_clause(text: str) -> str:
         clause = _status_clause_at(text, index) if text[index] in _CLAUSE_PAIRS else None
         if clause is None and index > 0 and text[index - 1] in _CLAUSE_SPACES:
             stated = _plain_word(text[index:index + 24]).lower()
-            if stated[:1] in "'\"`\u2018\u201c\u00ab" or stated.startswith(
-                _PREFIX_STARTERS
+            if (
+                text[index] in _CLAUSE_PAIRS
+                or stated[:1] in "'\"`\u2018\u201c\u00ab"
+                or stated.startswith(_PREFIX_STARTERS)
             ):
                 clause = _prefix_before_bracketed_clause(text, index)
         if clause is None:
