@@ -14766,3 +14766,106 @@ stated after a percent, a dollar
 or an underscore beside the
 status key never decides whether
 the finding exists.
+
+## 2026-12-20 — Colon/equals-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a colon or an
+equals sign matched no clause, so
+the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same items
+separated by a percent were kept
+at medium and a colon or an equals
+sign beside the status key already
+stated its count.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a colon or an
+  equals sign.
+- Corrected: a colon or an equals
+  sign separates clause items
+  wherever a percent or another
+  stated separator does, in the
+  named and auto spellings alike,
+  while a colon or an equals sign
+  inside an address value states
+  part of that value as written,
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing colon or equals sign,
+  an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count or address
+  punctuation in a word value
+  states no clause. Pinned by
+  `test_colon_equals_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a colon, an
+equals sign or a percent never
+decides whether the finding
+exists.
+
+## 2026-12-20 — Bang/question-mark gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a bang or a
+question mark, or its count after
+a bang or a question mark beside
+the status key, matched no
+clause, so the row dropped whole
+and routed away from gobuster in
+the auto spelling too, while the
+same items separated by a percent
+and the same count after a
+percent beside the key were kept
+at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a bang or a
+  question mark, or its count after
+  a bang or a question mark beside
+  the status key.
+- Corrected: a bang or a question
+  mark separates clause items, and
+  the status key or a key variant
+  of it from its count or reason
+  phrase, wherever a percent or
+  another stated separator does,
+  in the named and auto spellings
+  alike, while a bang or a
+  question mark inside an address
+  value states part of that value
+  as written, garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing bang or question mark,
+  a doubled bang or question mark
+  after the key, an unknown,
+  repeated or non-numeric item
+  beside one, a phrase belonging
+  to another count, an unquoted
+  phrase after one beside its
+  count, address punctuation in a
+  word value, no count or an
+  unknown word after the key, an
+  unknown key or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_bang_question_mark_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a bang, a
+question mark or a percent, or a
+copied count was stated after a
+bang, a question mark or a
+percent beside the status key,
+never decides whether the finding
+exists.
