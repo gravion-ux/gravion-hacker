@@ -4323,8 +4323,6 @@ class ImporterTests(unittest.TestCase):
             "garbage",
             "# /admin (status=200)",
             "log line /admin (status=200)",
-            "/admin (status:=200)",
-            "/admin (status-200)",
             "/admin (status==200)",
             "/admin (status\n200)",
             "/admin ('status\": 200)",
@@ -4334,6 +4332,140 @@ class ImporterTests(unittest.TestCase):
             "/admin (status=20)",
             "/admin (status=200 extra)",
             "/admin status=200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_compound_separator_gobuster_clause_keeps_findings(self):
+        # A gobuster status stated after a
+        # compound separator, or after a
+        # hyphen, pipe or slash instead of a
+        # colon, matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the plain colon spelling was
+        # kept at medium. The separator
+        # spelling states the same clause, in
+        # the named and auto spellings alike.
+        for clause in (
+            "(status:=200)",
+            "(status::200)",
+            "(status-200)",
+            "(status|200)",
+            "(status/200)",
+            "(status := 200)",
+            "(status :: 200)",
+            "(status - 200)",
+            "(status | 200)",
+            "(status / 200)",
+            "(status：＝200)",
+            "(status：：200)",
+            "(status－200)",
+            "(status｜200)",
+            "(status／200)",
+            "[status-200]",
+            "{status|200}",
+            "<status/200>",
+            "`(status:=200)`",
+            "('status-200')",
+            "('status'-200)",
+            "(status-'200')",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (status-403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A doubled or reversed separator, a
+        # count of the wrong length or other
+        # text inside the clause states no
+        # clause, and garbage, commented-out
+        # and log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status-200)",
+            "log line /admin (status:=200)",
+            "/admin (status==200)",
+            "/admin (status=:200)",
+            "/admin (status--200)",
+            "/admin (status||200)",
+            "/admin (status//200)",
+            "/admin (status:=99)",
+            "/admin (status::2000)",
+            "/admin (status-abc)",
+            "/admin (status|20)",
+            "/admin (status/2000)",
+            "/admin (status-200 extra)",
+            "/admin (status-200-300)",
+            "/admin status-200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_status_key_variant_gobuster_clause_keeps_findings(self):
+        # A gobuster status stated under a
+        # status-code or http-status key
+        # variant instead of the plain status
+        # word matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the plain spelling was kept at
+        # medium. The key spelling states the
+        # same clause, in the named and auto
+        # spellings alike.
+        for clause in (
+            "(status_code: 200)",
+            "(status-code: 200)",
+            "(http-status: 200)",
+            "(status_code=200)",
+            "(status-code 200)",
+            "(http-status:=200)",
+            "(STATUS_CODE: 200)",
+            "('status-code': 200)",
+            "('http-status' = 200)",
+            "[status_code: 200]",
+            "<http-status: 200>",
+            "`(status-code: 200)`",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (http-status: 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # An unknown key variant, a count of
+        # the wrong length or other text
+        # inside the clause states no clause,
+        # and garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status_code: 200)",
+            "log line /admin (http-status: 200)",
+            "/admin (status_codex: 200)",
+            "/admin (status_codes: 200)",
+            "/admin (xstatus_code: 200)",
+            "/admin (status-codes: 200)",
+            "/admin (http-statusx: 200)",
+            "/admin (http_status: 200)",
+            "/admin (statuscode: 200)",
+            "/admin (status-code-code: 200)",
+            "/admin (status_code: abc)",
+            "/admin (status-code: 99)",
+            "/admin (http-status: 2000)",
+            "/admin (status_code: 200 extra)",
+            "/admin status_code: 200",
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 

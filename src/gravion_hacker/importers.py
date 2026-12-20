@@ -1063,7 +1063,15 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # after an equals sign or a space instead
 # of a colon, states the same clause the
 # same way, while another separator or no
-# separator states no clause. A circled
+# separator states no clause. A count
+# stated after a compound separator, or
+# after a hyphen, pipe or slash, and the
+# status word stated as a status-code or
+# http-status key variant, states the
+# same clause the same way, while a
+# doubled or unknown separator, an
+# unknown key variant or a count of the
+# wrong length states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1092,9 +1100,11 @@ _CLAUSE_SPACES = " \t\v\f" + "".join(
 def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     # Read one status clause starting at an
     # opening pair: matching pairs wrapping
-    # the whole clause, the status word,
-    # itself possibly quoted or wrapped, a
-    # colon, equals sign or space, then the
+    # the whole clause, the status word or
+    # a key variant of it, itself possibly
+    # quoted or wrapped, a colon, equals
+    # sign, compound or hyphen, pipe or
+    # slash separator, or space, then the
     # stated count, itself wrapped however
     # many pairs wrap it. The opening pairs
     # may wrap the clause, the word, or both,
@@ -1110,12 +1120,45 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
         while index < len(text) and text[index] in _CLAUSE_SPACES:
             index += 1
     word = _CLAUSE_WORD.match(text, index)
-    if not word or _plain_word(word.group(0)).lower() != "status":
+    if not word:
+        return None
+    plain = _plain_word(word.group(0)).lower()
+    if plain in _CLAUSE_KEYS:
+        tail_index = word.end()
+    elif plain.startswith("status") and plain[6:7] in "-|/":
+        # The separator sits inside the word
+        # as matched, with the count after
+        # it; the tail reads from the
+        # separator itself, found in the
+        # stated spelling.
+        tail_index = _clause_separator_at(text, index, word.end())
+        if tail_index is None:
+            return None
+    else:
         return None
     for outer in range(len(closers), 0, -1):
-        clause = _status_clause_tail(text, start, closers, outer, word.end())
+        clause = _status_clause_tail(text, start, closers, outer, tail_index)
         if clause is not None:
             return clause
+    return None
+
+
+_CLAUSE_KEYS = {"status", "status_code", "status-code", "http-status"}
+
+
+def _clause_separator_at(text: str, start: int, end: int) -> int | None:
+    # The offset of the hyphen, pipe or
+    # slash stated after the status word
+    # inside one matched word, read in the
+    # plain spelling of each stated
+    # character so a fullwidth separator
+    # states the same separator.
+    plain_length = 0
+    for index in range(start, end):
+        plain = _plain_word(text[index]).lower()
+        if plain_length == len("status") and plain in "-|/":
+            return index
+        plain_length += len(plain)
     return None
 
 
@@ -1137,7 +1180,13 @@ def _status_clause_tail(
     spaced = index
     while index < len(text) and text[index] in _CLAUSE_SPACES:
         index += 1
-    if index < len(text) and text[index] in ":\uff1a=\uff1d":
+    plain_pair = _plain_word(text[index:index + 2]).lower()
+    if plain_pair in (":=", "::"):
+        token_start = index + 2
+    elif index < len(text) and (
+        text[index] in ":\uff1a=\uff1d"
+        or _plain_word(text[index]).lower() in "-|/"
+    ):
         token_start = index + 1
     elif index > spaced:
         token_start = index

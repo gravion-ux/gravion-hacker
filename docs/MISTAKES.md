@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-20 — Compound-separator gobuster clause dropped
+
+A gobuster status stated after a
+compound separator, or after a hyphen,
+pipe or slash instead of a colon,
+matched no clause, so the row dropped
+whole and the auto spelling routed away
+from gobuster, while the plain colon
+spelling was kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a compound, hyphen, pipe
+  or slash separator status clause.
+- Corrected: the separator spelling
+  states the same clause, in the named
+  and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled or reversed
+  separator, a count of the wrong
+  length or other text inside the
+  clause states no clause. Pinned by
+  `test_compound_separator_gobuster_clause_keeps_findings`.
+
+Rule: which separator spelling a stated
+status clause was copied in never
+decides whether the finding exists.
+
+## 2026-12-20 — Status key-variant gobuster clause dropped
+
+A gobuster status stated under a
+status-code or http-status key variant
+instead of the plain status word
+matched no clause, so the row dropped
+whole and the auto spelling routed away
+from gobuster, while the plain spelling
+was kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a status-code or
+  http-status key variant clause.
+- Corrected: the key spelling states
+  the same clause, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown key variant, a count of
+  the wrong length or other text inside
+  the clause states no clause. Pinned
+  by
+  `test_status_key_variant_gobuster_clause_keeps_findings`.
+
+Rule: which key spelling a stated
+status clause was copied in never
+decides whether the finding exists.
+
 ## 2026-12-20 — Quote- and angle-wrapped gobuster status clause dropped
 
 A gobuster status clause itself stated
