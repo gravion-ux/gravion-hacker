@@ -13711,3 +13711,67 @@ beside the count was kept at medium.
 Rule: whether a known extra field
 states a word or a number never
 decides whether the finding exists.
+
+## 2026-12-20 — Reason-only gobuster clause dropped
+
+A gobuster status stated as its reason
+phrase alone, with no count, matched
+no clause, so the row dropped whole
+and routed away from gobuster in the
+auto spelling too, while the same
+phrase beside its count was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a reason-only
+  status clause.
+- Corrected: a reason phrase belonging
+  to one count alone states that count,
+  itself possibly quoted and beside
+  known extra fields on either side,
+  in the named and auto spellings
+  alike, while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown phrase, a mismatched
+  quote, other text beside the phrase
+  or a count of the wrong length
+  states no clause. Pinned by
+  `test_reason_only_gobuster_clause_keeps_findings`.
+
+Rule: whether a stated status carries
+its count or only its phrase never
+decides whether the finding exists.
+
+## 2026-12-20 — Greater-than and at-sign gobuster separators dropped
+
+A gobuster count stated after a
+greater-than, doubled greater-than or
+at-sign separator matched no clause,
+so the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same count
+after a tilde separator was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a greater-than
+  or at-sign status separator.
+- Corrected: a greater-than, doubled
+  greater-than or at-sign separator
+  states the same clause, spaced or
+  joined to the key and count, in the
+  named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still invent
+  nothing, and a tripled greater-than,
+  a doubled at-sign, a
+  greater-than-or-equal or other
+  doubled separator, or a count of the
+  wrong length after one states no
+  clause. Pinned by
+  `test_greater_than_and_at_separator_gobuster_clause_keeps_findings`.
+
+Rule: which separator a copied status
+was stated after never decides
+whether the finding exists.

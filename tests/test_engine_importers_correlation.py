@@ -4589,7 +4589,6 @@ class ImporterTests(unittest.TestCase):
             "/admin (httpstatusx: 200)",
             "/admin (status == 200)",
             "/admin (status >= 200)",
-            "/admin (status >> 200)",
             "/admin (status ;; 200)",
             "/admin (status ,, 200)",
             "/admin (status = > 200)",
@@ -4722,8 +4721,6 @@ class ImporterTests(unittest.TestCase):
             "/admin (response_codes: 200)",
             "/admin (status ~~ 200)",
             "/admin (status ~> 200)",
-            "/admin (status > 200)",
-            "/admin (status >> 200)",
             "/admin (status ~)",
             "/admin (http-status-code: 20)",
             "/admin (response_code: 2000)",
@@ -4857,6 +4854,127 @@ class ImporterTests(unittest.TestCase):
             "/admin (status: 20, type: html)",
             "/admin (type: html)",
             "/admin type: html, status: 200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_reason_only_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # reason phrase alone in place of
+        # the count matched no clause and
+        # the row dropped whole, routed
+        # away from gobuster in the auto
+        # spelling too, while the same
+        # phrase beside its count was kept
+        # at medium. The phrase alone
+        # states its count, in the named
+        # and auto spellings alike.
+        for clause in (
+            "(status: OK)",
+            '(status: "OK")',
+            "(status: 'OK')",
+            "(status: OK, size: 12)",
+            "(status: OK size: 12)",
+            "(size: 12, status: OK)",
+            "(type: html, status: OK)",
+            "[status: OK]",
+            "(status=OK)",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        for clause, title in (
+            ("(status: Not Found)", "Discovered path returned HTTP 404"),
+            ("(status: Not-Found)", "Discovered path returned HTTP 404"),
+            ("(status: Moved Permanently)", "Discovered path returned HTTP 301"),
+            ("(status: Internal Server Error)", "Discovered path returned HTTP 500"),
+        ):
+            kept = import_output(f"/admin {clause}", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), (title, "info"), clause)
+        # An unknown phrase, a mismatched
+        # quote, a phrase beside other text
+        # or an unknown field, or a count of
+        # the wrong length states no clause,
+        # and garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: OK)",
+            "log line /admin (status: OK)",
+            "/admin (status: Banana)",
+            "/admin (status: \"OK')",
+            "/admin (status: OK extra)",
+            "/admin (status: OK, foo: bar)",
+            "/admin (status: OK, size: 12, size: 13)",
+            "/admin (status: 404 OK)",
+            "/admin (status: 20)",
+            "/admin (status: )",
+            "/admin status: OK",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_greater_than_and_at_separator_gobuster_clause_keeps_findings(self):
+        # A gobuster count stated after a
+        # greater-than, doubled greater-than
+        # or at-sign separator matched no
+        # clause and the row dropped whole,
+        # routed away from gobuster in the
+        # auto spelling too, while the same
+        # count after a tilde was kept at
+        # medium. The separator states the
+        # same clause, in the named and auto
+        # spellings alike.
+        for clause in (
+            "(status > 200)",
+            "(status>200)",
+            "(status >> 200)",
+            "(status>>200)",
+            "(status @ 200)",
+            "(status@200)",
+            "(status > OK)",
+            "(http_status > 200)",
+            "[status >> 200]",
+            "(size: 12, status > 200)",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (status >> 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A tripled greater-than, a doubled
+        # at-sign, a greater-than-or-equal or
+        # other doubled separator, or a count
+        # of the wrong length after one
+        # states no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status > 200)",
+            "log line /admin (status >> 200)",
+            "/admin (status >>> 200)",
+            "/admin (status>>>200)",
+            "/admin (status @@ 200)",
+            "/admin (status@@200)",
+            "/admin (status >= 200)",
+            "/admin (status ~> 200)",
+            "/admin (status ->> 200)",
+            "/admin (status > 20)",
+            "/admin (status @ 2000)",
+            "/admin (status > )",
+            "/admin status > 200",
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 

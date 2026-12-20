@@ -1100,7 +1100,18 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # unknown or repeated non-numeric
 # field, an empty or purely numeric
 # value for one, or a word value for a
-# numeric field states no clause. A circled
+# numeric field states no clause. A
+# reason phrase stated alone in place
+# of its count, itself possibly quoted
+# and beside known extra fields, and a
+# count stated after a greater-than,
+# doubled greater-than or at-sign
+# separator, states the same clause
+# the same way, while an unknown
+# phrase, a tripled greater-than, a
+# doubled at-sign or a count of the
+# wrong length after one states no
+# clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1165,7 +1176,7 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
         # as the separator.
         tail_index = None
         for key in sorted(_CLAUSE_KEYS, key=len, reverse=True):
-            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,~":
+            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,~@":
                 tail_index = _clause_separator_at(text, index, word.end(), len(key))
                 break
         if tail_index is None:
@@ -1246,7 +1257,7 @@ def _extra_before_status_clause(
             tail_index = None
             for key_variant in sorted(_CLAUSE_KEYS, key=len, reverse=True):
                 if plain_word.startswith(key_variant) and (
-                    plain_word[len(key_variant):len(key_variant) + 1] in "-|/;,~"
+                    plain_word[len(key_variant):len(key_variant) + 1] in "-|/;,~@"
                 ):
                     tail_index = offsets[word_pos + len(key_variant)]
                     break
@@ -1267,15 +1278,15 @@ _CLAUSE_KEYS = {
 
 def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> int | None:
     # The offset of the hyphen, pipe, slash,
-    # semicolon, comma or tilde stated after the
-    # status key inside one matched word,
-    # read in the plain spelling of each
+    # semicolon, comma, tilde or at-sign stated
+    # after the status key inside one matched
+    # word, read in the plain spelling of each
     # stated character so a fullwidth
     # separator states the same separator.
     plain_length = 0
     for index in range(start, end):
         plain = _plain_word(text[index]).lower()
-        if plain_length == key_length and plain in "-|/;,~":
+        if plain_length == key_length and plain in "-|/;,~@":
             return index
         plain_length += len(plain)
     return None
@@ -1339,6 +1350,17 @@ _REASON_PHRASES = {
     "505": ("http version not supported",),
     "507": ("insufficient storage",),
     "511": ("network authentication required",),
+}
+# A reason phrase stated alone in place
+# of its count states that count only
+# when the phrase belongs to one count
+# alone, so an unknown or shared phrase
+# states no clause.
+_REASON_ONLY = {
+    phrase: code
+    for code, phrases in _REASON_PHRASES.items()
+    for phrase in phrases
+    if sum(phrase in stated for stated in _REASON_PHRASES.values()) == 1
 }
 _CLAUSE_NUMERIC_FIELDS = {
     "content_length", "size", "length", "words", "lines", "chars", "bytes",
@@ -1406,6 +1428,30 @@ def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
     return False
 
 
+def _stated_reason_phrase(rest: str, phrases) -> tuple[str, int] | None:
+    # One of the given reason phrases stated
+    # at the start of the text, itself
+    # possibly quoted, longest first so a
+    # longer phrase is never read as a
+    # shorter one it begins with.
+    for phrase in sorted(phrases, key=len, reverse=True):
+        pattern = r"[\s-]+".join(
+            re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
+        )
+        for opening, closing in (
+            ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
+            ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
+        ):
+            stated = re.match(
+                re.escape(opening) + pattern + re.escape(closing) + r"(?=$|[\s,;])",
+                rest,
+                re.IGNORECASE,
+            )
+            if stated is not None:
+                return phrase, stated.end()
+    return None
+
+
 def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None:
     # The count stated inside one clause,
     # itself wrapped however many pairs wrap
@@ -1416,7 +1462,11 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
     # state the same count, while a phrase
     # belonging to another count, a
     # mismatched quote or other text beside
-    # the count states no clause.
+    # the count states no clause. A reason
+    # phrase stated alone in place of its
+    # count states the same count the same
+    # way, while an unknown phrase or other
+    # text beside it states no clause.
     text = _unwrapped(token.strip())
     pairs = {
         "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "`": "`", "<": ">",
@@ -1434,6 +1484,29 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
         digits += text[0]
         text = text[1:]
     if len(digits) != 3:
+        if digits:
+            return None
+        # No count stated: the reason phrase
+        # alone, inside whatever pairs wrap
+        # it, states its count beside known
+        # extra fields the same way.
+        for expected_closer in reversed(closers):
+            text = text.rstrip()
+            if not text or text[-1] != expected_closer:
+                return None
+            text = text[:-1]
+        rest = text.strip()
+        stated = _stated_reason_phrase(rest, _REASON_ONLY)
+        if stated is None:
+            return None
+        phrase, end = stated
+        remainder = rest[end:].strip()
+        if not remainder:
+            return _REASON_ONLY[phrase]
+        if remainder[0] in ",;":
+            remainder = remainder[1:].strip()
+        if remainder and _clause_extra_fields(remainder, seen):
+            return _REASON_ONLY[phrase]
         return None
     for expected_closer in reversed(closers):
         text = text.lstrip()
@@ -1445,25 +1518,9 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
         return digits
     if rest[0] in ",;":
         return digits if _clause_extra_fields(rest[1:].strip(), seen) else None
-    for phrase in _REASON_PHRASES.get(digits, ()):
-        pattern = r"[\s-]+".join(
-            re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
-        )
-        stated = None
-        for opening, closing in (
-            ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
-            ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
-        ):
-            stated = re.match(
-                re.escape(opening) + pattern + re.escape(closing) + r"(?=$|[\s,;])",
-                rest,
-                re.IGNORECASE,
-            )
-            if stated is not None:
-                break
-        if stated is None:
-            continue
-        remainder = rest[stated.end():].strip()
+    stated = _stated_reason_phrase(rest, _REASON_PHRASES.get(digits, ()))
+    if stated is not None:
+        remainder = rest[stated[1]:].strip()
         if not remainder:
             return digits
         if remainder[0] in ",;":
@@ -1492,11 +1549,11 @@ def _status_clause_tail(
     while index < len(text) and text[index] in _CLAUSE_SPACES:
         index += 1
     plain_pair = _plain_word(text[index:index + 2]).lower()
-    if plain_pair in (":=", "::", "=>", "->"):
+    if plain_pair in (":=", "::", "=>", "->", ">>"):
         token_start = index + 2
     elif index < len(text) and (
         text[index] in ":\uff1a=\uff1d"
-        or _plain_word(text[index]).lower() in "-|/;,~"
+        or _plain_word(text[index]).lower() in "-|/;,~>@"
     ):
         token_start = index + 1
     elif index > spaced:
