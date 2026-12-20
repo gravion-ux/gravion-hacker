@@ -270,7 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan_run.add_argument("--cookie-env", default="GRAVION_COOKIE_A", help="Env var holding test account A cookie")
     plan_run.add_argument("--cookie-b-env", default="GRAVION_COOKIE_B", help="Env var holding test account B cookie")
     plan_run.add_argument("--lab", action="store_true", help="Confirm a local lab target (ssrf-lab check)")
-    for name, status in (("done", "done"), ("skip", "skipped"), ("block", "blocked")):
+    for name in ("done", "skip", "block"):
         cmd = plan_sub.add_parser(name)
         cmd.add_argument("--session", required=True)
         cmd.add_argument("task")
