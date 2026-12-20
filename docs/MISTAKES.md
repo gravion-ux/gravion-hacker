@@ -14682,3 +14682,87 @@ was stated after an underscore or
 a dot beside the status key,
 never decides whether the finding
 exists.
+
+## 2026-12-20 — Percent/dollar-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a percent or a
+dollar matched no clause, so the
+row dropped whole and routed away
+from gobuster in the auto spelling
+too, while the same items
+separated by an underscore were
+kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a percent or
+  a dollar.
+- Corrected: a percent or a dollar
+  separates clause items wherever
+  a comma, semicolon, pipe,
+  ampersand, plus, star, backslash,
+  hash, slash, caret, tilde,
+  at-sign, underscore or dot
+  separates them, in the named and
+  auto spellings alike, while a
+  percent or a dollar inside an
+  address value states part of that
+  value as written, garbage,
+  empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing percent or dollar,
+  an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count or address
+  punctuation in a word value
+  states no clause. Pinned by
+  `test_percent_dollar_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a percent, a
+dollar or an underscore never
+decides whether the finding
+exists.
+
+## 2026-12-20 — Percent/dollar status-key separator gobuster clause dropped
+
+A gobuster row stating its count
+after a percent or a dollar
+beside the status key matched no
+clause, so the row dropped whole
+and routed away from gobuster in
+the auto spelling too, while the
+same count after an underscore
+beside the key was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its count
+  after a percent or a dollar
+  beside the status key.
+- Corrected: a percent or a dollar
+  separates the status key or a
+  key variant of it from its count
+  or reason phrase wherever a
+  colon or another stated
+  separator does, in the named and
+  auto spellings alike, while
+  garbage, empty, commented-out
+  and log-buried spellings still
+  invent nothing, and a doubled
+  percent or dollar after the key,
+  no count or an unknown word
+  after one, an unknown key or a
+  count of the wrong length states
+  no clause. Pinned by
+  `test_percent_dollar_status_key_separator_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied count was
+stated after a percent, a dollar
+or an underscore beside the
+status key never decides whether
+the finding exists.
