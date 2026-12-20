@@ -14582,3 +14582,103 @@ stated after a caret or a hash
 beside the status key never
 decides whether the finding
 exists.
+
+## 2026-12-20 — Tilde/at-sign-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a tilde or an
+at-sign matched no clause, so the
+row dropped whole and routed away
+from gobuster in the auto spelling
+too, while the same items
+separated by a caret, or a count
+after a tilde or an at-sign beside
+the status key, were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a tilde or
+  an at-sign.
+- Corrected: a tilde or an at-sign
+  separates clause items wherever
+  a comma, semicolon, pipe,
+  ampersand, plus, star, backslash,
+  hash, slash or caret separates
+  them, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing tilde or at-sign, an
+  unknown, repeated or non-numeric
+  item beside one, a phrase
+  belonging to another count or an
+  unquoted phrase after a tilde or
+  an at-sign beside its count
+  states no clause. Pinned by
+  `test_tilde_at_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a tilde, an
+at-sign or a caret never decides
+whether the finding exists.
+
+## 2026-12-20 — Underscore/dot-separated gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by an underscore
+or a dot, or its count after an
+underscore or a dot beside the
+status key, matched no clause, so
+the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same
+items separated by a tilde, or a
+count after a tilde beside the
+key, were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by an underscore
+  or a dot, or its count after an
+  underscore or a dot beside the
+  status key.
+- Corrected: an underscore or a
+  dot separates clause items
+  wherever a comma, semicolon,
+  pipe, ampersand, plus, star,
+  backslash, hash, slash, caret,
+  tilde or at-sign separates them,
+  and separates the status key or
+  a key variant of it from its
+  count or reason phrase wherever
+  a colon or another stated
+  separator does, in the named and
+  auto spellings alike, while an
+  underscore or a dot inside a
+  word value and a dot inside a
+  decimal value state part of that
+  value as written, garbage,
+  empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing underscore or dot, a
+  doubled underscore or dot after
+  the key, an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, an unknown
+  key or a count of the wrong
+  length states no clause. Pinned
+  by
+  `test_underscore_dot_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by an underscore, a
+dot or a tilde, or a copied count
+was stated after an underscore or
+a dot beside the status key,
+never decides whether the finding
+exists.
