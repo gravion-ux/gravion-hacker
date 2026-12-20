@@ -13580,3 +13580,68 @@ spellings were kept at medium.
 Rule: which digit spelling a stated
 status was copied in never decides
 whether the finding exists.
+
+## 2026-12-20 — Extra field before the gobuster status dropped
+
+A known numeric extra field stated
+before the status inside a gobuster
+clause matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same field after the count
+was kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a size field
+  before its status.
+- Corrected: a known numeric extra
+  field states the same clause before
+  the status as after the count, alone
+  or beside other known fields, its
+  reason phrase and further fields
+  after the count, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown, repeated or non-numeric
+  field, a field repeated across the
+  count, a trailing separator or other
+  text inside the clause states no
+  clause. Pinned by
+  `test_extra_field_before_status_gobuster_clause_keeps_findings`.
+
+Rule: which side of the status a known
+extra field was copied on never decides
+whether the finding exists.
+
+## 2026-12-20 — Long key variants and tilde gobuster clauses dropped
+
+A status stated under an
+http-status-code or response-code key
+variant, or after a tilde separator,
+matched no clause, so the gobuster row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the plain spelling was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stated under a long key
+  variant or after a tilde separator.
+- Corrected: an http-status-code or
+  response-code key variant, in its
+  hyphen, underscore or camel-case
+  spelling, and a tilde separator state
+  the same clause, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown key variant, a doubled or
+  compound tilde, a greater-than sign
+  or a count of the wrong length states
+  no clause. Pinned by
+  `test_long_key_variant_and_tilde_separator_gobuster_clause_keeps_findings`.
+
+Rule: which key or separator spelling a
+stated status was copied in never
+decides whether the finding exists.

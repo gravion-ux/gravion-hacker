@@ -1081,7 +1081,16 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # same way, while a phrase that does not
 # belong to the stated count, an unknown
 # extra field or a non-numeric extra
-# value states no clause. A circled
+# value states no clause. A known numeric
+# extra field stated before the status,
+# and a count stated under an
+# http-status-code or response-code key
+# variant or after a tilde separator,
+# states the same clause the same way,
+# while an unknown or repeated field
+# before the status, an unknown key
+# variant or a doubled tilde states no
+# clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1113,8 +1122,8 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     # the whole clause, the status word or
     # a key variant of it, itself possibly
     # quoted or wrapped, a colon, equals
-    # sign, compound or hyphen, pipe or
-    # slash separator, or space, then the
+    # sign, compound or hyphen, pipe, slash
+    # or tilde separator, or space, then the
     # stated count, itself wrapped however
     # many pairs wrap it. The opening pairs
     # may wrap the clause, the word, or both,
@@ -1146,11 +1155,11 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
         # as the separator.
         tail_index = None
         for key in sorted(_CLAUSE_KEYS, key=len, reverse=True):
-            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,":
+            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,~":
                 tail_index = _clause_separator_at(text, index, word.end(), len(key))
                 break
         if tail_index is None:
-            return None
+            return _extra_before_status_clause(text, start, closers, index)
     for outer in range(len(closers), 0, -1):
         clause = _status_clause_tail(text, start, closers, outer, tail_index)
         if clause is not None:
@@ -1158,15 +1167,96 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     return None
 
 
+def _extra_before_status_clause(
+    text: str, start: int, closers: list[str], index: int
+) -> tuple[int, str] | None:
+    # Known numeric extra fields stated
+    # before the status inside the clause --
+    # "(size: 12, status: 200)" -- state the
+    # same clause as the same fields after
+    # the count, while an unknown, repeated
+    # or non-numeric field, or other text
+    # before the status, states no clause.
+    # The prefix is read in its plain
+    # spelling, mapped back to the stated
+    # offsets so the clause tail reads the
+    # status word, its own wrapping pairs
+    # and the count exactly as stated.
+    window = text[index:index + _CLAUSE_LIMIT]
+    plain_chars: list[str] = []
+    offsets: list[int] = []
+    for offset, char in enumerate(window):
+        plain = _plain_word(char).translate(_CIRCLED_DIGITS)
+        for plain_char in plain:
+            plain_chars.append(plain_char)
+            offsets.append(index + offset)
+    plain_text = "".join(plain_chars)
+    offsets.append(index + len(window))
+    seen: set[str] = set()
+    pos = 0
+    while True:
+        field = _CLAUSE_EXTRA_FIELD.match(plain_text, pos)
+        if field is None:
+            return None
+        key = re.sub(r"[-_ ]", "_", field.group(1).lower())
+        if key in seen:
+            return None
+        seen.add(key)
+        pos = field.end()
+        spaced = pos
+        while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
+            pos += 1
+        if pos < len(plain_text) and plain_text[pos] in ",;":
+            pos += 1
+            while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
+                pos += 1
+        elif pos == spaced:
+            return None
+        # The next stated word is either
+        # another extra field or the status
+        # key itself, itself possibly wrapped
+        # in its own matching pairs.
+        inner: list[str] = []
+        word_pos = pos
+        while word_pos < len(plain_text) and plain_text[word_pos] in _CLAUSE_PAIRS:
+            inner.append(_CLAUSE_PAIRS[plain_text[word_pos]])
+            word_pos += 1
+            while word_pos < len(plain_text) and plain_text[word_pos] in _CLAUSE_SPACES:
+                word_pos += 1
+        word = _CLAUSE_WORD.match(plain_text, word_pos)
+        if word is None:
+            return None
+        plain_word = word.group(0).lower()
+        if not inner and _CLAUSE_EXTRA_FIELD.match(plain_text, pos):
+            continue
+        if plain_word in _CLAUSE_KEYS:
+            tail_index = offsets[word.end()]
+        else:
+            tail_index = None
+            for key_variant in sorted(_CLAUSE_KEYS, key=len, reverse=True):
+                if plain_word.startswith(key_variant) and (
+                    plain_word[len(key_variant):len(key_variant) + 1] in "-|/;,~"
+                ):
+                    tail_index = offsets[word_pos + len(key_variant)]
+                    break
+            if tail_index is None:
+                return None
+        return _status_clause_tail(
+            text, start, closers + inner, len(closers), tail_index, seen
+        )
+
+
 _CLAUSE_KEYS = {
     "status", "status_code", "status-code", "http-status",
     "http_status", "statuscode", "httpstatus",
+    "http-status-code", "http_status_code", "httpstatuscode",
+    "response_code", "response-code", "responsecode",
 }
 
 
 def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> int | None:
     # The offset of the hyphen, pipe, slash,
-    # semicolon or comma stated after the
+    # semicolon, comma or tilde stated after the
     # status key inside one matched word,
     # read in the plain spelling of each
     # stated character so a fullwidth
@@ -1174,7 +1264,7 @@ def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> in
     plain_length = 0
     for index in range(start, end):
         plain = _plain_word(text[index]).lower()
-        if plain_length == key_length and plain in "-|/;,":
+        if plain_length == key_length and plain in "-|/;,~":
             return index
         plain_length += len(plain)
     return None
@@ -1245,14 +1335,14 @@ _CLAUSE_EXTRA_FIELD = re.compile(
 )
 
 
-def _clause_extra_fields(text: str) -> bool:
+def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
     # One or more known numeric extra fields,
     # separated by a comma, a semicolon or
     # spacing, stated once each and nothing
     # else: a trailing separator, a repeated
     # field or other text states no clause.
     index = 0
-    seen: set[str] = set()
+    seen = set(seen or ())
     while index < len(text):
         field = _CLAUSE_EXTRA_FIELD.match(text, index)
         if field is None:
@@ -1272,10 +1362,10 @@ def _clause_extra_fields(text: str) -> bool:
                 index += 1
             if index >= len(text):
                 return False
-    return bool(seen)
+    return False
 
 
-def _clause_status_value(token: str) -> str | None:
+def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None:
     # The count stated inside one clause,
     # itself wrapped however many pairs wrap
     # it, alone or beside its own reason
@@ -1312,7 +1402,7 @@ def _clause_status_value(token: str) -> str | None:
     if not rest:
         return digits
     if rest[0] in ",;":
-        return digits if _clause_extra_fields(rest[1:].strip()) else None
+        return digits if _clause_extra_fields(rest[1:].strip(), seen) else None
     for phrase in _REASON_PHRASES.get(digits, ()):
         pattern = r"[\s-]+".join(
             re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
@@ -1325,12 +1415,13 @@ def _clause_status_value(token: str) -> str | None:
             return digits
         if remainder[0] in ",;":
             remainder = remainder[1:].strip()
-        return digits if remainder and _clause_extra_fields(remainder) else None
-    return digits if _clause_extra_fields(rest) else None
+        return digits if remainder and _clause_extra_fields(remainder, seen) else None
+    return digits if _clause_extra_fields(rest, seen) else None
 
 
 def _status_clause_tail(
-    text: str, start: int, closers: list[str], outer: int, index: int
+    text: str, start: int, closers: list[str], outer: int, index: int,
+    seen: set[str] | None = None,
 ) -> tuple[int, str] | None:
     # Read the rest of one clause whose first
     # ``outer`` opening pairs wrap the whole
@@ -1352,7 +1443,7 @@ def _status_clause_tail(
         token_start = index + 2
     elif index < len(text) and (
         text[index] in ":\uff1a=\uff1d"
-        or _plain_word(text[index]).lower() in "-|/;,"
+        or _plain_word(text[index]).lower() in "-|/;,~"
     ):
         token_start = index + 1
     elif index > spaced:
@@ -1379,7 +1470,8 @@ def _status_clause_tail(
             expected.pop(0)
             if not expected:
                 status = _clause_status_value(
-                    _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS)
+                    _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS),
+                    seen,
                 )
                 if status is not None:
                     return index + 1, status
