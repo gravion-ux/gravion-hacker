@@ -14126,3 +14126,82 @@ Rule: whether copied clause items
 were separated by an ampersand or a
 comma never decides whether the
 finding exists.
+
+## 2026-12-20 — Plus-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a plus, before
+or after the status or before the
+bracketed clause, matched no
+clause, so the row dropped whole
+and routed away from gobuster in
+the auto spelling too, while the
+same items separated by an
+ampersand were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating
+  plus-separated clause items.
+- Corrected: a plus separates
+  clause items wherever a comma,
+  semicolon, pipe or ampersand
+  separates them, in the named and
+  auto spellings alike, while a
+  plus inside an address or word
+  value states part of the value,
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing plus, an unknown,
+  repeated or non-numeric item
+  beside one, a phrase belonging
+  to another count, an unquoted
+  phrase after a plus beside its
+  count or a count of the wrong
+  length states no clause. Pinned
+  by
+  `test_plus_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a plus or an
+ampersand never decides whether
+the finding exists.
+
+## 2026-12-20 — Ampersand status-key separator gobuster clause dropped
+
+A gobuster row stating its count
+after an ampersand beside the
+status key matched no clause, so
+the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same
+count after a colon, or clause
+items separated by an ampersand,
+were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its count
+  after an ampersand beside the
+  status key.
+- Corrected: an ampersand
+  separates the status key or a
+  key variant of it from its count
+  or reason phrase wherever a
+  colon or another stated
+  separator does, in the named and
+  auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled ampersand
+  after the key, no count or an
+  unknown word after one, an
+  unknown key or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_ampersand_status_key_separator_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied count was
+stated after an ampersand or a
+colon beside the status key never
+decides whether the finding
+exists.
