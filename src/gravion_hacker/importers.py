@@ -1119,7 +1119,17 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # same way, while a doubled tilde, an
 # unknown or repeated such field, or
 # an empty or purely numeric value
-# for one states no clause. A circled
+# for one states no clause. A reason
+# phrase stated quoted after a comma
+# or semicolon beside its count, and a
+# reason phrase
+# carrying an apostrophe inside a word,
+# quoted or not, states the same clause
+# the same way, while a phrase after a
+# comma belonging to another count, a
+# mismatched quote after one, or a
+# trailing separator after the phrase
+# states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1444,7 +1454,9 @@ def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
     return False
 
 
-def _stated_reason_phrase(rest: str, phrases) -> tuple[str, int] | None:
+def _stated_reason_phrase(
+    rest: str, phrases, quoted_only: bool = False
+) -> tuple[str, int] | None:
     # One of the given reason phrases stated
     # at the start of the text, itself
     # possibly quoted, longest first so a
@@ -1458,6 +1470,8 @@ def _stated_reason_phrase(rest: str, phrases) -> tuple[str, int] | None:
             ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
             ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
         ):
+            if quoted_only and not opening:
+                continue
             stated = re.match(
                 re.escape(opening) + pattern + re.escape(closing) + r"(?=$|[\s,;])",
                 rest,
@@ -1533,7 +1547,18 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
     if not rest:
         return digits
     if rest[0] in ",;":
-        return digits if _clause_extra_fields(rest[1:].strip(), seen) else None
+        remainder = rest[1:].strip()
+        stated = _stated_reason_phrase(
+            remainder, _REASON_PHRASES.get(digits, ()), quoted_only=True
+        )
+        if stated is not None:
+            after = remainder[stated[1]:].strip()
+            if not after:
+                return digits
+            if after[0] in ",;":
+                after = after[1:].strip()
+            return digits if after and _clause_extra_fields(after, seen) else None
+        return digits if _clause_extra_fields(remainder, seen) else None
     stated = _stated_reason_phrase(rest, _REASON_PHRASES.get(digits, ()))
     if stated is not None:
         remainder = rest[stated[1]:].strip()
@@ -1583,6 +1608,18 @@ def _status_clause_tail(
     while index < len(text) and index - start <= _CLAUSE_LIMIT:
         char = text[index]
         closer = _CLAUSE_CLOSERS.get(char)
+        if (
+            char in "'\u2019"
+            and index > token_start
+            and text[index - 1].isalpha()
+            and index + 1 < len(text)
+            and text[index + 1].isalpha()
+        ):
+            # An apostrophe inside a word, as
+            # in a reason phrase, states the
+            # word and opens no quoted pair.
+            index += 1
+            continue
         if len(expected) < outer and char not in _CLAUSE_SPACES and closer != expected[0]:
             # Other text between the clause
             # closers states no clause: only

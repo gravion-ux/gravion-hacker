@@ -5101,6 +5101,99 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_comma_quoted_reason_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its reason
+        # phrase after a comma, itself quoted,
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the same phrase stated after
+        # spacing was kept at medium. The
+        # comma states the same phrase, in
+        # the named and auto spellings alike.
+        for clause in (
+            "(status: 200, 'OK')",
+            '(status: 200, "OK")',
+            "(status: 200,'OK')",
+            "(status: 200; 'OK')",
+            "(status: 200, 'OK', size: 12)",
+            "[status: 200, 'OK']",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        # A phrase after a comma belonging to
+        # another count, a mismatched quote, a
+        # trailing separator, an unknown field
+        # or a count of the wrong length
+        # states no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200, 'OK')",
+            "log line /admin (status: 200, 'OK')",
+            "/admin (status: 200, 'Forbidden')",
+            '/admin (status: 200, \'OK")',
+            "/admin (status: 200, 'OK',)",
+            "/admin (status: 200, 'OK', foo: bar)",
+            "/admin (status: 20, 'OK')",
+            "/admin (status: 200, OK)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_apostrophe_reason_phrase_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a reason
+        # phrase carrying an apostrophe inside
+        # a word matched no clause and the
+        # row dropped whole, routed away
+        # from gobuster in the auto spelling
+        # too, while a phrase without one was
+        # kept. The apostrophe states the
+        # word, quoted or not, in the named
+        # and auto spellings alike.
+        for clause in (
+            "(status: 418 I'm a teapot)",
+            "(status: 418 I\u2019m a teapot)",
+            "(status: 418 'I'm a teapot')",
+            '(status: 418 "I\'m a teapot")',
+            "(status: I'm a teapot)",
+            "(status: I\u2019m a teapot)",
+            "(status: 418, 'I'm a teapot')",
+            "(status: 418 I'm a teapot, size: 12)",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 418", "info", "/admin status=418", ["gobuster"])],
+                    (tool, clause),
+                )
+        # A phrase that does not belong to
+        # the stated count, an unknown phrase
+        # or a mismatched quote states no
+        # clause, and garbage, commented-out
+        # and log-buried spellings still
+        # invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 418 I'm a teapot)",
+            "log line /admin (status: 418 I'm a teapot)",
+            "/admin (status: 418 I'm a coffee)",
+            "/admin (status: 200 I'm a teapot)",
+            "/admin (status: I'm a coffee)",
+            "/admin (status: 418 'I'm a teapot)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

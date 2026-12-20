@@ -13840,3 +13840,64 @@ at medium.
 Rule: which known extra field a copied
 clause states beside its status never
 decides whether the finding exists.
+## 2026-12-20 — Comma-then-quoted-reason gobuster clause dropped
+
+A gobuster clause stating its reason
+phrase after a comma, itself quoted,
+matched no clause, so the row dropped
+whole and routed away from gobuster in
+the auto spelling too, while the same
+phrase after spacing was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a quoted reason
+  phrase after a comma.
+- Corrected: a reason phrase stated
+  quoted after a comma or semicolon,
+  beside known extra fields,
+  states the same clause in the named
+  and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a phrase belonging to
+  another count, a mismatched quote, a
+  trailing separator, an unknown field
+  or a count of the wrong length
+  states no clause. Pinned by
+  `test_comma_quoted_reason_gobuster_clause_keeps_findings`.
+
+Rule: which separator a copied reason
+phrase was stated after never decides
+whether the finding exists.
+
+## 2026-12-20 — Apostrophe reason phrase gobuster clause dropped
+
+A gobuster clause stating a reason
+phrase carrying an apostrophe inside a
+word matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while a phrase without one was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating an apostrophe
+  reason phrase.
+- Corrected: an apostrophe inside a
+  word states the word and opens no
+  quoted pair, so the phrase states
+  the same clause quoted or not, alone
+  in place of its count or beside it
+  and known extra fields, in the named
+  and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a phrase belonging to
+  another count, an unknown phrase or
+  a mismatched quote states no clause.
+  Pinned by
+  `test_apostrophe_reason_phrase_gobuster_clause_keeps_findings`.
+
+Rule: an apostrophe inside a copied
+reason phrase never decides whether
+the finding exists.
