@@ -5194,6 +5194,137 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_unbracketed_extra_before_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a known
+        # extra field before the bracketed
+        # status, without brackets of its
+        # own, matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the same field inside the
+        # brackets was kept at medium. The
+        # unbracketed field states the same
+        # clause, in the named and auto
+        # spellings alike.
+        for line in (
+            "/admin size: 12 (status: 200)",
+            "/admin size: 12, (status: 200)",
+            "/admin size: 12; [status: 200]",
+            "/admin type: html (status: 200)",
+            "/admin size: 12 type: html (status: 200)",
+            "/admin content-length: 12 (status: 200)",
+            "/admin size: '12' (status: 200)",
+            "/admin size=12 (status=200)",
+            "/admin \uff53\uff49\uff5a\uff45\uff1a 12 (status: 200)",
+            "/admin size: 12 \uff08status: 200\uff09",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin length: 5, words: 2 (status: 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # An unknown, repeated or non-numeric
+        # field before the bracketed clause,
+        # a field repeated inside it, a
+        # trailing separator or other text
+        # before the clause states no clause,
+        # and garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin size: 12 (status: 200)",
+            "log line /admin size: 12 (status: 200)",
+            "/admin foo: 12 (status: 200)",
+            "/admin size: unknown (status: 200)",
+            "/admin size: 1, size: 2 (status: 200)",
+            "/admin size: 12 (status: 200, size: 13)",
+            "/admin size: 12 (size: 13, status: 200)",
+            "/admin size: 12,, (status: 200)",
+            "/admin size: 12 banana (status: 200)",
+            "/admin size: 12 (status: 20)",
+            "/admin size: 12, status: 200",
+            "size: 12 (status: 200)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_reason_before_status_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # reason phrase before the status,
+        # inside the clause or before the
+        # bracketed clause, quoted or not,
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the same phrase after the
+        # count was kept at medium. The
+        # phrase states the same clause
+        # before the status, beside known
+        # extra fields, in the named and
+        # auto spellings alike.
+        for line in (
+            "/admin (OK, status: 200)",
+            "/admin ('OK', status: 200)",
+            '/admin ("OK", status: 200)',
+            "/admin (OK status: 200)",
+            "/admin (OK; status: 200)",
+            "/admin [OK, status: 200]",
+            "/admin (OK, size: 12, status: 200)",
+            "/admin (size: 12, OK, status: 200)",
+            "/admin (size: 12, 'OK', status: 200)",
+            "/admin ((OK, status: 200))",
+            "/admin (OK, 'status': 200)",
+            "/admin OK (status: 200)",
+            "/admin 'OK' (status: 200)",
+            '/admin "OK" (status: 200)',
+            "/admin OK, (status: 200)",
+            "/admin OK size: 12 (status: 200)",
+            "/admin size: 12 'OK' (status: 200)",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin (Forbidden, status: 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A phrase belonging to another
+        # count, a phrase stated twice, a
+        # mismatched quote, an unknown field
+        # or phrase, or a count of the wrong
+        # length states no clause, and
+        # garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (OK, status: 200)",
+            "log line /admin (OK, status: 200)",
+            "# /admin OK (status: 200)",
+            "log line /admin OK (status: 200)",
+            "/admin (Forbidden, status: 200)",
+            "/admin Forbidden (status: 200)",
+            "/admin (OK, status: 200 OK)",
+            "/admin OK (status: 200 OK)",
+            "/admin (OK, status: OK)",
+            "/admin (OK, OK, status: 200)",
+            "/admin OK, OK (status: 200)",
+            "/admin (OK,, status: 200)",
+            "/admin (banana, status: 200)",
+            "/admin ('OK\", status: 200)",
+            "/admin (OK, foo: 1, status: 200)",
+            "/admin (OK, status: 20)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

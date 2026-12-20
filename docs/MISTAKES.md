@@ -13901,3 +13901,72 @@ while a phrase without one was kept.
 Rule: an apostrophe inside a copied
 reason phrase never decides whether
 the finding exists.
+## 2026-12-20 — Unbracketed extra field before gobuster clause dropped
+
+A gobuster row stating a known extra
+field before the bracketed status,
+without brackets of its own, matched
+no clause, so the row dropped whole
+and routed away from gobuster in the
+auto spelling too, while the same
+field inside the brackets was kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a known extra
+  field unbracketed before its
+  bracketed status clause.
+- Corrected: a known extra field
+  stated before the bracketed clause,
+  beside further known fields, states
+  the same clause in the named and
+  auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and an unknown, repeated
+  or non-numeric field, a field
+  repeated inside the clause, a
+  trailing separator, other text
+  before the clause or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_unbracketed_extra_before_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied extra field
+stated before the status carries
+brackets of its own never decides
+whether the finding exists.
+
+## 2026-12-20 — Reason phrase before status gobuster clause dropped
+
+A gobuster clause stating its reason
+phrase before the status, inside the
+clause or before the bracketed
+clause, quoted or not, matched no
+clause, so the row dropped whole and
+routed away from gobuster in the auto
+spelling too, while the same phrase
+after the count was kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its reason
+  phrase before the status.
+- Corrected: a reason phrase stated
+  before the status, quoted or not
+  and beside known extra fields,
+  states the same clause in the named
+  and auto spellings alike, while
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a phrase belonging to
+  another count, a phrase stated
+  twice, a mismatched quote, an
+  unknown field or phrase, or a count
+  of the wrong length states no
+  clause. Pinned by
+  `test_reason_before_status_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied reason phrase
+was stated before or after the status
+never decides whether the finding
+exists.
