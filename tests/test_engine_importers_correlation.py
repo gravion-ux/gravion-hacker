@@ -8013,6 +8013,304 @@ class ImporterTests(unittest.TestCase):
             ):
                 self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_bracket_brace_closer_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # items separated by a bracket or
+        # brace closer, or its count after
+        # one beside the status key,
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling
+        # too, while the same items
+        # separated by an opener and the
+        # same count after an opener
+        # beside the key were kept at
+        # medium. A bracket or brace
+        # closer separates the items, and
+        # the status key or a key variant
+        # of it from its count or reason
+        # phrase, the same way, in the
+        # named and auto spellings alike,
+        # while one inside an address
+        # value states part of that value
+        # as written and one closing a
+        # bracketed group, phrase or
+        # count still closes it. A paren
+        # closer states no separator and
+        # still closes the clause.
+        for sep, opener, closer, fullwidth in (
+            ("]", "[", "]", "\uff3d"),
+            ("}", "{", "}", "\uff5d"),
+        ):
+            for line in (
+                f"/admin (status: 200 {sep} size: 12)",
+                f"/admin (size: 12 {sep} status: 200)",
+                f"/admin (status: 200{sep}size: 12)",
+                f"/admin (OK {sep} status: 200)",
+                f"/admin (status: 200 {sep} 'OK')",
+                f'/admin (status: 200 {sep} "OK")',
+                f"/admin (status: 200 {sep} size: 12 {sep} type: html)",
+                f"/admin (status: 200, size: 12 {sep} type: html)",
+                f"/admin [status: 200 {sep} size: 12]",
+                f"/admin (status: 200 OK {sep} size: 12)",
+                f"/admin (status: OK {sep} size: 12)",
+                f"/admin (size: 12 {sep} OK {sep} status: 200)",
+                f"/admin (status: 200, 'OK' {sep} size: 12)",
+                f"/admin size: 12 {sep} (status: 200)",
+                f"/admin OK {sep} (status: 200)",
+                f"/admin size: 12 {sep} type: html (status: 200)",
+                f"/admin (size: 12) {sep} (status: 200)",
+                f"/admin ([size: 12] {sep} status: 200)",
+                f"/admin (status: 200 {sep} [size: 12])",
+                f"/admin (status: 200, [size: 12 {sep} type: html])",
+                f"/admin (status: size: 12 {sep} 200)",
+                f"/admin (size: 12{sep}type: html {sep} status: 200)",
+                f"/admin (status: 200 {sep} size: 12{sep}type: html)",
+                f"/admin (status{sep}200)",
+                f"/admin (status {sep} 200)",
+                f"/admin (status{sep} 200)",
+                f"/admin (status {sep}200)",
+                f"/admin (status-code{sep}200)",
+                f"/admin (status_code{sep}200)",
+                f"/admin (size: 12, status{sep}200)",
+                f"/admin (OK {sep} status{sep}200)",
+                f"/admin size: 12 {sep} (status{sep}200)",
+                f"/admin (status {sep} 200, size: 12)",
+                f"/admin (status {sep} OK)",
+                f"/admin ('status' {sep} 200)",
+                f"/admin ([status] {sep} 200)",
+                f"/admin [status{sep}200]",
+                f"/admin (status{sep}size: 12, 200)",
+                f"/admin (status: 200, {opener}size: 12 {sep} type: html{closer})",
+                f"/admin (status: 200, size: 12, {opener}type: html{closer})",
+                f"/admin (size: 12, {opener}type: html{closer} status: 200)",
+                f"/admin {opener}status: 200 {sep} size: 12{closer}",
+                f"/admin (status: 200 {fullwidth} size: 12)",
+                f"/admin (status{fullwidth}200)",
+            ):
+                for tool in ("gobuster", "auto"):
+                    findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                    self.assertEqual(
+                        [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                        [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                        (tool, line),
+                    )
+            kept = import_output(f"/admin (status: 403 {sep} size: 12)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status{sep}403)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status {sep} Forbidden)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status: 302 {sep} location: /x?a=1{sep}b=2)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 302", "info"))
+            # A doubled, leading or trailing
+            # separator, a doubled one after
+            # the key, an unknown, repeated
+            # or non-numeric item beside one,
+            # a phrase belonging to another
+            # count, an unquoted phrase after
+            # one beside its count, address
+            # punctuation in a word value, no
+            # count or an unknown word after
+            # the key, an unknown key or a
+            # count of the wrong length states
+            # no clause, and garbage,
+            # commented-out and log-buried
+            # spellings still invent nothing.
+            for text in (
+                "",
+                "garbage",
+                f"# /admin (status: 200 {sep} size: 12)",
+                f"log line /admin (status: 200 {sep} size: 12)",
+                f"# /admin (status{sep}200)",
+                f"log line /admin (status{sep}200)",
+                f"/admin (status: 200 {sep}{sep} size: 12)",
+                f"/admin (status: 200 {sep})",
+                f"/admin ({sep} status: 200)",
+                f"/admin (status: 200 {sep} foo: 1)",
+                f"/admin (status: 200 {sep} size: 12 {sep} size: 13)",
+                f"/admin (size: 12 {sep}{sep} status: 200)",
+                f"/admin (OK {sep}{sep} status: 200)",
+                f"/admin size: 12 {sep}{sep} (status: 200)",
+                f"/admin size: 12 {sep} ",
+                f"/admin {sep} (status: 200)",
+                f"/admin (status: 200 {sep} OK)",
+                f"/admin (status: 200{sep}OK)",
+                f"/admin (status: 200 {sep} 'Forbidden')",
+                f"/admin (status: 200 OK {sep}{sep} size: 12)",
+                f"/admin (Forbidden {sep} status: 200)",
+                f"/admin (status: 200 {sep} size: unknown)",
+                f"/admin (status: 20 {sep} size: 12)",
+                f"/admin (status: 200, type: html{sep}css)",
+                f"/admin (status{sep}{sep}200)",
+                f"/admin (status {sep} {sep} 200)",
+                f"/admin (status {sep})",
+                f"/admin ({sep}200)",
+                f"/admin (foo{sep}200)",
+                f"/admin (status{sep}20)",
+                f"/admin (status{sep}2000)",
+                f"/admin (status {sep} foo)",
+                f"/admin (size: 12, status{sep}{sep}200)",
+                f"/admin (status{sep}200, size: unknown)",
+                f"/admin (status: 200, {opener}size: 12 {sep} foo: 1{closer})",
+            ):
+                self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+        for text in (
+            "/admin (size: 12 ) status: 200)",
+            "/admin (status)200)",
+            "/admin (status ) OK)",
+            "/admin [status: 200)",
+            "/admin (status: 200]",
+            "/admin (status: 200, [size: 12})",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_curly_quote_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # items separated by a curly or
+        # guillemet quote, opening or
+        # closing, or its count after one
+        # beside the status key, matched
+        # no clause and the row dropped
+        # whole, routed away from
+        # gobuster in the auto spelling
+        # too, while the same items
+        # separated by a straight quote
+        # and the same count after a
+        # straight quote beside the key
+        # were kept at medium. A curly or
+        # guillemet quote separates the
+        # items, and the status key or a
+        # key variant of it from its count
+        # or reason phrase, the same way,
+        # in the named and auto spellings
+        # alike, while one inside an
+        # address value states part of
+        # that value as written and one
+        # opening or closing a
+        # curly-quoted group, phrase or
+        # count still opens or closes it.
+        for sep, opener, closer in (
+            ("\u2018", "\u2018", "\u2019"),
+            ("\u2019", "\u2018", "\u2019"),
+            ("\u201c", "\u201c", "\u201d"),
+            ("\u201d", "\u201c", "\u201d"),
+            ("\u00ab", "\u00ab", "\u00bb"),
+            ("\u00bb", "\u00ab", "\u00bb"),
+        ):
+            for line in (
+                f"/admin (status: 200 {sep} size: 12)",
+                f"/admin (size: 12 {sep} status: 200)",
+                f"/admin (status: 200{sep}size: 12)",
+                f"/admin (OK {sep} status: 200)",
+                f"/admin (status: 200 {sep} 'OK')",
+                f'/admin (status: 200 {sep} "OK")',
+                f"/admin (status: 200 {sep} size: 12 {sep} type: html)",
+                f"/admin (status: 200, size: 12 {sep} type: html)",
+                f"/admin [status: 200 {sep} size: 12]",
+                f"/admin (status: 200 OK {sep} size: 12)",
+                f"/admin (status: OK {sep} size: 12)",
+                f"/admin (size: 12 {sep} OK {sep} status: 200)",
+                f"/admin (status: 200, 'OK' {sep} size: 12)",
+                f"/admin size: 12 {sep} (status: 200)",
+                f"/admin OK {sep} (status: 200)",
+                f"/admin size: 12 {sep} type: html (status: 200)",
+                f"/admin (size: 12) {sep} (status: 200)",
+                f"/admin ([size: 12] {sep} status: 200)",
+                f"/admin (status: 200 {sep} [size: 12])",
+                f"/admin (status: 200, [size: 12 {sep} type: html])",
+                f"/admin (status: size: 12 {sep} 200)",
+                f"/admin (size: 12{sep}type: html {sep} status: 200)",
+                f"/admin (status: 200 {sep} size: 12{sep}type: html)",
+                f"/admin (status{sep}200)",
+                f"/admin (status {sep} 200)",
+                f"/admin (status{sep} 200)",
+                f"/admin (status {sep}200)",
+                f"/admin (status-code{sep}200)",
+                f"/admin (status_code{sep}200)",
+                f"/admin (size: 12, status{sep}200)",
+                f"/admin (OK {sep} status{sep}200)",
+                f"/admin size: 12 {sep} (status{sep}200)",
+                f"/admin (status {sep} 200, size: 12)",
+                f"/admin (status {sep} OK)",
+                f"/admin ('status' {sep} 200)",
+                f"/admin ([status] {sep} 200)",
+                f"/admin [status{sep}200]",
+                f"/admin (status{sep}size: 12, 200)",
+                f"/admin (status: 200, {opener}size: 12 {sep} type: html{closer})",
+                f"/admin (status: 200, size: 12, {opener}type: html{closer})",
+                f"/admin (size: 12, {opener}type: html{closer} status: 200)",
+                f"/admin {opener}status: 200 {sep} size: 12{closer}",
+            ):
+                for tool in ("gobuster", "auto"):
+                    findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                    self.assertEqual(
+                        [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                        [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                        (tool, line),
+                    )
+            kept = import_output(f"/admin (status: 403 {sep} size: 12)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status{sep}403)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status {sep} Forbidden)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+            kept = import_output(f"/admin (status: 302 {sep} location: /x?a=1{sep}b=2)", "gobuster")
+            self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 302", "info"))
+            # A doubled, leading or trailing
+            # separator, a doubled one after
+            # the key, an unknown, repeated
+            # or non-numeric item beside one,
+            # a phrase belonging to another
+            # count, an unquoted phrase after
+            # one beside its count, address
+            # punctuation in a word value, no
+            # count or an unknown word after
+            # the key, an unknown key or a
+            # count of the wrong length states
+            # no clause, and garbage,
+            # commented-out and log-buried
+            # spellings still invent nothing.
+            for text in (
+                "",
+                "garbage",
+                f"# /admin (status: 200 {sep} size: 12)",
+                f"log line /admin (status: 200 {sep} size: 12)",
+                f"# /admin (status{sep}200)",
+                f"log line /admin (status{sep}200)",
+                f"/admin (status: 200 {sep}{sep} size: 12)",
+                f"/admin (status: 200 {sep})",
+                f"/admin ({sep} status: 200)",
+                f"/admin (status: 200 {sep} foo: 1)",
+                f"/admin (status: 200 {sep} size: 12 {sep} size: 13)",
+                f"/admin (size: 12 {sep}{sep} status: 200)",
+                f"/admin (OK {sep}{sep} status: 200)",
+                f"/admin size: 12 {sep}{sep} (status: 200)",
+                f"/admin size: 12 {sep} ",
+                f"/admin {sep} (status: 200)",
+                f"/admin (status: 200 {sep} OK)",
+                f"/admin (status: 200{sep}OK)",
+                f"/admin (status: 200 {sep} 'Forbidden')",
+                f"/admin (status: 200 OK {sep}{sep} size: 12)",
+                f"/admin (Forbidden {sep} status: 200)",
+                f"/admin (status: 200 {sep} size: unknown)",
+                f"/admin (status: 20 {sep} size: 12)",
+                f"/admin (status: 200, type: html{sep}css)",
+                f"/admin (status{sep}{sep}200)",
+                f"/admin (status {sep} {sep} 200)",
+                f"/admin (status {sep})",
+                f"/admin ({sep}200)",
+                f"/admin (foo{sep}200)",
+                f"/admin (status{sep}20)",
+                f"/admin (status{sep}2000)",
+                f"/admin (status {sep} foo)",
+                f"/admin (size: 12, status{sep}{sep}200)",
+                f"/admin (status{sep}200, size: unknown)",
+                f"/admin (status: 200, {opener}size: 12 {sep} foo: 1{closer})",
+            ):
+                self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied
