@@ -14434,3 +14434,76 @@ stated after a backslash or a star
 beside the status key never
 decides whether the finding
 exists.
+
+## 2026-12-20 — Hash-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a hash
+matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same items separated by
+a backslash were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a hash.
+- Corrected: a hash separates
+  clause items wherever a comma,
+  semicolon, pipe, ampersand, plus,
+  star or backslash separates them,
+  in the named and auto spellings
+  alike, while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing hash, an unknown,
+  repeated or non-numeric item
+  beside one, a phrase belonging
+  to another count or an unquoted
+  phrase after a hash beside
+  its count states no clause.
+  Pinned by
+  `test_hash_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a hash or a
+backslash never decides whether the
+finding exists.
+
+## 2026-12-20 — Hash status-key separator gobuster clause dropped
+
+A gobuster row stating its count
+after a hash beside the status
+key matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same count after a backslash,
+or clause items separated by a
+hash, were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its count
+  after a hash beside the
+  status key.
+- Corrected: a hash separates
+  the status key or a key variant
+  of it from its count or reason
+  phrase wherever a colon or
+  another stated separator does, in
+  the named and auto spellings
+  alike, while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled hash after the
+  key, no count or an unknown word
+  after one, an unknown key or a
+  count of the wrong length states
+  no clause. Pinned by
+  `test_hash_status_key_separator_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied count was
+stated after a hash or a backslash
+beside the status key never
+decides whether the finding
+exists.
