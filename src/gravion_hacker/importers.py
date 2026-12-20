@@ -1071,7 +1071,17 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # same clause the same way, while a
 # doubled or unknown separator, an
 # unknown key variant or a count of the
-# wrong length states no clause. A circled
+# wrong length states no clause. A count
+# stated with its reason phrase, or with
+# a known numeric extra field beside it,
+# and a count stated under an
+# underscore or camel-case key variant
+# or after an arrow, semicolon or comma
+# separator, states the same clause the
+# same way, while a phrase that does not
+# belong to the stated count, an unknown
+# extra field or a non-numeric extra
+# value states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1125,17 +1135,22 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     plain = _plain_word(word.group(0)).lower()
     if plain in _CLAUSE_KEYS:
         tail_index = word.end()
-    elif plain.startswith("status") and plain[6:7] in "-|/":
+    else:
         # The separator sits inside the word
         # as matched, with the count after
         # it; the tail reads from the
         # separator itself, found in the
-        # stated spelling.
-        tail_index = _clause_separator_at(text, index, word.end())
+        # stated spelling. The longest key
+        # variant stated wins, so a hyphen
+        # inside a key variant is never read
+        # as the separator.
+        tail_index = None
+        for key in sorted(_CLAUSE_KEYS, key=len, reverse=True):
+            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,":
+                tail_index = _clause_separator_at(text, index, word.end(), len(key))
+                break
         if tail_index is None:
             return None
-    else:
-        return None
     for outer in range(len(closers), 0, -1):
         clause = _status_clause_tail(text, start, closers, outer, tail_index)
         if clause is not None:
@@ -1143,23 +1158,175 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
     return None
 
 
-_CLAUSE_KEYS = {"status", "status_code", "status-code", "http-status"}
+_CLAUSE_KEYS = {
+    "status", "status_code", "status-code", "http-status",
+    "http_status", "statuscode", "httpstatus",
+}
 
 
-def _clause_separator_at(text: str, start: int, end: int) -> int | None:
-    # The offset of the hyphen, pipe or
-    # slash stated after the status word
-    # inside one matched word, read in the
-    # plain spelling of each stated
-    # character so a fullwidth separator
-    # states the same separator.
+def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> int | None:
+    # The offset of the hyphen, pipe, slash,
+    # semicolon or comma stated after the
+    # status key inside one matched word,
+    # read in the plain spelling of each
+    # stated character so a fullwidth
+    # separator states the same separator.
     plain_length = 0
     for index in range(start, end):
         plain = _plain_word(text[index]).lower()
-        if plain_length == len("status") and plain in "-|/":
+        if plain_length == key_length and plain in "-|/;,":
             return index
         plain_length += len(plain)
     return None
+
+
+# The reason phrase belonging to each
+# stated count, and the numeric extra
+# fields a copied clause may state beside
+# the count. A phrase belonging to another
+# count, an unknown field or a
+# non-numeric value states no clause, so
+# other text inside the clause still
+# invents nothing.
+_REASON_PHRASES = {
+    "100": ("continue",),
+    "101": ("switching protocols",),
+    "200": ("ok",),
+    "201": ("created",),
+    "202": ("accepted",),
+    "204": ("no content",),
+    "206": ("partial content",),
+    "301": ("moved permanently",),
+    "302": ("found", "moved temporarily"),
+    "303": ("see other",),
+    "304": ("not modified",),
+    "307": ("temporary redirect",),
+    "308": ("permanent redirect",),
+    "400": ("bad request",),
+    "401": ("unauthorized",),
+    "402": ("payment required",),
+    "403": ("forbidden",),
+    "404": ("not found",),
+    "405": ("method not allowed",),
+    "406": ("not acceptable",),
+    "407": ("proxy authentication required",),
+    "408": ("request timeout",),
+    "409": ("conflict",),
+    "410": ("gone",),
+    "411": ("length required",),
+    "413": ("payload too large", "request entity too large"),
+    "414": ("uri too long", "request uri too long"),
+    "415": ("unsupported media type",),
+    "416": ("range not satisfiable",),
+    "417": ("expectation failed",),
+    "418": ("i'm a teapot",),
+    "422": ("unprocessable entity", "unprocessable content"),
+    "425": ("too early",),
+    "426": ("upgrade required",),
+    "428": ("precondition required",),
+    "429": ("too many requests",),
+    "431": ("request header fields too large",),
+    "451": ("unavailable for legal reasons",),
+    "500": ("internal server error",),
+    "501": ("not implemented",),
+    "502": ("bad gateway",),
+    "503": ("service unavailable",),
+    "504": ("gateway timeout",),
+    "505": ("http version not supported",),
+    "507": ("insufficient storage",),
+    "511": ("network authentication required",),
+}
+_CLAUSE_EXTRA_FIELD = re.compile(
+    r"(content[-_ ]length|size|length|words|lines|chars|bytes)"
+    r"\s*(?::=|::|[:=]|\s)\s*"
+    r"(?:'(\d+(?:\.\d+)?)'|\"(\d+(?:\.\d+)?)\"|(\d+(?:\.\d+)?))"
+    r"(?:\s*(?:bytes?|kb|mb|gb|b))?",
+    re.IGNORECASE,
+)
+
+
+def _clause_extra_fields(text: str) -> bool:
+    # One or more known numeric extra fields,
+    # separated by a comma, a semicolon or
+    # spacing, stated once each and nothing
+    # else: a trailing separator, a repeated
+    # field or other text states no clause.
+    index = 0
+    seen: set[str] = set()
+    while index < len(text):
+        field = _CLAUSE_EXTRA_FIELD.match(text, index)
+        if field is None:
+            return False
+        key = re.sub(r"[-_ ]", "_", field.group(1).lower())
+        if key in seen:
+            return False
+        seen.add(key)
+        index = field.end()
+        while index < len(text) and text[index] in _CLAUSE_SPACES:
+            index += 1
+        if index >= len(text):
+            return True
+        if text[index] in ",;":
+            index += 1
+            while index < len(text) and text[index] in _CLAUSE_SPACES:
+                index += 1
+            if index >= len(text):
+                return False
+    return bool(seen)
+
+
+def _clause_status_value(token: str) -> str | None:
+    # The count stated inside one clause,
+    # itself wrapped however many pairs wrap
+    # it, alone or beside its own reason
+    # phrase and known numeric extra fields:
+    # "200", "'200' OK" and
+    # "200 OK, size: 12" state the same
+    # count, while a phrase belonging to
+    # another count or other text beside
+    # the count states no clause.
+    text = _unwrapped(token.strip())
+    pairs = {
+        "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "`": "`", "<": ">",
+        "\u2018": "\u2019", "\u201c": "\u201d", "\u00ab": "\u00bb",
+    }
+    closers: list[str] = []
+    while text and text[0] in pairs:
+        rest = text[1:].lstrip()
+        if not rest or not (rest[0].isdecimal() or rest[0] in pairs):
+            break
+        closers.append(pairs[text[0]])
+        text = rest
+    digits = ""
+    while text and text[0].isdecimal():
+        digits += text[0]
+        text = text[1:]
+    if len(digits) != 3:
+        return None
+    for expected_closer in reversed(closers):
+        text = text.lstrip()
+        if not text or text[0] != expected_closer:
+            return None
+        text = text[1:]
+    rest = text.strip()
+    if not rest:
+        return digits
+    if rest[0] in ",;":
+        return digits if _clause_extra_fields(rest[1:].strip()) else None
+    for phrase in _REASON_PHRASES.get(digits, ()):
+        pattern = r"[\s-]+".join(
+            re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
+        )
+        stated = re.match(pattern + r"(?=$|[\s,;])", rest, re.IGNORECASE)
+        if stated is None:
+            continue
+        remainder = rest[stated.end():].strip()
+        if not remainder:
+            return digits
+        if remainder[0] in ",;":
+            remainder = remainder[1:].strip()
+        return digits if remainder and _clause_extra_fields(remainder) else None
+    return digits if _clause_extra_fields(rest) else None
 
 
 def _status_clause_tail(
@@ -1181,11 +1348,11 @@ def _status_clause_tail(
     while index < len(text) and text[index] in _CLAUSE_SPACES:
         index += 1
     plain_pair = _plain_word(text[index:index + 2]).lower()
-    if plain_pair in (":=", "::"):
+    if plain_pair in (":=", "::", "=>", "->"):
         token_start = index + 2
     elif index < len(text) and (
         text[index] in ":\uff1a=\uff1d"
-        or _plain_word(text[index]).lower() in "-|/"
+        or _plain_word(text[index]).lower() in "-|/;,"
     ):
         token_start = index + 1
     elif index > spaced:
@@ -1211,10 +1378,10 @@ def _status_clause_tail(
                 token_end = index
             expected.pop(0)
             if not expected:
-                status = _unwrapped(
+                status = _clause_status_value(
                     _plain_word(text[token_start:token_end]).translate(_CIRCLED_DIGITS)
                 )
-                if len(status) == 3 and all(char.isdecimal() for char in status):
+                if status is not None:
                     return index + 1, status
                 return None
         elif char in _CLAUSE_PAIRS:

@@ -3,6 +3,66 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-20 — Reason-phrase and extra-field gobuster clause dropped
+
+A gobuster status stated with its
+reason phrase, or with a known numeric
+extra field beside it, matched no
+clause, so the row dropped whole and
+the auto spelling routed away from
+gobuster, while the bare count was
+kept.
+
+- Rejected: zero findings for a gobuster
+  row stating a reason-phrase or
+  extra-field status clause.
+- Corrected: the phrase belonging to
+  the stated count and a known numeric
+  extra field state the same clause, in
+  the named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still invent
+  nothing, and a phrase belonging to
+  another count, an unknown field, a
+  non-numeric or repeated extra value
+  or other text inside the clause
+  states no clause. Pinned by
+  `test_reason_phrase_and_extra_field_gobuster_clause_keeps_findings`.
+
+Rule: which words a stated status was
+copied beside never decides whether
+the finding exists.
+
+## 2026-12-20 — Underscore/camel key and arrow-separator gobuster clause dropped
+
+A gobuster status stated under an
+underscore or camel-case key variant,
+or after an arrow, semicolon or comma
+separator, matched no clause, so the
+row dropped whole and the auto
+spelling routed away from gobuster,
+while the plain spelling was kept.
+
+- Rejected: zero findings for a gobuster
+  row stating an underscore or
+  camel-case key variant, or an arrow,
+  semicolon or comma separator clause.
+- Corrected: the key and separator
+  spellings state the same clause, in
+  the named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still invent
+  nothing, and an unknown key variant,
+  a doubled or reversed separator or
+  other text inside the clause states
+  no clause. Pinned by
+  `test_underscore_camel_key_and_arrow_separator_gobuster_clause_keeps_findings`.
+
+Rule: which key or separator spelling
+a stated status clause was copied in
+never decides whether the finding
+exists.
+
 ## 2026-12-20 — Compound-separator gobuster clause dropped
 
 A gobuster status stated after a
