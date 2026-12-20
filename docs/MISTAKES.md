@@ -14507,3 +14507,78 @@ stated after a hash or a backslash
 beside the status key never
 decides whether the finding
 exists.
+
+## 2026-12-20 — Slash/caret-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by a slash or a
+caret matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same items separated by
+a hash were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a slash or
+  a caret.
+- Corrected: a slash or a caret
+  separates clause items wherever
+  a comma, semicolon, pipe,
+  ampersand, plus, star, backslash
+  or hash separates them, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing slash or caret, an
+  unknown, repeated or non-numeric
+  item beside one, a phrase
+  belonging to another count or an
+  unquoted phrase after a slash or
+  a caret beside its count states
+  no clause. Pinned by
+  `test_slash_caret_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a slash, a caret
+or a hash never decides whether
+the finding exists.
+
+## 2026-12-20 — Caret status-key separator gobuster clause dropped
+
+A gobuster row stating its count
+after a caret beside the status
+key matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same count after a hash,
+or clause items separated by a
+caret, were kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its count
+  after a caret beside the
+  status key.
+- Corrected: a caret separates
+  the status key or a key variant
+  of it from its count or reason
+  phrase wherever a colon or
+  another stated separator does, in
+  the named and auto spellings
+  alike, while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled caret after the
+  key, no count or an unknown word
+  after one, an unknown key or a
+  count of the wrong length states
+  no clause. Pinned by
+  `test_caret_status_key_separator_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied count was
+stated after a caret or a hash
+beside the status key never
+decides whether the finding
+exists.
