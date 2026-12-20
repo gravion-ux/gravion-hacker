@@ -14046,3 +14046,83 @@ Rule: whether copied clause items
 were separated by a pipe or a comma
 never decides whether the finding
 exists.
+
+## 2026-12-20 — Bracketed or quoted group after gobuster status dropped
+
+A gobuster row stating a known extra
+field or its reason phrase in a
+bracketed or quoted group of its own
+after the status matched no clause,
+so the row dropped whole and routed
+away from gobuster in the auto
+spelling too, while the same items
+stated without the group, or grouped
+before the status, were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a known extra
+  field or reason phrase grouped
+  after its status.
+- Corrected: a bracketed or quoted
+  group of known extra fields and the
+  reason phrase stated after the
+  status states the same items in the
+  named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still
+  invent nothing, and an unknown,
+  repeated or non-numeric item inside
+  a group, an empty or mismatched
+  group, a field or phrase repeated
+  beside it, a phrase belonging to
+  another count, a trailing separator
+  inside one, other text after it or
+  a count of the wrong length states
+  no clause. Pinned by
+  `test_grouped_extra_or_reason_after_gobuster_clause_keeps_findings`.
+
+Rule: whether a copied extra field or
+reason phrase stated after the status
+carries a bracketed or quoted group
+of its own never decides whether the
+finding exists.
+
+## 2026-12-20 — Ampersand-separated gobuster clause items dropped
+
+A gobuster row stating its clause
+items separated by an ampersand,
+before or after the status or before
+the bracketed clause, matched no
+clause, so the row dropped whole and
+routed away from gobuster in the auto
+spelling too, while the same items
+separated by a comma were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating
+  ampersand-separated clause items.
+- Corrected: an ampersand separates
+  clause items wherever a comma,
+  semicolon or pipe separates them,
+  in the named and auto spellings
+  alike, while an ampersand inside an
+  address value states part of the
+  value, garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing, and
+  a doubled, leading or trailing
+  ampersand, an unknown, repeated or
+  non-numeric item beside one, a
+  phrase belonging to another count,
+  an unquoted phrase after an
+  ampersand beside its count or a
+  count of the wrong length states no
+  clause. Pinned by
+  `test_ampersand_separated_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by an ampersand or a
+comma never decides whether the
+finding exists.

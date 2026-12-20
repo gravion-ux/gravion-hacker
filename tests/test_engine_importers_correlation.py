@@ -5475,6 +5475,168 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_grouped_extra_or_reason_after_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a known
+        # extra field or its reason phrase
+        # in a bracketed or quoted group of
+        # its own after the status matched
+        # no clause and the row dropped
+        # whole, routed away from gobuster
+        # in the auto spelling too, while
+        # the same items stated without the
+        # group, or grouped before the
+        # status, were kept at medium. The
+        # group states the same items, in
+        # the named and auto spellings
+        # alike.
+        for line in (
+            "/admin (status: 200, [size: 12])",
+            "/admin (status: 200 [size: 12])",
+            "/admin (status: 200, {size: 12})",
+            "/admin (status: 200, 'size: 12')",
+            '/admin (status: 200, "size: 12")',
+            "/admin (status: 200, [OK])",
+            "/admin (status: 200, (OK))",
+            "/admin (status: 200, ((size: 12)))",
+            "/admin (status: 200, [size: 12, type: html])",
+            "/admin (status: 200, [size: 12], [type: html])",
+            "/admin (status: 200, [size: 12] type: html)",
+            "/admin (status: 200, size: 12, [type: html])",
+            "/admin (status: 200 OK, [size: 12])",
+            "/admin (status: OK, [size: 12])",
+            "/admin (status: OK [size: 12])",
+            "/admin (status: 200, (OK, size: 12))",
+            "/admin (status: 200, [size: 12, OK])",
+            "/admin [status: 200, [size: 12]]",
+            "/admin (status: 200, <size: 12>)",
+            "/admin (status: 200, \uff3bsize: 12\uff3d)",
+            "/admin (size: 12, status: 200, [type: html])",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin (status: 403, [size: 12])", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # An unknown, repeated or
+        # non-numeric item inside a group
+        # after the status, an empty or
+        # mismatched group, a field or
+        # phrase repeated beside it, a
+        # phrase belonging to another
+        # count, a trailing separator
+        # inside one or other text after
+        # it states no clause, and
+        # garbage, commented-out and
+        # log-buried spellings still
+        # invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200, [size: 12])",
+            "log line /admin (status: 200, [size: 12])",
+            "/admin (status: 200, [foo: 12])",
+            "/admin (status: 200, [size: unknown])",
+            "/admin (status: 200, [])",
+            "/admin (status: 200, [size: 12))",
+            "/admin (status: 200, [size: 12, size: 13])",
+            "/admin (size: 12, status: 200, [size: 13])",
+            "/admin (status: 403, [OK])",
+            "/admin (OK, status: 200, [OK])",
+            "/admin (status: 200 OK, [OK])",
+            "/admin (status: 200, [banana])",
+            "/admin (status: 200, [[foo: 1]])",
+            "/admin (status: 200, [size: 12,])",
+            "/admin (status: 200, [size: 12] banana)",
+            "/admin (status: 20, [size: 12])",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_ampersand_separated_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # items separated by an ampersand,
+        # before or after the status or
+        # before the bracketed clause,
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling
+        # too, while the same items
+        # separated by a comma were kept
+        # at medium. An ampersand
+        # separates the items the same
+        # way, in the named and auto
+        # spellings alike, while an
+        # ampersand inside an address
+        # value states part of the value.
+        for line in (
+            "/admin (status: 200 & size: 12)",
+            "/admin (size: 12 & status: 200)",
+            "/admin (status: 200&size: 12)",
+            "/admin (OK & status: 200)",
+            "/admin (status: 200 & 'OK')",
+            "/admin (status: 200 & size: 12 & type: html)",
+            "/admin (status: 200, size: 12 & type: html)",
+            "/admin [status: 200 & size: 12]",
+            "/admin (status: 200 OK & size: 12)",
+            "/admin (status: OK & size: 12)",
+            "/admin (size: 12 & OK & status: 200)",
+            "/admin (status: 200, 'OK' & size: 12)",
+            "/admin size: 12 & (status: 200)",
+            "/admin OK & (status: 200)",
+            "/admin size: 12 & type: html & (status: 200)",
+            "/admin (size: 12) & (status: 200)",
+            "/admin ([size: 12] & status: 200)",
+            "/admin (status: 200 & [size: 12])",
+            "/admin (size: 12&type: html & status: 200)",
+            "/admin (status: 200 & size: 12&type: html)",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin (status: 403 & size: 12)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output("/admin (status: 302 & location: /x?a=1&b=2)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 302", "info"))
+        # A doubled, leading or trailing
+        # ampersand, an unknown, repeated
+        # or non-numeric item beside one,
+        # a phrase belonging to another
+        # count or an unquoted phrase
+        # after an ampersand beside its
+        # count states no clause, and
+        # garbage, commented-out and
+        # log-buried spellings still
+        # invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200 & size: 12)",
+            "log line /admin (status: 200 & size: 12)",
+            "/admin (status: 200 && size: 12)",
+            "/admin (status: 200 &)",
+            "/admin (& status: 200)",
+            "/admin (status: 200 & foo: 1)",
+            "/admin (status: 200 & size: 12 & size: 13)",
+            "/admin (size: 12 && status: 200)",
+            "/admin (OK && status: 200)",
+            "/admin size: 12 && (status: 200)",
+            "/admin size: 12 &",
+            "/admin & (status: 200)",
+            "/admin (status: 200 & OK)",
+            "/admin (status: 200 OK && size: 12)",
+            "/admin (Forbidden & status: 200)",
+            "/admin (status: 200 & size: unknown)",
+            "/admin (status: 20 & size: 12)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

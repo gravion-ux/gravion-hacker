@@ -1155,7 +1155,21 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # one, a doubled or trailing pipe, or
 # an unquoted phrase after a pipe
 # beside its count states no clause.
-# A circled
+# A known extra field or a reason
+# phrase stated in a bracketed or
+# quoted group of its own after the
+# status, and clause items separated
+# by an ampersand wherever a comma,
+# semicolon or pipe separates them,
+# state the same clause the same way,
+# while a mismatched or empty group
+# after the status, an unknown or
+# repeated item inside one, a phrase
+# belonging to another count inside
+# one, a doubled or trailing
+# ampersand, or an unquoted phrase
+# after an ampersand beside its count
+# states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1298,11 +1312,11 @@ def _clause_prefix_item_at(
             pos += 1
         if pos < len(text) and text[pos] == closer:
             return pos + 1, seen, reason
-        if pos < len(text) and text[pos] in ",;|":
+        if pos < len(text) and text[pos] in ",;|&":
             pos += 1
             while pos < len(text) and text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos >= len(text) or text[pos] in ",;|" or text[pos] == closer:
+            if pos >= len(text) or text[pos] in ",;|&" or text[pos] == closer:
                 return None
         elif pos == spaced:
             return None
@@ -1359,11 +1373,11 @@ def _extra_before_status_clause(
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;|":
+        if pos < len(plain_text) and plain_text[pos] in ",;|&":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos < len(plain_text) and plain_text[pos] in ",;|":
+            if pos < len(plain_text) and plain_text[pos] in ",;|&":
                 return None
         elif pos == spaced:
             return None
@@ -1537,45 +1551,110 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
         return None
     key = re.sub(r"[-_ ]", "_", field.group(1).lower())
     value = field.group(2) or field.group(3) or field.group(4)
+    end = field.end()
+    if field.group(4) and "&" in value:
+        # An ampersand inside an unquoted
+        # value states the separator
+        # between clause items when a
+        # known extra field, the reason
+        # phrase, the status key or a
+        # bracketed or quoted group of
+        # them follows it -- "size: 12&
+        # type: html" -- while an
+        # ampersand inside an address
+        # value, followed by no such
+        # item, states part of the value
+        # as written.
+        start = field.start(4)
+        for offset, char in enumerate(value):
+            if char != "&" or offset == 0:
+                continue
+            tail = text[start + offset + 1:]
+            if (
+                _clause_extra_field_at(tail, 0) is not None
+                or _stated_reason_phrase(tail, _REASON_PHRASE_SET)
+                is not None
+                or tail[:1] in _CLAUSE_PAIRS
+                or any(
+                    tail.lower().startswith(status_key)
+                    and tail[len(status_key):len(status_key) + 1]
+                    in " \t:=~-|/;,~>@&"
+                    for status_key in _CLAUSE_KEYS
+                )
+            ):
+                value = value[:offset]
+                end = start + offset
+                break
     if key in _CLAUSE_NUMERIC_FIELDS:
         if not re.fullmatch(r"\d+(?:\.\d+)?", value):
             return None
-    elif field.group(5) or not any(char.isalpha() for char in value):
+    elif (field.group(5) and end == field.end()) or not any(
+        char.isalpha() for char in value
+    ):
         return None
     elif key not in ("location", "redirect") and (
         value.startswith("/") or any(char in ":?=&%#~" for char in value)
     ):
         return None
-    return key, field.end()
+    return key, end
 
 
-def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
-    # One or more known extra fields,
-    # separated by a comma, a semicolon, a
-    # pipe or spacing, stated once each
-    # and nothing else: a trailing or
-    # doubled separator, a repeated field
-    # or other text states no clause.
+def _clause_suffix_fields(
+    text: str, seen: set[str] | None, reason: str | None, digits: str
+) -> bool:
+    # One or more known extra fields
+    # stated after the status, each
+    # itself possibly stated in a
+    # bracketed or quoted group of its
+    # own beside the reason phrase
+    # belonging to the stated count --
+    # "[size: 12]", "'size: 12'" or
+    # "(OK, size: 12)" -- separated by a
+    # comma, a semicolon, a pipe, an
+    # ampersand or spacing, stated once
+    # each and nothing else: a trailing
+    # or doubled separator, a repeated
+    # field, a phrase belonging to
+    # another count or stated twice, an
+    # empty or mismatched group, or
+    # other text states no clause. A
+    # plain reason phrase stated here
+    # states no item, so an unquoted
+    # phrase after a separator beside
+    # its count still states no clause.
     index = 0
     seen = set(seen or ())
     while index < len(text):
-        field = _clause_extra_field_at(text, index)
-        if field is None:
-            return False
-        key, index = field
-        if key in seen:
-            return False
-        seen.add(key)
+        if text[index] in _CLAUSE_PAIRS:
+            item = _clause_prefix_item_at(text, index, seen, reason)
+            if item is None:
+                return False
+            index, seen, stated_reason = item
+            if stated_reason != reason:
+                if stated_reason not in _REASON_PHRASES.get(digits, ()):
+                    return False
+                reason = stated_reason
+        else:
+            field = _clause_extra_field_at(text, index)
+            if field is None:
+                return False
+            key, index = field
+            if key in seen:
+                return False
+            seen.add(key)
+        spaced = index
         while index < len(text) and text[index] in _CLAUSE_SPACES:
             index += 1
         if index >= len(text):
             return True
-        if text[index] in ",;|":
+        if text[index] in ",;|&":
             index += 1
             while index < len(text) and text[index] in _CLAUSE_SPACES:
                 index += 1
-            if index >= len(text):
+            if index >= len(text) or text[index] in ",;|&":
                 return False
+        elif index == spaced:
+            return False
     return False
 
 
@@ -1599,7 +1678,7 @@ def _stated_reason_phrase(
                 continue
             stated = re.match(
                 re.escape(opening) + pattern + re.escape(closing)
-                + r"(?=$|[\s,;|)\]}>'\"`\u2019\u201d\u00bb])",
+                + r"(?=$|[\s,;|&)\]}>'\"`\u2019\u201d\u00bb])",
                 rest,
                 re.IGNORECASE,
             )
@@ -1629,7 +1708,13 @@ def _clause_status_value(
     # status states the same clause only
     # beside the count it belongs to, and
     # stated again beside the count, or in
-    # place of it, states no clause.
+    # place of it, states no clause. A
+    # known extra field or the reason
+    # phrase stated in a bracketed or
+    # quoted group of its own after the
+    # status, and clause items separated
+    # by an ampersand, state the same
+    # clause the same way.
     text = _unwrapped(token.strip())
     pairs = {
         "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "`": "`", "<": ">",
@@ -1666,9 +1751,11 @@ def _clause_status_value(
         remainder = rest[end:].strip()
         if not remainder:
             return _REASON_ONLY[phrase]
-        if remainder[0] in ",;|":
+        if remainder[0] in ",;|&":
             remainder = remainder[1:].strip()
-        if remainder and _clause_extra_fields(remainder, seen):
+        if remainder and _clause_suffix_fields(
+            remainder, seen, phrase, _REASON_ONLY[phrase]
+        ):
             return _REASON_ONLY[phrase]
         return None
     if (
@@ -1684,7 +1771,7 @@ def _clause_status_value(
     rest = text.strip()
     if not rest:
         return digits
-    if rest[0] in ",;|":
+    if rest[0] in ",;|&":
         remainder = rest[1:].strip()
         stated = _stated_reason_phrase(
             remainder, _REASON_PHRASES.get(digits, ()), quoted_only=True
@@ -1695,10 +1782,14 @@ def _clause_status_value(
             after = remainder[stated[1]:].strip()
             if not after:
                 return digits
-            if after[0] in ",;|":
+            if after[0] in ",;|&":
                 after = after[1:].strip()
-            return digits if after and _clause_extra_fields(after, seen) else None
-        return digits if _clause_extra_fields(remainder, seen) else None
+            return digits if after and _clause_suffix_fields(
+                after, seen, stated[0], digits
+            ) else None
+        return digits if _clause_suffix_fields(
+            remainder, seen, reason_before, digits
+        ) else None
     stated = _stated_reason_phrase(rest, _REASON_PHRASES.get(digits, ()))
     if stated is not None:
         if reason_before is not None:
@@ -1706,10 +1797,14 @@ def _clause_status_value(
         remainder = rest[stated[1]:].strip()
         if not remainder:
             return digits
-        if remainder[0] in ",;|":
+        if remainder[0] in ",;|&":
             remainder = remainder[1:].strip()
-        return digits if remainder and _clause_extra_fields(remainder, seen) else None
-    return digits if _clause_extra_fields(rest, seen) else None
+        return digits if remainder and _clause_suffix_fields(
+            remainder, seen, stated[0], digits
+        ) else None
+    return digits if _clause_suffix_fields(
+        rest, seen, reason_before, digits
+    ) else None
 
 
 def _status_clause_tail(
@@ -1859,11 +1954,11 @@ def _prefix_before_bracketed_clause(
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
-        if pos < len(plain_text) and plain_text[pos] in ",;|":
+        if pos < len(plain_text) and plain_text[pos] in ",;|&":
             pos += 1
             while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
                 pos += 1
-            if pos < len(plain_text) and plain_text[pos] in ",;|":
+            if pos < len(plain_text) and plain_text[pos] in ",;|&":
                 return None
         elif pos == spaced:
             return None
