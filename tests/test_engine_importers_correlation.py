@@ -9354,6 +9354,35 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual([f.title for f in findings], ["Real row"])
         self.assertEqual(cache.stats()["hits"], 1)
 
+    def test_reason_phrase_patterns_compile_once(self):
+        # One pattern per reason phrase and
+        # quoting pair outnumbers the standard
+        # pattern cache, so building them per
+        # clause read recompiled every pattern
+        # every time and a plain gobuster row
+        # took over a second; the compiled
+        # patterns are kept and reused, and a
+        # quoted phrase still states its phrase.
+        from gravion_hacker import importers
+
+        phrases = importers._REASON_PHRASE_SET
+        self.assertEqual(
+            importers._stated_reason_phrase("OK, size: 12", phrases), ("ok", 2)
+        )
+        self.assertEqual(
+            importers._stated_reason_phrase("\u300aOK\u300b, size: 12", phrases),
+            ("ok", 4),
+        )
+        kept = len(importers._REASON_PHRASE_RES)
+        for rest in ("OK, size: 12", "\u300aOK\u300b, size: 12", "nope, size: 12"):
+            importers._stated_reason_phrase(rest, phrases)
+        self.assertEqual(len(importers._REASON_PHRASE_RES), kept)
+        findings = import_output("/admin (status: 200, size: 12)", "gobuster")
+        self.assertEqual(
+            [(f.title, f.severity) for f in findings],
+            [("Discovered path returned HTTP 200", "medium")],
+        )
+
     def test_cache_text_and_bool_fields_not_coerced(self):
         # str()/float() coercion exported null evidence
         # as "None", a dict remediation as its repr and

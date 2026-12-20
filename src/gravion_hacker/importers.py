@@ -2167,6 +2167,40 @@ def _clause_suffix_fields(
     return False
 
 
+_REASON_PHRASE_PAIRS = (
+    ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
+    ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
+    ("\u2039", "\u203a"), ("\u3008", "\u3009"), ("\u300a", "\u300b"),
+    ("\u3010", "\u3011"), ("\u3014", "\u3015"), ("\u201a", "\u2018"), ("\u201e", "\u201c"),
+)
+# Compiled reason-phrase patterns, kept
+# for the life of the process: one pattern
+# per phrase and quoting pair outnumbers
+# the standard pattern cache, so building
+# them through re.match recompiled every
+# pattern on every clause read and a plain
+# gobuster row took over a second.
+_REASON_PHRASE_RES: dict[tuple[str, str, str], re.Pattern] = {}
+
+
+def _reason_phrase_re(phrase: str, opening: str, closing: str) -> re.Pattern:
+    key = (phrase, opening, closing)
+    compiled = _REASON_PHRASE_RES.get(key)
+    if compiled is None:
+        pattern = r"[\s-]+".join(
+            re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
+        )
+        compiled = re.compile(
+            re.escape(opening) + pattern + re.escape(closing)
+            + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"`"
+            + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
+            r"\u3014\u3015\u201a\u201e])",
+            re.IGNORECASE,
+        )
+        _REASON_PHRASE_RES[key] = compiled
+    return compiled
+
+
 def _stated_reason_phrase(
     rest: str, phrases, quoted_only: bool = False
 ) -> tuple[str, int] | None:
@@ -2174,27 +2208,17 @@ def _stated_reason_phrase(
     # at the start of the text, itself
     # possibly quoted, longest first so a
     # longer phrase is never read as a
-    # shorter one it begins with.
+    # shorter one it begins with. A quoted
+    # spelling states its opener first, so a
+    # pair whose opener the text does not
+    # start with states nothing here.
     for phrase in sorted(phrases, key=len, reverse=True):
-        pattern = r"[\s-]+".join(
-            re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
-        )
-        for opening, closing in (
-            ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
-            ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
-            ("\u2039", "\u203a"), ("\u3008", "\u3009"), ("\u300a", "\u300b"),
-            ("\u3010", "\u3011"), ("\u3014", "\u3015"), ("\u201a", "\u2018"), ("\u201e", "\u201c"),
-        ):
+        for opening, closing in _REASON_PHRASE_PAIRS:
             if quoted_only and not opening:
                 continue
-            stated = re.match(
-                re.escape(opening) + pattern + re.escape(closing)
-                + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"`"
-                + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
-                r"\u3014\u3015\u201a\u201e])",
-                rest,
-                re.IGNORECASE,
-            )
+            if opening and not rest.startswith(opening):
+                continue
+            stated = _reason_phrase_re(phrase, opening, closing).match(rest)
             if stated is not None:
                 return phrase, stated.end()
     return None

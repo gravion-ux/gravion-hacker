@@ -3,6 +3,33 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-21 — Reason-phrase patterns recompiled per clause
+
+A plain gobuster row took over a
+second to read and the test suite
+stopped finishing, because one
+pattern per reason phrase and
+quoting pair outnumbers the
+standard pattern cache, so building
+them through re.match recompiled
+every pattern on every clause read.
+
+- Rejected: every clause read
+  recompiling every reason-phrase
+  pattern, so each added quoting
+  pair slowed every row.
+- Corrected: compiled patterns are
+  kept and reused, and a quoting
+  pair whose opener the text does
+  not start with is never tried,
+  while a quoted phrase still
+  states its phrase. Pinned by
+  `test_reason_phrase_patterns_compile_once`.
+
+Rule: a pattern built from a fixed
+set is compiled once and kept,
+never rebuilt per read.
+
 ## 2026-12-21 — Low-quote gobuster clause dropped
 
 A gobuster status stated with its
