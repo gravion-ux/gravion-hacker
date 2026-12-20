@@ -1187,7 +1187,22 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # beside its count, or a count of
 # the wrong length after the key
 # ampersand states no clause. A
-# circled
+# count stated after a plus
+# separator beside the status key,
+# and a known extra field, the
+# reason phrase or a bracketed or
+# quoted group of them stated
+# between the separator and the
+# count, state the same clause the
+# same way, while a doubled plus
+# after the key, an unknown or
+# repeated item between the
+# separator and the count, a phrase
+# belonging to another count or
+# stated twice there, a doubled or
+# trailing separator there, or a
+# count of the wrong length after
+# one states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1257,7 +1272,7 @@ def _status_clause_at(
         # as the separator.
         tail_index = None
         for key in sorted(_CLAUSE_KEYS, key=len, reverse=True):
-            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,~@&":
+            if plain.startswith(key) and plain[len(key):len(key) + 1] in "-|/;,~@&+":
                 tail_index = _clause_separator_at(text, index, word.end(), len(key))
                 break
         if tail_index is None:
@@ -1424,7 +1439,7 @@ def _extra_before_status_clause(
             tail_index = None
             for key_variant in sorted(_CLAUSE_KEYS, key=len, reverse=True):
                 if plain_word.startswith(key_variant) and (
-                    plain_word[len(key_variant):len(key_variant) + 1] in "-|/;,~@&"
+                    plain_word[len(key_variant):len(key_variant) + 1] in "-|/;,~@&+"
                 ):
                     tail_index = offsets[word_pos + len(key_variant)]
                     break
@@ -1445,8 +1460,8 @@ _CLAUSE_KEYS = {
 
 def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> int | None:
     # The offset of the hyphen, pipe, slash,
-    # semicolon, comma, tilde, at-sign or
-    # ampersand stated
+    # semicolon, comma, tilde, at-sign,
+    # ampersand or plus stated
     # after the status key inside one matched
     # word, read in the plain spelling of each
     # stated character so a fullwidth
@@ -1454,7 +1469,7 @@ def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> in
     plain_length = 0
     for index in range(start, end):
         plain = _plain_word(text[index]).lower()
-        if plain_length == key_length and plain in "-|/;,~@&":
+        if plain_length == key_length and plain in "-|/;,~@&+":
             return index
         plain_length += len(plain)
     return None
@@ -1576,10 +1591,12 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
         # unquoted value states the separator
         # between clause items when a
         # known extra field, the reason
-        # phrase, the status key or a
+        # phrase, the status key, a
         # bracketed or quoted group of
-        # them follows it -- "size: 12&
-        # type: html" -- while an
+        # them or, after a numeric field,
+        # the stated count follows it --
+        # "size: 12&type: html" or
+        # "size: 12+200" -- while an
         # ampersand inside an address
         # value, followed by no such
         # item, states part of the value
@@ -1596,6 +1613,13 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
                 or _stated_reason_phrase(tail, _REASON_PHRASE_SET)
                 is not None
                 or tail[:1] in _CLAUSE_PAIRS
+                or (
+                    key in _CLAUSE_NUMERIC_FIELDS
+                    and re.match(
+                        r"\d{3}(?=$|[\s,;|&+)\]}>'\"\`\u2019\u201d\u00bb])",
+                        tail,
+                    )
+                )
                 or any(
                     tail.lower().startswith(status_key)
                     and tail[len(status_key):len(status_key) + 1]
@@ -1708,6 +1732,50 @@ def _stated_reason_phrase(
     return None
 
 
+def _clause_value_prefix_items(
+    text: str, seen: set[str] | None, reason: str | None
+) -> tuple[str, set[str], str | None] | bool | None:
+    # Known extra fields, the reason
+    # phrase or a bracketed or quoted
+    # group of them stated between the
+    # separator and the count --
+    # "status: size: 12, 200",
+    # "status: OK 200" or
+    # "status: [size: 12] 200" -- state
+    # the same clause as the same
+    # items before the status, while
+    # an unknown or repeated item, a
+    # phrase stated twice, a doubled
+    # or trailing separator, or an
+    # item glued to the count states
+    # no clause. Nothing stated here
+    # reads as no prefix at all, so a
+    # count or phrase stated first
+    # reads exactly as it always has.
+    seen = set(seen or ())
+    pos = 0
+    consumed = False
+    while True:
+        item = _clause_prefix_item_at(text, pos, seen, reason)
+        if item is None:
+            return (text[pos:], seen, reason) if consumed else None
+        pos, seen, reason = item
+        consumed = True
+        spaced = pos
+        while pos < len(text) and text[pos] in _CLAUSE_SPACES:
+            pos += 1
+        if pos >= len(text):
+            return "", seen, reason
+        if text[pos] in ",;|&+":
+            pos += 1
+            while pos < len(text) and text[pos] in _CLAUSE_SPACES:
+                pos += 1
+            if pos >= len(text) or text[pos] in ",;|&+":
+                return False
+        elif pos == spaced:
+            return False
+
+
 def _clause_status_value(
     token: str, seen: set[str] | None = None, reason_before: str | None = None
 ) -> str | None:
@@ -1735,8 +1803,23 @@ def _clause_status_value(
     # quoted group of its own after the
     # status, and clause items separated
     # by an ampersand, state the same
-    # clause the same way.
+    # clause the same way. The same
+    # items stated between the
+    # separator and the count state
+    # the same clause the same way,
+    # beside the count it belongs to
+    # or in place of it.
     text = _unwrapped(token.strip())
+    prefix = _clause_value_prefix_items(text, seen, reason_before)
+    if prefix is False:
+        return None
+    if prefix is not None:
+        rest, prefix_seen, prefix_reason = prefix
+        if not rest:
+            if reason_before is None and prefix_reason is not None:
+                return _REASON_ONLY.get(prefix_reason)
+            return None
+        return _clause_status_value(rest, prefix_seen, prefix_reason)
     pairs = {
         "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "`": "`", "<": ">",
         "\u2018": "\u2019", "\u201c": "\u201d", "\u00ab": "\u00bb",
@@ -1852,7 +1935,7 @@ def _status_clause_tail(
         token_start = index + 2
     elif index < len(text) and (
         text[index] in ":\uff1a=\uff1d"
-        or _plain_word(text[index]).lower() in "-|/;,~>@&"
+        or _plain_word(text[index]).lower() in "-|/;,~>@&+"
     ):
         token_start = index + 1
     elif index > spaced:

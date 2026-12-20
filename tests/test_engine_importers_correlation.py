@@ -5789,6 +5789,164 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_plus_status_key_separator_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # count after a plus beside the
+        # status key matched no clause
+        # and the row dropped whole,
+        # routed away from gobuster in
+        # the auto spelling too, while
+        # the same count after an
+        # ampersand, or items separated
+        # by a plus, were kept at medium.
+        # A plus separates the key from
+        # its count the same way, in the
+        # named and auto spellings alike.
+        for line in (
+            "/admin (status+200)",
+            "/admin (status + 200)",
+            "/admin (status+ 200)",
+            "/admin (status +200)",
+            "/admin (status-code+200)",
+            "/admin (size: 12, status+200)",
+            "/admin (OK + status+200)",
+            "/admin size: 12 + (status+200)",
+            "/admin (status + 200, size: 12)",
+            "/admin (status + OK)",
+            "/admin ('status' + 200)",
+            "/admin ([status] + 200)",
+            "/admin (status\uff0b200)",
+            "/admin [status+200]",
+            "/admin (size: 12+status+200)",
+            "/admin (status+size: 12, 200)",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin (status+403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output("/admin (status + Forbidden)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A doubled plus after the key,
+        # no count or an unknown word
+        # after one, an unknown key or
+        # a count of the wrong length
+        # states no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status+200)",
+            "log line /admin (status+200)",
+            "/admin (status++200)",
+            "/admin (status + + 200)",
+            "/admin (status +)",
+            "/admin (+200)",
+            "/admin (foo+200)",
+            "/admin (status+20)",
+            "/admin (status+2000)",
+            "/admin (status + foo)",
+            "/admin (size: 12, status++200)",
+            "/admin (status+200, size: unknown)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_items_between_separator_and_count_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a
+        # known extra field, the reason
+        # phrase or a bracketed or
+        # quoted group of them between
+        # the separator and the count
+        # matched no clause and the row
+        # dropped whole, routed away
+        # from gobuster in the auto
+        # spelling too, while the same
+        # items before the status were
+        # kept at medium. The items
+        # state the same clause between
+        # the separator and the count,
+        # in the named and auto
+        # spellings alike.
+        for line in (
+            "/admin (status: size: 12, 200)",
+            "/admin (status: size: 12 200)",
+            "/admin (status: size: 12+200)",
+            "/admin (status: size: 12&200)",
+            "/admin (status: [size: 12] 200)",
+            "/admin (status: [size: 12], 200)",
+            "/admin (status: OK 200)",
+            "/admin (status: OK, 200)",
+            "/admin (status: 'OK' 200)",
+            "/admin (status: (OK) 200)",
+            "/admin (status: [OK, size: 12] 200)",
+            "/admin (status: size: 12, type: html, 200)",
+            "/admin (status: type: html, 200)",
+            "/admin (status: size: 12, OK 200)",
+            "/admin (status: size: 12, OK)",
+            "/admin (status: size: 12, 200, type: html)",
+            "/admin (status: size: 12, (200))",
+            "/admin size: 12 (status: type: html, 200)",
+            "/admin (status & size: 12, 200)",
+            "/admin (status: 'size: 12' 200)",
+            "/admin (status: OK+200)",
+            "/admin [status: size: 12, 200]",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output("/admin (status: size: 12, 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output("/admin (status: Forbidden, 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output("/admin (status: location: /x, 302)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 302", "info"))
+        # An unknown or repeated item
+        # between the separator and the
+        # count, a phrase belonging to
+        # another count or stated twice
+        # there, a doubled or trailing
+        # separator there, an item glued
+        # to the count or a count of the
+        # wrong length after one states
+        # no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: size: 12, 200)",
+            "log line /admin (status: size: 12, 200)",
+            "/admin (status: foo: 1, 200)",
+            "/admin (status: size: 12, size: 13, 200)",
+            "/admin (status: size: unknown, 200)",
+            "/admin (status: Forbidden 200)",
+            "/admin (status: OK, OK, 200)",
+            "/admin (status: size: 12,, 200)",
+            "/admin (status: size: 12,)",
+            "/admin (status: , 200)",
+            "/admin (status: [size: 12]200)",
+            "/admin (status: 'OK'200)",
+            "/admin (status: size: 12, 20)",
+            "/admin (status: size: 12, 2000)",
+            "/admin (status: size: 12, foo)",
+            "/admin (status: [], 200)",
+            "/admin (status: [size: 12), 200)",
+            "/admin (OK, status: OK 200)",
+            "/admin (size: 12, status: size: 13, 200)",
+            "/admin (status: 200, OK)",
+            "/admin (status: size: 12, 200, OK)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied
