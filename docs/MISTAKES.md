@@ -13645,3 +13645,69 @@ medium.
 Rule: which key or separator spelling a
 stated status was copied in never
 decides whether the finding exists.
+
+## 2026-12-20 — Quoted reason phrase gobuster clauses dropped
+
+A count stated with its reason phrase
+quoted -- `200 "OK"` -- matched no
+clause, so the gobuster row dropped
+whole and routed away from gobuster in
+the auto spelling too, while the same
+phrase unquoted was kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its reason
+  phrase quoted beside the count.
+- Corrected: a reason phrase stated
+  quoted beside its own count, alone
+  or beside known extra fields, states
+  the same clause, in the named and
+  auto spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  a quoted phrase belonging to another
+  count, a mismatched or empty quote,
+  a trailing separator or other text
+  inside the clause states no clause.
+  Pinned by
+  `test_quoted_reason_phrase_gobuster_clause_keeps_findings`.
+
+Rule: whether a stated reason phrase
+was copied quoted never decides
+whether the finding exists.
+
+## 2026-12-20 — Non-numeric extra field gobuster clauses dropped
+
+A clause stating a known non-numeric
+extra field -- `type: html` or
+`server: nginx` -- on either side of
+the status matched no clause, so the
+gobuster row dropped whole and routed
+away from gobuster in the auto
+spelling too, while a numeric field
+beside the count was kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a type, server
+  or content-type field beside its
+  status.
+- Corrected: a known non-numeric extra
+  field states the same clause on
+  either side of the status, alone or
+  beside numeric fields and its reason
+  phrase, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown or repeated field, an
+  empty or purely numeric value for a
+  word field, a word value for a
+  numeric field, a unit after a word
+  value, a trailing separator or other
+  text inside the clause states no
+  clause. Pinned by
+  `test_non_numeric_extra_field_gobuster_clause_keeps_findings`.
+
+Rule: whether a known extra field
+states a word or a number never
+decides whether the finding exists.

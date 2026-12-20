@@ -4732,6 +4732,134 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_quoted_reason_phrase_gobuster_clause_keeps_findings(self):
+        # A gobuster count stated with its
+        # reason phrase quoted matched no
+        # clause and the row dropped whole,
+        # routed away from gobuster in the
+        # auto spelling too, while the same
+        # phrase unquoted was kept at medium.
+        # The quoted phrase states the same
+        # clause, in the named and auto
+        # spellings alike.
+        for clause in (
+            '(status: 200 "OK")',
+            "(status: 200 'OK')",
+            "(status: 200 `OK`)",
+            "(status: 200 \u201cOK\u201d)",
+            "(status: 200 \u2018OK\u2019)",
+            "(status: 200 \u00abOK\u00bb)",
+            '(status: 200 "OK", size: 12)',
+            '(status: 200 "OK" size: 12)',
+            '(status: 200 "ok")',
+            "('status': 200 \"OK\")",
+            '[status: 200 "OK"]',
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output('/admin (status: 404 "Not Found")', "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 404", "info"))
+        # A quoted phrase belonging to another
+        # count, a mismatched or empty quote,
+        # a trailing separator or other text
+        # inside the clause states no clause,
+        # and garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            '# /admin (status: 200 "OK")',
+            'log line /admin (status: 200 "OK")',
+            '/admin (status: 200 "Not Found")',
+            '/admin (status: 404 "OK")',
+            "/admin (status: 200 \"OK')",
+            "/admin (status: 200 'OK\")",
+            '/admin (status: 200 "")',
+            '/admin (status: 200 "OK" extra)',
+            '/admin (status: 200 "OK",)',
+            '/admin (status: 200 "OK" banana: 1)',
+            '/admin (status: 20 "OK")',
+            '/admin status: 200 "OK"',
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_non_numeric_extra_field_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a known
+        # non-numeric extra field, on either
+        # side of the status, matched no
+        # clause and the row dropped whole,
+        # routed away from gobuster in the
+        # auto spelling too, while a numeric
+        # field beside the count was kept at
+        # medium. The field states the same
+        # clause, in the named and auto
+        # spellings alike.
+        for clause in (
+            "(status: 200, type: html)",
+            "(status: 200, server: nginx)",
+            "(type: html, status: 200)",
+            "(server: nginx, status: 200)",
+            "(status: 200, content-type: text/html)",
+            "(content_type: text/html; status: 200)",
+            "(status: 200 OK, type: html, size: 12)",
+            "(type: html, size: 12, status: 200, server: nginx)",
+            "(status: 200, server: nginx/1.24)",
+            '(status: 200, type: "html")',
+            "(status: 200, server: 'nginx 1.24')",
+            "(status=200, type=html)",
+            "[type: html, status: 200]",
+            "(type: html bytes: 12, status: 200)",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (server: nginx, status: 403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # An unknown or repeated field, an
+        # empty or purely numeric value for a
+        # word field, a word value for a
+        # numeric field, a unit after a word
+        # value, a trailing separator or other
+        # text inside the clause states no
+        # clause, and garbage, commented-out
+        # and log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200, type: html)",
+            "log line /admin (type: html, status: 200)",
+            "/admin (status: 200, foo: bar)",
+            "/admin (foo: bar, status: 200)",
+            "/admin (status: 200, type: )",
+            "/admin (status: 200, type: 123)",
+            "/admin (type: 123, status: 200)",
+            "/admin (status: 200, size: unknown)",
+            "/admin (size: unknown, status: 200)",
+            "/admin (status: 200, server: nginx, server: apache)",
+            "/admin (server: nginx, status: 200, server: apache)",
+            "/admin (status: 200, server: nginx extra)",
+            "/admin (status: 200, type: html bytes)",
+            '/admin (status: 200, type: "")',
+            "/admin (status: 200, type: html,)",
+            "/admin (status: 20, type: html)",
+            "/admin (type: html)",
+            "/admin type: html, status: 200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

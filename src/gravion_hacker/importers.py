@@ -1090,7 +1090,17 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # while an unknown or repeated field
 # before the status, an unknown key
 # variant or a doubled tilde states no
-# clause. A circled
+# clause. A reason phrase stated quoted
+# beside its count, and a known
+# non-numeric extra field stated on
+# either side of the status, states the
+# same clause the same way, while a
+# mismatched quote, a quoted phrase
+# belonging to another count, an
+# unknown or repeated non-numeric
+# field, an empty or purely numeric
+# value for one, or a word value for a
+# numeric field states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1170,12 +1180,14 @@ def _status_clause_at(text: str, start: int) -> tuple[int, str] | None:
 def _extra_before_status_clause(
     text: str, start: int, closers: list[str], index: int
 ) -> tuple[int, str] | None:
-    # Known numeric extra fields stated
-    # before the status inside the clause --
-    # "(size: 12, status: 200)" -- state the
-    # same clause as the same fields after
-    # the count, while an unknown, repeated
-    # or non-numeric field, or other text
+    # Known extra fields stated before the
+    # status inside the clause --
+    # "(size: 12, status: 200)" or
+    # "(type: html, status: 200)" -- state
+    # the same clause as the same fields
+    # after the count, while an unknown or
+    # repeated field, a value of the wrong
+    # kind for its field, or other text
     # before the status, states no clause.
     # The prefix is read in its plain
     # spelling, mapped back to the stated
@@ -1195,14 +1207,13 @@ def _extra_before_status_clause(
     seen: set[str] = set()
     pos = 0
     while True:
-        field = _CLAUSE_EXTRA_FIELD.match(plain_text, pos)
+        field = _clause_extra_field_at(plain_text, pos)
         if field is None:
             return None
-        key = re.sub(r"[-_ ]", "_", field.group(1).lower())
+        key, pos = field
         if key in seen:
             return None
         seen.add(key)
-        pos = field.end()
         spaced = pos
         while pos < len(plain_text) and plain_text[pos] in _CLAUSE_SPACES:
             pos += 1
@@ -1227,7 +1238,7 @@ def _extra_before_status_clause(
         if word is None:
             return None
         plain_word = word.group(0).lower()
-        if not inner and _CLAUSE_EXTRA_FIELD.match(plain_text, pos):
+        if not inner and _clause_extra_field_at(plain_text, pos):
             continue
         if plain_word in _CLAUSE_KEYS:
             tail_index = offsets[word.end()]
@@ -1271,13 +1282,16 @@ def _clause_separator_at(text: str, start: int, end: int, key_length: int) -> in
 
 
 # The reason phrase belonging to each
-# stated count, and the numeric extra
-# fields a copied clause may state beside
-# the count. A phrase belonging to another
-# count, an unknown field or a
-# non-numeric value states no clause, so
-# other text inside the clause still
-# invents nothing.
+# stated count, and the extra fields a
+# copied clause may state beside the
+# count: numeric fields stating a count
+# of their own, and the type, server and
+# content-type fields stating a word
+# value. A phrase belonging to another
+# count, an unknown field or a value of
+# the wrong kind for its field states no
+# clause, so other text inside the
+# clause still invents nothing.
 _REASON_PHRASES = {
     "100": ("continue",),
     "101": ("switching protocols",),
@@ -1326,17 +1340,45 @@ _REASON_PHRASES = {
     "507": ("insufficient storage",),
     "511": ("network authentication required",),
 }
+_CLAUSE_NUMERIC_FIELDS = {
+    "content_length", "size", "length", "words", "lines", "chars", "bytes",
+}
 _CLAUSE_EXTRA_FIELD = re.compile(
-    r"(content[-_ ]length|size|length|words|lines|chars|bytes)"
+    r"(content[-_ ]length|content[-_ ]type|size|length|words|lines|chars"
+    r"|bytes|type|server)"
     r"\s*(?::=|::|[:=]|\s)\s*"
-    r"(?:'(\d+(?:\.\d+)?)'|\"(\d+(?:\.\d+)?)\"|(\d+(?:\.\d+)?))"
-    r"(?:\s*(?:bytes?|kb|mb|gb|b))?",
+    r"(?:'([A-Za-z0-9][A-Za-z0-9 .+\-/]*[A-Za-z0-9]|[A-Za-z0-9])'"
+    r"|\"([A-Za-z0-9][A-Za-z0-9 .+\-/]*[A-Za-z0-9]|[A-Za-z0-9])\""
+    r"|([A-Za-z0-9](?:[A-Za-z0-9._+\-/]*[A-Za-z0-9])?))"
+    r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=]))?",
     re.IGNORECASE,
 )
 
 
+def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
+    # One known extra field stated at the
+    # offset, with the value its kind
+    # states: a numeric field states a
+    # number, alone or with its unit, and a
+    # type, server or content-type field
+    # states a word value carrying a
+    # letter and no unit. A value of the
+    # other kind states no field.
+    field = _CLAUSE_EXTRA_FIELD.match(text, index)
+    if field is None:
+        return None
+    key = re.sub(r"[-_ ]", "_", field.group(1).lower())
+    value = field.group(2) or field.group(3) or field.group(4)
+    if key in _CLAUSE_NUMERIC_FIELDS:
+        if not re.fullmatch(r"\d+(?:\.\d+)?", value):
+            return None
+    elif field.group(5) or not any(char.isalpha() for char in value):
+        return None
+    return key, field.end()
+
+
 def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
-    # One or more known numeric extra fields,
+    # One or more known extra fields,
     # separated by a comma, a semicolon or
     # spacing, stated once each and nothing
     # else: a trailing separator, a repeated
@@ -1344,14 +1386,13 @@ def _clause_extra_fields(text: str, seen: set[str] | None = None) -> bool:
     index = 0
     seen = set(seen or ())
     while index < len(text):
-        field = _CLAUSE_EXTRA_FIELD.match(text, index)
+        field = _clause_extra_field_at(text, index)
         if field is None:
             return False
-        key = re.sub(r"[-_ ]", "_", field.group(1).lower())
+        key, index = field
         if key in seen:
             return False
         seen.add(key)
-        index = field.end()
         while index < len(text) and text[index] in _CLAUSE_SPACES:
             index += 1
         if index >= len(text):
@@ -1369,11 +1410,12 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
     # The count stated inside one clause,
     # itself wrapped however many pairs wrap
     # it, alone or beside its own reason
-    # phrase and known numeric extra fields:
-    # "200", "'200' OK" and
-    # "200 OK, size: 12" state the same
-    # count, while a phrase belonging to
-    # another count or other text beside
+    # phrase, itself possibly quoted, and
+    # known extra fields: "200", "'200' OK",
+    # "200 \"OK\"" and "200 OK, size: 12"
+    # state the same count, while a phrase
+    # belonging to another count, a
+    # mismatched quote or other text beside
     # the count states no clause.
     text = _unwrapped(token.strip())
     pairs = {
@@ -1407,7 +1449,18 @@ def _clause_status_value(token: str, seen: set[str] | None = None) -> str | None
         pattern = r"[\s-]+".join(
             re.escape(word).replace("'", "['\u2019]") for word in phrase.split()
         )
-        stated = re.match(pattern + r"(?=$|[\s,;])", rest, re.IGNORECASE)
+        stated = None
+        for opening, closing in (
+            ("", ""), ("'", "'"), ('"', '"'), ("`", "`"),
+            ("\u2018", "\u2019"), ("\u201c", "\u201d"), ("\u00ab", "\u00bb"),
+        ):
+            stated = re.match(
+                re.escape(opening) + pattern + re.escape(closing) + r"(?=$|[\s,;])",
+                rest,
+                re.IGNORECASE,
+            )
+            if stated is not None:
+                break
         if stated is None:
             continue
         remainder = rest[stated.end():].strip()
