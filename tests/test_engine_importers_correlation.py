@@ -6100,6 +6100,161 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_backslash_separated_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # items separated by a backslash,
+        # before or after the status or
+        # before the bracketed clause,
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling
+        # too, while the same items
+        # separated by a star were kept
+        # at medium. A backslash separates
+        # the items the same way, in the
+        # named and auto spellings alike.
+        for line in (
+            r"/admin (status: 200 \ size: 12)",
+            r"/admin (size: 12 \ status: 200)",
+            r"/admin (status: 200\size: 12)",
+            r"/admin (OK \ status: 200)",
+            r"/admin (status: 200 \ 'OK')",
+            r"/admin (status: 200 \ size: 12 \ type: html)",
+            r"/admin (status: 200, size: 12 \ type: html)",
+            r"/admin [status: 200 \ size: 12]",
+            r"/admin (status: 200 OK \ size: 12)",
+            r"/admin (status: OK \ size: 12)",
+            r"/admin (size: 12 \ OK \ status: 200)",
+            r"/admin (status: 200, 'OK' \ size: 12)",
+            r"/admin size: 12 \ (status: 200)",
+            r"/admin OK \ (status: 200)",
+            r"/admin size: 12 \ type: html (status: 200)",
+            r"/admin (size: 12) \ (status: 200)",
+            r"/admin ([size: 12] \ status: 200)",
+            r"/admin (status: 200 \ [size: 12])",
+            r"/admin (status: 200, [size: 12 \ type: html])",
+            r"/admin (size: 12\type: html \ status: 200)",
+            r"/admin (status: 200 \ size: 12\type: html)",
+            r"/admin (status: size: 12 \ 200)",
+            r"/admin (status: size: 12\200)",
+            "/admin (status: 200 \uff3c size: 12)",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output(r"/admin (status: 403 \ size: 12)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output(r"/admin (status: 302 \ location: /x?a=1+b=2)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 302", "info"))
+        # A doubled, leading or trailing
+        # backslash, an unknown, repeated
+        # or non-numeric item beside one,
+        # a phrase belonging to another
+        # count or an unquoted phrase
+        # after a backslash beside its
+        # count states no clause, and
+        # garbage, commented-out and
+        # log-buried spellings still
+        # invent nothing.
+        for text in (
+            "",
+            "garbage",
+            r"# /admin (status: 200 \ size: 12)",
+            r"log line /admin (status: 200 \ size: 12)",
+            r"/admin (status: 200 \\ size: 12)",
+            r"/admin (status: 200 \)",
+            r"/admin (\ status: 200)",
+            r"/admin (status: 200 \ foo: 1)",
+            r"/admin (status: 200 \ size: 12 \ size: 13)",
+            r"/admin (size: 12 \\ status: 200)",
+            r"/admin (OK \\ status: 200)",
+            r"/admin size: 12 \\ (status: 200)",
+            r"/admin size: 12 \ ",
+            r"/admin \ (status: 200)",
+            r"/admin (status: 200 \ OK)",
+            r"/admin (status: 200\OK)",
+            r"/admin (status: 200 \ 'Forbidden')",
+            r"/admin (status: 200 OK \\ size: 12)",
+            r"/admin (Forbidden \ status: 200)",
+            r"/admin (status: 200 \ size: unknown)",
+            r"/admin (status: 20 \ size: 12)",
+            r"/admin (location: /x\y, status: 200)",
+            r"/admin (status: 200, type: html\css)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_backslash_status_key_separator_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating its
+        # count after a backslash beside
+        # the status key matched no
+        # clause and the row dropped
+        # whole, routed away from
+        # gobuster in the auto spelling
+        # too, while the same count after
+        # a star, or items separated by a
+        # backslash, were kept at medium.
+        # A backslash separates the key
+        # from its count the same way, in
+        # the named and auto spellings
+        # alike.
+        for line in (
+            r"/admin (status\200)",
+            r"/admin (status \ 200)",
+            r"/admin (status\ 200)",
+            r"/admin (status \200)",
+            r"/admin (status-code\200)",
+            r"/admin (size: 12, status\200)",
+            r"/admin (OK \ status\200)",
+            r"/admin size: 12 \ (status\200)",
+            r"/admin (status \ 200, size: 12)",
+            r"/admin (status \ OK)",
+            r"/admin ('status' \ 200)",
+            r"/admin ([status] \ 200)",
+            "/admin (status\uff3c200)",
+            r"/admin [status\200]",
+            r"/admin (size: 12\status\200)",
+            r"/admin (status\size: 12, 200)",
+        ):
+            for tool in ("gobuster", "auto"):
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, line),
+                )
+        kept = import_output(r"/admin (status\403)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        kept = import_output(r"/admin (status \ Forbidden)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A doubled backslash after the
+        # key, no count or an unknown
+        # word after one, an unknown key
+        # or a count of the wrong length
+        # states no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            r"# /admin (status\200)",
+            r"log line /admin (status\200)",
+            r"/admin (status\\200)",
+            r"/admin (status \ \ 200)",
+            r"/admin (status \)",
+            r"/admin (\200)",
+            r"/admin (foo\200)",
+            r"/admin (status\20)",
+            r"/admin (status\2000)",
+            r"/admin (status \ foo)",
+            r"/admin (size: 12, status\\200)",
+            r"/admin (status\200, size: unknown)",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied
