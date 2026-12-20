@@ -15093,3 +15093,118 @@ was stated after a double quote
 or a percent beside the status
 key, never decides whether the
 finding exists.
+
+## 2026-12-20 — Single-quote gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a single quote,
+or its count after a single quote
+beside the status key, matched no
+clause, so the row dropped whole and
+routed away from gobuster in the
+auto spelling too, while the same
+items separated by a percent and
+the same count after a percent
+beside the key were kept at
+medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a single
+  quote, or its count after a
+  single quote beside the status
+  key.
+- Corrected: a single quote
+  separates clause items, and the
+  status key or a key variant of it
+  from its count or reason phrase,
+  wherever a percent or another
+  stated separator does, in the
+  named and auto spellings alike,
+  while a single quote inside an
+  address value states part of that
+  value as written, one opening or
+  closing a single-quoted group,
+  phrase or count still opens or
+  closes it, garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing single quote, a doubled
+  single quote after the key, an
+  unknown, repeated or non-numeric
+  item beside one, a phrase
+  belonging to another count, an
+  unquoted phrase after one beside
+  its count, address punctuation in
+  a word value, no count or an
+  unknown word after the key, an
+  unknown key or a count of the
+  wrong length states no clause.
+  Pinned by
+  `test_single_quote_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a single quote
+or a percent, or a copied count
+was stated after a single quote or
+a percent beside the status key,
+never decides whether the finding
+exists.
+
+## 2026-12-20 — Bracket, brace and paren opener gobuster clause dropped
+
+A gobuster row stating its clause
+items separated by a bracket,
+brace or paren opener, or its
+count after one beside the status
+key, matched no clause, so the row
+dropped whole and routed away from
+gobuster in the auto spelling too,
+while the same items separated by
+a percent and the same count after
+a percent beside the key were kept
+at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating its clause
+  items separated by a bracket,
+  brace or paren opener, or its
+  count after one beside the status
+  key.
+- Corrected: a bracket, brace or
+  paren opener separates clause
+  items, and the status key or a
+  key variant of it from its count
+  or reason phrase, wherever a
+  percent or another stated
+  separator does, in the named and
+  auto spellings alike, while one
+  inside an address value states
+  part of that value as written,
+  one opening a bracketed group,
+  phrase or count still opens it,
+  garbage, empty, commented-out and
+  log-buried spellings still invent
+  nothing, and a doubled, leading
+  or trailing opener, a doubled
+  opener after the key, an unknown,
+  repeated or non-numeric item
+  beside one, a phrase belonging to
+  another count, an unquoted phrase
+  after one beside its count,
+  address punctuation in a word
+  value, no count or an unknown
+  word after the key, an unknown
+  key or a count of the wrong
+  length states no clause. Pinned
+  by
+  `test_bracket_brace_paren_gobuster_clause_keeps_findings`.
+
+Rule: whether copied clause items
+were separated by a bracket, brace
+or paren opener or a percent, or a
+copied count was stated after an
+opener or a percent beside the
+status key, never decides whether
+the finding exists.
