@@ -1111,7 +1111,15 @@ def parse_ffuf_json(text: str) -> list[Finding]:
 # phrase, a tripled greater-than, a
 # doubled at-sign or a count of the
 # wrong length after one states no
-# clause. A circled
+# clause. A known extra field stated
+# after a tilde separator, and a
+# charset, location or redirect extra
+# field stated on either side of the
+# status, states the same clause the
+# same way, while a doubled tilde, an
+# unknown or repeated such field, or
+# an empty or purely numeric value
+# for one states no clause. A circled
 # digit in the path before the clause is
 # never respelled.
 _CLAUSE_PAIRS = {
@@ -1367,12 +1375,12 @@ _CLAUSE_NUMERIC_FIELDS = {
 }
 _CLAUSE_EXTRA_FIELD = re.compile(
     r"(content[-_ ]length|content[-_ ]type|size|length|words|lines|chars"
-    r"|bytes|type|server)"
-    r"\s*(?::=|::|[:=]|\s)\s*"
-    r"(?:'([A-Za-z0-9][A-Za-z0-9 .+\-/]*[A-Za-z0-9]|[A-Za-z0-9])'"
-    r"|\"([A-Za-z0-9][A-Za-z0-9 .+\-/]*[A-Za-z0-9]|[A-Za-z0-9])\""
-    r"|([A-Za-z0-9](?:[A-Za-z0-9._+\-/]*[A-Za-z0-9])?))"
-    r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=]))?",
+    r"|bytes|type|server|charset|location|redirect)"
+    r"\s*(?::=|::|[:=~]|\s)\s*"
+    r"(?:'([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#~]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
+    r"|\"([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#~]*[A-Za-z0-9/]|[/A-Za-z0-9])\""
+    r"|([/A-Za-z0-9](?:[A-Za-z0-9._+\-/:?=&%#]*[A-Za-z0-9/])?))"
+    r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=~]))?",
     re.IGNORECASE,
 )
 
@@ -1382,10 +1390,14 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
     # offset, with the value its kind
     # states: a numeric field states a
     # number, alone or with its unit, and a
-    # type, server or content-type field
-    # states a word value carrying a
-    # letter and no unit. A value of the
-    # other kind states no field.
+    # type, server, content-type or charset
+    # field states a word value carrying a
+    # letter and no unit, while a location
+    # or redirect field states a path or
+    # address value carrying a letter. A
+    # value of the other kind states no
+    # field, and address punctuation in a
+    # word value states no field either.
     field = _CLAUSE_EXTRA_FIELD.match(text, index)
     if field is None:
         return None
@@ -1395,6 +1407,10 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
         if not re.fullmatch(r"\d+(?:\.\d+)?", value):
             return None
     elif field.group(5) or not any(char.isalpha() for char in value):
+        return None
+    elif key not in ("location", "redirect") and (
+        value.startswith("/") or any(char in ":?=&%#~" for char in value)
+    ):
         return None
     return key, field.end()
 

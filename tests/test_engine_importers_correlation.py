@@ -4978,6 +4978,129 @@ class ImporterTests(unittest.TestCase):
         ):
             self.assertEqual(import_output(text, "gobuster"), [], repr(text))
 
+    def test_tilde_extra_field_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a known
+        # extra field after a tilde separator
+        # matched no clause and the row
+        # dropped whole, routed away from
+        # gobuster in the auto spelling too,
+        # while the same field after a colon
+        # was kept at medium. The tilde
+        # states the same field, in the named
+        # and auto spellings alike.
+        for clause in (
+            "(status: 200, size~12)",
+            "(status: 200, size ~ 12)",
+            "(size~12, status: 200)",
+            "(status: 200, type~html)",
+            "(type ~ html, status: 200)",
+            "(status: 200 OK, size~12)",
+            "[status: 200, size~12]",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        kept = import_output("/admin (status: 403, size~12)", "gobuster")
+        self.assertEqual((kept[0].title, kept[0].severity), ("Discovered path returned HTTP 403", "info"))
+        # A doubled tilde, a tilde beside
+        # another separator, a value of the
+        # wrong kind for its field, a repeated
+        # field or a count of the wrong length
+        # states no clause, and garbage,
+        # commented-out and log-buried
+        # spellings still invent nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200, size~12)",
+            "log line /admin (size~12, status: 200)",
+            "/admin (status: 200, size~~12)",
+            "/admin (status: 200, size~=12)",
+            "/admin (status: 200, size~unknown)",
+            "/admin (status: 200, type~123)",
+            "/admin (status: 200, size~12, size: 13)",
+            "/admin (status: 20, size~12)",
+            "/admin size~12, status: 200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
+    def test_charset_location_redirect_extra_field_gobuster_clause_keeps_findings(self):
+        # A gobuster clause stating a charset,
+        # location or redirect extra field, on
+        # either side of the status, matched
+        # no clause and the row dropped whole,
+        # routed away from gobuster in the
+        # auto spelling too, while a type or
+        # size field beside the count was kept
+        # at medium. The field states the same
+        # clause, in the named and auto
+        # spellings alike.
+        for clause in (
+            "(status: 200, charset: utf-8)",
+            "(charset: utf-8, status: 200)",
+            "(status=200, charset=utf-8)",
+            "(status: 200 OK, charset: iso-8859-1, size: 12)",
+            "[charset: utf-8, status: 200]",
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 200", "medium", "/admin status=200", ["gobuster"])],
+                    (tool, clause),
+                )
+        for clause in (
+            "(status: 301, location: /login)",
+            "(location: /login, status: 301)",
+            "(status: 301, redirect: /login)",
+            "(redirect: https://example.com/login, status: 301)",
+            '(status: 301, location: "/login?next=/home")',
+        ):
+            for tool in ("gobuster", "auto"):
+                line = f"/admin {clause}"
+                findings = import_output(line, tool) if tool != "auto" else import_output(line)
+                self.assertEqual(
+                    [(f.title, f.severity, f.evidence, f.sources) for f in findings],
+                    [("Discovered path returned HTTP 301", "info", "/admin status=301", ["gobuster"])],
+                    (tool, clause),
+                )
+        # An unknown or repeated field, an
+        # empty or purely numeric value, a
+        # unit after a word value, address
+        # punctuation in a word value, a
+        # trailing separator or a count of the
+        # wrong length states no clause, and
+        # garbage, commented-out and
+        # log-buried spellings still invent
+        # nothing.
+        for text in (
+            "",
+            "garbage",
+            "# /admin (status: 200, charset: utf-8)",
+            "log line /admin (charset: utf-8, status: 200)",
+            "/admin (status: 200, foo: bar)",
+            "/admin (status: 200, charset: )",
+            "/admin (status: 200, charset: 123)",
+            "/admin (charset: 123, status: 200)",
+            "/admin (status: 301, location: 123)",
+            "/admin (status: 301, location: /123)",
+            "/admin (status: 301, location: /login, location: /home)",
+            "/admin (status: 200, type: /html)",
+            "/admin (status: 200, type: html?x=1)",
+            "/admin (status: 200, charset: utf-8 bytes)",
+            "/admin (status: 200, charset: utf-8,)",
+            "/admin (status: 20, charset: utf-8)",
+            "/admin (charset: utf-8)",
+            "/admin charset: utf-8, status: 200",
+        ):
+            self.assertEqual(import_output(text, "gobuster"), [], repr(text))
+
     def test_importers_tolerate_oversized_json_numbers(self):
         # A JSON number too long to convert raises a
         # plain ValueError from the parser: supplied

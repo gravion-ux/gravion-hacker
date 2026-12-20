@@ -13775,3 +13775,68 @@ medium.
 Rule: which separator a copied status
 was stated after never decides
 whether the finding exists.
+## 2026-12-20 — Tilde extra-field gobuster separator dropped
+
+A gobuster extra field stated after a
+tilde separator matched no clause, so
+the row dropped whole and routed away
+from gobuster in the auto spelling too,
+while the same field after a colon was
+kept at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a tilde
+  extra-field separator.
+- Corrected: a tilde separator states
+  the same extra field, spaced or
+  joined to the key and value, on
+  either side of the status, in the
+  named and auto spellings alike,
+  while garbage, empty, commented-out
+  and log-buried spellings still invent
+  nothing, and a doubled tilde, a
+  tilde beside another separator, a
+  value of the wrong kind for its
+  field, a repeated field or a count
+  of the wrong length states no
+  clause. Pinned by
+  `test_tilde_extra_field_gobuster_clause_keeps_findings`.
+
+Rule: which separator a copied extra
+field was stated after never decides
+whether the finding exists.
+
+## 2026-12-20 — Charset, location and redirect gobuster fields dropped
+
+A gobuster clause stating a charset,
+location or redirect extra field
+matched no clause, so the row dropped
+whole and routed away from gobuster in
+the auto spelling too, while a type or
+size field beside the count was kept
+at medium.
+
+- Rejected: zero findings for a
+  gobuster row stating a charset,
+  location or redirect extra field.
+- Corrected: a charset field stating
+  a word value, and a location or
+  redirect field stating a path or
+  address value, state the same
+  clause on either side of the
+  status, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and log-buried
+  spellings still invent nothing, and
+  an unknown or repeated field, an
+  empty or purely numeric value, a
+  unit after a word value, address
+  punctuation in a word value, a
+  trailing separator or a count of
+  the wrong length states no clause.
+  Pinned by
+  `test_charset_location_redirect_extra_field_gobuster_clause_keeps_findings`.
+
+Rule: which known extra field a copied
+clause states beside its status never
+decides whether the finding exists.
