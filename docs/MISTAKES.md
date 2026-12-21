@@ -3,6 +3,90 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-21 — Square-with-upper-right-to-lower-left-fill gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a square with upper right to lower left fill, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a square with upper right to lower left fill
+  item or status-key separator
+  clause.
+- Corrected: the square with upper right to lower left fill spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  square with upper right to lower left fill-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_square_with_upper_right_to_lower_left_fill_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+## 2026-12-21 — Square-with-diagonal-crosshatch-fill gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a square with diagonal crosshatch fill, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a square with diagonal crosshatch fill
+  item or status-key separator
+  clause.
+- Corrected: the square with diagonal crosshatch fill spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  square with diagonal crosshatch fill-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_square_with_diagonal_crosshatch_fill_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
 ## 2026-12-21 — Black-left-pointing-triangle gobuster clause dropped
 
 A gobuster status stated with its
