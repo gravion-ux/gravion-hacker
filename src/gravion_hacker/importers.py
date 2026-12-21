@@ -188,6 +188,7 @@ def _unwrapped(text: str) -> str:
         "\u2022": "\u2022", "\u25a1": "\u25a1", "\u2027": "\u2027", "\u2043": "\u2043",
         "\u25aa": "\u25aa", "\u25ab": "\u25ab",
         "\u25c6": "\u25c6", "\u25e6": "\u25e6",
+        "\u2605": "\u2605", "\u25a0": "\u25a0",
         "\u201a": "\u2018", "\u201e": "\u201c",
     }
     cleaned = text.strip()
@@ -1512,6 +1513,7 @@ _CLAUSE_PAIRS = {
     "\u2022": "\u2022", "\u25a1": "\u25a1", "\u2027": "\u2027", "\u2043": "\u2043",
     "\u25aa": "\u25aa", "\u25ab": "\u25ab",
     "\u25c6": "\u25c6", "\u25e6": "\u25e6",
+    "\u2605": "\u2605", "\u25a0": "\u25a0",
     "\u201a": "\u2018", "\u201e": "\u201c",
     "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1c": ">",
 }
@@ -1526,6 +1528,7 @@ _CLAUSE_CLOSERS = {
     "\u2022": "\u2022", "\u25a1": "\u25a1", "\u2027": "\u2027", "\u2043": "\u2043",
     "\u25aa": "\u25aa", "\u25ab": "\u25ab",
     "\u25c6": "\u25c6", "\u25e6": "\u25e6",
+    "\u2605": "\u2605", "\u25a0": "\u25a0",
     "\u2018": "\u2018", "\u201c": "\u201c",
     "\uff07": "'", "\uff02": '"', "\uff40": "`", "\uff1e": ">",
 }
@@ -1533,7 +1536,7 @@ _CLAUSE_WORD = re.compile(
     r"[^\s:\uff1a=\uff1d()\[\]{}<>'\"`"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
     r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
     r"\uff07\uff02\uff40\uff1c\uff1e\uff08\uff09\uff3b\uff3d\uff5b\uff5d]+"
 )
 _CLAUSE_LIMIT = 160
@@ -1559,7 +1562,7 @@ _CLAUSE_SPACES = " \t\v\f" + "".join(
 _QUOTE_CHARS = (
     "\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
     "\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-    "\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+    "\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
 )
 _ITEM_SEPARATORS = ",;|&+*\\#/^~@_.%$:!?=-<>`\"'([{]}" + _QUOTE_CHARS
 
@@ -1656,7 +1659,7 @@ def _doubled_item_separator(
         return False
     if text[pos] not in (
         "`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016"
-        "\u300c\u300e\u3018\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+        "\u300c\u300e\u3018\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
     ):
         return True
     if _clause_prefix_item_at(text, pos, seen, reason) is not None:
@@ -1720,7 +1723,7 @@ def _clause_group_items(
         if pos < len(text) and text[pos] == closer:
             if closer in (
                 "`\"'\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017"
-                "\u300d\u300f\u3019\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2018\u201c]}"
+                "\u300d\u300f\u3019\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u2018\u201c]}"
             ):
                 nxt = pos + 1
                 while nxt < len(text) and text[nxt] in _CLAUSE_SPACES:
@@ -1757,7 +1760,7 @@ def _clause_group_items(
                     and text[pos] not in (
                         "`\"'\u2019\u201d\u00bb\u203a\u3009\u300b"
                         "\u3011\u3015\u3017\u300d\u300f\u3019\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043"
-                        "\u25aa\u25ab\u25c6\u25e6\u2018\u201c]}"
+                        "\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u2018\u201c]}"
                     )
                 )
             ):
@@ -2018,16 +2021,16 @@ _CLAUSE_EXTRA_FIELD = re.compile(
     r"(?:'([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>`\"([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
     r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
+    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e]*[A-Za-z0-9/]|[/A-Za-z0-9])'"
     r"|\"([/A-Za-z0-9][A-Za-z0-9 .+\-/:?=&%#$!~<>`'([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b"
     r"\u3010\u3011\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e]"
+    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e]"
     r"*[A-Za-z0-9/]|[/A-Za-z0-9])\""
     r"|([/A-Za-z0-9](?:[A-Za-z0-9._+\-/:?=&%#$!<>`\"'([{\]}"
     r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
     r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e]*[A-Za-z0-9/])?))"
+    r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e]*[A-Za-z0-9/])?))"
     r"(?:\s*(bytes?|kb|mb|gb|b)(?![A-Za-z0-9])(?!\s*[:=~]))?",
     re.IGNORECASE,
 )
@@ -2103,7 +2106,7 @@ def _clause_extra_field_at(text: str, index: int) -> tuple[str, int] | None:
                         r"\d{3}(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"\`"
                         + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
                         r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-                        r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e])",
+                        r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e])",
                         tail,
                     )
                 )
@@ -2213,6 +2216,7 @@ _REASON_PHRASE_PAIRS = (
     ("\u2022", "\u2022"), ("\u25a1", "\u25a1"), ("\u2027", "\u2027"), ("\u2043", "\u2043"),
     ("\u25aa", "\u25aa"), ("\u25ab", "\u25ab"),
     ("\u25c6", "\u25c6"), ("\u25e6", "\u25e6"),
+    ("\u2605", "\u2605"), ("\u25a0", "\u25a0"),
     ("\u201a", "\u2018"), ("\u201e", "\u201c"),
 )
 # Compiled reason-phrase patterns, kept
@@ -2237,7 +2241,7 @@ def _reason_phrase_re(phrase: str, opening: str, closing: str) -> re.Pattern:
             + r"(?=$|[\s,;|&+*#/^~@_.%$:!?=\-<>\)\]}>'\"`"
             + r"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a\u3008\u3009\u300a\u300b\u3010\u3011"
             r"\u3014\u3015\u3016\u3017\u300c\u300d\u300e\u300f\u3018\u3019"
-            r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e])",
+            r"\uff62\uff63\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e])",
             re.IGNORECASE,
         )
         _REASON_PHRASE_RES[key] = compiled
@@ -2390,6 +2394,7 @@ def _clause_status_value(
     "\u2022": "\u2022", "\u25a1": "\u25a1", "\u2027": "\u2027", "\u2043": "\u2043",
     "\u25aa": "\u25aa", "\u25ab": "\u25ab",
     "\u25c6": "\u25c6", "\u25e6": "\u25e6",
+    "\u2605": "\u2605", "\u25a0": "\u25a0",
     "\u201a": "\u2018", "\u201e": "\u201c",
     }
     closers: list[str] = []
@@ -2443,7 +2448,7 @@ def _clause_status_value(
         return digits
     if rest[0] in (
         "<`\"'([{\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018"
-        "\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+        "\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
     ) and _clause_suffix_fields(
         rest, seen, reason_before, digits
     ):
@@ -2621,7 +2626,7 @@ def _status_clause_tail(
                     in (
                         "([{<`\"'\uff08\uff3b\uff5b\u2018\u201c\u00ab\u2039"
                         "\u3008\u300a\u3010\u3014\u3016\u300c\u300e\u3018\uff62\u2032\u00b7\u2022\u25a1"
-                        "\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+                        "\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
                     )
                     or (
                         text[following] not in _ITEM_SEPARATORS
@@ -2729,7 +2734,7 @@ def _status_clause_tail(
                 continue
         if closer is not None and closer in (
             "]}\u2019\u201d\u00bb\u203a\u3009\u300b\u3011\u3015\u3017\u300d\u300f\u3019\uff63"
-            "\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2018\u201c"
+            "\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u2018\u201c"
         ) and not (
             (nested and nested[-1] == closer)
             or (not nested and expected and closer == expected[0])
@@ -2898,7 +2903,7 @@ def _plain_status_clause(text: str) -> str:
                 text[index] in _CLAUSE_PAIRS
                 or stated[:1] in (
                     "'\"`\u2018\u201c\u00ab\u2039\u3008\u300a\u3010\u3014\u3016"
-                    "\u300c\u300e\u3018\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e"
+                    "\u300c\u300e\u3018\uff62\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e"
                 )
                 or stated.startswith(_PREFIX_STARTERS)
             ):
@@ -2948,18 +2953,18 @@ def parse_gobuster_text(text: str) -> list[Finding]:
         r"\r(?=[ \t]*/[^\s\r\n]*[ \t]+"
         r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\u2039\u3008\u300a\u3010"
         r"\u3014\u3016\u300c\u300e\u3018\uff62"
-        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])"
+        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])"
         r"|(?<![^\W_])\r(?=[ \t]*[^\s\r\n]+[ \t]+"
         r"[(\uff08\[{<`'\"\u2018\u201c\u00ab\u2039\u3008\u300a\u3010"
         r"\u3014\u3016\u300c\u300e\u3018\uff62"
-        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])",
+        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u201a\u201e\uff3b\uff5b\uff1c\uff02\uff07\uff40])",
         "\n",
         text,
     )
     text = re.sub(
         r"(?<=[)\]}>'\"`\u2019\u201d\u00bb\u203a\u3009\u300b\u3011"
         r"\u3015\u3017\u300d\u300f\u3019\uff63"
-        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2018\u201c\uff09\uff3d\uff5d\uff1e\uff02\uff07\uff40])"
+        r"\u2032\u00b7\u2022\u25a1\u2027\u2043\u25aa\u25ab\u25c6\u25e6\u2605\u25a0\u2018\u201c\uff09\uff3d\uff5d\uff1e\uff02\uff07\uff40])"
         r"[\u0085\u2028\u2029\t\v\f\r\x1c-\x1e]",
         "\n",
         text,
