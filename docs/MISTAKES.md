@@ -3,6 +3,90 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-21 — White-up-pointing-small-triangle gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a white up-pointing small triangle, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a white up-pointing small triangle
+  item or status-key separator
+  clause.
+- Corrected: the white up-pointing small triangle spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  white up-pointing small triangle-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_white_up_pointing_small_triangle_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+## 2026-12-21 — White-right-pointing-triangle gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a white right-pointing triangle, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a white right-pointing triangle
+  item or status-key separator
+  clause.
+- Corrected: the white right-pointing triangle spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  white right-pointing triangle-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_white_right_pointing_triangle_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
 ## 2026-12-21 — White-parallelogram gobuster clause dropped
 
 A gobuster status stated with its
