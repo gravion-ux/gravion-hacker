@@ -448,65 +448,65 @@ def main(argv: list[str] | None = None) -> int:
             problems = config.validate()
             print(json.dumps({"config": config.redacted(), "problems": problems}, indent=2))
             return 2 if problems else 0
-    if args.ai_command == "models":
+        if args.ai_command == "models":
+            try:
+                status = local_model_status(store=args.store, slot=args.slot)
+            except (ValueError, RuntimeError) as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            if args.action != "list":
+                keep = "files" if args.action == "verify" else "reasons"
+                for entry in status["slots"]:
+                    for key in ("files", "reasons"):
+                        if key != keep:
+                            entry.pop(key, None)
+            print(json.dumps(status, indent=2))
+            return 0
         try:
-            status = local_model_status(store=args.store, slot=args.slot)
-        except (ValueError, RuntimeError) as exc:
-            print(str(exc), file=sys.stderr)
+            data = json.loads(_read(args.file))
+        except OSError as exc:
+            print(f"ai: {exc}", file=sys.stderr)
             return 2
-        if args.action != "list":
-            keep = "files" if args.action == "verify" else "reasons"
-            for entry in status["slots"]:
-                for key in ("files", "reasons"):
-                    if key != keep:
-                        entry.pop(key, None)
-        print(json.dumps(status, indent=2))
-        return 0
-    try:
-        data = json.loads(_read(args.file))
-    except OSError as exc:
-        print(f"ai: {exc}", file=sys.stderr)
-        return 2
-    except ValueError:
-        print("ai: report is not valid JSON", file=sys.stderr)
-        return 2
-    if not isinstance(data, dict):
-        print("ai: report must be a JSON object", file=sys.stderr)
-        return 2
-    rows = data.get("findings", [])
-    if rows is None:
-        rows = []
-    if not isinstance(rows, list):
-        print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
-        return 2
-    # A non-object row was silently filtered out, so a
-    # report of two findings loaded as one with exit 0
-    # and nothing said. A row the loader cannot read
-    # is rejected by position, like every other bad
-    # shape above, never dropped quietly.
-    for index, row in enumerate(rows):
-        if not isinstance(row, dict):
-            print(f"ai: findings[{index}] must be an object, got {row!r}", file=sys.stderr)
+        except ValueError:
+            print("ai: report is not valid JSON", file=sys.stderr)
             return 2
-    try:
-        findings = [
-            Finding(
-                module=_row_text(row, "module", "report"),
-                title=_row_text(row, "title", "Finding"),
-                severity=_row_severity(row),
-                evidence=_row_text(row, "evidence", ""),
-                remediation=_row_text(row, "remediation", ""),
-                score=_row_number(row, "score", 0.0),
-                confidence=_row_number(row, "confidence", 0.6),
-                # Finding normalizes a bare string to one source;
-                # list() here would explode it into characters.
-                sources=row.get("sources", []),
-            )
-            for row in rows
-        ]
-    except ValueError as exc:
-        print(f"ai: {exc}", file=sys.stderr)
-        return 2
+        if not isinstance(data, dict):
+            print("ai: report must be a JSON object", file=sys.stderr)
+            return 2
+        rows = data.get("findings", [])
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list):
+            print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
+            return 2
+        # A non-object row was silently filtered out, so a
+        # report of two findings loaded as one with exit 0
+        # and nothing said. A row the loader cannot read
+        # is rejected by position, like every other bad
+        # shape above, never dropped quietly.
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                print(f"ai: findings[{index}] must be an object, got {row!r}", file=sys.stderr)
+                return 2
+        try:
+            findings = [
+                Finding(
+                    module=_row_text(row, "module", "report"),
+                    title=_row_text(row, "title", "Finding"),
+                    severity=_row_severity(row),
+                    evidence=_row_text(row, "evidence", ""),
+                    remediation=_row_text(row, "remediation", ""),
+                    score=_row_number(row, "score", 0.0),
+                    confidence=_row_number(row, "confidence", 0.6),
+                    # Finding normalizes a bare string to one source;
+                    # list() here would explode it into characters.
+                    sources=row.get("sources", []),
+                )
+                for row in rows
+            ]
+        except ValueError as exc:
+            print(f"ai: {exc}", file=sys.stderr)
+            return 2
         if args.ai_command == "explain":
             print(explain_findings(findings))
             print("\nNext authorized checks:")
