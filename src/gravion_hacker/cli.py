@@ -10,7 +10,15 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .ai_assistant import ByoAiConfig, build_byo_prompt, draft_report_section, explain_findings, next_authorized_checks
+from .ai_assistant import (
+    ByoAiConfig,
+    build_byo_prompt,
+    draft_report_section,
+    explain_findings,
+    explain_findings_with_local_model,
+    local_model_status,
+    next_authorized_checks,
+)
 from .authz import authz_test_plan, evaluate_authz_observations
 from .bounty import DEDUPE_CHECKLIST, SCOPE_CHECKLIST, SEVEN_QUESTION_GATE
 from .cache import AnalysisCache
@@ -152,6 +160,24 @@ def _require_import_authorization(args: argparse.Namespace) -> int | None:
     return None
 
 
+def _findings_from_report(data: dict) -> list[Finding]:
+    """Read the findings of a Gravion Hacker JSON report."""
+    return [
+        Finding(
+            module=str(row.get("module", "report")),
+            title=str(row.get("title", "Finding")),
+            severity=str(row.get("severity", "info")),
+            evidence=str(row.get("evidence", "")),
+            remediation=str(row.get("remediation", "")),
+            score=float(row.get("score", 0.0) or 0.0),
+            confidence=float(row.get("confidence", 0.6) or 0.6),
+            sources=list(row.get("sources", [])),
+        )
+        for row in data.get("findings", [])
+        if isinstance(row, dict)
+    ]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gravion-hacker",
@@ -210,6 +236,15 @@ def build_parser() -> argparse.ArgumentParser:
     ai_prompt = ai_sub.add_parser("prompt", help="Build a BYO prompt from local findings (no key included)")
     ai_prompt.add_argument("--file", required=True, help="JSON report file")
     ai_prompt.add_argument("--question", default="Explain these findings and suggest next authorized checks.")
+    ai_local = ai_sub.add_parser("local", help="Explain findings with a locally served model")
+    ai_local.add_argument("--file", required=True, help="JSON report file")
+    ai_local.add_argument("--slot", required=True, help="Slot name in the local model store")
+    ai_local.add_argument("--store", help="Path to the local model store (default: GRAVION_MODEL_STORE)")
+    ai_local.add_argument("--question", default="Explain these findings and suggest next authorized checks.")
+    ai_models = ai_sub.add_parser("models", help="Show the local model store status")
+    ai_models.add_argument("--action", choices=("list", "verify", "capacity"), default="list")
+    ai_models.add_argument("--store", help="Path to the local model store (default: GRAVION_MODEL_STORE)")
+    ai_models.add_argument("--slot", help="Report only this slot")
     ai_sub.add_parser(
         "config-check", help="Validate GRAVION_AI_ENDPOINT/GRAVION_AI_MODEL/GRAVION_AI_KEY without printing the key"
     )
@@ -413,58 +448,65 @@ def main(argv: list[str] | None = None) -> int:
             problems = config.validate()
             print(json.dumps({"config": config.redacted(), "problems": problems}, indent=2))
             return 2 if problems else 0
-        # The parse sat outside the try, so malformed
-        # JSON, a list/scalar top level and findings
-        # null each crashed with a bare traceback, while
-        # findings as a string or object silently loaded
-        # as zero findings. Every bad shape is now a
-        # named error with exit 2; findings null/missing
-        # is the empty default, like other null fields.
+    if args.ai_command == "models":
         try:
-            data = json.loads(_read(args.file))
-        except OSError as exc:
-            print(f"ai: {exc}", file=sys.stderr)
+            status = local_model_status(store=args.store, slot=args.slot)
+        except (ValueError, RuntimeError) as exc:
+            print(str(exc), file=sys.stderr)
             return 2
-        except ValueError:
-            print("ai: report is not valid JSON", file=sys.stderr)
+        if args.action != "list":
+            keep = "files" if args.action == "verify" else "reasons"
+            for entry in status["slots"]:
+                for key in ("files", "reasons"):
+                    if key != keep:
+                        entry.pop(key, None)
+        print(json.dumps(status, indent=2))
+        return 0
+    try:
+        data = json.loads(_read(args.file))
+    except OSError as exc:
+        print(f"ai: {exc}", file=sys.stderr)
+        return 2
+    except ValueError:
+        print("ai: report is not valid JSON", file=sys.stderr)
+        return 2
+    if not isinstance(data, dict):
+        print("ai: report must be a JSON object", file=sys.stderr)
+        return 2
+    rows = data.get("findings", [])
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
+        return 2
+    # A non-object row was silently filtered out, so a
+    # report of two findings loaded as one with exit 0
+    # and nothing said. A row the loader cannot read
+    # is rejected by position, like every other bad
+    # shape above, never dropped quietly.
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            print(f"ai: findings[{index}] must be an object, got {row!r}", file=sys.stderr)
             return 2
-        if not isinstance(data, dict):
-            print("ai: report must be a JSON object", file=sys.stderr)
-            return 2
-        rows = data.get("findings", [])
-        if rows is None:
-            rows = []
-        if not isinstance(rows, list):
-            print(f"ai: findings must be a list, got {rows!r}", file=sys.stderr)
-            return 2
-        # A non-object row was silently filtered out, so a
-        # report of two findings loaded as one with exit 0
-        # and nothing said. A row the loader cannot read
-        # is rejected by position, like every other bad
-        # shape above, never dropped quietly.
-        for index, row in enumerate(rows):
-            if not isinstance(row, dict):
-                print(f"ai: findings[{index}] must be an object, got {row!r}", file=sys.stderr)
-                return 2
-        try:
-            findings = [
-                Finding(
-                    module=_row_text(row, "module", "report"),
-                    title=_row_text(row, "title", "Finding"),
-                    severity=_row_severity(row),
-                    evidence=_row_text(row, "evidence", ""),
-                    remediation=_row_text(row, "remediation", ""),
-                    score=_row_number(row, "score", 0.0),
-                    confidence=_row_number(row, "confidence", 0.6),
-                    # Finding normalizes a bare string to one source;
-                    # list() here would explode it into characters.
-                    sources=row.get("sources", []),
-                )
-                for row in rows
-            ]
-        except ValueError as exc:
-            print(f"ai: {exc}", file=sys.stderr)
-            return 2
+    try:
+        findings = [
+            Finding(
+                module=_row_text(row, "module", "report"),
+                title=_row_text(row, "title", "Finding"),
+                severity=_row_severity(row),
+                evidence=_row_text(row, "evidence", ""),
+                remediation=_row_text(row, "remediation", ""),
+                score=_row_number(row, "score", 0.0),
+                confidence=_row_number(row, "confidence", 0.6),
+                # Finding normalizes a bare string to one source;
+                # list() here would explode it into characters.
+                sources=row.get("sources", []),
+            )
+            for row in rows
+        ]
+    except ValueError as exc:
+        print(f"ai: {exc}", file=sys.stderr)
+        return 2
         if args.ai_command == "explain":
             print(explain_findings(findings))
             print("\nNext authorized checks:")
@@ -478,6 +520,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.ai_command == "prompt":
             print(json.dumps(build_byo_prompt(findings, scope_name=args.scope, question=args.question), indent=2))
+            return 0
+        if args.ai_command == "local":
+            try:
+                answer = explain_findings_with_local_model(
+                    findings,
+                    slot=args.slot,
+                    store=args.store,
+                    scope_name=args.scope,
+                    question=args.question,
+                )
+            except (ValueError, RuntimeError) as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            print(answer["content"])
             return 0
     if command == "authorize":
         data, ok = _load_json_named("Authorization gate", args.file, "record")
