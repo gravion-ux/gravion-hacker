@@ -3,6 +3,94 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-22 — Square with right half black gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a square with right half black, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a square with right half black
+  item or status-key separator
+  clause.
+- Corrected: the square with right half black spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  square with right half black-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_square_with_right_half_black_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
+## 2026-12-22 — Square with upper left diagonal half black gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a square with upper left diagonal half black, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a square with upper left diagonal half black
+  item or status-key separator
+  clause.
+- Corrected: the square with upper left diagonal half black spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  square with upper left diagonal half black-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_square_with_upper_left_diagonal_half_black_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
 ## 2026-12-22 — Black upper right triangle gobuster clause dropped
 
 A gobuster status stated with its
