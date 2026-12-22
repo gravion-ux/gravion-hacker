@@ -3,6 +3,96 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-23 — Ballot box with x gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a ballot box with x, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a ballot box with x
+  item or status-key separator
+  clause.
+- Corrected: the ballot box with x spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  ballot-box-with-x-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_ballot_box_with_x_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
+## 2026-12-23 — Saltire gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a saltire, or
+its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a saltire
+  item or status-key
+  separator clause.
+- Corrected: the saltire spelling
+  states the same
+  clause, in the named and auto
+  spellings alike, while garbage,
+  empty, commented-out and
+  log-buried spellings still
+  invent nothing, and a doubled,
+  leading or trailing one, a
+  doubled one after the key, an
+  unknown, repeated or
+  non-numeric item, a phrase
+  belonging to another count, an
+  unquoted phrase after one
+  beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  saltire-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_saltire_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
 ## 2026-12-23 — Ballot box gobuster clause dropped
 
 A gobuster status stated with its
