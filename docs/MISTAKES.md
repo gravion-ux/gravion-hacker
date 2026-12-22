@@ -3,6 +3,94 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-22 — White square with lower right quadrant gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a white square with lower right quadrant, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a white square with lower right quadrant
+  item or status-key separator
+  clause.
+- Corrected: the white square with lower right quadrant spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  white square with lower right quadrant-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_white_square_with_lower_right_quadrant_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
+## 2026-12-22 — White square with upper right quadrant gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a white square with upper right quadrant, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a white square with upper right quadrant
+  item or status-key separator
+  clause.
+- Corrected: the white square with upper right quadrant spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  white square with upper right quadrant-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_white_square_with_upper_right_quadrant_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
 ## 2026-12-22 — White square with upper left quadrant gobuster clause dropped
 
 A gobuster status stated with its
