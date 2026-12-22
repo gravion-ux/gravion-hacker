@@ -3,6 +3,94 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-22 — Black medium small square gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a black medium small square, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a black medium small square
+  item or status-key separator
+  clause.
+- Corrected: the black medium small square spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  black medium small square-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_black_medium_small_square_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
+## 2026-12-22 — Lower right triangle gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a lower right triangle, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a lower right triangle
+  item or status-key separator
+  clause.
+- Corrected: the lower right triangle spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  lower right triangle-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_lower_right_triangle_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
 ## 2026-12-22 — Black medium square gobuster clause dropped
 
 A gobuster status stated with its
