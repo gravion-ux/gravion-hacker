@@ -3,6 +3,94 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-23 — Trigram for fire gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a trigram for fire, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a trigram for fire
+  item or status-key separator
+  clause.
+- Corrected: the trigram for fire spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  trigram-for-fire-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_trigram_for_fire_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
+## 2026-12-23 — Trigram for thunder gobuster clause dropped
+
+A gobuster status stated with its
+items separated by a trigram for thunder, or its count
+after one beside the status key,
+matched no clause, so the row
+dropped whole and the auto
+spelling routed away from
+gobuster, while the straight-quote
+spelling was kept.
+
+- Rejected: zero findings for a
+  gobuster row stating a trigram for thunder
+  item or status-key separator
+  clause.
+- Corrected: the trigram for thunder spelling
+  states the same clause, in the
+  named and auto spellings alike,
+  while garbage, empty,
+  commented-out and log-buried
+  spellings still invent nothing,
+  and a doubled, leading or
+  trailing one, a doubled one
+  after the key, an unknown,
+  repeated or non-numeric item, a
+  phrase belonging to another
+  count, an unquoted phrase after
+  one beside its count, address
+  punctuation in a word value or
+  a count of the wrong length
+  states no clause, and one
+  opening or closing a
+  trigram-for-thunder-bracketed group, phrase
+  or count still opens or closes
+  it. Pinned by
+  `test_trigram_for_thunder_gobuster_clause_keeps_findings`.
+
+Rule: which quote or bracket
+spelling a stated status clause
+was copied in never decides
+whether the finding exists.
+
+
+
 ## 2026-12-23 — Trigram for heaven gobuster clause dropped
 
 A gobuster status stated with its
