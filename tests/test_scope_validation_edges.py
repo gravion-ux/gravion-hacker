@@ -56,6 +56,32 @@ class ScopeValidationEdgeTests(unittest.TestCase):
         self.assertEqual(rec.normalized_targets(), [])
         self.assertIn("at least one in-scope target is required", rec.validate())
 
+    def test_overly_broad_targets_are_not_a_scoped_authorization(self):
+        # A bare wildcard, an unspecified address or a
+        # /0 network names every host there is, so it
+        # scopes nothing: the gate must not pass a
+        # record that authorizes the whole internet.
+        for target in ("*", "*.*", "https://*", "*:8080", "0.0.0.0/0",
+                       "10.0.0.0/0", "::/0", "0.0.0.0", "::"):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+
+    def test_scoped_wildcard_and_network_targets_still_pass(self):
+        # A wildcard subdomain of a named domain and a
+        # real network range stay scoped to what the
+        # owner named, so they keep passing the gate.
+        for target in ("*.example.com", "10.0.0.0/8", "192.168.1.10",
+                       "https://api.example.com:8443"):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

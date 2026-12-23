@@ -34,14 +34,31 @@ def _effort_for(finding: Finding) -> str:
     return finding.remediation_effort or "medium"
 
 
+# Whole-word stems only: substring matching read
+# "secretary" as a secret and "republic" as public
+# exposure, boosting an archive page above a real
+# unauthenticated finding. The stems keep the
+# inflections that name the same exposure
+# ("publicly", "credentials", "privileged").
+_EXPOSURE = re.compile(
+    r"\b(?:unauthenticated|public(?:ly)?|internet(?:-facing)?|exposed|remote(?:ly)?)\b"
+)
+_SENSITIVE = re.compile(
+    r"\b(?:credentials?|secrets?|tokens?|passwords?|sessions?|api[ _-]?keys?)\b"
+)
+_PRIVILEGED = re.compile(
+    r"\b(?:admin(?:istrator|istrative)?|privileges?|privileged|authorization|idor|bola)\b"
+)
+
+
 def _context_boost(finding: Finding) -> float:
     haystack = f"{finding.title} {finding.evidence}".lower()
     boost = 0.0
-    if any(word in haystack for word in ("unauthenticated", "public", "internet", "exposed", "remote")):
+    if _EXPOSURE.search(haystack):
         boost += 0.7
-    if any(word in haystack for word in ("credential", "secret", "token", "password", "session")):
+    if _SENSITIVE.search(haystack):
         boost += 0.5
-    if any(word in haystack for word in ("admin", "privilege", "authorization", "idor", "bola")):
+    if _PRIVILEGED.search(haystack):
         boost += 0.5
     # Whole-word match only: "unauthenticated" contains
     # "authenticated" but names the opposite exposure, so a

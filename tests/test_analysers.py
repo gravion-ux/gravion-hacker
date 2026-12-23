@@ -2137,6 +2137,27 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets('token = "{{vault_token}}"'), [])
         self.assertEqual(scan_secrets('secret = "<paste-secret-here>"'), [])
         self.assertTrue(scan_secrets('api_key = "prefix-${API_KEY}-suffix"'))
+        # Template values wear credential shapes too:
+        # a sample connection string and a sample
+        # bearer header carry no secret material,
+        # while the same shapes with real-looking
+        # values still flag. A provider key shape
+        # still flags wherever it sits, since the
+        # evidence redaction gate reads shapes.
+        self.assertTrue(scan_secrets("key AKIAIOSFODNN7EXAMPLE here"))
+        self.assertEqual(
+            scan_secrets("db postgres://app:password@db.internal/app"), []
+        )
+        self.assertEqual(
+            scan_secrets("db postgres://app:changeme@db.internal/app"), []
+        )
+        self.assertTrue(
+            scan_secrets("db postgres://app:synthetic-pass@db.internal/app")
+        )
+        self.assertEqual(
+            scan_secrets("Authorization: Bearer your-token-here-1234567890"),
+            [],
+        )
 
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:

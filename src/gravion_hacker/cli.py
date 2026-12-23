@@ -160,24 +160,6 @@ def _require_import_authorization(args: argparse.Namespace) -> int | None:
     return None
 
 
-def _findings_from_report(data: dict) -> list[Finding]:
-    """Read the findings of a Gravion Hacker JSON report."""
-    return [
-        Finding(
-            module=str(row.get("module", "report")),
-            title=str(row.get("title", "Finding")),
-            severity=str(row.get("severity", "info")),
-            evidence=str(row.get("evidence", "")),
-            remediation=str(row.get("remediation", "")),
-            score=float(row.get("score", 0.0) or 0.0),
-            confidence=float(row.get("confidence", 0.6) or 0.6),
-            sources=list(row.get("sources", [])),
-        )
-        for row in data.get("findings", [])
-        if isinstance(row, dict)
-    ]
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gravion-hacker",

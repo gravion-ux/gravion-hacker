@@ -2,7 +2,39 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass, field
+
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://")
+
+
+def _is_overly_broad(target: str) -> bool:
+    # A bare wildcard, an unspecified address or a
+    # /0 network names every host there is, so it
+    # scopes nothing: accepting it would let a
+    # record that authorizes the whole internet
+    # pass the gate meant to keep testing inside
+    # an owned, named scope. A wildcard subdomain
+    # of a named domain ("*.example.com") stays
+    # scoped to that domain and is not broad.
+    cleaned = _SCHEME.sub("", target.strip().casefold()).rstrip(".")
+    host = cleaned.split("/", 1)[0]
+    host = host.rsplit("@", 1)[-1]
+    if host.startswith("[") and "]" in host:
+        host = host[1 : host.index("]")]
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    if host in {"*", "*.*"}:
+        return True
+    for candidate in (cleaned, host):
+        try:
+            network = ipaddress.ip_network(candidate, strict=False)
+        except ValueError:
+            continue
+        if network.prefixlen == 0 or network.network_address.is_unspecified:
+            return True
+    return False
 
 
 @dataclass
@@ -45,6 +77,12 @@ class AuthorizationRecord:
             problems.append("asset owner is required")
         if not isinstance(self.targets, (list, tuple)) or not self.normalized_targets():
             problems.append("at least one in-scope target is required")
+        else:
+            for target in self.normalized_targets():
+                if _is_overly_broad(target):
+                    problems.append(
+                        f"overly broad target is not a scoped authorization: {target}"
+                    )
         if not isinstance(self.notes, str):
             # Notes ride into the authorization record
             # verbatim: a non-string value would

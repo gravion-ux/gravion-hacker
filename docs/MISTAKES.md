@@ -3,6 +3,82 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-24 — Overly broad scope target passed the authorization gate
+
+A record naming a bare wildcard, an
+unspecified address or a /0 network as
+its only target validated clean, so the
+gate meant to keep testing inside an
+owned, named scope passed a record that
+authorizes every host there is.
+
+- Rejected: `*`, `https://*`, `0.0.0.0/0`
+  or `::/0` as an in-scope target
+  validates with no problems.
+- Corrected: an overly broad target is
+  named as a validation problem, while a
+  wildcard subdomain of a named domain
+  and a real network range stay scoped
+  and keep passing. Pinned by
+  `test_overly_broad_targets_are_not_a_scoped_authorization`
+  and
+  `test_scoped_wildcard_and_network_targets_still_pass`.
+
+Rule: a target that names every host
+scopes nothing and never passes the
+authorization gate.
+
+## 2026-12-24 — Context boost matched substrings, not words
+
+Correlation boosted priority by
+substring, so "secretary" read as a
+secret and "republic" as public
+exposure: an archive page outranked a
+real unauthenticated finding.
+
+- Rejected: a "Secretary archive page"
+  over "republic records" earns the
+  secret and public boosts.
+- Corrected: whole-word stems earn the
+  boosts, keeping the inflections that
+  name the same exposure ("publicly",
+  "credentials", "privileged"). Pinned
+  by
+  `test_context_boost_matches_whole_words_not_substrings`.
+
+Rule: a boost keyword inside a longer
+unrelated word states no exposure.
+
+## 2026-12-24 — Documentation secret stand-ins flagged as leaks
+
+Placeholder suppression covered keyword
+assignments only, so a template
+connection string carrying the literal
+password "password" and a sample bearer
+header flagged as leaked secrets. A
+first fix also suppressed EXAMPLE-
+bearing provider shapes and broke the
+evidence redaction gate, which reads
+shapes, not documentation intent; the
+full suite caught it.
+
+- Rejected: template credential values
+  report as possible secrets, or a
+  provider key shape goes unflagged
+  because it looks like documentation.
+- Corrected: a placeholder URL password
+  and a placeholder bearer slot stay
+  clean, the same shapes with
+  real-looking values still flag, and a
+  provider key shape flags wherever it
+  sits. Pinned in
+  `test_secret_scan_ignores_documentation_placeholders`.
+
+Rule: a template value that carries no
+secret material is not a leaked
+literal, but a key shape is a shape
+wherever it sits.
+
 ## 2026-12-23 — Female sign gobuster clause dropped
 
 A gobuster status stated with its

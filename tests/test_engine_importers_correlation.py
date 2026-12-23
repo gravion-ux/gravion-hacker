@@ -33390,6 +33390,28 @@ class CorrelationCacheEngineTests(unittest.TestCase):
         self.assertEqual(ranked["Unauthenticated remote code execution"].priority, 4.95)
         self.assertEqual(ranked["Authenticated remote code execution"].priority, 4.55)
 
+    def test_context_boost_matches_whole_words_not_substrings(self):
+        # Substring matching read "secretary" as a
+        # secret and "republic" as public exposure,
+        # boosting an archive page above a real
+        # unauthenticated finding. Whole-word stems
+        # keep the inflections that name the same
+        # exposure ("publicly", "credentials").
+        noise = Finding(
+            "lab", "Secretary archive page", "medium",
+            "republic records index", "Review the page", confidence=0.6,
+        )
+        exposed = Finding(
+            "lab", "Publicly exposed credentials", "medium",
+            "publicly reachable", "Rotate the credentials", confidence=0.6,
+        )
+        ranked = {f.title: f for f in correlate_findings([noise, exposed])}
+        self.assertLess(
+            ranked["Secretary archive page"].priority,
+            ranked["Publicly exposed credentials"].priority,
+        )
+        self.assertEqual(ranked["Secretary archive page"].priority, 3.05)
+
     def test_cache_hit_on_repeat_content(self):
         cache = AnalysisCache()
         engine = LocalAnalysisEngine(cache=cache, workers=2)

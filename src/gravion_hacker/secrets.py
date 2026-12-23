@@ -61,7 +61,9 @@ _PATTERNS = [
         # which no keyword-assignment shape sees. A plain
         # host:port URL does not match: its port is not
         # followed by "@", so ordinary links stay clean.
-        re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"),
+        re.compile(
+            r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:(?P<url_password>[^/\s@]+)@"
+        ),
     ),
 ]
 
@@ -126,6 +128,28 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
             groups = match.groupdict()
             assigned = groups.get("quoted") or groups.get("bare")
             if assigned is not None and _is_placeholder(assigned):
+                continue
+            # Template values wear credential shapes
+            # too: a sample connection string carries
+            # the literal password "password" or
+            # "changeme", and a sample bearer header
+            # names a your-token-here slot. Neither
+            # carries secret material, so neither is
+            # a leaked literal; a value that merely
+            # looks weak still flags, and a provider
+            # key shape still flags wherever it sits,
+            # since the evidence redaction gate reads
+            # shapes, not documentation intent.
+            matched = match.group(0)
+            url_password = groups.get("url_password")
+            if url_password is not None and (
+                url_password.lower() in {"password", "passwd", "pass"}
+                or _is_placeholder(url_password)
+            ):
+                continue
+            if label == "Bearer token" and _is_placeholder(
+                matched.split(None, 1)[-1]
+            ):
                 continue
             start, end = match.span()
             # One secret can match several shapes at once: a
