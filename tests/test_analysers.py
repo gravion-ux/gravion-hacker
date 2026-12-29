@@ -2095,6 +2095,22 @@ class JwtSecretsTests(unittest.TestCase):
             findings = scan_secrets(header)
             self.assertEqual([f.title for f in findings], ["Possible secret: Private key block"])
 
+    def test_secret_scan_folds_repeated_identical_secret(self):
+        # The same leaked literal pasted repeatedly in
+        # one source is one secret to rotate: it folds
+        # into a single finding carrying the count,
+        # while a distinct value stays its own finding.
+        repeated = scan_secrets(
+            "AKIA1234567890ABCDEF then AKIA1234567890ABCDEF "
+            "and AKIA1234567890ABCDEF again"
+        )
+        self.assertEqual(len(repeated), 1)
+        self.assertIn("(3 occurrences)", repeated[0].evidence)
+        self.assertNotIn("AKIA1234567890ABCDEF", repeated[0].evidence)
+        distinct = scan_secrets("AKIA1234567890ABCDEF AKIA0987654321FEDCBA")
+        self.assertEqual(len(distinct), 2)
+        self.assertNotIn("occurrences", distinct[0].evidence)
+
     def test_secret_scan_flags_unquoted_and_json_assignments_once(self):
         env = scan_secrets("API_KEY=syntheticvalue123456")
         self.assertTrue(env)

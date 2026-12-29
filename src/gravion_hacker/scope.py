@@ -8,6 +8,28 @@ from dataclasses import dataclass, field
 
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://")
 
+# Common shared suffixes: a wildcard directly
+# over one of these spans every registrant or
+# tenant beneath it, exactly like a wildcard over
+# a bare top-level label. The second group is
+# shared hosting suffixes, where each tenant
+# holds one label and no tenant holds the suffix
+# itself. Not an exhaustive public-suffix list;
+# the single-label rule below is the floor.
+_SHARED_SUFFIXES = frozenset(
+    {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au",
+        "org.au", "co.nz", "com.br", "co.in", "com.cn", "co.jp",
+        "co.kr", "com.mx", "co.za", "com.sg", "com.hk", "com.tw",
+        "com.ar", "com.co", "com.pl", "com.tr", "co.id", "com.vn",
+        "github.io", "gitlab.io", "appspot.com", "herokuapp.com",
+        "netlify.app", "vercel.app", "s3.amazonaws.com",
+        "azurewebsites.net", "cloudfront.net", "firebaseapp.com",
+        "web.app", "pages.dev", "workers.dev", "blogspot.com",
+        "wordpress.com",
+    }
+)
+
 
 def _is_overly_broad(target: str) -> bool:
     # A bare wildcard, an unspecified address or a
@@ -27,6 +49,19 @@ def _is_overly_broad(target: str) -> bool:
         host = host.split(":", 1)[0]
     if host in {"*", "*.*"}:
         return True
+    labels = [label for label in host.split(".") if label]
+    if any("*" in label for label in labels):
+        # A wildcard over a single remaining label
+        # ("*.com", "*.*.io") names every registrant
+        # under that suffix, not a domain the owner
+        # holds, and a wildcard over a shared
+        # second-level suffix ("*.co.uk") does the
+        # same one level down. Only a wildcard that
+        # still leaves a named domain of the owner's
+        # ("*.example.com") stays scoped.
+        named = [label for label in labels if "*" not in label]
+        if len(named) < 2 or ".".join(named) in _SHARED_SUFFIXES:
+            return True
     for candidate in (cleaned, host):
         try:
             network = ipaddress.ip_network(candidate, strict=False)

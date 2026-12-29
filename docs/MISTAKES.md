@@ -25338,3 +25338,30 @@ copied count was stated after an
 opener or a percent beside the
 status key, never decides whether
 the finding exists.
+
+## 2026-12-29 — Wildcard over a shared suffix scoped as owned
+
+A wildcard over a bare top-level
+label, a shared second-level suffix
+or a shared hosting suffix passed
+the scope gate as an owned domain,
+though it names every registrant or
+tenant beneath that suffix, none of
+whom the record holder owns.
+
+- Rejected: "*.com", "*.co.uk" and
+  "*.github.io" accepted as scoped
+  authorizations.
+- Corrected: a wildcard that leaves
+  fewer than two named labels, or
+  only a known shared suffix, is
+  overly broad, while a wildcard
+  over a named domain beneath such
+  a suffix ("*.example.com",
+  "*.myproject.github.io") stays
+  scoped. Pinned by
+  `test_wildcard_over_suffix_is_not_a_scoped_authorization`.
+
+Rule: a wildcard scopes only the
+named domain still standing under
+it, never the shared suffix itself.

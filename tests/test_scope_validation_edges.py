@@ -82,6 +82,36 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_wildcard_over_suffix_is_not_a_scoped_authorization(self):
+        # A wildcard over a bare top-level label or a
+        # shared second-level suffix names every
+        # registrant beneath it, not a domain the owner
+        # holds, so it scopes nothing either.
+        for target in (
+            "*.com",
+            "*.*.io",
+            "https://*.co.uk",
+            "*.com.au:8443",
+            "*.github.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "*.example.com",
+            "*.api.example.co.uk",
+            "example.co.uk",
+            "*.myproject.github.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

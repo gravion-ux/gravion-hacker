@@ -123,6 +123,12 @@ def redact(value: str) -> str:
 def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
     findings: list[Finding] = []
     claimed: list[tuple[int, int]] = []
+    # The same leaked literal pasted several times in
+    # one source is one secret to rotate, not several
+    # findings: identical repeats fold into the first
+    # finding with an occurrence count, while distinct
+    # values under the same label stay separate.
+    seen: dict[tuple[str, str], list] = {}
     for label, pattern in _PATTERNS:
         for match in pattern.finditer(text):
             groups = match.groupdict()
@@ -161,13 +167,21 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
             if any(start < kept_end and kept_start < end for kept_start, kept_end in claimed):
                 continue
             claimed.append((start, end))
-            findings.append(
-                Finding(
-                    "secrets",
-                    f"Possible secret: {label}",
-                    "high",
-                    f"{source}: {redact(match.group(0))}",
-                    "Remove the secret from source, rotate it, and load it from a secret manager.",
+            key = (label, matched)
+            if key in seen:
+                entry = seen[key]
+                entry[1] += 1
+                entry[0].evidence = (
+                    f"{source}: {redact(matched)} ({entry[1]} occurrences)"
                 )
+                continue
+            finding = Finding(
+                "secrets",
+                f"Possible secret: {label}",
+                "high",
+                f"{source}: {redact(matched)}",
+                "Remove the secret from source, rotate it, and load it from a secret manager.",
             )
+            seen[key] = [finding, 1]
+            findings.append(finding)
     return findings
