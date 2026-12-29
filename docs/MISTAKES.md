@@ -25365,3 +25365,71 @@ whom the record holder owns.
 Rule: a wildcard scopes only the
 named domain still standing under
 it, never the shared suffix itself.
+
+## 2026-12-29 — Mid-host wildcard and half-internet network scoped as owned
+
+The scope gate counted every named
+label in a wildcard host, so a
+mid-host wildcard over a top-level
+or shared suffix passed as owned,
+though it ranges over every
+registrant or tenant beneath that
+suffix. A /1 network likewise
+passed unless its network address
+was the unspecified spelling,
+though half the address space is
+held by no single owner.
+
+- Rejected: "foo.*.com",
+  "foo.*.co.uk", "foo.*.github.io",
+  "128.0.0.0/1" and "8000::/1"
+  accepted as scoped
+  authorizations.
+- Corrected: the suffix after the
+  last wildcard label decides, so a
+  wildcard over a bare or shared
+  suffix is overly broad wherever
+  it sits, while "api.*.example.com"
+  stays inside the owner's domain;
+  a network of /1 or wider is
+  overly broad in either half,
+  while an owned range such as
+  "10.0.0.0/8" stays scoped. Pinned
+  by
+  `test_wildcard_over_suffix_is_not_a_scoped_authorization`
+  and
+  `test_overly_broad_targets_are_not_a_scoped_authorization`.
+
+Rule: a wildcard scopes only the
+named domain standing after it,
+and no authorization record owns
+half the address space.
+
+## 2026-12-29 — Placeholder substring silenced a real secret
+
+Placeholder markers matched as
+bare substrings, so a real bearer
+token or key whose random
+characters spelled "xxx" or "todo"
+inside a longer alphanumeric run
+was dropped as documentation,
+though it leaks exactly like any
+other literal.
+
+- Rejected: a bearer token carrying
+  "xxx" mid-run and an assignment
+  value carrying "todo" mid-run
+  reported as no secret.
+- Corrected: a marker counts as a
+  placeholder only as its own
+  delimited segment
+  ("your-api-key-here",
+  "my-example-key"), while the same
+  letters buried in a longer run
+  still flag. Pinned by
+  `test_secret_scan_placeholder_marker_inside_real_value_still_flags`.
+
+Rule: a placeholder word must
+stand as a segment, never as
+letters a real value happens to
+contain.

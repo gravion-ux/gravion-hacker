@@ -2175,6 +2175,26 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_placeholder_marker_inside_real_value_still_flags(self):
+        # A placeholder marker names a stand-in only as
+        # its own segment: the same letters buried in a
+        # longer alphanumeric run are part of a real
+        # literal, so a token whose random characters
+        # spell "xxx" or "todo" mid-run must not be
+        # silenced as documentation. Delimited markers
+        # still read as placeholders.
+        bearer = "abcxxxdef1234567890ABCDEF"
+        findings = scan_secrets(f"Authorization: Bearer {bearer}")
+        self.assertEqual([f.title for f in findings], ["Possible secret: Bearer token"])
+        self.assertNotIn(bearer, findings[0].evidence)
+        self.assertTrue(scan_secrets('api_key = "Ab3xXx9kLmNoPqRsTuVw"'))
+        self.assertTrue(scan_secrets('api_key = "realkeytodo123456789"'))
+        self.assertTrue(
+            scan_secrets("db postgres://app:examplePass123@db.internal/app")
+        )
+        self.assertEqual(scan_secrets('api_key = "my-example-key-1234"'), [])
+        self.assertEqual(scan_secrets('token = "todo-rotate-this-key"'), [])
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

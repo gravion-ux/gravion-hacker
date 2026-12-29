@@ -58,16 +58,33 @@ def _is_overly_broad(target: str) -> bool:
         # second-level suffix ("*.co.uk") does the
         # same one level down. Only a wildcard that
         # still leaves a named domain of the owner's
-        # ("*.example.com") stays scoped.
-        named = [label for label in labels if "*" not in label]
-        if len(named) < 2 or ".".join(named) in _SHARED_SUFFIXES:
+        # ("*.example.com") stays scoped. What counts
+        # is the suffix standing after the last
+        # wildcard label, not every named label in the
+        # host: "foo.*.com" and "foo.*.github.io"
+        # carry named labels, yet the wildcard still
+        # ranges over every registrant or tenant
+        # under the suffix, while "api.*.example.com"
+        # stays inside the owner's named domain.
+        last_wildcard = max(
+            index for index, label in enumerate(labels) if "*" in label
+        )
+        suffix = labels[last_wildcard + 1 :]
+        if len(suffix) < 2 or ".".join(suffix) in _SHARED_SUFFIXES:
             return True
     for candidate in (cleaned, host):
         try:
             network = ipaddress.ip_network(candidate, strict=False)
         except ValueError:
             continue
-        if network.prefixlen == 0 or network.network_address.is_unspecified:
+        # A /1 network is half of the whole address
+        # space, which no single owner holds, exactly
+        # like the /0 beside it: "128.0.0.0/1" and
+        # "8000::/1" scope nothing owned, however the
+        # unspecified-address spelling of the same
+        # span already read. A real owned range such
+        # as "10.0.0.0/8" stays scoped.
+        if network.prefixlen <= 1 or network.network_address.is_unspecified:
             return True
     return False
 

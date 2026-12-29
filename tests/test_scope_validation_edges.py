@@ -62,7 +62,11 @@ class ScopeValidationEdgeTests(unittest.TestCase):
         # scopes nothing: the gate must not pass a
         # record that authorizes the whole internet.
         for target in ("*", "*.*", "https://*", "*:8080", "0.0.0.0/0",
-                       "10.0.0.0/0", "::/0", "0.0.0.0", "::"):
+                       "10.0.0.0/0", "::/0", "0.0.0.0", "::",
+                       # A /1 is half the address space: no
+                       # single owner holds it, whichever
+                       # half is spelled.
+                       "128.0.0.0/1", "8000::/1"):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True
             )
@@ -93,6 +97,16 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "https://*.co.uk",
             "*.com.au:8443",
             "*.github.io",
+            # Named labels before the wildcard do not
+            # scope it: the suffix after the wildcard
+            # is what the wildcard ranges over, so a
+            # mid-host wildcard over a top-level or
+            # shared suffix still names every
+            # registrant or tenant beneath it.
+            "foo.*.com",
+            "foo.*.co.uk",
+            "foo.*.github.io",
+            "example.*.com",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True
@@ -106,6 +120,9 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "*.api.example.co.uk",
             "example.co.uk",
             "*.myproject.github.io",
+            # A mid-host wildcard whose suffix is the
+            # owner's named domain stays inside it.
+            "api.*.example.com",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

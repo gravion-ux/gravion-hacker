@@ -93,9 +93,40 @@ _PLACEHOLDER_MARKERS = (
 )
 
 
+def _has_delimited_marker(lowered: str, marker: str) -> bool:
+    # A placeholder marker names a stand-in only when
+    # it stands as its own word or segment
+    # ("your-api-key-here", "changeme-now-please",
+    # "my-example-key"). The same letters buried
+    # inside a longer alphanumeric run are part of a
+    # real literal: a bearer token or key whose
+    # random characters happen to spell "xxx" or
+    # "todo" mid-run leaks exactly like any other,
+    # so a bare substring match must not silence it.
+    # Markers already ending in a separator
+    # ("your-", "sample-") carry their right-hand
+    # boundary with them.
+    start = 0
+    while True:
+        index = lowered.find(marker, start)
+        if index == -1:
+            return False
+        before = lowered[index - 1] if index else ""
+        after_index = index + len(marker)
+        after = lowered[after_index] if after_index < len(lowered) else ""
+        if not before.isalnum() and (
+            marker.endswith(("-", "_")) or not after.isalnum()
+        ):
+            return True
+        start = index + 1
+
+
 def _is_placeholder(value: str) -> bool:
     lowered = value.lower()
-    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+    if any(
+        _has_delimited_marker(lowered, marker)
+        for marker in _PLACEHOLDER_MARKERS
+    ):
         return True
     # Interpolation and template spellings name a value
     # loaded elsewhere, not a leaked literal: an env
