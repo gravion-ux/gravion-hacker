@@ -51,15 +51,21 @@ _PATTERNS = [
     # beside Bearer and Basic: a pasted header in
     # either spelling carries the credential itself,
     # yet no keyword assignment or bearer shape sees
-    # it. The scheme word only counts inside an
-    # Authorization header, so prose naming a token
-    # stays clean, and the value is captured so a
-    # documentation placeholder can be told apart
-    # from a leaked literal below.
+    # it. Negotiate and NTLM carry the same kind of
+    # material one step further: the base64 value is
+    # ticket or challenge-response credential
+    # material, not a public identifier. The scheme
+    # word only counts inside an Authorization
+    # header, so prose naming a token or a
+    # negotiation stays clean, a bare challenge with
+    # no value stays clean, and the value is
+    # captured so a documentation placeholder can be
+    # told apart from a leaked literal below.
     (
         "Authorization token",
         re.compile(
-            r"(?i)authorization\s*:\s*(?:token|api[-_]?key)\s+"
+            r"(?i)authorization\s*:\s*"
+            r"(?:token|api[-_]?key|negotiate|ntlm)\s+"
             r"(?P<auth_token>[A-Za-z0-9._\-+/=]{20,})"
         ),
     ),

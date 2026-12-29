@@ -2253,6 +2253,38 @@ class JwtSecretsTests(unittest.TestCase):
         )
         self.assertEqual(scan_secrets("Authorization: Token short"), [])
 
+    def test_secret_scan_flags_negotiate_and_ntlm_auth_schemes(self):
+        # Negotiate and NTLM Authorization values are
+        # base64 ticket or challenge-response
+        # credential material: a pasted header leaks
+        # it exactly like a Bearer value, yet no
+        # keyword assignment or bearer shape saw it.
+        # A bare challenge, a placeholder and prose
+        # stay clean, and the value never reaches
+        # the evidence.
+        value = "TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=="
+        for header in (
+            f"Authorization: Negotiate {value}",
+            f"authorization: NTLM {value}",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Authorization token"],
+                header,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(scan_secrets("Authorization: Negotiate"), [])
+        self.assertEqual(
+            scan_secrets("Authorization: NTLM your-token-value-here"),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("we negotiate the contract terms this week"),
+            [],
+        )
+        self.assertEqual(scan_secrets("Authorization: NTLM short"), [])
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

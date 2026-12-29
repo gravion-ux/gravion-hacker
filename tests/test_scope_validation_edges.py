@@ -164,6 +164,40 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_query_or_fragment_does_not_narrow_a_broad_target(self):
+        # The authority ends at a query or fragment
+        # delimiter, not only at "/": gluing "?x=1"
+        # onto the last label must not turn a bare
+        # suffix or a wildcard over one into a named
+        # domain. A registrable domain carrying a
+        # query, and a query value naming a suffix,
+        # stay scoped.
+        for target in (
+            "https://github.io?x=1",
+            "https://github.io#frag",
+            "github.io?x=1",
+            "*.co.uk?x=1",
+            "*.github.io#frag",
+            "com?x=1",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "https://example.com?x=1",
+            "https://myproject.github.io?x=1",
+            "*.example.com?x=1",
+            "https://example.com?next=@github.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

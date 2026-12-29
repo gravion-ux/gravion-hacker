@@ -67,7 +67,16 @@ def _is_overly_broad(target: str) -> bool:
     # of a named domain ("*.example.com") stays
     # scoped to that domain and is not broad.
     cleaned = _SCHEME.sub("", target.strip().casefold()).rstrip(".")
-    host = cleaned.split("/", 1)[0]
+    # The authority ends at the first path, query or
+    # fragment delimiter, not only at "/":
+    # "https://github.io?x=1" and "*.co.uk#frag"
+    # name the same suffix span as the bare target,
+    # yet a host read up to "/" alone kept the
+    # "?x=1" glued to the last label and passed.
+    # Splitting at every delimiter also keeps a
+    # query value ("example.com?next=@github.io")
+    # from being misread as the host.
+    host = re.split(r"[/\\?#;]", cleaned, maxsplit=1)[0]
     host = host.rsplit("@", 1)[-1]
     if host.startswith("[") and "]" in host:
         host = host[1 : host.index("]")]

@@ -3,6 +3,52 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-29 — Query delimiter narrowed a broad scope target
+
+The scope gate read the host up to "/" only, so
+a query or fragment glued onto the last label
+("https://github.io?x=1", "*.co.uk#frag") turned
+a bare suffix or a wildcard over one into an
+apparently named domain and passed, though the
+authority ends at the delimiter and the span is
+the same suffix already rejected bare.
+
+- Rejected: "https://github.io?x=1",
+  "https://github.io#frag", "*.co.uk?x=1" and
+  "com?x=1" accepted as scoped authorizations.
+- Corrected: the authority ends at the first
+  path, query or fragment delimiter, so those
+  spellings are overly broad, while a
+  registrable domain carrying a query and a
+  query value naming a suffix stay scoped.
+  Pinned by
+  `test_query_or_fragment_does_not_narrow_a_broad_target`.
+
+Rule: a delimiter after the authority never
+narrows the span the authority names.
+
+## 2026-12-29 — Negotiate and NTLM headers read as clean
+
+A pasted Authorization header in the Negotiate
+or NTLM scheme carried base64 ticket or
+challenge-response credential material, yet no
+secret shape saw it, beside the Bearer, Basic,
+Token and ApiKey spellings already covered.
+
+- Rejected: a Negotiate/NTLM Authorization
+  header carrying a real value reported as no
+  secret.
+- Corrected: a Negotiate/NTLM header value
+  flags while a bare challenge with no value, a
+  documentation placeholder, a short value and
+  prose stay clean, and the value never reaches
+  the evidence. Pinned by
+  `test_secret_scan_flags_negotiate_and_ntlm_auth_schemes`.
+
+Rule: every Authorization scheme carries its
+credential material in the open, whatever the
+scheme is called.
+
 ## 2026-12-29 — Bare suffix scope and Token/ApiKey header read as clean
 
 A bare public or shared suffix as the whole
