@@ -2335,6 +2335,92 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_unlisted_auth_schemes_and_signatures(self):
+        # Enumerating Authorization schemes one by
+        # one left every unlisted spelling clean: a
+        # Custom, OAuth2, MAC or SCRAM-SHA-256 header
+        # carries the credential itself like a Token
+        # header, and Hawk, Signature,
+        # AWS4-HMAC-SHA256 and OAuth headers carry
+        # replayable mac or signature material as a
+        # named parameter. A bare challenge, a short
+        # or placeholder value and prose stay clean,
+        # and no value reaches the evidence.
+        value = "0123456789abcdef0123456789abcdef01234567"
+        mac = "6R4rV5iE+NPoym+WwjeHzjAGXUtLNIxmo1vpMofpLAE="
+        signature = "a1b2c3d4" * 8
+        for header in (
+            f"Authorization: Custom {value}",
+            f"Authorization: OAuth2 {value}",
+            f"Authorization: MAC {value}",
+            f"Authorization: SCRAM-SHA-256 {value}",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Authorization token"],
+                header,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        for header, secret in (
+            (
+                'Authorization: Hawk id="dh37fgj492je", '
+                f'ts="1353832234", nonce="j4h3g2", mac="{mac}"',
+                mac,
+            ),
+            (
+                'Authorization: Signature keyId="rsa-key-1", '
+                f'algorithm="rsa-sha256", signature="{mac}"',
+                mac,
+            ),
+            (
+                "Authorization: AWS4-HMAC-SHA256 "
+                "Credential=EXAMPLEKEYID/20130524/us-east-1/s3/"
+                f"aws4_request, SignedHeaders=host, Signature={signature}",
+                signature,
+            ),
+            (f'Authorization: OAuth oauth_signature="{mac}"', mac),
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Authorization signature"],
+                header,
+            )
+            self.assertNotIn(secret, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets("Authorization: Custom your-token-value-here"), []
+        )
+        self.assertEqual(scan_secrets("Authorization: Custom short"), [])
+        self.assertEqual(
+            scan_secrets(
+                "Authorization: Custom authentication is required here"
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f"WWW-Authenticate: Custom {value}"), []
+        )
+        self.assertEqual(
+            scan_secrets('WWW-Authenticate: Hawk realm="example"'), []
+        )
+        self.assertEqual(
+            scan_secrets('Authorization: Hawk id="x", mac="short"'), []
+        )
+        self.assertEqual(
+            scan_secrets(
+                'Authorization: Hawk id="x", '
+                'mac="your-signature-value-here"'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                "the signature authentication scheme is documented here"
+            ),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

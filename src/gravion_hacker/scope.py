@@ -66,7 +66,50 @@ def _is_overly_broad(target: str) -> bool:
     # an owned, named scope. A wildcard subdomain
     # of a named domain ("*.example.com") stays
     # scoped to that domain and is not broad.
-    cleaned = _SCHEME.sub("", target.strip().casefold()).rstrip(".")
+    cleaned = _SCHEME.sub("", target.strip().casefold())
+    # An encoded or unicode delimiter names the
+    # same host or network as the plain spelling:
+    # a percent-encoded dot in the authority is
+    # decoded before labels are read, the unicode
+    # full stops are label separators under IDNA,
+    # and a percent-encoded slash still carries
+    # the network prefix, so "github%2eio",
+    # "github。io" and "128.0.0.0%2f1" span
+    # exactly what "github.io" and "128.0.0.0/1"
+    # span, yet each passed as a named target.
+    # The same spellings also made a scoped
+    # wildcard ("*.example%2ecom") read as a
+    # wildcard over one label. Normalize only the
+    # segment before the first query, fragment or
+    # parameter delimiter, so a query value naming
+    # a suffix or a broad network
+    # ("example.com?next=github%2eio") never
+    # becomes the authority and stays scoped.
+    split_at = re.search(r"[?#;\\]", cleaned)
+    if split_at:
+        head = cleaned[: split_at.start()]
+        delimiter, tail = cleaned[split_at.start()], cleaned[split_at.start() + 1 :]
+    else:
+        head, delimiter, tail = cleaned, "", ""
+    head = (
+        head.replace("%2e", ".")
+        .replace("。", ".")
+        .replace("．", ".")
+        .replace("｡", ".")
+    )
+    # A percent-encoded slash inside userinfo is
+    # part of the user name, not a path delimiter:
+    # decoding it there would move the host behind
+    # a "/" the host read stops at, so only the
+    # segment after the authority's last "@"
+    # decodes it.
+    authority_part = head.split("/", 1)[0]
+    at = authority_part.rfind("@")
+    if at == -1:
+        head = head.replace("%2f", "/")
+    else:
+        head = head[: at + 1] + head[at + 1 :].replace("%2f", "/")
+    cleaned = (head + delimiter + tail).rstrip(".")
     # The authority ends at the first path, query or
     # fragment delimiter, not only at "/":
     # "https://github.io?x=1" and "*.co.uk#frag"

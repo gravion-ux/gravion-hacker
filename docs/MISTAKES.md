@@ -25588,3 +25588,64 @@ Rule: a placeholder word must
 stand as a segment, never as
 letters a real value happens to
 contain.
+
+## 2026-12-30 — Encoded delimiter narrowed a broad scope target
+
+The scope gate read labels and network
+prefixes only in their plain spelling, so a
+percent-encoded dot, a unicode full stop or
+a percent-encoded slash turned a bare shared
+suffix or a half-internet network into what
+read as one named target. The same spellings
+also made a scoped wildcard read as a
+wildcard over a single label.
+
+- Rejected: "github%2eio", "*.co.uk%2e",
+  "github。io", "128.0.0.0%2f1" and
+  "0.0.0.0%2F0" accepted as scoped
+  authorizations, while "*.example%2ecom"
+  read as overly broad.
+- Corrected: encoded dots, unicode full
+  stops and an encoded slash normalize in
+  the segment before the first query,
+  fragment or parameter delimiter, so the
+  broad spellings reject and the scoped
+  spellings pass; a query value naming a
+  suffix or a broad network, and an encoded
+  slash inside userinfo, stay scoped. Pinned
+  by
+  `test_encoded_or_unicode_delimiter_does_not_narrow_a_broad_target`.
+
+Rule: a delimiter counts in every spelling
+that still separates, never only in the
+plain one.
+
+## 2026-12-30 — Unlisted Authorization schemes leaked clean
+
+The secret scan enumerated Authorization
+schemes one by one, so a header under any
+unlisted scheme carried its credential past
+the scan, and the parameter-style schemes
+carried replayable mac or signature
+material no token shape or keyword
+assignment saw.
+
+- Rejected: Custom, OAuth2, MAC and
+  SCRAM-SHA-256 headers with a full-length
+  value, and Hawk, Signature,
+  AWS4-HMAC-SHA256 and OAuth headers with a
+  full-length mac or signature, reported as
+  no secret.
+- Corrected: any scheme word in an
+  Authorization header followed by a
+  full-length credential-shaped value flags,
+  and a full-length mac or signature
+  parameter in the parameter-style schemes
+  flags, while a bare challenge, a short or
+  placeholder value and prose stay clean and
+  no value reaches the evidence. Pinned by
+  `test_secret_scan_flags_unlisted_auth_schemes_and_signatures`.
+
+Rule: an Authorization header is judged by
+the credential material it carries, never
+by whether its scheme was listed.

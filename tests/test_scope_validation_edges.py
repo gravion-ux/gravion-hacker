@@ -233,6 +233,52 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_encoded_or_unicode_delimiter_does_not_narrow_a_broad_target(self):
+        # A percent-encoded dot in the authority is
+        # decoded before labels are read, the unicode
+        # full stops are label separators, and a
+        # percent-encoded slash still carries the
+        # network prefix, so each spelling below
+        # spans the same suffix or half-internet
+        # network as its plain form. The scoped
+        # spellings of the same shapes, a query value
+        # naming a suffix or a broad network, and an
+        # encoded slash inside userinfo stay scoped.
+        for target in (
+            "github%2eio",
+            "*.co.uk%2e",
+            "https://user@github%2eio:443/x",
+            "github。io",
+            "github．io",
+            "128.0.0.0%2f1",
+            "0.0.0.0%2F0",
+            "https://user%2fname@github.io/x",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "example%2ecom",
+            "*.example%2ecom",
+            "myproject.github%2eio",
+            "example。com",
+            "*.example。com",
+            "myproject。github。io",
+            "10.0.0.0%2f8",
+            "example.com%2f128.0.0.0%2f1",
+            "example.com?next=github%2eio",
+            "example.com?next=128.0.0.0%2f1",
+            "https://user%2fname@example.com/x",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

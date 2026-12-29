@@ -88,6 +88,53 @@ _PATTERNS = [
             r"\bresponse\s*=\s*\"?(?P<digest_response>[0-9a-f]{32,})\"?"
         ),
     ),
+    # Enumerating schemes one by one leaves every
+    # other spelling clean: a pasted header under
+    # a scheme nobody listed yet ("Custom",
+    # "OAuth2", "MAC", "SCRAM-SHA-256") carries
+    # the credential itself exactly like a Token
+    # header does. Any scheme word inside an
+    # Authorization header followed by a
+    # full-length credential-shaped value counts,
+    # so the next scheme name needs no new entry.
+    # The value carries no "=" except base64
+    # padding, so a parameter-style header
+    # ("Digest username=...", "Hawk id=...") is
+    # not misread as a token, a challenge naming
+    # the scheme stays clean, and prose after the
+    # header name stays clean because its first
+    # word never reaches credential length. The
+    # value is captured so a documentation
+    # placeholder can be told apart below.
+    (
+        "Authorization token",
+        re.compile(
+            r"(?i)authorization\s*:\s*"
+            r"[a-z][a-z0-9_-]*\s+"
+            r"(?P<auth_token>[A-Za-z0-9._\-+/]{20,}={0,2})"
+        ),
+    ),
+    # Hawk, Signature, AWS4-HMAC-SHA256 and OAuth
+    # headers carry their credential material as
+    # a named parameter instead of a bare token:
+    # the mac or signature value is keyed hash
+    # material a pasted header leaks for replay,
+    # yet no token shape or keyword assignment
+    # sees it. Only an Authorization header
+    # carrying a full-length value counts: a bare
+    # challenge naming the scheme, a short value
+    # and prose stay clean, and the value is
+    # captured so a documentation placeholder can
+    # be told apart from a leaked literal below.
+    (
+        "Authorization signature",
+        re.compile(
+            r"(?i)authorization\s*:\s*"
+            r"(?:hawk|signature|aws4-hmac-sha256|oauth)\b[^\r\n]*?"
+            r"\b(?:mac|signature|oauth_signature)\s*=\s*\"?"
+            r"(?P<auth_signature>[A-Za-z0-9._\-+/%]{20,}={0,2})\"?"
+        ),
+    ),
     (
         "Generic API key assignment",
         # Quoted values in code and JSON (the key itself may
@@ -268,6 +315,11 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
             digest_response = groups.get("digest_response")
             if digest_response is not None and _is_placeholder(
                 digest_response
+            ):
+                continue
+            auth_signature = groups.get("auth_signature")
+            if auth_signature is not None and _is_placeholder(
+                auth_signature
             ):
                 continue
             basic = groups.get("basic")
