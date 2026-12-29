@@ -198,6 +198,41 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_delimiter_after_prefix_does_not_narrow_a_broad_network(self):
+        # A network target keeps its prefix only in
+        # the full spelling, so a query, fragment or
+        # path after the prefix made the network
+        # parse fail while the host alone read as
+        # one scoped address, and a half-internet
+        # /1 span passed. An owned range carrying
+        # the same delimiters, and a query or path
+        # value naming a broad network, stay scoped.
+        for target in (
+            "128.0.0.0/1?x=1",
+            "128.0.0.0/1#frag",
+            "128.0.0.0/1/path",
+            "https://128.0.0.0/1?x=1",
+            "8000::/1#frag",
+            "[8000::]/1?x=1",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "10.0.0.0/8?x=1",
+            "192.168.1.0/24/path",
+            "example.com?next=128.0.0.0/1",
+            "example.com/128.0.0.0/1",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-29 — Delimiter after the prefix narrowed a broad network
+
+A network target kept its prefix only in the
+full spelling, so a query, fragment or path
+after the prefix ("128.0.0.0/1?x=1",
+"8000::/1#frag", "128.0.0.0/1/path") made the
+network parse fail while the host alone read
+as one scoped address, and the half-internet
+span passed the gate the bare "/1" already
+failed.
+
+- Rejected: "128.0.0.0/1?x=1",
+  "128.0.0.0/1#frag", "128.0.0.0/1/path",
+  "https://128.0.0.0/1?x=1", "8000::/1#frag"
+  and "[8000::]/1?x=1" accepted as scoped
+  authorizations.
+- Corrected: the network is read from the
+  authority-plus-prefix segment, cut at the
+  first delimiter, so those spellings are
+  overly broad, while an owned range carrying
+  the same delimiters and a query or path
+  value naming a broad network stay scoped.
+  Pinned by
+  `test_delimiter_after_prefix_does_not_narrow_a_broad_network`.
+
+Rule: a delimiter after the prefix never
+narrows the span the prefix names.
+
+## 2026-12-29 — Digest auth header read as clean
+
+A pasted Authorization header in the Digest
+scheme carried a response hash of the
+password with the server nonce, replayable
+credential material, yet no secret shape saw
+it, beside the Bearer, Basic, Token, ApiKey,
+Negotiate and NTLM spellings already covered.
+
+- Rejected: a Digest Authorization header
+  carrying a full-length hex response
+  reported as no secret.
+- Corrected: a Digest header with a
+  full-length hex response flags while a
+  bare challenge naming the scheme and nonce,
+  a short response, a placeholder response
+  and prose stay clean, and the value never
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_digest_auth_response`.
+
+Rule: every Authorization scheme carries its
+credential material in the open, whatever the
+scheme is called.
+
 ## 2026-12-29 — Query delimiter narrowed a broad scope target
 
 The scope gate read the host up to "/" only, so

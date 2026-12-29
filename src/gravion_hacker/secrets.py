@@ -69,6 +69,25 @@ _PATTERNS = [
             r"(?P<auth_token>[A-Za-z0-9._\-+/=]{20,})"
         ),
     ),
+    # Digest is an Authorization scheme beside the
+    # ones above: its response value is a hash of
+    # the password with the server nonce, so a
+    # pasted header carries replayable credential
+    # material even though the password itself is
+    # not in the clear. Only an Authorization
+    # header carrying a full-length hex response
+    # counts: a bare challenge naming the scheme
+    # and nonce, a short response and prose stay
+    # clean, and the value is captured so a
+    # documentation placeholder can be told apart
+    # from a leaked literal below.
+    (
+        "Digest auth credentials",
+        re.compile(
+            r"(?i)authorization\s*:\s*digest\b[^\r\n]*?"
+            r"\bresponse\s*=\s*\"?(?P<digest_response>[0-9a-f]{32,})\"?"
+        ),
+    ),
     (
         "Generic API key assignment",
         # Quoted values in code and JSON (the key itself may
@@ -245,6 +264,11 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
                 continue
             auth_token = groups.get("auth_token")
             if auth_token is not None and _is_placeholder(auth_token):
+                continue
+            digest_response = groups.get("digest_response")
+            if digest_response is not None and _is_placeholder(
+                digest_response
+            ):
                 continue
             basic = groups.get("basic")
             if basic is not None:

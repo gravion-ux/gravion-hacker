@@ -122,7 +122,31 @@ def _is_overly_broad(target: str) -> bool:
         suffix = labels[last_wildcard + 1 :]
         if len(suffix) < 2 or ".".join(suffix) in _SHARED_SUFFIXES:
             return True
-    for candidate in (cleaned, host):
+    # A network target keeps its prefix only in the
+    # full cleaned spelling, so a delimiter after
+    # the prefix ("128.0.0.0/1?x=1",
+    # "8000::/1#frag", "128.0.0.0/1/path") made the
+    # network parse fail while the host alone read
+    # as one scoped address, and the half-internet
+    # span passed. Read the network from the
+    # authority-plus-prefix segment instead: cut at
+    # the first query, fragment or parameter
+    # delimiter, drop any userinfo, keep only a
+    # numeric prefix segment, and unwrap a
+    # bracketed address. A query or path value
+    # naming a broad network
+    # ("example.com?next=128.0.0.0/1",
+    # "example.com/128.0.0.0/1") never becomes the
+    # authority, so it stays scoped.
+    authority = re.split(r"[?#;\\]", cleaned, maxsplit=1)[0]
+    authority = authority.rsplit("@", 1)[-1]
+    segments = authority.split("/")
+    if len(segments) >= 2 and segments[1].isdigit():
+        authority = "/".join(segments[:2])
+    if authority.startswith("[") and "]" in authority:
+        closing = authority.index("]")
+        authority = authority[1:closing] + authority[closing + 1 :]
+    for candidate in (cleaned, host, authority):
         try:
             network = ipaddress.ip_network(candidate, strict=False)
         except ValueError:

@@ -2285,6 +2285,56 @@ class JwtSecretsTests(unittest.TestCase):
         )
         self.assertEqual(scan_secrets("Authorization: NTLM short"), [])
 
+    def test_secret_scan_flags_digest_auth_response(self):
+        # A Digest Authorization header carries a
+        # response hash of the password with the
+        # server nonce: replayable credential
+        # material, yet no keyword assignment or
+        # bearer shape saw it. A bare challenge
+        # naming the scheme and nonce, a short
+        # response, a placeholder response and
+        # prose stay clean, and the value never
+        # reaches the evidence.
+        response = "a1b2c3d4" * 4
+        header = (
+            'Authorization: Digest username="alice", '
+            'realm="example", nonce="abc123", uri="/x", '
+            f'response="{response}"'
+        )
+        findings = scan_secrets(header)
+        self.assertEqual(
+            [f.title for f in findings],
+            ["Possible secret: Digest auth credentials"],
+        )
+        self.assertNotIn(response, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(
+                'WWW-Authenticate: Digest realm="example", '
+                'nonce="abc123"'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                'Authorization: Digest username="alice", '
+                'response="abc123"'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                'Authorization: Digest username="alice", '
+                'response="' + "0" * 32 + '"'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                "Digest authentication uses a hashed response value."
+            ),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization
