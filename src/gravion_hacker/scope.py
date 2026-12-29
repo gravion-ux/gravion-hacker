@@ -34,6 +34,28 @@ _SHARED_SUFFIXES = frozenset(
 # same suffixes as a cookie Domain.
 SHARED_SUFFIXES = _SHARED_SUFFIXES
 
+# Common top-level labels: naming one alone
+# ("com", "io") names every registrant under it,
+# exactly like a shared suffix above, while a
+# single intranet label ("localhost", a lab host
+# name) names one host the owner holds. Shared
+# with the cookie audit, which rejects the same
+# labels as a cookie Domain. Not an exhaustive
+# public-suffix list; the shared-suffix set above
+# is the multi-label floor.
+PUBLIC_SUFFIX_LABELS = frozenset(
+    {
+        "com", "net", "org", "io", "co", "dev", "app", "ai", "me",
+        "tv", "cc", "biz", "info", "xyz", "site", "online", "top",
+        "uk", "us", "de", "fr", "jp", "cn", "in", "au", "ca", "br",
+        "ru", "it", "nl", "es", "se", "no", "fi", "dk", "pl", "be",
+        "ch", "at", "nz", "za", "kr", "tw", "hk", "sg", "mx", "ar",
+        "id", "vn", "th", "my", "ph", "pk", "bd", "lk", "np", "eg",
+        "ng", "ke", "il", "ae", "sa", "tr", "gr", "pt", "ie", "cz",
+        "hu", "ro", "ua", "edu", "gov", "mil", "int",
+    }
+)
+
 
 def _is_overly_broad(target: str) -> bool:
     # A bare wildcard, an unspecified address or a
@@ -52,6 +74,21 @@ def _is_overly_broad(target: str) -> bool:
     elif host.count(":") == 1:
         host = host.split(":", 1)[0]
     if host in {"*", "*.*"}:
+        return True
+    # A bare public or shared suffix as the whole
+    # target ("com", "co.uk", "github.io") names
+    # every registrant or tenant beneath it, not a
+    # host the owner holds, so it scopes nothing
+    # either: the wildcard spellings over the same
+    # suffixes already read as overly broad, and
+    # dropping the wildcard must not make the same
+    # span pass. A registrable domain under the
+    # suffix ("example.co.uk",
+    # "myproject.github.io") and a single intranet
+    # label ("localhost") stay scoped.
+    if host.strip(".") in _SHARED_SUFFIXES or host.strip(
+        "."
+    ) in PUBLIC_SUFFIX_LABELS:
         return True
     labels = [label for label in host.split(".") if label]
     if any("*" in label for label in labels):

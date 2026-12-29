@@ -3,6 +3,36 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-29 — Bare suffix scope and Token/ApiKey header read as clean
+
+A bare public or shared suffix as the whole
+authorization target ("com", "co.uk",
+"github.io") passed the scope gate though the
+wildcard spelling over the same suffix was
+already rejected, and a pasted Authorization
+header in the Token or ApiKey scheme carried
+the credential itself yet no secret shape saw
+it, beside the Bearer and Basic spellings
+already covered.
+
+- Rejected: "com", "co.uk" and "github.io"
+  accepted as scoped authorizations, and a
+  Token/ApiKey Authorization header carrying a
+  real value reported as no secret.
+- Corrected: a bare suffix target is overly
+  broad while a registrable domain under it and
+  a single intranet label stay scoped, and a
+  Token/ApiKey header value flags while a
+  documentation placeholder, a short value and
+  prose naming a token stay clean. Pinned by
+  `test_bare_public_suffix_is_not_a_scoped_authorization`
+  and
+  `test_secret_scan_flags_token_and_apikey_auth_schemes`.
+
+Rule: dropping the wildcard does not narrow a
+suffix, and every Authorization scheme carries
+its credential in the open.
+
 ## 2026-12-29 — Basic credentials and public-suffix cookie Domain read as clean
 
 A pasted Basic Authorization header is only

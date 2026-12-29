@@ -129,6 +129,41 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_bare_public_suffix_is_not_a_scoped_authorization(self):
+        # A bare public or shared suffix as the whole
+        # target names every registrant or tenant
+        # beneath it: dropping the wildcard from
+        # "*.com" must not make the same span pass.
+        # A registrable domain under the suffix and a
+        # single intranet label stay scoped.
+        for target in (
+            "com",
+            "io",
+            "co.uk",
+            "github.io",
+            "https://github.io",
+            "netlify.app:8443",
+            ".com",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "example.com",
+            "example.co.uk",
+            "myproject.github.io",
+            "localhost",
+            "lab-server",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

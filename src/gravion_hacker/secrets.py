@@ -47,6 +47,22 @@ _PATTERNS = [
         "Basic auth credentials",
         re.compile(r"(?i)basic\s+(?P<basic>[A-Za-z0-9+/]{8,}={0,2})"),
     ),
+    # Token and ApiKey are Authorization schemes
+    # beside Bearer and Basic: a pasted header in
+    # either spelling carries the credential itself,
+    # yet no keyword assignment or bearer shape sees
+    # it. The scheme word only counts inside an
+    # Authorization header, so prose naming a token
+    # stays clean, and the value is captured so a
+    # documentation placeholder can be told apart
+    # from a leaked literal below.
+    (
+        "Authorization token",
+        re.compile(
+            r"(?i)authorization\s*:\s*(?:token|api[-_]?key)\s+"
+            r"(?P<auth_token>[A-Za-z0-9._\-+/=]{20,})"
+        ),
+    ),
     (
         "Generic API key assignment",
         # Quoted values in code and JSON (the key itself may
@@ -220,6 +236,9 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
             if label == "Bearer token" and _is_placeholder(
                 matched.split(None, 1)[-1]
             ):
+                continue
+            auth_token = groups.get("auth_token")
+            if auth_token is not None and _is_placeholder(auth_token):
                 continue
             basic = groups.get("basic")
             if basic is not None:

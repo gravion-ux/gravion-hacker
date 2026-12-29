@@ -2222,6 +2222,37 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_token_and_apikey_auth_schemes(self):
+        # Token and ApiKey are Authorization schemes
+        # beside Bearer and Basic: a pasted header in
+        # either spelling carries the credential
+        # itself, yet no keyword assignment or bearer
+        # shape saw it. A documentation placeholder
+        # and prose naming a token stay clean, and the
+        # value never reaches the evidence.
+        value = "0123456789abcdef0123456789abcdef01234567"
+        for header in (
+            f"Authorization: Token {value}",
+            f"authorization: ApiKey {value}",
+            f"Authorization: api-key {value}",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Authorization token"],
+                header,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets("Authorization: Token your-token-value-here"),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("the token authentication scheme is documented"),
+            [],
+        )
+        self.assertEqual(scan_secrets("Authorization: Token short"), [])
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

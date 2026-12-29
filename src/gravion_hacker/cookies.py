@@ -6,28 +6,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from .findings import Finding
-from .scope import SHARED_SUFFIXES
-
-# A cookie Domain naming a public suffix itself
-# ("com", "co.uk", "github.io") is rejected by
-# browsers: no site may set a cookie for every
-# registrant or tenant under the suffix. The
-# shared-suffix set covers the multi-label cases;
-# these common top-level labels cover the
-# single-label ones. "localhost" and intranet
-# names stay allowed, as browsers accept them.
-_PUBLIC_SUFFIX_LABELS = frozenset(
-    {
-        "com", "net", "org", "io", "co", "dev", "app", "ai", "me",
-        "tv", "cc", "biz", "info", "xyz", "site", "online", "top",
-        "uk", "us", "de", "fr", "jp", "cn", "in", "au", "ca", "br",
-        "ru", "it", "nl", "es", "se", "no", "fi", "dk", "pl", "be",
-        "ch", "at", "nz", "za", "kr", "tw", "hk", "sg", "mx", "ar",
-        "id", "vn", "th", "my", "ph", "pk", "bd", "lk", "np", "eg",
-        "ng", "ke", "il", "ae", "sa", "tr", "gr", "pt", "ie", "cz",
-        "hu", "ro", "ua", "edu", "gov", "mil", "int",
-    }
-)
+from .scope import PUBLIC_SUFFIX_LABELS, SHARED_SUFFIXES
 
 
 def _cookie_lines(text: str) -> list[str]:
@@ -270,7 +249,7 @@ def audit_cookies(text: str) -> list[Finding]:
                         "Set Domain to a plain host name; other values are ignored.",
                     )
                 )
-            elif host in SHARED_SUFFIXES or host in _PUBLIC_SUFFIX_LABELS:
+            elif host in SHARED_SUFFIXES or host in PUBLIC_SUFFIX_LABELS:
                 # A well-formed Domain can still name a
                 # public suffix ("com", "co.uk",
                 # "github.io"): browsers reject the
