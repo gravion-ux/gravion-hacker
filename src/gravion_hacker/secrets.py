@@ -135,6 +135,30 @@ _PATTERNS = [
             r"(?P<auth_signature>[A-Za-z0-9._\-+/%]{20,}={0,2})\"?"
         ),
     ),
+    # A session cookie is a bearer credential in
+    # cookie spelling: a pasted Cookie or
+    # Set-Cookie header carrying a full-length
+    # session value replays exactly like an
+    # Authorization token, yet no keyword
+    # assignment sees it, since "sessionid" names
+    # no secret keyword. Only a cookie header
+    # carrying a session-named cookie (session,
+    # sessionid, an *_session name, sid,
+    # connect.sid, PHPSESSID, JSESSIONID or auth)
+    # with a full-length value counts: preference
+    # cookies, a short value and prose stay
+    # clean, and the value is captured so a
+    # documentation placeholder can be told apart
+    # from a leaked literal below.
+    (
+        "Session cookie",
+        re.compile(
+            r"(?i)\b(?:set-)?cookie\s*:\s*[^\r\n]*?"
+            r"\b(?:[a-z0-9_-]*session[a-z0-9_-]*|sid|connect\.sid"
+            r"|phpsessid|auth)\s*=\s*\"?"
+            r"(?P<cookie_session>[A-Za-z0-9._\-+/=%~:]{16,})\"?"
+        ),
+    ),
     (
         "Generic API key assignment",
         # Quoted values in code and JSON (the key itself may
@@ -320,6 +344,11 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
             auth_signature = groups.get("auth_signature")
             if auth_signature is not None and _is_placeholder(
                 auth_signature
+            ):
+                continue
+            cookie_session = groups.get("cookie_session")
+            if cookie_session is not None and _is_placeholder(
+                cookie_session
             ):
                 continue
             basic = groups.get("basic")

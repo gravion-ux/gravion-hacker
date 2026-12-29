@@ -25649,3 +25649,59 @@ assignment saw.
 Rule: an Authorization header is judged by
 the credential material it carries, never
 by whether its scheme was listed.
+
+## 2026-12-30 — Authority prefix spelling narrowed a broad scope target
+
+A protocol-relative target and a special
+scheme missing its slashes name the same
+authority as the full URL spelling, yet the
+host read stopped at the first slash and saw
+an empty host, so a bare shared suffix, a
+wildcard over a top-level label and a
+half-internet network each passed as a named
+target behind those prefixes.
+
+- Rejected: "//github.io", "//*.com",
+  "//128.0.0.0/1", "https:/github.io",
+  "https:github.io" and "%2f%2fgithub.io"
+  accepted as scoped authorizations.
+- Corrected: the special-scheme colon and a
+  leading run of two or more slashes or
+  backslashes strip before the authority is
+  read, again after encoded-delimiter
+  normalization, so the broad spellings reject
+  while a scoped authority behind the same
+  prefixes, a query or path value naming a
+  broad span, an encoded slash inside
+  userinfo and a single leading slash stay
+  scoped. Pinned by
+  `test_authority_prefix_spelling_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts behind every prefix
+spelling that still introduces it, never only
+behind the full URL one.
+
+## 2026-12-30 — Session cookie headers leaked clean
+
+A session cookie is a bearer credential in
+cookie spelling, yet the secret scan saw no
+keyword assignment in a pasted Cookie or
+Set-Cookie header, since "sessionid" names no
+secret keyword, so a full-length session
+value carried past the scan ready to replay.
+
+- Rejected: Cookie and Set-Cookie headers
+  carrying a full-length session, sessionid,
+  PHPSESSID, connect.sid, JSESSIONID or auth
+  value reported as no secret.
+- Corrected: a cookie header carrying a
+  session-named cookie with a full-length
+  value flags, while preference cookies, a
+  short or placeholder value and prose stay
+  clean and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_session_cookie_headers`.
+
+Rule: a credential is judged by the replay
+material it carries, whatever header spelling
+carries it.

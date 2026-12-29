@@ -2421,6 +2421,56 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_session_cookie_headers(self):
+        # A session cookie is a bearer credential
+        # in cookie spelling: a pasted Cookie or
+        # Set-Cookie header carrying a full-length
+        # session value replays like an
+        # Authorization token, yet no keyword
+        # assignment saw it, since "sessionid"
+        # names no secret keyword. Preference
+        # cookies, a short or placeholder value
+        # and prose stay clean, and no value
+        # reaches the evidence.
+        value = "abc123def456ghi789jkl012mno345"
+        for header in (
+            f"Cookie: sessionid={value}",
+            f"Cookie: theme=dark; session={value}; lang=en",
+            f"Set-Cookie: session={value}; Path=/; HttpOnly",
+            f"Cookie: PHPSESSID={value}",
+            f"Cookie: connect.sid={value}",
+            f"Cookie: JSESSIONID={value}",
+            f"Cookie: auth={value}",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Session cookie"],
+                header,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(
+                "Cookie: theme=darkmode-preference-value; lang=en"
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("Cookie: sessionid=your-session-id-here-123456"),
+            [],
+        )
+        self.assertEqual(scan_secrets("Cookie: sessionid=short123"), [])
+        self.assertEqual(
+            scan_secrets("Cookie: session handling is documented here"),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                "the cookie session handling is documented here"
+            ),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

@@ -67,6 +67,25 @@ def _is_overly_broad(target: str) -> bool:
     # of a named domain ("*.example.com") stays
     # scoped to that domain and is not broad.
     cleaned = _SCHEME.sub("", target.strip().casefold())
+    # A protocol-relative target ("//github.io")
+    # and a special scheme missing its slashes
+    # ("https:github.io", "https:/github.io")
+    # name the same authority as the full URL
+    # spelling, yet the host read stopped at the
+    # first slash and saw an empty host, so the
+    # broad span passed as a named target. Strip
+    # the scheme colon of the special schemes and
+    # a leading run of two or more slashes or
+    # backslashes so the authority itself is read;
+    # a single leading slash stays a path, and a
+    # scoped authority behind the same prefixes
+    # ("//example.com", "https:example.com")
+    # stays scoped. The strip runs again after
+    # the encoded-delimiter normalization below,
+    # so an encoded protocol-relative prefix
+    # ("%2f%2fgithub.io") is read the same way.
+    cleaned = re.sub(r"^(?:https?|wss?|ftp):[/\\]*", "", cleaned)
+    cleaned = re.sub(r"^[/\\]{2,}", "", cleaned)
     # An encoded or unicode delimiter names the
     # same host or network as the plain spelling:
     # a percent-encoded dot in the authority is
@@ -109,7 +128,7 @@ def _is_overly_broad(target: str) -> bool:
         head = head.replace("%2f", "/")
     else:
         head = head[: at + 1] + head[at + 1 :].replace("%2f", "/")
-    cleaned = (head + delimiter + tail).rstrip(".")
+    cleaned = re.sub(r"^[/\\]{2,}", "", head + delimiter + tail).rstrip(".")
     # The authority ends at the first path, query or
     # fragment delimiter, not only at "/":
     # "https://github.io?x=1" and "*.co.uk#frag"

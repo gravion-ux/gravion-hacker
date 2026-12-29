@@ -279,6 +279,57 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_authority_prefix_spelling_does_not_narrow_a_broad_target(self):
+        # A protocol-relative target and a special
+        # scheme missing its slashes name the same
+        # authority as the full URL spelling, yet
+        # the host read stopped at the first slash
+        # and saw an empty host, so each broad span
+        # below passed as a named target. The
+        # scoped authorities behind the same
+        # prefixes, a query or path value naming a
+        # broad span, an encoded slash inside
+        # userinfo and a single leading slash stay
+        # scoped.
+        for target in (
+            "//github.io",
+            "//*.com",
+            "//128.0.0.0/1",
+            "///github.io",
+            "\\\\github.io",
+            "/\\github.io",
+            "https:/github.io",
+            "https:github.io",
+            "ws:*.co.uk",
+            "ftp:/com",
+            "%2f%2fgithub.io",
+            "https:%2f%2fgithub.io",
+            "//user@github.io",
+            "//user%2fname@github.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "//example.com",
+            "//*.example.com",
+            "//example.com?next=github.io",
+            "//example.com/128.0.0.0/1",
+            "https:example.com",
+            "https:/example.com/path",
+            "//user@example.com",
+            "https://user%2fname@example.com/x",
+            "/github.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",
