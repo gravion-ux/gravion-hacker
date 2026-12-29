@@ -205,6 +205,33 @@ def _is_overly_broad(target: str) -> bool:
     segments = authority.split("/")
     if len(segments) >= 2 and segments[1].isdigit():
         authority = "/".join(segments[:2])
+    # A hyphen range names the same span as the
+    # network spelling: "0.0.0.0-255.255.255.255"
+    # is the whole address space and
+    # "128.0.0.0-255.255.255.255" the half a /1
+    # names, yet neither endpoint alone parses as
+    # a network, so the range passed as one scoped
+    # address. A range covering at least half its
+    # address space is broad, whichever endpoint
+    # comes first; an owned range such as
+    # "10.0.0.0-10.0.0.255" and a hyphenated host
+    # name stay scoped, since only two endpoints
+    # that both parse as addresses of one family
+    # count.
+    range_parts = re.split(r"\s*-\s*", authority.split("/", 1)[0])
+    if len(range_parts) == 2:
+        endpoints = []
+        for part in range_parts:
+            part = part.strip().strip("[]")
+            try:
+                endpoints.append(ipaddress.ip_address(part))
+            except ValueError:
+                endpoints = []
+                break
+        if len(endpoints) == 2 and endpoints[0].version == endpoints[1].version:
+            span = abs(int(endpoints[1]) - int(endpoints[0])) + 1
+            if span >= 2 ** (endpoints[0].max_prefixlen - 1):
+                return True
     if authority.startswith("[") and "]" in authority:
         closing = authority.index("]")
         authority = authority[1:closing] + authority[closing + 1 :]

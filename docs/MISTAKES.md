@@ -25705,3 +25705,53 @@ value carried past the scan ready to replay.
 Rule: a credential is judged by the replay
 material it carries, whatever header spelling
 carries it.
+
+## 2026-12-30 — Hyphen range spanning half the address space passed as scoped
+
+A hyphen range names the same span as the
+network spelling, yet neither endpoint alone
+parses as a network, so a whole-space and a
+half-space range each passed the scope gate
+as one scoped address.
+
+- Rejected: "0.0.0.0-255.255.255.255" and
+  "128.0.0.0-255.255.255.255" accepted as
+  scoped authorizations.
+- Corrected: a range whose endpoints both
+  parse as addresses of one family and whose
+  span covers at least half that address
+  space rejects, whichever endpoint comes
+  first, while an owned range and a
+  hyphenated host name stay scoped. Pinned by
+  `test_hyphen_range_spanning_half_the_space_is_not_scoped`.
+
+Rule: a target is judged by the span it
+names, whatever notation names it.
+
+## 2026-12-30 — Mapping-spelled Authorization headers leaked clean
+
+A pasted Authorization header also arrives
+in mapping spelling, with an equals
+separator or with a quoted value, carrying
+the same credential as the colon spelling,
+yet the secret scan only read the bare colon
+form, so those headers carried past it ready
+to replay.
+
+- Rejected: a mapping-spelled Token or
+  Custom header, an equals-separated header,
+  a quoted token value and a single-quoted
+  or escaped-quote Digest response reported
+  as no secret.
+- Corrected: the header name may be quoted,
+  the separator may be "=" and the scheme,
+  parameter and session-cookie values may
+  wear single, double or escaped quotes,
+  while a placeholder, a short value and
+  prose stay clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_mapping_spelled_authorization_headers`.
+
+Rule: a credential is judged by the replay
+material it carries, whatever quoting
+spelling carries it.

@@ -2471,6 +2471,51 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_mapping_spelled_authorization_headers(self):
+        # A pasted Authorization header also
+        # arrives in mapping spelling, with an
+        # equals separator or with a quoted
+        # value, carrying the same credential as
+        # the colon spelling, yet the scan only
+        # read the bare colon form, so a Token,
+        # Custom, Digest or signature header in
+        # those spellings leaked clean. A
+        # placeholder, a short value and prose
+        # stay clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUv"
+        digest = "0123456789abcdef" * 2
+        for header in (
+            f'{{"Authorization": "Token {value}"}}',
+            f"{{'Authorization': 'Custom {value}'}}",
+            f"Authorization=Token {value}",
+            f'Authorization: Token "{value}"',
+            f"Authorization: Digest response='{digest}'",
+            '{"Authorization": "Digest username=\\"alice\\", '
+            f'response=\\"{digest}\\""}}',
+            f"Authorization: Hawk id='x', mac='{value}Wx'",
+            f"Cookie: sessionid='{value}'",
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(len(findings), 1, header)
+            self.assertNotIn(value, findings[0].evidence)
+            self.assertNotIn(digest, findings[0].evidence)
+        findings = scan_secrets(f'Authorization: Bearer "{value}"')
+        self.assertEqual(
+            [f.title for f in findings], ["Possible secret: Bearer token"]
+        )
+        self.assertEqual(
+            scan_secrets('{"Authorization": "Token your-token-value-here"}'),
+            [],
+        )
+        self.assertEqual(scan_secrets("Authorization: Custom short"), [])
+        self.assertEqual(
+            scan_secrets(
+                "Authorization = Token authentication is required here"
+            ),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization

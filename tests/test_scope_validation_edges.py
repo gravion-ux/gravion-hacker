@@ -330,6 +330,42 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_hyphen_range_spanning_half_the_space_is_not_scoped(self):
+        # A hyphen range names the same span as
+        # the network spelling: the whole-space
+        # and half-space ranges below passed as
+        # one scoped address, since neither
+        # endpoint alone parses as a network. An
+        # owned range and a hyphenated host name
+        # stay scoped.
+        for target in (
+            "0.0.0.0-255.255.255.255",
+            "128.0.0.0-255.255.255.255",
+            "255.255.255.255-128.0.0.0",
+            "128.0.0.0 - 255.255.255.255",
+            "0.0.0.0-255.255.255.255?x=1",
+            "::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "8000::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "10.0.0.0-10.0.0.255",
+            "10.0.0.0-10.255.255.255",
+            "192.168.1.10-192.168.1.20",
+            "2001:db8::-2001:db8::ffff",
+            "my-lab-host.example.com",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

@@ -8,6 +8,15 @@ import re
 
 from .findings import Finding
 
+# A pasted Authorization header also arrives in
+# mapping spelling ("Authorization": "Token ...",
+# {'Authorization': 'Custom ...'}) or with an
+# equals separator, carrying the same credential
+# as the colon spelling: the header name may be
+# quoted, the separator may be "=" and the value
+# may open with a quote before the scheme word.
+_AUTH_HEADER = r"(?i)authorization[\"']?\s*[:=]\s*[\"']?"
+
 _PATTERNS = [
     # AKIA ids are long-lived keys; ASIA ids are temporary
     # session keys, which leak the same way in source.
@@ -36,7 +45,7 @@ _PATTERNS = [
     # spellings flag.
     ("Stripe secret key", re.compile(r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}")),
     ("Model provider API key", re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{32,}")),
-    ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{20,}")),
+    ("Bearer token", re.compile(r"(?i)bearer\s+[\"']?[A-Za-z0-9._\-+/=]{20,}")),
     # Basic credentials are only base64-encoded, so a
     # pasted Authorization header leaks the password
     # itself. The captured value is decoded below and
@@ -64,8 +73,8 @@ _PATTERNS = [
     (
         "Authorization token",
         re.compile(
-            r"(?i)authorization\s*:\s*"
-            r"(?:token|api[-_]?key|negotiate|ntlm)\s+"
+            _AUTH_HEADER
+            + r"(?:token|api[-_]?key|negotiate|ntlm)\s+[\"']?"
             r"(?P<auth_token>[A-Za-z0-9._\-+/=]{20,})"
         ),
     ),
@@ -84,8 +93,9 @@ _PATTERNS = [
     (
         "Digest auth credentials",
         re.compile(
-            r"(?i)authorization\s*:\s*digest\b[^\r\n]*?"
-            r"\bresponse\s*=\s*\"?(?P<digest_response>[0-9a-f]{32,})\"?"
+            _AUTH_HEADER
+            + r"digest\b[^\r\n]*?"
+            r"\bresponse\s*=\s*\\?[\"']?(?P<digest_response>[0-9a-f]{32,})\\?[\"']?"
         ),
     ),
     # Enumerating schemes one by one leaves every
@@ -109,8 +119,8 @@ _PATTERNS = [
     (
         "Authorization token",
         re.compile(
-            r"(?i)authorization\s*:\s*"
-            r"[a-z][a-z0-9_-]*\s+"
+            _AUTH_HEADER
+            + r"[a-z][a-z0-9_-]*\s+[\"']?"
             r"(?P<auth_token>[A-Za-z0-9._\-+/]{20,}={0,2})"
         ),
     ),
@@ -129,10 +139,10 @@ _PATTERNS = [
     (
         "Authorization signature",
         re.compile(
-            r"(?i)authorization\s*:\s*"
-            r"(?:hawk|signature|aws4-hmac-sha256|oauth)\b[^\r\n]*?"
-            r"\b(?:mac|signature|oauth_signature)\s*=\s*\"?"
-            r"(?P<auth_signature>[A-Za-z0-9._\-+/%]{20,}={0,2})\"?"
+            _AUTH_HEADER
+            + r"(?:hawk|signature|aws4-hmac-sha256|oauth)\b[^\r\n]*?"
+            r"\b(?:mac|signature|oauth_signature)\s*=\s*\\?[\"']?"
+            r"(?P<auth_signature>[A-Za-z0-9._\-+/%]{20,}={0,2})\\?[\"']?"
         ),
     ),
     # A session cookie is a bearer credential in
@@ -155,8 +165,8 @@ _PATTERNS = [
         re.compile(
             r"(?i)\b(?:set-)?cookie\s*:\s*[^\r\n]*?"
             r"\b(?:[a-z0-9_-]*session[a-z0-9_-]*|sid|connect\.sid"
-            r"|phpsessid|auth)\s*=\s*\"?"
-            r"(?P<cookie_session>[A-Za-z0-9._\-+/=%~:]{16,})\"?"
+            r"|phpsessid|auth)\s*=\s*\\?[\"']?"
+            r"(?P<cookie_session>[A-Za-z0-9._\-+/=%~:]{16,})\\?[\"']?"
         ),
     ),
     (
