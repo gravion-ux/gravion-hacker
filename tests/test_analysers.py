@@ -2195,6 +2195,33 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets('api_key = "my-example-key-1234"'), [])
         self.assertEqual(scan_secrets('token = "todo-rotate-this-key"'), [])
 
+    def test_secret_scan_flags_basic_auth_credentials(self):
+        # Basic credentials are only base64-encoded, so a
+        # pasted Authorization header leaks the password
+        # itself; no keyword assignment or bearer shape
+        # sees it. Only a value decoding to a real
+        # user:password pair flags: the documentation
+        # sample pair, a bare username and prose after
+        # the word "basic" stay clean, and neither the
+        # encoded value nor the password reaches the
+        # evidence.
+        encoded = base64.b64encode(b"admin:Tr0ub4dor&3secret").decode()
+        findings = scan_secrets(f"Authorization: Basic {encoded}")
+        self.assertEqual(
+            [f.title for f in findings],
+            ["Possible secret: Basic auth credentials"],
+        )
+        self.assertNotIn(encoded, findings[0].evidence)
+        self.assertNotIn("Tr0ub4dor", findings[0].evidence)
+        sample = base64.b64encode(b"user:password").decode()
+        self.assertEqual(scan_secrets(f"Authorization: Basic {sample}"), [])
+        bare = base64.b64encode(b"justausername").decode()
+        self.assertEqual(scan_secrets(f"Authorization: Basic {bare}"), [])
+        self.assertEqual(
+            scan_secrets("basic authentication schemes are documented here"),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization
@@ -53231,6 +53258,35 @@ class CookieAttributeValueTests(unittest.TestCase):
                 )
             ]
             self.assertNotIn("Cookie session has an invalid Domain", titles)
+
+    def test_public_suffix_cookie_domain_flagged(self):
+        # A well-formed Domain naming a public suffix
+        # itself is rejected by browsers, so it must not
+        # read as working domain scoping. A registrable
+        # domain under the same suffix, localhost and an
+        # intranet name stay accepted.
+        for domain in ("com", "co.uk", ".github.io", "appspot.com"):
+            titles = [
+                f.title
+                for f in audit_cookies(
+                    "Set-Cookie: session=abc; Secure; HttpOnly; "
+                    f"SameSite=Lax; Domain={domain}"
+                )
+            ]
+            self.assertIn(
+                "Cookie session Domain is a public suffix", titles
+            )
+        for domain in ("example.com", "example.co.uk", "localhost", "intranet"):
+            titles = [
+                f.title
+                for f in audit_cookies(
+                    "Set-Cookie: session=abc; Secure; HttpOnly; "
+                    f"SameSite=Lax; Domain={domain}"
+                )
+            ]
+            self.assertNotIn(
+                "Cookie session Domain is a public suffix", titles
+            )
 
 
 if __name__ == "__main__":

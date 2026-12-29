@@ -30,6 +30,10 @@ _SHARED_SUFFIXES = frozenset(
     }
 )
 
+# Shared with the cookie audit, which rejects the
+# same suffixes as a cookie Domain.
+SHARED_SUFFIXES = _SHARED_SUFFIXES
+
 
 def _is_overly_broad(target: str) -> bool:
     # A bare wildcard, an unspecified address or a

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 
 from .findings import Finding
@@ -35,6 +37,16 @@ _PATTERNS = [
     ("Stripe secret key", re.compile(r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}")),
     ("Model provider API key", re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{32,}")),
     ("Bearer token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=]{20,}")),
+    # Basic credentials are only base64-encoded, so a
+    # pasted Authorization header leaks the password
+    # itself. The captured value is decoded below and
+    # flags only when it really carries a
+    # user:password pair, so the word "basic" followed
+    # by ordinary prose stays clean.
+    (
+        "Basic auth credentials",
+        re.compile(r"(?i)basic\s+(?P<basic>[A-Za-z0-9+/]{8,}={0,2})"),
+    ),
     (
         "Generic API key assignment",
         # Quoted values in code and JSON (the key itself may
@@ -145,6 +157,27 @@ def _is_placeholder(value: str) -> bool:
     return all(ch in "*-_. " for ch in lowered)
 
 
+def _basic_password(encoded: str) -> str | None:
+    """Return the password inside a Basic value, or None.
+
+    Only a value that decodes to printable
+    ``user:password`` text counts: random base64-shaped
+    prose, a bare username and an empty password carry
+    no credential.
+    """
+    padded = encoded + "=" * (-len(encoded) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    user, separator, password = decoded.partition(":")
+    if not separator or not user or not password:
+        return None
+    if not all(32 <= ord(char) < 127 for char in decoded):
+        return None
+    return password
+
+
 def redact(value: str) -> str:
     if len(value) <= 8:
         return "***"
@@ -188,6 +221,19 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
                 matched.split(None, 1)[-1]
             ):
                 continue
+            basic = groups.get("basic")
+            if basic is not None:
+                password = _basic_password(basic)
+                # Documentation headers carry the literal
+                # sample pair user:password; that names a
+                # slot, not a leaked credential, exactly
+                # like a sample connection string above.
+                if password is None or password.lower() in {
+                    "password",
+                    "passwd",
+                    "pass",
+                } or _is_placeholder(password):
+                    continue
             start, end = match.span()
             # One secret can match several shapes at once: a
             # bearer header carrying a JWT-shaped token, or a

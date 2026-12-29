@@ -3,6 +3,33 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-29 — Basic credentials and public-suffix cookie Domain read as clean
+
+A pasted Basic Authorization header is only
+base64-encoded, yet no secret shape saw it, and a
+cookie Domain naming a public suffix itself
+("com", "co.uk", "github.io") passed the cookie
+audit though browsers reject such a cookie
+outright.
+
+- Rejected: a Basic header carrying a real
+  user:password pair reported as no secret, and
+  a hardened cookie with Domain=com reported
+  with no finding.
+- Corrected: a Basic value flags only when it
+  decodes to a real user:password pair (the
+  documentation sample pair, a bare username and
+  prose stay clean), and a public-suffix Domain
+  flags while a registrable domain under the
+  same suffix, localhost and intranet names stay
+  accepted. Pinned by
+  `test_secret_scan_flags_basic_auth_credentials`
+  and `test_public_suffix_cookie_domain_flagged`.
+
+Rule: encoding is not protection, and a
+well-formed attribute naming a suffix nobody
+owns scopes nothing.
+
 ## 2026-12-25 — Recycling symbol for type-4 plastics gobuster clause dropped
 
 A gobuster status stated with its items
