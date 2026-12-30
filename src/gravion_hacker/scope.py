@@ -120,7 +120,28 @@ def _is_overly_broad(target: str) -> bool:
     # an owned, named scope. A wildcard subdomain
     # of a named domain ("*.example.com") stays
     # scoped to that domain and is not broad.
-    cleaned = _SCHEME.sub("", target.strip().casefold())
+    # A URL parser removes every tab, carriage
+    # return and line feed before it reads the
+    # authority, and strips leading or trailing
+    # control characters, so "github\t.io",
+    # "git\nhub.io", "*.co\t.uk",
+    # "128.0.0.0\t/1" and a control-wrapped
+    # "github.io" name the same broad span as
+    # the plain spelling, yet the host read
+    # kept the control glued to a label and
+    # each passed as a named target. Remove
+    # exactly those characters first; a scoped
+    # authority carrying the same controls
+    # ("example\t.com", "*.example\t.com",
+    # "10.0.0.0\t/8"), a query or path value
+    # naming a broad span behind them and
+    # userinfo naming one stay scoped, since
+    # only the authority itself is judged.
+    cleaned = target.strip().strip(
+        "".join(chr(code) for code in range(0x21))
+    )
+    cleaned = re.sub(r"[\t\r\n]", "", cleaned)
+    cleaned = _SCHEME.sub("", cleaned.casefold())
     # A protocol-relative target ("//github.io")
     # and a special scheme missing its slashes
     # ("https:github.io", "https:/github.io")

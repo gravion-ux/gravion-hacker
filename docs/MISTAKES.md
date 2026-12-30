@@ -25864,3 +25864,59 @@ scan ready to use.
 
 Rule: a credential is judged by the material
 it carries, whatever compound name carries it.
+
+## 2026-12-30 — Control characters narrowed a broad scope target
+
+A URL parser removes every tab, carriage
+return and line feed before it reads the
+authority, and strips leading or trailing
+control characters, so those spellings name
+the same broad span as the plain spelling,
+yet the host read kept the control glued to
+a label and each passed as a named target.
+
+- Rejected: "github<TAB>.io", "git<LF>hub.io",
+  "github<CR>.io", "*.co<TAB>.uk",
+  "128.0.0.0<TAB>/1", "https://github<TAB>.io",
+  "ht<TAB>tps://github.io" and a
+  control-wrapped "github.io" accepted as
+  scoped authorizations.
+- Corrected: tab, carriage return and line
+  feed are removed and leading or trailing
+  control characters stripped before the
+  authority is read, while a scoped authority
+  carrying the same controls, a query or path
+  value naming a broad span and userinfo
+  naming one stay scoped. Pinned by
+  `test_control_characters_do_not_narrow_a_broad_target`.
+
+Rule: an authority counts after the control
+characters a parser removes, never only in
+the plain spelling.
+
+## 2026-12-30 — Passphrase and material-key names leaked clean
+
+A passphrase names the same credential as a
+password, and a material-key name carries the
+same literal as a private_key assignment, in
+snake or camel spelling, yet neither held an
+assignment keyword, so those assignments
+carried past the secret scan ready to use.
+
+- Rejected: a full-length literal assigned to
+  passphrase, passPhrase, pass_phrase,
+  encryption_key, signingKey, master_key or
+  decryption_key reported as no secret.
+- Corrected: passphrase spellings and key
+  names naming secret material (encryption,
+  decryption, signing or master) are
+  assignment keywords, while a public key, a
+  path or file variable, a short or
+  placeholder value, a loader call and prose
+  stay clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_passphrase_and_material_key_names`.
+
+Rule: a credential is judged by the material
+it carries, whatever passphrase or key name
+carries it.

@@ -464,6 +464,48 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_control_characters_do_not_narrow_a_broad_target(self):
+        # A URL parser removes every tab, carriage
+        # return and line feed before reading the
+        # authority and strips leading or trailing
+        # control characters, so those spellings
+        # name the same broad span as the plain
+        # one, yet each passed as a named target.
+        # A scoped authority carrying the same
+        # controls, a query or path value naming a
+        # broad span and userinfo naming one stay
+        # scoped.
+        for target in (
+            "github\t.io",
+            "git\nhub.io",
+            "github\r.io",
+            "*.co\t.uk",
+            "128.0.0.0\t/1",
+            "https://github\t.io",
+            "ht\ttps://github.io",
+            "\x01github.io",
+            "github.io\x01",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "example\t.com",
+            "*.example\t.com",
+            "10.0.0.0\t/8",
+            "example.com?next=github\t.io",
+            "example.com/github\t.io",
+            "https://github\t.io@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

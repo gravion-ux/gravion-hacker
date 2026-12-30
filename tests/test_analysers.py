@@ -2695,6 +2695,56 @@ class JwtSecretsTests(unittest.TestCase):
             scan_secrets("the secret key value is rotated weekly"), []
         )
 
+    def test_secret_scan_flags_passphrase_and_material_key_names(self):
+        # A passphrase names the same credential as
+        # a password, and a material-key name
+        # ("encryption_key", "signingKey",
+        # "master_key") carries the same literal as
+        # a private_key one, yet neither spelling
+        # held an assignment keyword, so each
+        # leaked clean. A public key, a path or
+        # file variable, a short or placeholder
+        # value, a loader call and prose stay
+        # clean, and no value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'passphrase = "{value}"',
+            f'passPhrase = "{value}"',
+            f'pass_phrase = "{value}"',
+            f'encryption_key = "{value}"',
+            f'signingKey = "{value}"',
+            f'master_key = "{value}"',
+            f'{{"decryption_key": "{value}"}}',
+            f"ENCRYPTION_KEY={value}",
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(f'public_key = "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets('encryption_key_path = "/home/user/key.pem"'), []
+        )
+        self.assertEqual(
+            scan_secrets('passphrase_file = "/etc/passphrase"'), []
+        )
+        self.assertEqual(scan_secrets('passphrase = "short"'), [])
+        self.assertEqual(
+            scan_secrets('encryption_key = "your-encryption-key-here"'), []
+        )
+        self.assertEqual(
+            scan_secrets("master_key = load_master_key()"), []
+        )
+        self.assertEqual(
+            scan_secrets("the encryption key and passphrase rotate weekly"),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

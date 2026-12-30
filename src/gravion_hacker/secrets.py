@@ -195,9 +195,21 @@ _PATTERNS = [
         # naming the material counts, so a path or file
         # variable ("secret_key_path", "passwd_file") and
         # an ordinary word the keyword merely starts
-        # ("secretary", "tokenizer") stay clean.
+        # ("secretary", "tokenizer") stay clean. A
+        # passphrase names the same credential as a
+        # password, and a material-key name
+        # ("encryption_key", "signingKey",
+        # "master_key") carries the same literal as
+        # a private_key one, yet neither spelling
+        # held a keyword, so each leaked clean. Only
+        # a key name naming secret material counts,
+        # so a public_key assignment, a path or
+        # file variable ("encryption_key_path",
+        # "passphrase_file") and prose stay clean.
         re.compile(
-            r"(?i)(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)"
+            r"(?i)(?:api[_-]?key|secret|token|password|passwd"
+            r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
+            r"|(?:encryption|decryption|signing|master)[_-]?key)"
             r"(?:[_-]?(?:key|value|hash))?['\"]?\s*[:=]\s*"
             r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
