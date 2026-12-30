@@ -216,14 +216,29 @@ _PATTERNS = [
         # file variable ("credentials_path",
         # "session_key_path", "mnemonic_file"), a
         # short or placeholder value, a loader call
-        # and prose stay clean.
+        # and prose stay clean. The literal itself
+        # also arrives in other string spellings: a
+        # backtick template or raw string, a
+        # triple-quoted string and a prefixed string
+        # (f"...", r"...", b"...") carry the same
+        # value as the plain quoted one, and the
+        # assignment separator is spelled ":=" in
+        # Go-style declarations and "=>" in
+        # hash-style mappings, yet only the plain
+        # quote after ":" or "=" was read, so each
+        # of those leaked clean. A comparison
+        # ("secret == ...") is not an assignment
+        # and stays clean beside the short,
+        # placeholder, loader and prose guards.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
             r"|(?:encryption|decryption|signing|master)[_-]?key)"
-            r"(?:[_-]?(?:key|value|hash))?['\"]?\s*[:=]\s*"
-            r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"
+            r"(?:[_-]?(?:key|value|hash))?['\"]?\s*(?:[:=]|:=|=>)\s*"
+            r"(?:[fFrRbBuU]{1,2})?"
+            r"(?:(?P<triple>'''|\"\"\")(?P<quoted3>[\s\S]{8,}?)(?P=triple)"
+            r"|['\"`](?P<quoted>[^'\"`]{8,})['\"`]"
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
         ),
     ),
@@ -358,7 +373,11 @@ def scan_secrets(text: str, *, source: str = "input") -> list[Finding]:
     for label, pattern in _PATTERNS:
         for match in pattern.finditer(text):
             groups = match.groupdict()
-            assigned = groups.get("quoted") or groups.get("bare")
+            assigned = (
+                groups.get("quoted")
+                or groups.get("quoted3")
+                or groups.get("bare")
+            )
             if assigned is not None and _is_placeholder(assigned):
                 continue
             # Template values wear credential shapes

@@ -2792,6 +2792,53 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_other_string_and_assignment_spellings(self):
+        # A backtick template or raw string, a
+        # triple-quoted string and a prefixed string
+        # carry the same literal as a plain quoted
+        # assignment, and the separator is spelled
+        # ":=" in Go-style declarations and "=>" in
+        # hash-style mappings, yet only the plain
+        # quote after ":" or "=" was read, so each
+        # leaked clean. A comparison, a short or
+        # placeholder value, an interpolation slot,
+        # a loader call and prose stay clean, and
+        # no value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f"secret = `{value}`",
+            f'secret = """{value}"""',
+            f"secret = '''{value}'''",
+            f'secret = f"{value}"',
+            f"secret = r'{value}'",
+            f'secret = b"{value}"',
+            f'secret = rb"{value}"',
+            f'secret := "{value}"',
+            f"secret => '{value}'",
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(scan_secrets("secret = `short`"), [])
+        self.assertEqual(
+            scan_secrets("secret = `your-secret-here-1234`"), []
+        )
+        self.assertEqual(scan_secrets('secret = f"your-secret-here"'), [])
+        self.assertEqual(scan_secrets("secret = `${API_KEY}`"), [])
+        self.assertEqual(scan_secrets(f'secret == "{value}"'), [])
+        self.assertEqual(scan_secrets("secret = load_secret()"), [])
+        self.assertEqual(
+            scan_secrets("credentials => load_credentials()"), []
+        )
+        self.assertEqual(
+            scan_secrets("the secret is `kept in a vault far away`"),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

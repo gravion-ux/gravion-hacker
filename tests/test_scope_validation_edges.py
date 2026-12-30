@@ -544,6 +544,51 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_invisible_format_characters_do_not_narrow_a_broad_target(self):
+        # IDNA nameprep maps the soft hyphen, the
+        # combining grapheme joiner, the Mongolian
+        # vowel separators, the zero-width space,
+        # joiner and non-joiner, the word joiner,
+        # the variation selectors and the byte-order
+        # mark to nothing, so a broad span carrying
+        # one encodes to exactly the plain span, yet
+        # each passed as a named target. A scoped
+        # authority carrying the same characters, a
+        # query or path value naming a broad span
+        # and userinfo naming one stay scoped.
+        for target in (
+            "github\u200b.io",
+            "git\u00adhub.io",
+            "git\u034fhub.io",
+            "git\u180bhub.io",
+            "github\u200c.io",
+            "github\u200d.io",
+            "github\u2060.io",
+            "github\ufe0f.io",
+            "\ufeffgithub.io",
+            "*.co\u200b.uk",
+            "128.0.0.0\u200b/1",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "example\u200b.com",
+            "*.example\u200b.com",
+            "10.0.0.0\u200b/8",
+            "example.com?next=github\u200b.io",
+            "example.com/github\u200b.io",
+            "https://github\u200b.io@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

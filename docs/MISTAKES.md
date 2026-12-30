@@ -3,6 +3,59 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-30 — Invisible format characters narrowed a broad target
+
+IDNA nameprep maps the soft hyphen, the
+combining grapheme joiner, the Mongolian
+vowel separators, the zero-width space,
+joiner and non-joiner, the word joiner, the
+variation selectors and the byte-order mark
+to nothing, so a broad span carrying one
+encodes to exactly the plain span, yet the
+host read kept the invisible character glued
+to a label and each passed as a named target.
+
+- Rejected: "github\u200b.io",
+  "git\u00adhub.io", "*.co\u200b.uk" and
+  "128.0.0.0\u200b/1" accepted as scoped
+  authorizations.
+- Corrected: exactly the characters nameprep
+  drops are removed before the authority is
+  read, so those spellings are overly broad,
+  while a scoped authority carrying the same
+  characters and a query, path or userinfo
+  value naming a broad span stay scoped.
+  Pinned by
+  `test_invisible_format_characters_do_not_narrow_a_broad_target`.
+
+Rule: a character the host encoding drops
+never narrows the span the authority names.
+
+## 2026-12-30 — Other string spellings read as clean secrets
+
+A backtick template or raw string, a
+triple-quoted string and a prefixed string
+carry the same literal as a plain quoted
+assignment, and the separator is spelled
+":=" in Go-style declarations and "=>" in
+hash-style mappings, yet only the plain
+quote after ":" or "=" was read, so each
+leaked clean.
+
+- Rejected: a secret assigned in backticks,
+  triple quotes or a prefixed string, or
+  behind ":=" or "=>", reported as no secret.
+- Corrected: every string spelling and both
+  assignment separators flag, while a
+  comparison, a short or placeholder value,
+  an interpolation slot, a loader call and
+  prose stay clean, and the value never
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_other_string_and_assignment_spellings`.
+
+Rule: the string spelling around a literal
+never changes the secret inside it.
+
 ## 2026-12-29 — Delimiter after the prefix narrowed a broad network
 
 A network target kept its prefix only in the

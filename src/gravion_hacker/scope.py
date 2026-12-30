@@ -157,7 +157,33 @@ def _is_overly_broad(target: str) -> bool:
     # value naming a broad span and userinfo
     # naming one stay scoped, since only the
     # authority itself is judged.
+    # Invisible format characters name the same
+    # authority too: IDNA nameprep maps the soft
+    # hyphen, the combining grapheme joiner, the
+    # Mongolian vowel separators, the zero-width
+    # space, joiner and non-joiner, the word
+    # joiner, the variation selectors and the
+    # byte-order mark to nothing, so
+    # "github\u200b.io", "git\u00adhub.io",
+    # "*.co\u200b.uk" and "128.0.0.0\u200b/1"
+    # encode to exactly the broad spans their
+    # plain spellings name, yet the host read
+    # kept the invisible character glued to a
+    # label and each passed as a named target.
+    # Remove exactly the characters nameprep
+    # drops; a scoped authority carrying the
+    # same characters ("example\u200b.com",
+    # "*.example\u200b.com", "10.0.0.0\u200b/8"),
+    # a query or path value naming a broad span
+    # behind them and userinfo naming one stay
+    # scoped, since only the authority itself
+    # is judged.
     cleaned = unicodedata.normalize("NFKC", target)
+    cleaned = re.sub(
+        "[\u00ad\u034f\u180b-\u180d\u200b-\u200d\u2060\ufe00-\ufe0f\ufeff]",
+        "",
+        cleaned,
+    )
     cleaned = cleaned.strip().strip(
         "".join(chr(code) for code in range(0x21))
     )
