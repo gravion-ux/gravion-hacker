@@ -186,9 +186,19 @@ _PATTERNS = [
         # passwd names the same password as password, and a
         # private_key or access_key assignment carries the
         # same literal as an api_key one, so those spellings
-        # are assignment keywords too.
+        # are assignment keywords too. The keyword also
+        # carries a compound suffix naming the material
+        # itself ("secret_key", "secretKey", "token_value",
+        # "password_hash"): the same literal sits behind
+        # those names, yet the separator had to follow the
+        # bare keyword, so each leaked clean. Only a suffix
+        # naming the material counts, so a path or file
+        # variable ("secret_key_path", "passwd_file") and
+        # an ordinary word the keyword merely starts
+        # ("secretary", "tokenizer") stay clean.
         re.compile(
-            r"(?i)(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)['\"]?\s*[:=]\s*"
+            r"(?i)(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)"
+            r"(?:[_-]?(?:key|value|hash))?['\"]?\s*[:=]\s*"
             r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
         ),

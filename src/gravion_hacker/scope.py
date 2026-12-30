@@ -57,6 +57,60 @@ PUBLIC_SUFFIX_LABELS = frozenset(
 )
 
 
+def _parse_ipv4_number(part: str) -> int | None:
+    # One numeric IPv4 part in the spellings a host
+    # parser accepts beside plain decimal: a "0x"
+    # prefix reads hexadecimal and a leading zero
+    # reads octal, so "0x80", "0200" and "128" all
+    # name the same first octet.
+    if part.startswith("0x"):
+        digits = part[2:]
+        if digits and all(char in "0123456789abcdef" for char in digits):
+            return int(digits, 16)
+        return None
+    if not part.isdigit():
+        return None
+    if len(part) > 1 and part.startswith("0") and all(
+        char in "01234567" for char in part
+    ):
+        return int(part, 8)
+    return int(part, 10)
+
+
+def _parse_numeric_ipv4(host: str) -> int | None:
+    # A numeric IPv4 authority in one to four parts:
+    # the last part spans the remaining octets, so
+    # "2147483648", "0x80000000", "0200.0.0.0" and
+    # "128.1" each name an address in the upper half
+    # exactly as "128.0.0.0" does, yet none of them
+    # parses as a dotted address or network, so a
+    # broad prefix or range in those spellings
+    # passed as one scoped target. A part that is
+    # not numeric, an early part above one octet or
+    # a last part wider than the octets it spans
+    # names no address here, so ordinary host names
+    # stay host names.
+    parts = host.split(".")
+    if len(parts) > 1 and parts[-1] == "":
+        parts.pop()
+    if not 1 <= len(parts) <= 4:
+        return None
+    numbers = []
+    for part in parts:
+        number = _parse_ipv4_number(part)
+        if number is None:
+            return None
+        numbers.append(number)
+    if any(number > 255 for number in numbers[:-1]):
+        return None
+    if numbers[-1] >= 256 ** (5 - len(numbers)):
+        return None
+    address = numbers[-1]
+    for index, number in enumerate(numbers[:-1]):
+        address += number << (8 * (3 - index))
+    return address
+
+
 def _is_overly_broad(target: str) -> bool:
     # A bare wildcard, an unspecified address or a
     # /0 network names every host there is, so it
@@ -256,12 +310,35 @@ def _is_overly_broad(target: str) -> bool:
             try:
                 endpoints.append(ipaddress.ip_address(part))
             except ValueError:
-                endpoints = []
-                break
+                # A range endpoint in a numeric IPv4
+                # spelling ("0x0-0xffffffff") names the
+                # same endpoint as its dotted form.
+                numeric = _parse_numeric_ipv4(part)
+                if numeric is None:
+                    endpoints = []
+                    break
+                endpoints.append(ipaddress.IPv4Address(numeric))
         if len(endpoints) == 2 and endpoints[0].version == endpoints[1].version:
             span = abs(int(endpoints[1]) - int(endpoints[0])) + 1
             if span >= 2 ** (endpoints[0].max_prefixlen - 1):
                 return True
+    # A numeric IPv4 authority carries its span in
+    # the same prefix spelling as a dotted network:
+    # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
+    # and "128.1/1" each name half the address space
+    # and "0x0" the unspecified address, yet the
+    # network parse below reads none of them, so
+    # each passed as one scoped target. Only the
+    # authority itself counts: a query or path value
+    # naming the same span, a numeric userinfo and a
+    # scoped numeric authority ("0x0a000000/8",
+    # "10.1") stay scoped.
+    numeric_address = _parse_numeric_ipv4(host)
+    if numeric_address is not None:
+        if numeric_address == 0:
+            return True
+        if len(segments) >= 2 and segments[1].isdigit() and int(segments[1]) <= 1:
+            return True
     if authority.startswith("[") and "]" in authority:
         closing = authority.index("]")
         authority = authority[1:closing] + authority[closing + 1 :]

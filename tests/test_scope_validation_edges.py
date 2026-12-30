@@ -415,6 +415,55 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], target)
 
+    def test_numeric_ipv4_spelling_does_not_narrow_a_broad_target(self):
+        # A numeric IPv4 authority in hexadecimal,
+        # octal, single-integer or shorthand spelling
+        # names the same address as its dotted form,
+        # yet none of them parses as a dotted network,
+        # so a half-space prefix, the unspecified
+        # address and a whole-space range in those
+        # spellings passed as one scoped target. A
+        # scoped numeric authority, a query or path
+        # value naming the same span, numeric userinfo
+        # and an ordinary host name stay scoped.
+        for target in (
+            "0x80000000/1",
+            "2147483648/1",
+            "0x80.0.0.0/1",
+            "0200.0.0.0/1",
+            "128.1/1",
+            "0x7f000001/0",
+            "0x0",
+            "0",
+            "0.0",
+            "https://0x0:8080/x",
+            "0x0-0xffffffff",
+            "2147483648-4294967295",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                target,
+            )
+        for target in (
+            "0x0a000000/8",
+            "10.1",
+            "0177.0.0.1",
+            "0300.0250.0001.0001",
+            "0x0a000000-0x0a0000ff",
+            "example.com?next=0x80000000/1",
+            "example.com/0x80000000/1",
+            "https://0x80000000@example.com/",
+            "0xdead.example.com",
+            "123.example.com",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], target)
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

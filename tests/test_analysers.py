@@ -2644,6 +2644,58 @@ class JwtSecretsTests(unittest.TestCase):
         self.assertEqual(scan_secrets("private_key = load_private_key_value()"), [])
 
 
+    def test_secret_scan_flags_compound_assignment_names(self):
+        # The assignment keyword also carries a
+        # compound suffix naming the material itself
+        # ("secret_key", "secretKey", "token_value",
+        # "password_hash"): the same literal sits
+        # behind those names, yet the separator had
+        # to follow the bare keyword, so each leaked
+        # clean. A path or file variable, an ordinary
+        # word the keyword merely starts, a short or
+        # placeholder value, a loader call and prose
+        # stay clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'secret_key = "{value}"',
+            f'secretKey = "{value}"',
+            f'token_value = "{value}"',
+            f'tokenValue = "{value}"',
+            f'password_hash = "{value}"',
+            f'{{"secret_key": "{value}"}}',
+            f"SECRET_KEY={value}",
+            f'private_key_value = "{value}"',
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets('secret_key_path = "/home/user/key.pem"'), []
+        )
+        self.assertEqual(scan_secrets('passwd_file = "/etc/passwd"'), [])
+        self.assertEqual(
+            scan_secrets('secretary = "synthetic-name-value-123"'), []
+        )
+        self.assertEqual(
+            scan_secrets('tokenizer = "synthetic-model-value-123"'), []
+        )
+        self.assertEqual(scan_secrets('secret_key = "short"'), [])
+        self.assertEqual(
+            scan_secrets('secret_key = "your-secret-key-here"'), []
+        )
+        self.assertEqual(
+            scan_secrets("secret_key = load_secret_value()"), []
+        )
+        self.assertEqual(
+            scan_secrets("the secret key value is rotated weekly"), []
+        )
+
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

@@ -25811,3 +25811,56 @@ to replay.
 Rule: a credential is judged by the replay
 material it carries, whatever header spelling
 carries it.
+
+## 2026-12-30 — Numeric IPv4 spellings narrowed a broad scope target
+
+A numeric IPv4 authority in hexadecimal,
+octal, single-integer or shorthand spelling
+names the same address as its dotted form,
+yet none of them parses as a dotted network,
+so a half-space prefix, the unspecified
+address and a whole-space range in those
+spellings each passed as one scoped target.
+
+- Rejected: "0x80000000/1", "2147483648/1",
+  "0200.0.0.0/1", "128.1/1", "0x0" and
+  "0x0-0xffffffff" accepted as scoped
+  authorizations.
+- Corrected: a numeric IPv4 authority is read
+  in every spelling a host parser accepts
+  before its prefix or range span is judged,
+  while a scoped numeric authority, a query
+  or path value naming the same span, numeric
+  userinfo and an ordinary host name stay
+  scoped. Pinned by
+  `test_numeric_ipv4_spelling_does_not_narrow_a_broad_target`.
+
+Rule: an address counts in every numeric
+spelling that still decodes to it, never only
+in the dotted spelling.
+
+## 2026-12-30 — Compound assignment names leaked clean
+
+The assignment keyword also carries a
+compound suffix naming the material itself,
+in snake or camel spelling, with the same
+literal behind it as the bare keyword, yet
+the separator had to follow the bare keyword,
+so those assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal assigned to
+  secret_key, secretKey, token_value,
+  tokenValue or password_hash reported as no
+  secret.
+- Corrected: a suffix naming the material
+  (key, value or hash) may follow the keyword
+  before the separator, while a path or file
+  variable, an ordinary word the keyword
+  merely starts, a short or placeholder value,
+  a loader call and prose stay clean and no
+  value reaches the evidence. Pinned by
+  `test_secret_scan_flags_compound_assignment_names`.
+
+Rule: a credential is judged by the material
+it carries, whatever compound name carries it.
