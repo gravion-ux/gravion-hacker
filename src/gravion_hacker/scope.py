@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://")
@@ -137,7 +138,27 @@ def _is_overly_broad(target: str) -> bool:
     # naming a broad span behind them and
     # userinfo naming one stay scoped, since
     # only the authority itself is judged.
-    cleaned = target.strip().strip(
+    # Compatibility characters name the same
+    # authority too: a host parser maps the
+    # fullwidth spellings ("ｇｉｔｈｕｂ．ｉｏ",
+    # "＊．ｃｏｍ", "１２８．０．０．０／１",
+    # "https：／／github.io", "％２ａ．ｃｏｍ")
+    # onto the plain letters, dot, wildcard,
+    # digits, slash, colon and percent sign, so
+    # each spans exactly what its plain spelling
+    # spans, yet the host read kept the fullwidth
+    # characters glued to the labels and each
+    # passed as a named target. Normalize
+    # compatibility characters before anything is
+    # read; a scoped authority in the same
+    # spelling ("ｅｘａｍｐｌｅ．ｃｏｍ",
+    # "*.ｅｘａｍｐｌｅ．ｃｏｍ",
+    # "１０．０．０．０／８"), a query or path
+    # value naming a broad span and userinfo
+    # naming one stay scoped, since only the
+    # authority itself is judged.
+    cleaned = unicodedata.normalize("NFKC", target)
+    cleaned = cleaned.strip().strip(
         "".join(chr(code) for code in range(0x21))
     )
     cleaned = re.sub(r"[\t\r\n]", "", cleaned)

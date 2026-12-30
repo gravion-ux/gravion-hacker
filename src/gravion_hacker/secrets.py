@@ -206,9 +206,21 @@ _PATTERNS = [
         # so a public_key assignment, a path or
         # file variable ("encryption_key_path",
         # "passphrase_file") and prose stay clean.
+        # A credential name, a session-key name and
+        # a seed-phrase or mnemonic name carry the
+        # same literal again, in snake or camel
+        # spelling, yet none of them held a keyword,
+        # so each leaked clean. Only a name naming
+        # the material itself counts, so an
+        # identifier ("credential_id"), a path or
+        # file variable ("credentials_path",
+        # "session_key_path", "mnemonic_file"), a
+        # short or placeholder value, a loader call
+        # and prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
+            r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
             r"|(?:encryption|decryption|signing|master)[_-]?key)"
             r"(?:[_-]?(?:key|value|hash))?['\"]?\s*[:=]\s*"
             r"(?:['\"](?P<quoted>[^'\"]{8,})['\"]"

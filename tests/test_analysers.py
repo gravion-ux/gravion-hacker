@@ -2745,6 +2745,53 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_credential_and_seed_material_names(self):
+        # A credential name, a session-key name and
+        # a seed-phrase or mnemonic name carry the
+        # same literal as a password assignment, in
+        # snake or camel spelling, yet none of them
+        # held an assignment keyword, so each leaked
+        # clean. An identifier, a path or file
+        # variable, a short or placeholder value, a
+        # loader call and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'credential = "{value}"',
+            f'credentials = "{value}"',
+            f'session_key = "{value}"',
+            f'sessionKey = "{value}"',
+            f'seed_phrase = "{value}"',
+            f'seedPhrase = "{value}"',
+            f'mnemonic = "{value}"',
+            f'{{"credentials": "{value}"}}',
+            f"SESSION_KEY={value}",
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(scan_secrets(f'credential_id = "{value}"'), [])
+        self.assertEqual(
+            scan_secrets('credentials_path = "/home/user/creds.json"'), []
+        )
+        self.assertEqual(
+            scan_secrets('session_key_path = "/home/user/key.pem"'), []
+        )
+        self.assertEqual(scan_secrets('mnemonic_file = "/etc/mnemonic"'), [])
+        self.assertEqual(scan_secrets('credential = "short"'), [])
+        self.assertEqual(
+            scan_secrets('seed_phrase = "your-seed-phrase-here"'), []
+        )
+        self.assertEqual(scan_secrets("credentials = load_credentials()"), [])
+        self.assertEqual(
+            scan_secrets("the credential and seed phrase rotate weekly"),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

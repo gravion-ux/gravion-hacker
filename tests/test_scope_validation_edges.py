@@ -506,6 +506,44 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_compatibility_characters_do_not_narrow_a_broad_target(self):
+        # A host parser maps fullwidth spellings
+        # onto the plain letters, dot, wildcard,
+        # digits, slash, colon and percent sign, so
+        # those spellings name the same broad span
+        # as the plain one, yet each passed as a
+        # named target. A scoped authority in the
+        # same spelling, a query or path value
+        # naming a broad span and userinfo naming
+        # one stay scoped.
+        for target in (
+            "ｇｉｔｈｕｂ．ｉｏ",
+            "＊．ｃｏｍ",
+            "*.ｃｏ．ｕｋ",
+            "１２８．０．０．０／１",
+            "https：／／github.io",
+            "％２ａ．ｃｏｍ",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "ｅｘａｍｐｌｅ．ｃｏｍ",
+            "*.ｅｘａｍｐｌｅ．ｃｏｍ",
+            "１０．０．０．０／８",
+            "example.com?next=ｇｉｔｈｕｂ．ｉｏ",
+            "example.com/ｇｉｔｈｕｂ．ｉｏ",
+            "https://ｇｉｔｈｕｂ．ｉｏ@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

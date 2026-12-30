@@ -25920,3 +25920,54 @@ carried past the secret scan ready to use.
 Rule: a credential is judged by the material
 it carries, whatever passphrase or key name
 carries it.
+
+## 2026-12-30 — Compatibility characters narrowed a broad scope target
+
+A host parser maps fullwidth spellings onto
+the plain letters, dot, wildcard, digits,
+slash, colon and percent sign, so those
+spellings name the same broad span as the
+plain one, yet the host read kept the
+fullwidth characters glued to the labels and
+each passed as a named target.
+
+- Rejected: "ｇｉｔｈｕｂ．ｉｏ", "＊．ｃｏｍ",
+  "*.ｃｏ．ｕｋ", "１２８．０．０．０／１",
+  "https：／／github.io" and "％２ａ．ｃｏｍ"
+  accepted as scoped authorizations.
+- Corrected: compatibility characters are
+  normalized before the authority is read,
+  while a scoped authority in the same
+  spelling, a query or path value naming a
+  broad span and userinfo naming one stay
+  scoped. Pinned by
+  `test_compatibility_characters_do_not_narrow_a_broad_target`.
+
+Rule: an authority counts after the
+compatibility characters a parser maps, never
+only in the plain spelling.
+
+## 2026-12-30 — Credential and seed material names leaked clean
+
+A credential name, a session-key name and a
+seed-phrase or mnemonic name carry the same
+literal as a password assignment, in snake or
+camel spelling, yet none of them held an
+assignment keyword, so those assignments
+carried past the secret scan ready to use.
+
+- Rejected: a full-length literal assigned to
+  credential, credentials, session_key,
+  sessionKey, seed_phrase, seedPhrase or
+  mnemonic reported as no secret.
+- Corrected: credential, session-key and
+  seed-phrase or mnemonic names are assignment
+  keywords, while an identifier, a path or
+  file variable, a short or placeholder value,
+  a loader call and prose stay clean and no
+  value reaches the evidence. Pinned by
+  `test_secret_scan_flags_credential_and_seed_material_names`.
+
+Rule: a credential is judged by the material
+it carries, whatever credential or seed name
+carries it.
