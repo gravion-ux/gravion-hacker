@@ -25755,3 +25755,59 @@ to replay.
 Rule: a credential is judged by the replay
 material it carries, whatever quoting
 spelling carries it.
+
+## 2026-12-30 — Percent-encoded authority narrowed a broad scope target
+
+Percent-encoding the authority's own
+characters names the same span as the plain
+spelling, yet only the encoded dot and slash
+decoded before the host was read, so an
+encoded wildcard, suffix letter, network
+digit, port colon, range hyphen or scheme
+each passed as a named target.
+
+- Rejected: "%2a.com", "%67ithub.io",
+  "github.io%3a443", "%31%32%38.0.0.0/1",
+  "0.0.0.0%2d255.255.255.255" and
+  "%68ttps://github.io" accepted as scoped
+  authorizations.
+- Corrected: percent-encoded characters that
+  can stand in the authority itself decode
+  before it is read, and the scheme strip
+  runs again after decoding, while a scoped
+  authority behind the same encoding, a query
+  or path value naming a broad span and an
+  encoded "@" inside userinfo stay scoped.
+  Pinned by
+  `test_percent_encoded_authority_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in every encoding
+that still decodes to it, never only in the
+plain spelling.
+
+## 2026-12-30 — Mapping-spelled Cookie headers leaked clean
+
+A pasted session cookie also arrives in
+mapping spelling, with an equals separator or
+with escaped quotes, carrying the same
+replayable value as the bare colon form, yet
+the secret scan only read the bare colon
+form, so those headers carried past it ready
+to replay.
+
+- Rejected: a mapping-spelled Cookie or
+  Set-Cookie header, an equals-separated
+  header and an escaped-quote header carrying
+  a full-length session value reported as no
+  secret.
+- Corrected: the cookie header name may be
+  quoted, the separator may be "=" and the
+  quotes may be escaped, while a preference
+  cookie, a short or placeholder value and
+  prose stay clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_mapping_spelled_cookie_headers`.
+
+Rule: a credential is judged by the replay
+material it carries, whatever header spelling
+carries it.

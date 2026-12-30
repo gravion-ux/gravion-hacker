@@ -116,6 +116,34 @@ def _is_overly_broad(target: str) -> bool:
         .replace("．", ".")
         .replace("｡", ".")
     )
+    # Percent-encoding the authority's own
+    # characters names the same span too: a host
+    # parser decodes "%67ithub.io" to the shared
+    # suffix and "%2a.com" to the wildcard over
+    # it, and encoded digits, a port colon or a
+    # range hyphen ("github.io%3a443",
+    # "%31%32%38.0.0.0/1",
+    # "0.0.0.0%2d255.255.255.255") carry the
+    # same network or range, yet only the dot
+    # and slash spellings decoded, so each
+    # passed as a named target. Decode only the
+    # characters that can stand in the authority
+    # itself; an encoded "@" stays encoded,
+    # since it is userinfo data, not the
+    # delimiter, and a scoped authority behind
+    # the same encoding ("%2a.example.com")
+    # stays scoped. The scheme strip runs again
+    # after decoding, so an encoded scheme
+    # spelling ("%68ttps://github.io",
+    # "https%3a//github.io") is read the same
+    # way as the plain one.
+    def _decode_authority_char(match: re.Match[str]) -> str:
+        char = chr(int(match.group(1), 16))
+        if char.isascii() and (char.isalnum() or char in "*-_:."):
+            return char
+        return match.group(0)
+
+    head = re.sub(r"%([0-9a-f]{2})", _decode_authority_char, head)
     # A percent-encoded slash inside userinfo is
     # part of the user name, not a path delimiter:
     # decoding it there would move the host behind
@@ -128,7 +156,9 @@ def _is_overly_broad(target: str) -> bool:
         head = head.replace("%2f", "/")
     else:
         head = head[: at + 1] + head[at + 1 :].replace("%2f", "/")
-    cleaned = re.sub(r"^[/\\]{2,}", "", head + delimiter + tail).rstrip(".")
+    cleaned = _SCHEME.sub("", head + delimiter + tail)
+    cleaned = re.sub(r"^(?:https?|wss?|ftp):[/\\]*", "", cleaned)
+    cleaned = re.sub(r"^[/\\]{2,}", "", cleaned).rstrip(".")
     # The authority ends at the first path, query or
     # fragment delimiter, not only at "/":
     # "https://github.io?x=1" and "*.co.uk#frag"

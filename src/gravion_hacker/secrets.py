@@ -159,11 +159,17 @@ _PATTERNS = [
     # cookies, a short value and prose stay
     # clean, and the value is captured so a
     # documentation placeholder can be told apart
-    # from a leaked literal below.
+    # from a leaked literal below. The header
+    # also arrives in mapping spelling
+    # ("Cookie": "sessionid=..."), with an
+    # equals separator or with escaped quotes,
+    # carrying the same replayable value as the
+    # bare colon form, so the header name may be
+    # quoted and the separator may be "=".
     (
         "Session cookie",
         re.compile(
-            r"(?i)\b(?:set-)?cookie\s*:\s*[^\r\n]*?"
+            r"(?i)\b(?:set-)?cookie\\?[\"']?\s*[:=]\s*\\?[\"']?[^\r\n]*?"
             r"\b(?:[a-z0-9_-]*session[a-z0-9_-]*|sid|connect\.sid"
             r"|phpsessid|auth)\s*=\s*\\?[\"']?"
             r"(?P<cookie_session>[A-Za-z0-9._\-+/=%~:]{16,})\\?[\"']?"

@@ -2516,6 +2516,50 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_mapping_spelled_cookie_headers(self):
+        # A pasted session cookie also arrives in
+        # mapping spelling, with an equals
+        # separator or with escaped quotes,
+        # carrying the same replayable value as
+        # the bare colon form, yet the scan only
+        # read the bare colon form, so those
+        # headers leaked clean. A preference
+        # cookie, a short or placeholder value
+        # and prose stay clean, and no value
+        # reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for header in (
+            f'{{"Cookie": "sessionid={value}"}}',
+            f"{{'Set-Cookie': 'sessionid={value}; Path=/'}}",
+            f"Cookie=sessionid={value}",
+            f"Cookie = 'sessionid={value}'",
+            f'{{"Cookie" : "theme=dark; sessionid={value}"}}',
+            f'{{\\"Cookie\\": \\"sessionid={value}\\"}}',
+        ):
+            findings = scan_secrets(header)
+            self.assertEqual(len(findings), 1, header)
+            self.assertEqual(
+                findings[0].title, "Possible secret: Session cookie", header
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets('{"Cookie": "theme=darkmode-preference"}'), []
+        )
+        self.assertEqual(scan_secrets('{"Cookie": "sessionid=short"}'), [])
+        self.assertEqual(
+            scan_secrets(
+                '{"Cookie": "sessionid=your-session-value-here"}'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                "the cookie header carries a session identifier "
+                "for the user"
+            ),
+            [],
+        )
+
     def test_secret_scan_flags_bare_provider_tokens(self):
         # Provider token formats flag wherever they appear:
         # a bare token in a comment or an Authorization
