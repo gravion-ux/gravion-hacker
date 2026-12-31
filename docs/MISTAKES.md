@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2027-01-01 — 6to4 prefix narrowed a broad scope target
+
+The 6to4 prefix embeds the IPv4 space in
+the 32 bits after it, yet none of those
+spellings read as unspecified or as a /1
+in the IPv6 space, so each passed as one
+scoped target.
+
+- Rejected: "2002::", "2002::/16",
+  "2002:8000::/17" and the embedded range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: an embedded unspecified
+  address, a network covering at least
+  half the embedded IPv4 space and an
+  embedded range doing the same read as
+  broad, while an owned embedded address,
+  range or network and a query, path or
+  userinfo value naming the same span
+  stay scoped. Pinned by
+  `test_6to4_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in the address
+space it embeds, transition prefix or not.
+
+## 2027-01-01 — Name/value pair secrets leaked clean
+
+A config entry carries the credential
+split across a name/value pair, with the
+credential name itself a quoted value, so
+no separator follows it and the
+assignment pattern never saw the same
+literal beside it.
+
+- Rejected: a full-length literal in an
+  entry naming api_key, password or token
+  beside its value, in either order,
+  reported as no secret.
+- Corrected: name/value pair secrets
+  flag, while a path, count, hint or
+  identifier name, an ordinary variable
+  name, a short or placeholder value, an
+  env reference, a loader call, a value
+  belonging to the next entry and prose
+  stay clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_name_value_pair_secrets`.
+
+Rule: a credential is judged by the
+material it carries, paired name or
+assignment.
+
 ## 2027-01-01 — IPv4-translated prefix narrowed a broad scope target
 
 The IPv4-translated prefix embeds the

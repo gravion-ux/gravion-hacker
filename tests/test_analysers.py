@@ -3060,6 +3060,109 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_name_value_pair_secrets(self):
+        # A config entry carries the same
+        # literal split across a name/value
+        # pair (<add key="api_key" value="..."/>,
+        # a hidden form field, a mapping entry
+        # or a list entry naming the variable
+        # on one line and its value on the
+        # next), in either order: the
+        # credential name is itself a quoted
+        # value, so no separator follows it and
+        # the assignment pattern never saw the
+        # literal beside it. A path, count,
+        # hint or identifier name, an ordinary
+        # variable name, a short or placeholder
+        # value, an env reference, a loader
+        # call, a value belonging to the next
+        # entry and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'<add key="api_key" value="{value}"/>',
+            f'<setting name="password" value="{value}"/>',
+            f'{{"name": "api_key", "value": "{value}"}}',
+            f"- name: API_KEY\n  value: {value}",
+            f'<input type="hidden" name="token" value="{value}">',
+            f'<add value="{value}" key="api_key"/>',
+            f'{{"value": "{value}", "name": "api_key"}}',
+            f"{{'name': 'prod_secret_key', 'value': '{value}'}}",
+            f'<add key="api_key" type="prod" value="{value}"/>',
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Secret in name/value pair"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(
+                '<add key="api_key_path" value="/etc/app/key.pem"/>'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f'<add key="token_count" value="123456789012"/>'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f'<add key="password_hint" value="{value}"/>'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f'<add key="credential_id" value="{value}"/>'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f'<add key="username" value="{value}"/>'), []
+        )
+        self.assertEqual(
+            scan_secrets(f'{{"name": "region", "value": "{value}"}}'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets('<add key="api_key" value="short"/>'), []
+        )
+        self.assertEqual(
+            scan_secrets(
+                '<add key="api_key" value="your-api-key-here"/>'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets('<add key="api_key" value="${API_KEY}"/>'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("- name: API_KEY\n  value: load_secret_value()"),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                f'<add key="api_key"/><add key="region" value="{value}"/>'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                f'{{"name": "api_key"}}, '
+                f'{{"name": "region", "value": "{value}"}}'
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(
+                f"- name: api_key\n- name: region\n  value: {value}"
+            ),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("the name and value pair is documented here."),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

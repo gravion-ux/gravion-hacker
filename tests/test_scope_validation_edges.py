@@ -770,6 +770,53 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_6to4_prefix_does_not_narrow_a_broad_target(self):
+        # The 6to4 prefix embeds the IPv4 space
+        # in the 32 bits after it, so "2002::"
+        # is the unspecified embedded address,
+        # "2002::/16" the whole IPv4 space,
+        # "2002:8000::/17" its half and the
+        # embedded range spellings the same
+        # spans again, yet none read as
+        # unspecified or as a /1 in the IPv6
+        # space, so each passed as one scoped
+        # target. An owned embedded address,
+        # range or network, and a query, path
+        # or userinfo value naming the same
+        # span, stay scoped.
+        for target in (
+            "2002::",
+            "2002:0000:0000::",
+            "[2002::]",
+            "https://[2002::]/",
+            "2002::/16",
+            "2002:8000::/17",
+            "2002::-2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2002:8000::-2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "2002:0a00:0001::",
+            "2002:0a00:0001:2:3:4:5:6",
+            "2002:0a00::/24",
+            "2002:8000::/24",
+            "2002:0a00::-2002:0a00:00ff::",
+            "2001:db8::1",
+            "example.com?next=2002::/16",
+            "example.com/2002::/16",
+            "https://2002::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

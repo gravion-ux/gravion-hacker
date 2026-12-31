@@ -316,6 +316,66 @@ _PATTERNS = [
             r"</\s*(?:[a-z][a-z0-9_-]*:)?(?P=xml_name)\s*>"
         ),
     ),
+    (
+        "Secret in name/value pair",
+        # A config entry also carries the same
+        # literal split across a name/value pair
+        # (<add key="api_key" value="..."/>, a
+        # hidden form field, a mapping entry
+        # {"name": "api_key", "value": "..."}
+        # or a list entry naming the variable
+        # on one line and its value on the
+        # next): the credential name is itself
+        # a quoted value, so no separator
+        # follows it and the assignment pattern
+        # above never sees the literal beside
+        # it. Only a pair whose name names the
+        # material itself counts, with the
+        # value in the same entry, so a path,
+        # count or hint name, an ordinary
+        # variable name, a short or placeholder
+        # value, an env reference, a loader
+        # call and prose stay clean. The value
+        # rides in the quoted or bare group so
+        # the placeholder gate below reads it.
+        re.compile(
+            r"(?i)[\"']?(?:name|key)[\"']?\s*[:=]\s*[\"']?"
+            r"(?:[a-z0-9]+[_-])*?"
+            r"(?:api[_-]?key|secret|token|password|passwd"
+            r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
+            r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
+            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
+            r"[\"']?(?=[\s,}\]>/]|$)"
+            r"(?:(?![\"']?(?:name|key|value)[\"']?\s*[:=])[^<>{}]){0,120}?"
+            r"[\"']?value[\"']?\s*[:=]\s*"
+            r"(?:[\"'](?P<quoted>[^\"']{8,})[\"']"
+            r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
+        ),
+    ),
+    (
+        "Secret in name/value pair",
+        # The same entry also spells the value
+        # before the name
+        # (<add value="..." key="api_key"/>),
+        # carrying the same literal in the same
+        # entry, so the reversed pair counts
+        # under the same guards.
+        re.compile(
+            r"(?i)[\"']?value[\"']?\s*[:=]\s*"
+            r"(?:[\"'](?P<quoted>[^\"']{8,})[\"']"
+            r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
+            r"(?:(?![\"']?(?:name|key|value)[\"']?\s*[:=])[^<>{}]){0,120}?"
+            r"[\"']?(?:name|key)[\"']?\s*[:=]\s*[\"']?"
+            r"(?:[a-z0-9]+[_-])*?"
+            r"(?:api[_-]?key|secret|token|password|passwd"
+            r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
+            r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
+            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
+            r"[\"']?(?=[\s,}\]>/]|$)"
+        ),
+    ),
     ("JWT-shaped token", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
     (
         "URL-embedded credentials",
