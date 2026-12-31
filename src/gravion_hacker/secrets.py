@@ -244,13 +244,25 @@ _PATTERNS = [
         # ("token_count", "secrets_path",
         # "api_keys_file"), a short or
         # placeholder value, a loader call and
-        # prose stay clean.
+        # prose stay clean. The name also sits
+        # behind a subscript
+        # (config["api_key"] = "...",
+        # os.environ['API_KEY'] = '...'),
+        # carrying the same literal as the plain
+        # assignment, yet the separator had to
+        # follow the name itself, so the closing
+        # bracket let each leak clean. Only the
+        # bracket closing that subscript counts,
+        # so a comparison, a path or count
+        # subscript, a short or placeholder
+        # value, a loader call and prose stay
+        # clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
             r"|(?:encryption|decryption|signing|master)[_-]?key)"
-            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*(?:[:=]|:=|=>)\s*"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?\s*(?:[:=]|:=|=>)\s*"
             r"(?:[\[({]\s*)?(?:[fFrRbBuU]{1,2})?"
             r"(?:(?P<triple>'''|\"\"\")(?P<quoted3>[\s\S]{8,}?)(?P=triple)"
             r"|['\"`](?P<quoted>[^'\"`]{8,})['\"`]"

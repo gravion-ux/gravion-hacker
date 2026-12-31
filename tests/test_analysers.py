@@ -2884,6 +2884,59 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_subscript_assignment_names(self):
+        # The name also sits behind a subscript
+        # (config["api_key"] = "...",
+        # os.environ['API_KEY'] = '...'),
+        # carrying the same literal as the plain
+        # assignment, yet the separator had to
+        # follow the name itself, so the closing
+        # bracket let each leak clean. A
+        # comparison, a path or count subscript,
+        # a short or placeholder value, a loader
+        # call and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'config["api_key"] = "{value}"',
+            f"os.environ['API_KEY'] = '{value}'",
+            f'settings["password"]="{value}"',
+            f"$config['api_key'] = '{value}';",
+            f'config["tokens"] = ["{value}"]',
+            f'config[api_key] = "{value}"',
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(f'config["api_key"] == "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets('config["api_key_path"] = "/etc/app/key.pem"'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets(f'config["token_count"] = "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets(f'config["username"] = "{value}"'), []
+        )
+        self.assertEqual(scan_secrets('config["api_key"] = "short"'), [])
+        self.assertEqual(
+            scan_secrets('config["api_key"] = "your-api-key-here"'), []
+        )
+        self.assertEqual(
+            scan_secrets('config["api_key"] = load_key()'), []
+        )
+        self.assertEqual(
+            scan_secrets("the api_key setting is documented here."),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

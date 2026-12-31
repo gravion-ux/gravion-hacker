@@ -443,6 +443,22 @@ def _is_overly_broad(target: str) -> bool:
             span = abs(int(endpoints[1]) - int(endpoints[0])) + 1
             if span >= 2 ** (endpoints[0].max_prefixlen - 1):
                 return True
+            # An IPv4-mapped IPv6 range names the
+            # same span as its dotted range:
+            # "::ffff:0.0.0.0-::ffff:255.255.255.255"
+            # is the whole IPv4 space and the
+            # "::ffff:128.0.0.0" spelling its half,
+            # yet measured against the IPv6 space
+            # each span read as a tiny owned range.
+            # A mapped owned range such as
+            # "::ffff:10.0.0.0-::ffff:10.0.0.255"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and endpoint.ipv4_mapped is not None
+                for endpoint in endpoints
+            ) and span >= 2**31:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -477,6 +493,26 @@ def _is_overly_broad(target: str) -> bool:
         # as "10.0.0.0/8" stays scoped.
         if network.prefixlen <= 1 or network.network_address.is_unspecified:
             return True
+        # An IPv4-mapped IPv6 authority names the
+        # same span as its dotted spelling:
+        # "::ffff:0.0.0.0" is the unspecified
+        # address, "::ffff:0.0.0.0/96" the whole
+        # IPv4 space and "::ffff:128.0.0.0/97"
+        # its half, yet none read as unspecified
+        # or as a /1 in the IPv6 space, so each
+        # passed as one scoped target. A mapped
+        # owned address or range
+        # ("::ffff:10.0.0.1",
+        # "::ffff:10.0.0.0/104") stays scoped,
+        # and only the authority itself counts,
+        # so a query, path or userinfo value
+        # naming the same span stays scoped.
+        if network.version == 6 and network.prefixlen >= 96:
+            mapped = network.network_address.ipv4_mapped
+            if mapped is not None and (
+                mapped.is_unspecified or network.prefixlen <= 97
+            ):
+                return True
     return False
 
 

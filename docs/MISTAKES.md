@@ -3,6 +3,54 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-31 — IPv4-mapped IPv6 narrowed a broad scope target
+
+An IPv4-mapped IPv6 authority names the
+same span as its dotted spelling, yet none
+of those spellings read as unspecified or
+as a /1 in the IPv6 space, so each passed
+as one scoped target.
+
+- Rejected: "::ffff:0.0.0.0",
+  "::ffff:0.0.0.0/96", "::ffff:128.0.0.0/97"
+  and the mapped range spellings accepted
+  as scoped authorizations.
+- Corrected: a mapped unspecified address,
+  a mapped network covering at least half
+  the IPv4 space and a mapped range doing
+  the same read as broad, while a mapped
+  owned address, range or network and a
+  query, path or userinfo value naming the
+  same span stay scoped. Pinned by
+  `test_ipv4_mapped_ipv6_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in the address
+space it names, mapped spelling or not.
+
+## 2026-12-31 — Subscript assignment names leaked clean
+
+A secret name behind a subscript carries
+the same literal as the plain assignment,
+yet the separator had to follow the name
+itself, so the closing bracket let each
+leak clean.
+
+- Rejected: a full-length literal assigned
+  through config["api_key"],
+  os.environ['API_KEY'] or
+  settings["password"] reported as no
+  secret.
+- Corrected: subscript assignment names
+  flag, while a comparison, a path or
+  count subscript, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_subscript_assignment_names`.
+
+Rule: a credential is judged by the
+material it carries, plain or subscripted.
+
 ## 2026-12-31 — UTF-8 percent encoding narrowed a broad scope target
 
 A host parser decodes percent-encoded bytes

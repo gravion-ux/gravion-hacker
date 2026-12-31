@@ -633,6 +633,50 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_ipv4_mapped_ipv6_does_not_narrow_a_broad_target(self):
+        # An IPv4-mapped IPv6 authority names the
+        # same span as its dotted spelling:
+        # "::ffff:0.0.0.0" is the unspecified
+        # address, "::ffff:0.0.0.0/96" the whole
+        # IPv4 space, "::ffff:128.0.0.0/97" its
+        # half and the mapped range spellings
+        # the same spans again, yet none read as
+        # unspecified or as a /1 in the IPv6
+        # space, so each passed as one scoped
+        # target. A mapped owned address, range
+        # or network, and a query, path or
+        # userinfo value naming the same span,
+        # stay scoped.
+        for target in (
+            "::ffff:0.0.0.0",
+            "[::ffff:0.0.0.0]",
+            "::ffff:0:0",
+            "::ffff:0.0.0.0/96",
+            "::ffff:128.0.0.0/97",
+            "::ffff:0.0.0.0/97",
+            "::ffff:0.0.0.0-::ffff:255.255.255.255",
+            "::ffff:128.0.0.0-::ffff:255.255.255.255",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "::ffff:10.0.0.1",
+            "::ffff:10.0.0.0/104",
+            "::ffff:10.0.0.0-::ffff:10.0.0.255",
+            "example.com?next=::ffff:0.0.0.0/96",
+            "example.com/::ffff:0.0.0.0/96",
+            "https://::ffff:0.0.0.0@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",
