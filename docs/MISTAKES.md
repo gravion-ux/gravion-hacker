@@ -3,6 +3,62 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2026-12-31 — UTF-8 percent encoding narrowed a broad scope target
+
+A host parser decodes percent-encoded bytes
+as UTF-8 before it reads the host, so the
+ideographic full stop, the fullwidth
+wildcard, letter, slash and colon, the
+zero-width space and the soft hyphen in
+that spelling name the same broad span as
+the plain one, yet only single-byte percent
+spellings decoded and each passed as a
+named target.
+
+- Rejected: "github%e3%80%82io",
+  "%ef%bc%8a.com", "github%e2%80%8b.io",
+  "git%c2%adhub.io" and
+  "128.0.0.0%ef%bc%8f1" accepted as scoped
+  authorizations.
+- Corrected: valid UTF-8 percent-encoded
+  runs are decoded and read through the
+  same normalization as the literal
+  spellings, while a scoped authority in
+  the same encoding, an overlong spelling
+  and a query, path or userinfo value
+  naming a broad span stay scoped. Pinned
+  by
+  `test_utf8_percent_encoded_authority_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts after the UTF-8
+decoding a host parser applies, never only
+in the plain spelling.
+
+## 2026-12-31 — Plural assignment names leaked clean
+
+A plural name holds the same literal as
+the singular one, usually as the first
+entry of a list or tuple spelling, yet the
+separator had to follow the singular name
+and the quote had to follow the separator,
+so each leaked clean.
+
+- Rejected: a full-length literal assigned
+  to tokens, passwords, api_keys, secrets,
+  passphrases, private_keys, secret_keys,
+  password_hashes, mnemonics or
+  session_keys, plain or in a list or
+  tuple, reported as no secret.
+- Corrected: plural material names flag,
+  while a count, a path or file variable,
+  a short or placeholder value, a loader
+  call and prose stay clean and no value
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_plural_assignment_names`.
+
+Rule: a credential is judged by the
+material it carries, singular or plural.
+
 ## 2026-12-30 — Invisible format characters narrowed a broad target
 
 IDNA nameprep maps the soft hyphen, the

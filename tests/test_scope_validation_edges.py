@@ -589,6 +589,50 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_utf8_percent_encoded_authority_does_not_narrow_a_broad_target(self):
+        # A host parser decodes percent-encoded
+        # bytes as UTF-8 before it reads the host,
+        # so the ideographic full stop, the
+        # fullwidth wildcard, letter, slash and
+        # colon, the zero-width space and the
+        # soft hyphen in that spelling name the
+        # same broad span as the plain one, yet
+        # only single-byte percent spellings
+        # decoded and each passed as a named
+        # target. A scoped authority in the same
+        # encoding, an overlong spelling, a query
+        # or path value naming a broad span and
+        # userinfo naming one stay scoped.
+        for target in (
+            "github%e3%80%82io",
+            "%ef%bc%8a.com",
+            "%ef%bd%87ithub.io",
+            "github%e2%80%8b.io",
+            "git%c2%adhub.io",
+            "128.0.0.0%ef%bc%8f1",
+            "https%ef%bc%9a%ef%bc%8f%ef%bc%8fgithub.io",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "example%e3%80%82com",
+            "%2a.example%e3%80%82com",
+            "10.0.0.0%ef%bc%8f8",
+            "github%c0%afio",
+            "example.com?next=github%e3%80%82io",
+            "example.com/github%e3%80%82io",
+            "https://github%e3%80%82io@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

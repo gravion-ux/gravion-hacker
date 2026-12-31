@@ -259,6 +259,59 @@ def _is_overly_broad(target: str) -> bool:
     # spelling ("%68ttps://github.io",
     # "https%3a//github.io") is read the same
     # way as the plain one.
+    # Percent-encoded UTF-8 names the same
+    # authority too: a host parser decodes the
+    # percent-encoded bytes as UTF-8 before it
+    # reads the host, so "github%e3%80%82io"
+    # (the ideographic full stop),
+    # "%ef%bc%8a.com" (the fullwidth wildcard),
+    # "github%e2%80%8b.io" (the zero-width
+    # space), "git%c2%adhub.io" (the soft
+    # hyphen) and "128.0.0.0%ef%bc%8f1" (the
+    # fullwidth slash) span exactly what their
+    # plain spellings span, yet only single-byte
+    # percent spellings decoded, so each passed
+    # as a named target. Decode only runs of
+    # percent-encoded bytes at or above 0x80,
+    # which is where every multi-byte UTF-8
+    # sequence lives, and only when the run is
+    # valid UTF-8, so an overlong spelling
+    # ("github%c0%afio") stays encoded; then
+    # read the decoded characters through the
+    # same compatibility, invisible-character
+    # and label-separator normalization as the
+    # literal spellings. A scoped authority in
+    # the same encoding
+    # ("example%e3%80%82com",
+    # "%2a.example%e3%80%82com",
+    # "10.0.0.0%ef%bc%8f8"), a query or path
+    # value naming a broad span and userinfo
+    # naming one stay scoped, since only the
+    # authority itself is judged.
+    def _decode_utf8_percent(match: re.Match[str]) -> str:
+        raw = bytes(
+            int(part, 16)
+            for part in re.findall(r"%([0-9a-f]{2})", match.group(0))
+        )
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return match.group(0)
+
+    head = re.sub(r"(?:%[89a-f][0-9a-f])+", _decode_utf8_percent, head)
+    head = unicodedata.normalize("NFKC", head).casefold()
+    head = re.sub(
+        "[\u00ad\u034f\u180b-\u180d\u200b-\u200d\u2060\ufe00-\ufe0f\ufeff]",
+        "",
+        head,
+    )
+    head = (
+        head.replace("%2e", ".")
+        .replace("。", ".")
+        .replace("．", ".")
+        .replace("｡", ".")
+    )
+
     def _decode_authority_char(match: re.Match[str]) -> str:
         char = chr(int(match.group(1), 16))
         if char.isascii() and (char.isalnum() or char in "*-_:."):

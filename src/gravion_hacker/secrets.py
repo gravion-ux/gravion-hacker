@@ -230,13 +230,28 @@ _PATTERNS = [
         # ("secret == ...") is not an assignment
         # and stays clean beside the short,
         # placeholder, loader and prose guards.
+        # The name itself also arrives plural
+        # ("tokens", "passwords", "api_keys",
+        # "secret_keys", "password_hashes"),
+        # holding the same literal, usually as
+        # the first entry of a list or tuple
+        # spelling, yet the separator had to
+        # follow the singular name and the quote
+        # had to follow the separator, so each
+        # leaked clean. Only a plural ending on
+        # the material name itself counts, so a
+        # count, a path or file variable
+        # ("token_count", "secrets_path",
+        # "api_keys_file"), a short or
+        # placeholder value, a loader call and
+        # prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
             r"|(?:encryption|decryption|signing|master)[_-]?key)"
-            r"(?:[_-]?(?:key|value|hash))?['\"]?\s*(?:[:=]|:=|=>)\s*"
-            r"(?:[fFrRbBuU]{1,2})?"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*(?:[:=]|:=|=>)\s*"
+            r"(?:[\[({]\s*)?(?:[fFrRbBuU]{1,2})?"
             r"(?:(?P<triple>'''|\"\"\")(?P<quoted3>[\s\S]{8,}?)(?P=triple)"
             r"|['\"`](?P<quoted>[^'\"`]{8,})['\"`]"
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"

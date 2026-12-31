@@ -2839,6 +2839,51 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_plural_assignment_names(self):
+        # A plural name holds the same literal as
+        # the singular one, usually as the first
+        # entry of a list or tuple spelling, yet
+        # the separator had to follow the
+        # singular name and the quote had to
+        # follow the separator, so each leaked
+        # clean. A count, a path or file
+        # variable, a short or placeholder value,
+        # a loader call and prose stay clean, and
+        # no value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'tokens = "{value}"',
+            f'passwords = ["{value}"]',
+            f'api_keys = ["{value}"]',
+            f'secrets = ("{value}",)',
+            f'passphrases = "{value}"',
+            f'private_keys = ["{value}"]',
+            f'secret_keys = ["{value}"]',
+            f'password_hashes = ["{value}"]',
+            f'mnemonics = "{value}"',
+            f'session_keys = ["{value}"]',
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(scan_secrets(f'token_count = "{value}"'), [])
+        self.assertEqual(scan_secrets(f'secrets_path = "{value}"'), [])
+        self.assertEqual(scan_secrets(f'api_keys_file = "{value}"'), [])
+        self.assertEqual(scan_secrets('tokens = ["short"]'), [])
+        self.assertEqual(
+            scan_secrets('tokens = ["your-token-here-please"]'), []
+        )
+        self.assertEqual(scan_secrets("tokens = load_tokens()"), [])
+        self.assertEqual(scan_secrets("tokens = [load_token()]"), [])
+        self.assertEqual(
+            scan_secrets("the tokens are rotated weekly by the team."),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
