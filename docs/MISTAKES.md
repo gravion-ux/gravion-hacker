@@ -3,6 +3,53 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2027-01-01 — NAT64 prefix narrowed a broad scope target
+
+The well-known NAT64 prefix embeds the
+IPv4 space in its last 32 bits, yet none
+of those spellings read as unspecified or
+as a /1 in the IPv6 space, so each passed
+as one scoped target.
+
+- Rejected: "64:ff9b::", "64:ff9b::/96",
+  "64:ff9b::8000:0/97" and the embedded
+  range spellings accepted as scoped
+  authorizations.
+- Corrected: an embedded unspecified
+  address, a network covering at least
+  half the embedded IPv4 space and an
+  embedded range doing the same read as
+  broad, while an owned embedded address,
+  range or network and a query, path or
+  userinfo value naming the same span
+  stay scoped. Pinned by
+  `test_nat64_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in the address
+space it embeds, translation prefix or not.
+
+## 2027-01-01 — Typed assignment names leaked clean
+
+A typed declaration puts the type between
+the name and the value, carrying the same
+literal as the plain assignment, yet the
+separator had to follow the name itself,
+so the type let each leak clean.
+
+- Rejected: a full-length literal assigned
+  through api_key: str, password: string,
+  a &'static str secret or a string-typed
+  apiKey reported as no secret.
+- Corrected: typed assignment names flag,
+  while a comparison, a path, count or
+  hint name, a short or placeholder value,
+  a loader call and prose stay clean and
+  no value reaches the evidence. Pinned by
+  `test_secret_scan_flags_typed_assignment_names`.
+
+Rule: a credential is judged by the
+material it carries, typed or untyped.
+
 ## 2026-12-31 — IPv4-mapped IPv6 narrowed a broad scope target
 
 An IPv4-mapped IPv6 authority names the

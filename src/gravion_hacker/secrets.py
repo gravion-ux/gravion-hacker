@@ -256,13 +256,32 @@ _PATTERNS = [
         # so a comparison, a path or count
         # subscript, a short or placeholder
         # value, a loader call and prose stay
-        # clean.
+        # clean. A typed declaration also puts
+        # the type between the name and the
+        # value (api_key: str = "...",
+        # let secret: &'static str = "...",
+        # var apiKey string = "..."), carrying
+        # the same literal as the plain
+        # assignment, yet the separator had to
+        # follow the name itself, so the type
+        # let each leak clean. Only a string
+        # type naming the value counts, so a
+        # comparison, a path, count or hint
+        # name, a short or placeholder value, a
+        # loader call and prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
             r"|(?:encryption|decryption|signing|master)[_-]?key)"
-            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?\s*(?:[:=]|:=|=>)\s*"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?"
+            r"(?:\s*:\s*(?:&(?:'static\s+)?)?"
+            r"(?:str|string|bytes|bytearray)"
+            r"(?:\s*\|\s*(?:none|null|undefined))?\s*="
+            r"|\s*:\s*(?:optional|final|classvar)"
+            r"\[\s*(?:str|string|bytes)\s*\]\s*="
+            r"|\s+(?:string|\[\]byte|\[\]rune)\s*="
+            r"|\s*(?:[:=]|:=|=>))\s*"
             r"(?:[\[({]\s*)?(?:[fFrRbBuU]{1,2})?"
             r"(?:(?P<triple>'''|\"\"\")(?P<quoted3>[\s\S]{8,}?)(?P=triple)"
             r"|['\"`](?P<quoted>[^'\"`]{8,})['\"`]"

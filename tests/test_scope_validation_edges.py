@@ -677,6 +677,52 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_nat64_prefix_does_not_narrow_a_broad_target(self):
+        # The well-known NAT64 prefix embeds the
+        # IPv4 space in its last 32 bits, so
+        # "64:ff9b::" is the unspecified embedded
+        # address, "64:ff9b::/96" the whole IPv4
+        # space, "64:ff9b::8000:0/97" its half
+        # and the embedded range spellings the
+        # same spans again, yet none read as
+        # unspecified or as a /1 in the IPv6
+        # space, so each passed as one scoped
+        # target. An owned embedded address,
+        # range or network, and a query, path or
+        # userinfo value naming the same span,
+        # stay scoped.
+        for target in (
+            "64:ff9b::",
+            "64:ff9b::0.0.0.0",
+            "[64:ff9b::]",
+            "64:ff9b::/96",
+            "64:ff9b::8000:0/97",
+            "64:ff9b::0.0.0.0/97",
+            "64:ff9b::-64:ff9b::ffff:ffff",
+            "64:ff9b::8000:0-64:ff9b::ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "64:ff9b::a00:1",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::a00:0/104",
+            "64:ff9b::a00:0-64:ff9b::a00:ff",
+            "example.com?next=64:ff9b::/96",
+            "example.com/64:ff9b::/96",
+            "https://64:ff9b::@example.com/",
+            "64:ff9b:1::a00:1",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

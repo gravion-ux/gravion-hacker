@@ -2937,6 +2937,72 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_typed_assignment_names(self):
+        # A typed declaration puts the type
+        # between the name and the value
+        # (api_key: str = "...",
+        # let secret: &'static str = "...",
+        # var apiKey string = "..."), carrying
+        # the same literal as the plain
+        # assignment, yet the separator had to
+        # follow the name itself, so the type
+        # let each leak clean. A comparison, a
+        # path, count or hint name, a short or
+        # placeholder value, a loader call and
+        # prose stay clean, and no value reaches
+        # the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f'api_key: str = "{value}"',
+            f'password: string = "{value}"',
+            f'let api_key: &str = "{value}";',
+            f"let secret: &'static str = \"{value}\";",
+            f'var apiKey string = "{value}"',
+            f'api_key: Optional[str] = "{value}"',
+            f'token: str | None = "{value}"',
+            f'api_key: bytes = b"{value}"',
+            f'const token: string = "{value}";',
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Generic API key assignment"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets(f'api_key: str == "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets('api_key_path: str = "/etc/app/key.pem"'),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("token_count: int = 123456789012"), []
+        )
+        self.assertEqual(
+            scan_secrets(f'password_hint: str = "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets(f'username: str = "{value}"'), []
+        )
+        self.assertEqual(
+            scan_secrets(f'var username string = "{value}"'), []
+        )
+        self.assertEqual(scan_secrets('api_key: str = "short"'), [])
+        self.assertEqual(
+            scan_secrets('api_key: str = "your-api-key-here"'), []
+        )
+        self.assertEqual(
+            scan_secrets("api_key: str = load_key()"), []
+        )
+        self.assertEqual(
+            scan_secrets(
+                "the api_key: str setting is documented here."
+            ),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

@@ -459,6 +459,23 @@ def _is_overly_broad(target: str) -> bool:
                 for endpoint in endpoints
             ) and span >= 2**31:
                 return True
+            # A range inside the well-known NAT64
+            # prefix names the same span again:
+            # "64:ff9b::-64:ff9b::ffff:ffff" is the
+            # whole embedded IPv4 space and the
+            # "64:ff9b::8000:0" spelling its half,
+            # yet measured against the IPv6 space
+            # each span read as a tiny owned range.
+            # An owned embedded range such as
+            # "64:ff9b::a00:0-64:ff9b::a00:ff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 32
+                == 0x0064FF9B0000000000000000
+                for endpoint in endpoints
+            ) and span >= 2**31:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -513,6 +530,31 @@ def _is_overly_broad(target: str) -> bool:
                 mapped.is_unspecified or network.prefixlen <= 97
             ):
                 return True
+        # The well-known NAT64 prefix embeds the
+        # IPv4 space in its last 32 bits, so
+        # "64:ff9b::" is the unspecified embedded
+        # address, "64:ff9b::/96" the whole IPv4
+        # space and "64:ff9b::8000:0/97" its
+        # half, yet none read as unspecified or
+        # as a /1 in the IPv6 space, so each
+        # passed as one scoped target. An owned
+        # embedded address or network
+        # ("64:ff9b::a00:1",
+        # "64:ff9b::a00:0/104") stays scoped,
+        # and only the authority itself counts,
+        # so a query, path or userinfo value
+        # naming the same span stays scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 96
+            and int(network.network_address) >> 32
+            == 0x0064FF9B0000000000000000
+            and (
+                int(network.network_address) & 0xFFFFFFFF == 0
+                or network.prefixlen <= 97
+            )
+        ):
+            return True
     return False
 
 
