@@ -3003,6 +3003,63 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_xml_element_secrets(self):
+        # An XML config carries the same literal
+        # as element text (<api_key>...</api_key>),
+        # with no separator after the name, so
+        # the assignment pattern never saw it. A
+        # namespace prefix, attributes and a
+        # CDATA wrapper carry the same text
+        # again. A path, count or hint element,
+        # a short or placeholder value, an env
+        # reference, a mismatched closing tag
+        # and prose stay clean, and no value
+        # reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for text in (
+            f"<api_key>{value}</api_key>",
+            f"<password>{value}</password>",
+            f"<config><token>{value}</token></config>",
+            f"<x:secret>{value}</x:secret>",
+            f'<api_key type="prod">{value}</api_key>',
+            f"<api_key><![CDATA[{value}]]></api_key>",
+            f"<secret_key>\n  {value}\n</secret_key>",
+        ):
+            findings = scan_secrets(text)
+            self.assertEqual(
+                [f.title for f in findings],
+                ["Possible secret: Secret in XML element"],
+                text,
+            )
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            scan_secrets("<api_key_path>/etc/app/key.pem</api_key_path>"),
+            [],
+        )
+        self.assertEqual(
+            scan_secrets("<token_count>123456789012</token_count>"), []
+        )
+        self.assertEqual(
+            scan_secrets(f"<password_hint>{value}</password_hint>"), []
+        )
+        self.assertEqual(
+            scan_secrets(f"<username>{value}</username>"), []
+        )
+        self.assertEqual(scan_secrets("<api_key>short</api_key>"), [])
+        self.assertEqual(
+            scan_secrets("<api_key>your-api-key-here</api_key>"), []
+        )
+        self.assertEqual(
+            scan_secrets("<api_key>${API_KEY}</api_key>"), []
+        )
+        self.assertEqual(
+            scan_secrets(f"<api_key>{value}</username>"), []
+        )
+        self.assertEqual(
+            scan_secrets("the api_key element is documented here."),
+            [],
+        )
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

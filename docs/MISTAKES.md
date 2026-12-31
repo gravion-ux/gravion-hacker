@@ -3,6 +3,58 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2027-01-01 — IPv4-translated prefix narrowed a broad scope target
+
+The IPv4-translated prefix embeds the
+IPv4 space in its last 32 bits, yet the
+mapped-address read does not see this
+prefix and none of those spellings read
+as unspecified or as a /1 in the IPv6
+space, so each passed as one scoped
+target.
+
+- Rejected: "::ffff:0:0:0",
+  "::ffff:0:0:0/96",
+  "::ffff:0:8000:0/97" and the embedded
+  range spellings accepted as scoped
+  authorizations.
+- Corrected: an embedded unspecified
+  address, a network covering at least
+  half the embedded IPv4 space and an
+  embedded range doing the same read as
+  broad, while an owned embedded address,
+  range or network, a mapped owned
+  address and a query, path or userinfo
+  value naming the same span stay scoped.
+  Pinned by
+  `test_ipv4_translated_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in the address
+space it embeds, translation prefix or not.
+
+## 2027-01-01 — XML element secrets leaked clean
+
+An XML config carries the credential as
+element text, with no separator after
+the name, so the assignment pattern
+never saw the same literal.
+
+- Rejected: a full-length literal inside
+  api_key, password, token or secret
+  elements, namespaced, attributed or
+  CDATA-wrapped, reported as no secret.
+- Corrected: XML element secrets flag,
+  while a path, count or hint element, a
+  short or placeholder value, an env
+  reference, a mismatched closing tag
+  and prose stay clean and no value
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_xml_element_secrets`.
+
+Rule: a credential is judged by the
+material it carries, element text or
+assignment.
+
 ## 2027-01-01 — NAT64 prefix narrowed a broad scope target
 
 The well-known NAT64 prefix embeds the

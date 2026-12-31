@@ -288,6 +288,34 @@ _PATTERNS = [
             r"|(?P<bare>[A-Za-z0-9_\-]{12,})(?![A-Za-z0-9_\-]*\())"
         ),
     ),
+    (
+        "Secret in XML element",
+        # An XML config carries the same literal as
+        # element text (<api_key>...</api_key>,
+        # <password>...</password>) instead of an
+        # assignment, so no separator follows the
+        # name and the assignment pattern above
+        # never sees it. Only an element naming the
+        # material itself counts, with its own
+        # closing tag, so a path, count or hint
+        # element, a short or placeholder value, an
+        # env reference and prose stay clean. A
+        # namespace prefix, attributes and a CDATA
+        # wrapper carry the same text again. The
+        # value rides in the quoted group so the
+        # placeholder gate below reads it.
+        re.compile(
+            r"(?i)<\s*(?:[a-z][a-z0-9_-]*:)?"
+            r"(?P<xml_name>(?:api[_-]?key|secret|token|password|passwd"
+            r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
+            r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
+            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"(?:[_-]?(?:key|value|hash))?(?:e?s)?)"
+            r"(?:\s[^>]*)?>\s*(?:<!\[CDATA\[)?\s*"
+            r"(?P<quoted>[^<\s]{8,}?)\s*(?:\]\]>)?\s*"
+            r"</\s*(?:[a-z][a-z0-9_-]*:)?(?P=xml_name)\s*>"
+        ),
+    ),
     ("JWT-shaped token", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
     (
         "URL-embedded credentials",

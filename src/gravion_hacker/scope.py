@@ -476,6 +476,23 @@ def _is_overly_broad(target: str) -> bool:
                 for endpoint in endpoints
             ) and span >= 2**31:
                 return True
+            # A range inside the IPv4-translated
+            # prefix names the same span again:
+            # "::ffff:0:0:0-::ffff:0:ffff:ffff"
+            # is the whole embedded IPv4 space
+            # and the "::ffff:0:8000:0" spelling
+            # its half, yet measured against the
+            # IPv6 space each span read as a
+            # tiny owned range. An owned embedded
+            # range such as
+            # "::ffff:0:a00:0-::ffff:0:a00:ff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 32 == 0xFFFF0000
+                for endpoint in endpoints
+            ) and span >= 2**31:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -549,6 +566,33 @@ def _is_overly_broad(target: str) -> bool:
             and network.prefixlen >= 96
             and int(network.network_address) >> 32
             == 0x0064FF9B0000000000000000
+            and (
+                int(network.network_address) & 0xFFFFFFFF == 0
+                or network.prefixlen <= 97
+            )
+        ):
+            return True
+        # The IPv4-translated prefix embeds the
+        # IPv4 space in its last 32 bits the
+        # same way, so "::ffff:0:0:0" is the
+        # unspecified embedded address,
+        # "::ffff:0:0:0/96" the whole IPv4
+        # space and "::ffff:0:8000:0/97" its
+        # half, yet none read as unspecified
+        # or as a /1 in the IPv6 space, and the
+        # mapped-address read above does not
+        # see this prefix, so each passed as
+        # one scoped target. An owned embedded
+        # address or network
+        # ("::ffff:0:a00:1",
+        # "::ffff:0:a00:0/104") stays scoped,
+        # and only the authority itself counts,
+        # so a query, path or userinfo value
+        # naming the same span stays scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 96
+            and int(network.network_address) >> 32 == 0xFFFF0000
             and (
                 int(network.network_address) & 0xFFFFFFFF == 0
                 or network.prefixlen <= 97
