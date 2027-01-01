@@ -1254,6 +1254,89 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_special_use_prefixes_do_not_narrow_a_broad_target(self):
+        # The segment-routing, multicast
+        # and link-local prefixes are set
+        # aside for those uses and hold no
+        # owned host, so "5f00::",
+        # "ff00::" and "fe80::" are their
+        # base addresses, "5f00::/16",
+        # "ff00::/8" and "fe80::/10" the
+        # whole spaces, the half and
+        # wider spellings the same spans
+        # again and the range spellings
+        # the whole and half spans, yet
+        # none read as unspecified or as a
+        # /1 in the IPv6 space, so each
+        # passed as one scoped target. A
+        # host-scoped address, range or
+        # network, an ordinary address
+        # outside them, and a query, path
+        # or userinfo value naming the
+        # same span, stay scoped.
+        for target in (
+            "5f00::",
+            "5f00:0:0:0:0:0:0:0",
+            "[5f00::]",
+            "5f00::/16",
+            "5f00::/15",
+            "5f00:8000::/17",
+            "5f00::-5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "5f00:8000::-5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "ff00::",
+            "ff00:0:0:0:0:0:0:0",
+            "[ff00::]",
+            "ff00::/8",
+            "ff00::/7",
+            "ff80::/9",
+            "ff00::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "ff80::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "fe80::",
+            "fe80:0:0:0:0:0:0:0",
+            "[fe80::]",
+            "fe80::/10",
+            "fe80::/9",
+            "fea0::/11",
+            "fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "fea0::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "5f00::1",
+            "5f00:1::/64",
+            "5f00::1-5f00::ff",
+            "5f01::",
+            "ff00::1",
+            "ff02::1",
+            "ff00:1::/64",
+            "ff00::1-ff00::ff",
+            "fd00::1",
+            "fe80::1",
+            "fe80:0:0:1::/64",
+            "fe80::1-fe80::ff",
+            "fec0::",
+            "::1",
+            "example.com?next=5f00::/16",
+            "example.com/5f00::/16",
+            "https://5f00::@example.com/",
+            "example.com?next=ff00::/8",
+            "example.com/ff00::/8",
+            "https://ff00::@example.com/",
+            "example.com?next=fe80::/10",
+            "example.com/fe80::/10",
+            "https://fe80::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

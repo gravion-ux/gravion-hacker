@@ -26879,3 +26879,80 @@ Rule: a credential is judged by the
 material it carries, whatever
 integration or plugin name carries
 it.
+
+## 2027-01-02 — Segment-routing, multicast and link-local prefixes read as scoped targets
+
+The segment-routing, multicast and
+link-local prefixes are set aside for
+those uses and hold no owned host,
+yet their base address, whole space,
+half, wider and range spellings read
+as neither unspecified nor a /1 in
+the IPv6 space, so each passed as
+one scoped target.
+
+- Rejected: "5f00::", "5f00::/16",
+  "5f00:8000::/17", "ff00::",
+  "ff00::/8", "ff80::/9", "fe80::",
+  "fe80::/10", "fea0::/11", the
+  wider spellings and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network or range spelling,
+  is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_special_use_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+segment routing, multicast or link
+use holds no owned host, whatever
+width names it.
+
+## 2027-01-02 — Employee, production and payment key names leaked clean
+
+An employee or staff key name, a
+production or staging key name and
+a payment or checkout key name
+carry a usable credential, in snake
+or camel spelling, yet none of
+those spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to employee_key,
+  staff_key, production_key,
+  staging_key, payment_key,
+  checkout_key, employeeKey,
+  staffKey, productionKey,
+  stagingKey, paymentKey or
+  checkoutKey reported as no secret.
+- Corrected: employee, production
+  and payment key names are
+  assignment keywords in assignment,
+  XML element and name/value pair
+  spellings, while an ordinary key,
+  a public key or fingerprint, an
+  employee, staff, production,
+  staging, payment or checkout
+  identifier or name, a production
+  or checkout URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_employee_production_and_payment_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+employee, production or payment
+name carries it.

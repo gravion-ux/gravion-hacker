@@ -415,12 +415,31 @@ _PATTERNS = [
         # path or file variable, a count,
         # a comparison, a short or
         # placeholder value, a loader call
-        # and prose stay clean.
+        # and prose stay clean. An employee
+        # or staff key name, a production
+        # or staging key name and a payment
+        # or checkout key name carry the
+        # same usable credential again
+        # ("employee_key", "staffKey",
+        # "production_key", "staging_key",
+        # "payment_key", "checkoutKey"),
+        # yet none of those spellings held
+        # a keyword, so each leaked clean.
+        # Only a key name naming that
+        # material counts, so an ordinary
+        # key, a public key or fingerprint,
+        # an employee, staff, production,
+        # staging, payment or checkout
+        # identifier or name, a production
+        # or checkout URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?"
             r"(?:\s*:\s*(?:&(?:'static\s+)?)?"
             r"(?:str|string|bytes|bytearray)"
@@ -456,7 +475,7 @@ _PATTERNS = [
             r"(?P<xml_name>(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?)"
             r"(?:\s[^>]*)?>\s*(?:<!\[CDATA\[)?\s*"
             r"(?P<quoted>[^<\s]{8,}?)\s*(?:\]\]>)?\s*"
@@ -491,7 +510,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
             r"(?:(?![\"']?(?:name|key|value)[\"']?\s*[:=])[^<>{}]){0,120}?"
@@ -518,7 +537,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
         ),
