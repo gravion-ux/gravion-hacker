@@ -1320,7 +1320,7 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "fe80::1",
             "fe80:0:0:1::/64",
             "fe80::1-fe80::ff",
-            "fec0::",
+            "fe00::",
             "::1",
             "example.com?next=5f00::/16",
             "example.com/5f00::/16",
@@ -1331,6 +1331,90 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "example.com?next=fe80::/10",
             "example.com/fe80::/10",
             "https://fe80::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+    def test_unique_site_local_and_reserved_prefixes_do_not_narrow_a_broad_target(self):
+        # The unique-local, site-local and
+        # reserved prefixes are set aside
+        # for those uses and hold no owned
+        # host, so "fc00::", "fec0::" and
+        # "240.0.0.0" are their base
+        # addresses, "fc00::/7",
+        # "fec0::/10" and "240.0.0.0/4"
+        # the whole spaces, the half and
+        # wider spellings the same spans
+        # again, the range spellings the
+        # whole and half spans and the
+        # numeric spellings of the reserved
+        # base the same address again, yet
+        # none read as unspecified or as a
+        # /1 in their address space, so
+        # each passed as one scoped target.
+        # A host-scoped address, range or
+        # network, an ordinary address
+        # outside them, and a query, path
+        # or userinfo value naming the
+        # same span, stay scoped.
+        for target in (
+            "fc00::",
+            "fc00:0:0:0:0:0:0:0",
+            "[fc00::]",
+            "fc00::/7",
+            "fc00::/6",
+            "fd00::/8",
+            "fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "fd00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "fec0::",
+            "fec0:0:0:0:0:0:0:0",
+            "[fec0::]",
+            "fec0::/10",
+            "fec0::/9",
+            "fee0::/11",
+            "fec0::-feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "fee0::-feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "240.0.0.0",
+            "240.0.0.0/4",
+            "240.0.0.0/3",
+            "248.0.0.0/5",
+            "240.0.0.0-255.255.255.255",
+            "248.0.0.0-255.255.255.255",
+            "0xf0000000",
+            "0xf0000000/4",
+            "0xf8000000/5",
+            "0xf0000000-0xffffffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "fc00::1",
+            "fd12:3456::1",
+            "fd12:3456::/64",
+            "fc00::1-fc00::ff",
+            "fbff::",
+            "fec0::1",
+            "fec0:0:0:1::/64",
+            "fec0::1-fec0::ff",
+            "fe00::",
+            "240.0.0.1",
+            "240.0.1.0/24",
+            "240.0.0.1-240.0.0.255",
+            "0xf0000001",
+            "10.0.0.0/8",
+            "example.com",
+            "*.example.com",
+            "example.com?next=fc00::/7",
+            "example.com/fec0::/10",
+            "https://240.0.0.0@example.com/",
+            "example.com?next=240.0.0.0/4",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

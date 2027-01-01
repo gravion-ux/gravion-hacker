@@ -3887,6 +3887,90 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_internal_billing_and_sandbox_key_names(self):
+        # An internal or external key
+        # name, a billing or invoice key
+        # name and a sandbox or live key
+        # name carry a usable credential,
+        # in snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, an
+        # internal, external, billing,
+        # invoice, sandbox or live
+        # identifier, name or number, a
+        # billing, sandbox or live URL, a
+        # path or file variable, a count,
+        # a comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "internal_key",
+            "external_key",
+            "billing_key",
+            "invoice_key",
+            "sandbox_key",
+            "live_key",
+            "internalKey",
+            "externalKey",
+            "billingKey",
+            "invoiceKey",
+            "sandboxKey",
+            "liveKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<internal_key>{value}</internal_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="billing_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="sandbox_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'internal_id = "{value}"',
+            f'external_name = "{value}"',
+            f'billing_id = "{value}"',
+            f'invoice_number = "{value}"',
+            f'sandbox_name = "{value}"',
+            f'live_id = "{value}"',
+            f'billing_url = "https://example.com/{value}"',
+            f'sandbox_url = "https://example.com/{value}"',
+            f'live_url = "https://example.com/{value}"',
+            'internal_key_path = "/etc/app/internal"',
+            'external_key_file = "/etc/app/key"',
+            f'billing_key_count = "{value}"',
+            f'if internal_key == "{value}": pass',
+            'internal_key = "short"',
+            'internal_key = "your-internal-key-here"',
+            "sandbox_key = load_sandbox_key()",
+            "the internal key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

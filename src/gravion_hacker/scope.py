@@ -58,19 +58,31 @@ PUBLIC_SUFFIX_LABELS = frozenset(
 )
 
 
-# Segment-routing, multicast and link-local
-# prefixes are set aside for those uses and
-# hold no owned host at their base, whole or
-# half width, however a host-scoped address
-# inside one stays scoped. Each entry is the
-# prefix base address and its width.
+# Segment-routing, multicast, link-local,
+# unique-local and site-local prefixes are set
+# aside for those uses and hold no owned host
+# at their base, whole or half width, however
+# a host-scoped address inside one stays
+# scoped. Each entry is the prefix base
+# address and its width.
 _SPECIAL_USE_IPV6_PREFIXES = tuple(
     (int(ipaddress.IPv6Address(base)), prefixlen)
     for base, prefixlen in (
         ("5f00::", 16),
         ("ff00::", 8),
         ("fe80::", 10),
+        ("fc00::", 7),
+        ("fec0::", 10),
     )
+)
+
+# The reserved IPv4 prefix is set aside the
+# same way and holds no owned host at its
+# base, whole or half width, however a
+# host-scoped address inside it stays scoped.
+_SPECIAL_USE_IPV4_PREFIXES = tuple(
+    (int(ipaddress.IPv4Address(base)), prefixlen)
+    for base, prefixlen in (("240.0.0.0", 4),)
 )
 
 
@@ -721,23 +733,48 @@ def _is_overly_broad(target: str) -> bool:
             ) and span >= 2**79:
                 return True
             # A range inside a segment-routing,
-            # multicast or link-local prefix
-            # names the same span again: those
-            # prefixes are set aside for those
-            # uses and hold no owned host, so a
-            # range covering the whole prefix or
-            # its half is broad, yet measured
-            # against the IPv6 space each span
-            # read as a tiny owned range. A
-            # host-scoped range such as
+            # multicast, link-local, unique-local
+            # or site-local prefix names the same
+            # span again: those prefixes are set
+            # aside for those uses and hold no
+            # owned host, so a range covering the
+            # whole prefix or its half is broad,
+            # yet measured against the IPv6 space
+            # each span read as a tiny owned
+            # range. A host-scoped range such as
             # "5f00::1-5f00::ff",
-            # "ff00::1-ff00::ff" or
-            # "fe80::1-fe80::ff" stays scoped.
+            # "ff00::1-ff00::ff",
+            # "fe80::1-fe80::ff",
+            # "fc00::1-fc00::ff" or
+            # "fec0::1-fec0::ff" stays scoped.
             if all(
                 endpoint.version == 6 for endpoint in endpoints
             ):
                 for base, prefixlen in _SPECIAL_USE_IPV6_PREFIXES:
                     size = 1 << (128 - prefixlen)
+                    if all(
+                        base <= int(endpoint) < base + size
+                        for endpoint in endpoints
+                    ) and span >= size // 2:
+                        return True
+            # A range inside the reserved IPv4
+            # prefix names the same span again:
+            # that prefix is set aside and holds
+            # no owned host, so a range from
+            # "240.0.0.0" to the top of the
+            # prefix is the whole reserved space
+            # and the "248.0.0.0" spelling its
+            # half, yet measured against the
+            # IPv4 space each span read as a
+            # tiny owned range. A host-scoped
+            # range such as
+            # "240.0.0.1-240.0.0.255" stays
+            # scoped.
+            if all(
+                endpoint.version == 4 for endpoint in endpoints
+            ):
+                for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
+                    size = 1 << (32 - prefixlen)
                     if all(
                         base <= int(endpoint) < base + size
                         for endpoint in endpoints
@@ -760,6 +797,24 @@ def _is_overly_broad(target: str) -> bool:
             return True
         if len(segments) >= 2 and segments[1].isdigit() and int(segments[1]) <= 1:
             return True
+        # A numeric spelling of the reserved
+        # prefix base ("0xf0000000") or of a
+        # network at its whole or half width
+        # ("0xf0000000/4", "0xf8000000/5")
+        # names the same span as its dotted
+        # form, yet the network parse below
+        # reads none of them. A host-scoped
+        # numeric address inside the prefix
+        # ("0xf0000001") stays scoped.
+        for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
+            size = 1 << (32 - prefixlen)
+            if numeric_address == base or (
+                base <= numeric_address < base + size
+                and len(segments) >= 2
+                and segments[1].isdigit()
+                and int(segments[1]) <= prefixlen + 1
+            ):
+                return True
     if authority.startswith("[") and "]" in authority:
         closing = authority.index("]")
         authority = authority[1:closing] + authority[closing + 1 :]
@@ -1109,13 +1164,16 @@ def _is_overly_broad(target: str) -> bool:
             )
         ):
             return True
-        # The segment-routing, multicast and
-        # link-local prefixes are set aside
+        # The segment-routing, multicast,
+        # link-local, unique-local and
+        # site-local prefixes are set aside
         # for those uses and hold no owned
-        # host, so "5f00::", "ff00::" and
-        # "fe80::" are their base addresses,
-        # "5f00::/16", "ff00::/8" and
-        # "fe80::/10" the whole spaces, the
+        # host, so "5f00::", "ff00::",
+        # "fe80::", "fc00::" and "fec0::"
+        # are their base addresses,
+        # "5f00::/16", "ff00::/8",
+        # "fe80::/10", "fc00::/7" and
+        # "fec0::/10" the whole spaces, the
         # one-bit-wider spellings their
         # halves and a wider network naming
         # one of them a span covering it
@@ -1125,7 +1183,9 @@ def _is_overly_broad(target: str) -> bool:
         # A host-scoped address or network
         # ("5f00::1", "5f00:1::/64",
         # "ff02::1", "ff00:1::/64",
-        # "fe80::1", "fe80:0:0:1::/64"), an
+        # "fe80::1", "fe80:0:0:1::/64",
+        # "fc00::1", "fd12:3456::/64",
+        # "fec0::1", "fec0:0:0:1::/64"), an
         # ordinary address outside them, and
         # a query, path or userinfo value
         # naming the same span stay scoped.
@@ -1134,6 +1194,36 @@ def _is_overly_broad(target: str) -> bool:
             network_end = address + (1 << (128 - network.prefixlen))
             for base, prefixlen in _SPECIAL_USE_IPV6_PREFIXES:
                 size = 1 << (128 - prefixlen)
+                if (
+                    address < base + size
+                    and base < network_end
+                    and (
+                        address == base
+                        or network.prefixlen <= prefixlen + 1
+                    )
+                ):
+                    return True
+        # The reserved IPv4 prefix is set
+        # aside the same way and holds no
+        # owned host, so "240.0.0.0" is its
+        # base address, "240.0.0.0/4" the
+        # whole reserved space,
+        # "248.0.0.0/5" its half and a wider
+        # network naming it a span covering
+        # it whole, yet none read as
+        # unspecified or as a /1 in the IPv4
+        # space, so each passed as one
+        # scoped target. A host-scoped
+        # address or network
+        # ("240.0.0.1", "240.0.1.0/24"), an
+        # ordinary address outside it, and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if network.version == 4:
+            address = int(network.network_address)
+            network_end = address + (1 << (32 - network.prefixlen))
+            for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
+                size = 1 << (32 - prefixlen)
                 if (
                     address < base + size
                     and base < network_end

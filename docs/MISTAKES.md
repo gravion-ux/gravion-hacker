@@ -26956,3 +26956,77 @@ Rule: a credential is judged by the
 material it carries, whatever
 employee, production or payment
 name carries it.
+
+## 2027-01-02 — Unique-local, site-local and reserved prefixes read as scoped targets
+
+The unique-local, site-local and
+reserved prefixes are set aside for
+those uses and hold no owned host,
+yet their base address, whole space,
+half, wider, range and numeric
+spellings read as neither unspecified
+nor a /1 in their address space, so
+each passed as one scoped target.
+
+- Rejected: "fc00::", "fc00::/7",
+  "fd00::/8", "fec0::", "fec0::/10",
+  "fee0::/11", "240.0.0.0",
+  "240.0.0.0/4", "248.0.0.0/5", the
+  wider, range and numeric spellings
+  accepted as scoped authorizations.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network, range or numeric
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_unique_site_local_and_reserved_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for unique
+local, site local or reserved use
+holds no owned host, whatever width
+names it.
+
+## 2027-01-02 — Internal, billing and sandbox key names leaked clean
+
+An internal or external key name, a
+billing or invoice key name and a
+sandbox or live key name carry a
+usable credential, in snake or camel
+spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to internal_key,
+  external_key, billing_key,
+  invoice_key, sandbox_key, live_key,
+  internalKey, externalKey,
+  billingKey, invoiceKey, sandboxKey
+  or liveKey reported as no secret.
+- Corrected: internal, billing and
+  sandbox key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings,
+  while an ordinary key, a public key
+  or fingerprint, an internal,
+  external, billing, invoice, sandbox
+  or live identifier, name or number,
+  a billing, sandbox or live URL, a
+  path or file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_internal_billing_and_sandbox_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+internal, billing or sandbox name
+carries it.
