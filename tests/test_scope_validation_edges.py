@@ -954,6 +954,53 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_discard_only_prefix_does_not_narrow_a_broad_target(self):
+        # The discard-only prefix is set
+        # aside for discard use and holds no
+        # owned host, so "100::" is its base
+        # address, "100::/64" the whole
+        # discard space, "100:0:0:0:8000::/65"
+        # its half and the range spellings
+        # the same spans again, yet none read
+        # as unspecified or as a /1 in the
+        # IPv6 space, so each passed as one
+        # scoped target. A host-scoped
+        # address, range or network, an
+        # ordinary address under the
+        # neighbouring prefix, and a query,
+        # path or userinfo value naming the
+        # same span, stay scoped.
+        for target in (
+            "100::",
+            "100:0:0:0:0:0:0:0",
+            "[100::]",
+            "100::/64",
+            "100:0:0:0:8000::/65",
+            "100::-100::ffff:ffff:ffff:ffff",
+            "100:0:0:0:8000::-100::ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "100::1",
+            "100:0:0:0:1::/80",
+            "100::1-100::ff",
+            "100:0:0:1::",
+            "::1",
+            "example.com?next=100::/64",
+            "example.com/100::/64",
+            "https://100::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

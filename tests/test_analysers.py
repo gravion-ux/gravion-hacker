@@ -3340,6 +3340,80 @@ class JwtSecretsTests(unittest.TestCase):
             self.assertEqual(scan_secrets(text), [], text)
 
 
+    def test_secret_scan_flags_dsn_and_database_url_names(self):
+        # A DSN name and a database or
+        # connection URL or URI name carry
+        # credential-bearing material, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # name naming that material counts,
+        # so a database host or name, a
+        # public or home page URL, a public
+        # key or fingerprint, a path or file
+        # variable, a short or placeholder
+        # value, a loader call and prose
+        # stay clean, and no value reaches
+        # the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "dsn",
+            "database_url",
+            "databaseUrl",
+            "database_uri",
+            "db_url",
+            "dbUrl",
+            "connection_uri",
+            "connectionUri",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(len(scan_secrets(f"<dsn>{value}</dsn>")), 1)
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="database_url" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="connection_uri"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'{{"name": "dbUrl", "value": "{value}"}}'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'database_host = "{value}"',
+            f'database_name = "{value}"',
+            f'public_url = "{value}"',
+            f'homepage_url = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            'dsn_path = "/etc/app/db"',
+            'database_url_file = "/etc/app/db"',
+            'connection_uri_path = "/etc/app/db"',
+            'dsn = "short"',
+            'database_url = "your-database-url-here"',
+            "db_url = load_db_url()",
+            "the database url rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

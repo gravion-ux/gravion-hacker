@@ -583,6 +583,25 @@ def _is_overly_broad(target: str) -> bool:
                 ]
                 if abs(embedded[1] - embedded[0]) + 1 >= 2**31:
                     return True
+            # A range inside the discard-only
+            # prefix names the same span again:
+            # that prefix is set aside for
+            # discard use and holds no owned
+            # host, so a range from "100::" to
+            # the top of the prefix is the whole
+            # discard space and the
+            # "100:0:0:0:8000::" spelling its
+            # half, yet measured against the
+            # IPv6 space each span read as a
+            # tiny owned range. A host-scoped
+            # range such as "100::1-100::ff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 64 == 0x0100000000000000
+                for endpoint in endpoints
+            ) and span >= 2**63:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -785,6 +804,33 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 int(network.network_address) & ((1 << 80) - 1) == 0
                 or network.prefixlen <= 49
+            )
+        ):
+            return True
+        # The discard-only prefix is set
+        # aside for discard use and holds no
+        # owned host, so "100::" is its base
+        # address, "100::/64" the whole
+        # discard space and
+        # "100:0:0:0:8000::/65" its half,
+        # yet none read as unspecified or as
+        # a /1 in the IPv6 space, so each
+        # passed as one scoped target. A
+        # host-scoped address or network
+        # ("100::1", "100:0:0:0:1::/80"), an
+        # ordinary address under the
+        # neighbouring prefix
+        # ("100:0:0:1::"), and a query, path
+        # or userinfo value naming the same
+        # span stay scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 64
+            and int(network.network_address) >> 64
+            == 0x0100000000000000
+            and (
+                int(network.network_address) & ((1 << 64) - 1) == 0
+                or network.prefixlen <= 65
             )
         ):
             return True

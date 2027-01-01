@@ -26465,3 +26465,66 @@ secret scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever session
 or connection name carries it.
+
+## 2027-01-01 — Discard-only prefix narrowed a broad target
+
+The discard-only prefix is set aside
+for discard use and holds no owned
+host, so its base address, the whole
+discard space and its half scope
+nothing owned, yet none read as
+unspecified or as a /1 in the IPv6
+space, so each passed as one scoped
+target.
+
+- Rejected: "100::", "100::/64",
+  "100:0:0:0:8000::/65" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: a discard-only authority
+  naming the base address, the whole
+  discard space or its half, in
+  network or range spelling, is overly
+  broad, while a host-scoped address,
+  range or network, an ordinary
+  address under the neighbouring
+  prefix and a query, path or userinfo
+  value naming the same span stay
+  scoped. Pinned by
+  `test_discard_only_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for discard
+holds no owned host, whatever width
+names it.
+
+## 2027-01-01 — DSN and database URL names leaked clean
+
+A DSN name and a database or
+connection URL or URI name carry
+credential-bearing material, in snake
+or camel spelling, yet none of those
+spellings held an assignment keyword,
+so those assignments carried past the
+secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to dsn, database_url,
+  databaseUrl, database_uri, db_url,
+  dbUrl, connection_uri or
+  connectionUri reported as no secret.
+- Corrected: DSN and database or
+  connection URL or URI names are
+  assignment keywords in assignment,
+  XML element and name/value pair
+  spellings, while a database host or
+  name, a public or home page URL, a
+  public key or fingerprint, a path or
+  file variable, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_dsn_and_database_url_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever DSN or
+database name carries it.
