@@ -817,6 +817,48 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_ipv4_compatible_prefix_does_not_narrow_a_broad_target(self):
+        # The IPv4-compatible prefix embeds the
+        # IPv4 space in the low 32 bits alone,
+        # so "::8000:0/97" is half that space
+        # and the embedded range spellings the
+        # same spans again, yet none read as
+        # unspecified or as a /1 in the IPv6
+        # space, so each passed as one scoped
+        # target. An owned embedded address,
+        # range or network, the loopback, and
+        # a query, path or userinfo value
+        # naming the same span, stay scoped.
+        for target in (
+            "::8000:0/97",
+            "::128.0.0.0/97",
+            "[::8000:0]/97",
+            "::-::ffff:ffff",
+            "::8000:0-::ffff:ffff",
+            "::0.0.0.0-::255.255.255.255",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "::a00:1",
+            "::a00:0/104",
+            "::a00:0-::a00:ff",
+            "::1",
+            "2001:db8::1",
+            "example.com?next=::8000:0/97",
+            "example.com/::8000:0/97",
+            "https://::8000:0@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

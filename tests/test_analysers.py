@@ -3163,6 +3163,57 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_secret_scan_flags_code_and_key_material_names(self):
+        # A code name naming credential material
+        # and a key name naming it carry the
+        # same literal as a password or
+        # private_key assignment, in snake or
+        # camel spelling, yet neither held an
+        # assignment keyword, so each leaked
+        # clean. Only a name naming the
+        # material itself counts, so an
+        # ordinary code, a public key, a path
+        # or hint variable, a short or
+        # placeholder value, a loader call and
+        # prose stay clean, and no value
+        # reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "recovery_code",
+            "backupCode",
+            "access_code",
+            "authCode",
+            "verification_code",
+            "secret_code",
+            "recovery_key",
+            "hmacKey",
+            "consumer_key",
+            "jwtKey",
+            "auth_key",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<recovery_code>{value}</recovery_code>")), 1
+        )
+        self.assertEqual(
+            len(scan_secrets(f'<add key="hmac_key" value="{value}"/>')), 1
+        )
+        for text in (
+            f'status_code = "{value}"',
+            f'country_code = "{value}"',
+            'recovery_code_path = "/etc/app/code"',
+            f'access_code_hint = "{value}"',
+            f'public_key = "{value}"',
+            'recovery_key_path = "/etc/app/key.pem"',
+            'recovery_code = "short"',
+            'recovery_code = "your-recovery-code-here"',
+            "recovery_code = load_code()",
+            "the recovery code is documented here.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

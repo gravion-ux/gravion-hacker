@@ -516,6 +516,23 @@ def _is_overly_broad(target: str) -> bool:
                 ]
                 if abs(embedded[1] - embedded[0]) + 1 >= 2**31:
                     return True
+            # A range in the IPv4-compatible
+            # prefix names the same span again:
+            # that prefix is the low 32 bits
+            # alone, so "::-::ffff:ffff" is the
+            # whole embedded IPv4 space and the
+            # "::8000:0" spelling its half, yet
+            # measured against the IPv6 space
+            # each span read as a tiny owned
+            # range. An owned embedded range
+            # such as "::a00:0-::a00:ff" and
+            # the loopback "::1" stay scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 32 == 0
+                for endpoint in endpoints
+            ) and span >= 2**31:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -643,6 +660,29 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 (int(network.network_address) >> 80) & 0xFFFFFFFF == 0
                 or network.prefixlen <= 17
+            )
+        ):
+            return True
+        # The IPv4-compatible prefix embeds
+        # the IPv4 space in the low 32 bits
+        # alone, so "::8000:0/97" (also
+        # spelled "::128.0.0.0/97") is half
+        # the embedded IPv4 space, yet it
+        # reads neither as unspecified nor
+        # as a /1 in the IPv6 space, so it
+        # passed as one scoped target. An
+        # owned embedded address or network
+        # ("::a00:1", "::a00:0/104"), the
+        # loopback "::1", and a query, path
+        # or userinfo value naming the same
+        # span stay scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 96
+            and int(network.network_address) >> 32 == 0
+            and (
+                int(network.network_address) & 0xFFFFFFFF == 0
+                or network.prefixlen <= 97
             )
         ):
             return True

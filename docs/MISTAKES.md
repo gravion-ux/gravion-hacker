@@ -3,6 +3,63 @@
 Failures and near-misses mined from loop runs, kept as rejected-vs-corrected
 preference pairs so the same mistake is not repeated. Newest first.
 
+## 2027-01-01 — IPv4-compatible prefix narrowed a broad scope target
+
+The IPv4-compatible prefix embeds the
+IPv4 space in the low 32 bits alone, yet
+its half-space and range spellings read
+neither as unspecified nor as a /1 in
+the IPv6 space, so each passed as one
+scoped target.
+
+- Rejected: "::8000:0/97",
+  "::128.0.0.0/97" and the embedded
+  range spellings accepted as scoped
+  authorizations.
+- Corrected: a network or range
+  covering at least half the embedded
+  IPv4 space reads as broad, while an
+  owned embedded address, range or
+  network, the loopback and a query,
+  path or userinfo value naming the
+  same span stay scoped. Pinned by
+  `test_ipv4_compatible_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an authority counts in the address
+space it embeds, compatible prefix or
+not.
+
+## 2027-01-01 — Code and key material names leaked clean
+
+A code name naming credential material
+and a key name naming it carry the same
+literal as a password or private_key
+assignment, in snake or camel spelling,
+yet neither held an assignment keyword,
+so each leaked clean.
+
+- Rejected: a full-length literal
+  assigned to recovery_code, backupCode,
+  access_code, authCode,
+  verification_code, secret_code,
+  recovery_key, hmacKey, consumer_key,
+  jwtKey or auth_key reported as no
+  secret.
+- Corrected: code and key names naming
+  credential material are assignment
+  keywords in every spelling the scan
+  reads, while an ordinary code, a
+  public key, a path or hint variable,
+  a short or placeholder value, a
+  loader call and prose stay clean and
+  no value reaches the evidence. Pinned
+  by
+  `test_secret_scan_flags_code_and_key_material_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever code or
+key name carries it.
+
 ## 2027-01-01 — 6to4 prefix narrowed a broad scope target
 
 The 6to4 prefix embeds the IPv4 space in

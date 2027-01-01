@@ -268,12 +268,28 @@ _PATTERNS = [
         # type naming the value counts, so a
         # comparison, a path, count or hint
         # name, a short or placeholder value, a
+        # loader call and prose stay clean. A
+        # code name naming credential material
+        # ("recovery_code", "backupCode",
+        # "access_code", "authCode",
+        # "verification_code", "secret_code")
+        # and a key name naming it
+        # ("recovery_key", "hmacKey",
+        # "consumer_key", "jwtKey",
+        # "auth_key") carry the same literal
+        # again, yet neither held a keyword,
+        # so each leaked clean. Only a code or
+        # key name naming the material itself
+        # counts, so an ordinary code
+        # ("status_code", "country_code"), a
+        # public key, a path or hint variable,
+        # a short or placeholder value, a
         # loader call and prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?"
             r"(?:\s*:\s*(?:&(?:'static\s+)?)?"
             r"(?:str|string|bytes|bytearray)"
@@ -309,7 +325,7 @@ _PATTERNS = [
             r"(?P<xml_name>(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?)"
             r"(?:\s[^>]*)?>\s*(?:<!\[CDATA\[)?\s*"
             r"(?P<quoted>[^<\s]{8,}?)\s*(?:\]\]>)?\s*"
@@ -344,7 +360,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
             r"(?:(?![\"']?(?:name|key|value)[\"']?\s*[:=])[^<>{}]){0,120}?"
@@ -371,7 +387,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master)[_-]?key)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
         ),
