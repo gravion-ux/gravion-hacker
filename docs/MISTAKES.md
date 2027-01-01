@@ -26336,3 +26336,64 @@ carried past the secret scan ready to use.
 Rule: a credential is judged by the material
 it carries, whatever credential or seed name
 carries it.
+
+## 2027-01-01 — Teredo prefix narrowed a broad scope target
+
+The Teredo prefix embeds the server IPv4
+address in the 32 bits after it, so
+"2001::/32" is the whole embedded IPv4
+space and "2001:0:8000::/33" its half,
+yet neither read as unspecified or as a
+/1 in the IPv6 space, so each passed as
+one scoped target.
+
+- Rejected: "2001::", "2001::/32",
+  "2001:0:8000::/33" and the embedded
+  range spellings accepted as scoped
+  authorizations.
+- Corrected: a Teredo authority naming
+  the unspecified embedded address, the
+  whole embedded space or its half, in
+  network or range spelling, is overly
+  broad, while an owned embedded
+  address, range or network, an
+  ordinary address under the
+  neighbouring prefix and a query,
+  path or userinfo value naming the
+  same span stay scoped. Pinned by
+  `test_teredo_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an embedded address space counts
+at its embedded width, whatever prefix
+embeds it.
+
+## 2027-01-01 — Service and host key names leaked clean
+
+A key name naming the private key
+material of a service or host carries
+the same literal as a private_key
+assignment, in snake or camel spelling,
+yet none of those spellings held an
+assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to ssh_key, sshKey, gpg_key,
+  pgpKey, tls_key, ssl_key, host_key,
+  deploy_key or deployKey reported as
+  no secret.
+- Corrected: service and host key names
+  naming private key material are
+  assignment keywords, while an
+  ordinary key, a public key or
+  fingerprint, a path or file
+  variable, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_service_and_host_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever service
+or host key name carries it.

@@ -3214,6 +3214,60 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_service_and_host_key_names(self):
+        # A key name naming the private key
+        # material of a service or host
+        # carries the same literal as a
+        # private_key assignment, in snake
+        # or camel spelling, yet none of
+        # those spellings held an assignment
+        # keyword, so each leaked clean.
+        # Only a key name naming that
+        # material counts, so an ordinary
+        # key, a public key or fingerprint,
+        # a path or file variable, a short
+        # or placeholder value, a loader
+        # call and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "ssh_key",
+            "sshKey",
+            "gpg_key",
+            "pgpKey",
+            "tls_key",
+            "ssl_key",
+            "host_key",
+            "deploy_key",
+            "deployKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<ssh_key>{value}</ssh_key>")), 1
+        )
+        self.assertEqual(
+            len(scan_secrets(f'<add key="deploy_key" value="{value}"/>')), 1
+        )
+        self.assertEqual(
+            len(scan_secrets(f'<add value="{value}" key="tls_key"/>')), 1
+        )
+        for text in (
+            f'public_key = "{value}"',
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'ssh_public_key = "{value}"',
+            f'host_key_fingerprint = "{value}"',
+            'ssh_key_path = "/etc/app/key.pem"',
+            'deploy_key_file = "/etc/app/key"',
+            'ssh_key = "short"',
+            'ssh_key = "your-ssh-key-here"',
+            "ssh_key = load_key()",
+            "the ssh key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
