@@ -558,6 +558,31 @@ def _is_overly_broad(target: str) -> bool:
                 ]
                 if abs(embedded[1] - embedded[0]) + 1 >= 2**31:
                     return True
+            # A range inside the local-use NAT64
+            # prefix names the same span again:
+            # that prefix embeds the IPv4 space
+            # in the 32 bits after it, so a range
+            # from "64:ff9b:1::" to the top of
+            # the prefix is the whole embedded
+            # IPv4 space and the
+            # "64:ff9b:1:8000::" spelling its
+            # half, yet measured against the
+            # IPv6 space each span read as a
+            # tiny owned range. An owned
+            # embedded range such as
+            # "64:ff9b:1:a00::-64:ff9b:1:a00:ff:ffff:ffff:ffff:ffff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 80 == 0x0064FF9B0001
+                for endpoint in endpoints
+            ):
+                embedded = [
+                    (int(endpoint) >> 48) & 0xFFFFFFFF
+                    for endpoint in endpoints
+                ]
+                if abs(embedded[1] - embedded[0]) + 1 >= 2**31:
+                    return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -734,6 +759,32 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 (int(network.network_address) >> 64) & 0xFFFFFFFF == 0
                 or network.prefixlen <= 33
+            )
+        ):
+            return True
+        # The local-use NAT64 prefix embeds
+        # the IPv4 space in the 32 bits after
+        # it, so "64:ff9b:1::" is the
+        # unspecified embedded address,
+        # "64:ff9b:1::/48" the whole IPv4
+        # space and "64:ff9b:1:8000::/49" its
+        # half, yet none read as unspecified
+        # or as a /1 in the IPv6 space, so
+        # each passed as one scoped target.
+        # An owned embedded address or
+        # network ("64:ff9b:1::a00:1",
+        # "64:ff9b:1:a00::/56"), an ordinary
+        # address under the neighbouring
+        # prefix ("64:ff9b:2::"), and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 48
+            and int(network.network_address) >> 80 == 0x0064FF9B0001
+            and (
+                int(network.network_address) & ((1 << 80) - 1) == 0
+                or network.prefixlen <= 49
             )
         ):
             return True

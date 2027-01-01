@@ -905,6 +905,55 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_local_nat64_prefix_does_not_narrow_a_broad_target(self):
+        # The local-use NAT64 prefix embeds
+        # the IPv4 space in the 32 bits after
+        # it, so "64:ff9b:1::" is the
+        # unspecified embedded address,
+        # "64:ff9b:1::/48" the whole IPv4
+        # space, "64:ff9b:1:8000::/49" its
+        # half and the embedded range
+        # spellings the same spans again, yet
+        # none read as unspecified or as a
+        # /1 in the IPv6 space, so each
+        # passed as one scoped target. An
+        # owned embedded address, range or
+        # network, an ordinary address under
+        # the neighbouring prefix, and a
+        # query, path or userinfo value
+        # naming the same span, stay scoped.
+        for target in (
+            "64:ff9b:1::",
+            "64:ff9b:1:0:0:0:0:0",
+            "[64:ff9b:1::]/48",
+            "64:ff9b:1::/48",
+            "64:ff9b:1:8000::/49",
+            "64:ff9b:1::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b:1:8000::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "64:ff9b:1::a00:1",
+            "64:ff9b:1:a00:1::",
+            "64:ff9b:1:a00::/56",
+            "64:ff9b:1:a00::-64:ff9b:1:a00:ff:ffff:ffff:ffff:ffff",
+            "64:ff9b:2::",
+            "64:ff9b::a00:1",
+            "example.com?next=64:ff9b:1::/48",
+            "example.com/64:ff9b:1::/48",
+            "https://64:ff9b:1::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

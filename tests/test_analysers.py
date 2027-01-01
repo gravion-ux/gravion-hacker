@@ -3268,6 +3268,77 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_session_and_connection_string_names(self):
+        # A session identifier, a session
+        # cookie name and a connection string
+        # name carry replayable or
+        # credential-bearing material, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use.
+        # Only a name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a path
+        # or file variable, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no value
+        # reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "session_id",
+            "sessionId",
+            "session_cookie",
+            "sessionCookie",
+            "connection_string",
+            "connectionString",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<session_id>{value}</session_id>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="connection_string" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="session_cookie"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'{{"name": "sessionId", "value": "{value}"}}'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'public_key = "{value}"',
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'fingerprint = "{value}"',
+            'session_id_path = "/etc/app/session"',
+            'session_cookie_file = "/etc/app/cookie"',
+            'connection_string_path = "/etc/app/db"',
+            'session_id = "short"',
+            'connection_string = "your-connection-string-here"',
+            "session_cookie = load_cookie()",
+            "the session id rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

@@ -26397,3 +26397,71 @@ scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever service
 or host key name carries it.
+
+## 2027-01-01 — Local-use NAT64 prefix narrowed a broad scope target
+
+The local-use NAT64 prefix embeds the
+IPv4 space in the 32 bits after it, so
+"64:ff9b:1::/48" is the whole embedded
+IPv4 space and "64:ff9b:1:8000::/49"
+its half, yet neither read as
+unspecified or as a /1 in the IPv6
+space, so each passed as one scoped
+target.
+
+- Rejected: "64:ff9b:1::",
+  "64:ff9b:1::/48",
+  "64:ff9b:1:8000::/49" and the
+  embedded range spellings accepted
+  as scoped authorizations.
+- Corrected: a local-use NAT64
+  authority naming the unspecified
+  embedded address, the whole
+  embedded space or its half, in
+  network or range spelling, is
+  overly broad, while an owned
+  embedded address, range or
+  network, an ordinary address under
+  the neighbouring prefix and a
+  query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_local_nat64_prefix_does_not_narrow_a_broad_target`.
+
+Rule: an embedded address space counts
+at its embedded width, whatever prefix
+embeds it.
+
+## 2027-01-01 — Session and connection string names leaked clean
+
+A session identifier, a session
+cookie name and a connection string
+name carry replayable or
+credential-bearing material, in snake
+or camel spelling, yet none of those
+spellings held an assignment keyword,
+so those assignments carried past the
+secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to session_id, sessionId,
+  session_cookie, sessionCookie,
+  connection_string or
+  connectionString reported as no
+  secret.
+- Corrected: session identifier,
+  session cookie and connection
+  string names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings,
+  while an ordinary key, a public
+  key or fingerprint, a path or file
+  variable, a short or placeholder
+  value, a loader call and prose
+  stay clean and no value reaches
+  the evidence. Pinned by
+  `test_secret_scan_flags_session_and_connection_string_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever session
+or connection name carries it.
