@@ -3478,6 +3478,77 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_account_and_service_key_names(self):
+        # An account, storage or service
+        # key name, and a vault, admin or
+        # root key name, carry a usable
+        # credential, in snake or camel
+        # spelling, yet none of those
+        # spellings held an assignment
+        # keyword, so those assignments
+        # carried past the secret scan
+        # ready to use. Only a key name
+        # naming that material counts, so
+        # an ordinary key, a public key or
+        # fingerprint, an account
+        # identifier or name, a storage
+        # type or service name, a path or
+        # file variable, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "account_key",
+            "storage_key",
+            "service_key",
+            "vault_key",
+            "admin_key",
+            "root_key",
+            "accountKey",
+            "storageAccountKey",
+            "serviceAccountKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<account_key>{value}</account_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="storage_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="service_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'account_id = "{value}"',
+            f'account_name = "{value}"',
+            f'storage_type = "{value}"',
+            f'service_name = "{value}"',
+            'account_key_path = "/etc/app/account"',
+            'storage_key_file = "/etc/app/key"',
+            'account_key = "short"',
+            'account_key = "your-account-key-here"',
+            "service_key = load_service_key()",
+            "the account key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

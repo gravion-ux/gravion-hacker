@@ -26593,3 +26593,71 @@ to use.
 Rule: a credential is judged by the
 material it carries, whatever
 entitlement name carries it.
+
+## 2027-01-01 — Documentation prefix narrowed a broad target
+
+The documentation prefix is set aside
+for documentation examples and holds
+no owned host, so its base address,
+the whole documentation space and its
+half scope nothing owned, yet none
+read as unspecified or as a /1 in the
+IPv6 space, so each passed as one
+scoped target.
+
+- Rejected: "2001:db8::",
+  "2001:db8::/32",
+  "2001:db8:8000::/33" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: a documentation
+  authority naming the base address,
+  the whole documentation space or
+  its half, in network or range
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address under
+  the neighbouring prefix and a
+  query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_documentation_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+documentation holds no owned host,
+whatever width names it.
+
+## 2027-01-01 — Account and service key names leaked clean
+
+An account, storage or service key
+name, and a vault, admin or root key
+name, carry a usable credential, in
+snake or camel spelling, yet none of
+those spellings held an assignment
+keyword, so those assignments carried
+past the secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to account_key,
+  storage_key, service_key,
+  vault_key, admin_key, root_key,
+  accountKey, storageAccountKey or
+  serviceAccountKey reported as no
+  secret.
+- Corrected: account and service key
+  names are assignment keywords in
+  assignment, XML element and
+  name/value pair spellings, while
+  an ordinary key, a public key or
+  fingerprint, an account identifier
+  or name, a storage type or service
+  name, a path or file variable, a
+  short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_account_and_service_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever account
+or service name carries it.
