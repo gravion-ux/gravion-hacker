@@ -3716,6 +3716,93 @@ class JwtSecretsTests(unittest.TestCase):
             self.assertEqual(scan_secrets(text), [], text)
 
 
+    def test_secret_scan_flags_integration_and_plugin_key_names(self):
+        # An integration, plugin,
+        # extension or module key name,
+        # and an addon, connector,
+        # gateway or proxy key name,
+        # carry a usable credential, in
+        # snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, an
+        # integration, plugin, extension,
+        # module, addon, connector,
+        # gateway or proxy identifier or
+        # name, a gateway or proxy URL, a
+        # path or file variable, a count,
+        # a comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "integration_key",
+            "plugin_key",
+            "extension_key",
+            "module_key",
+            "addon_key",
+            "connector_key",
+            "gateway_key",
+            "proxy_key",
+            "integrationKey",
+            "pluginKey",
+            "extensionKey",
+            "moduleKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<integration_key>{value}</integration_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="plugin_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="extension_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'integration_id = "{value}"',
+            f'plugin_name = "{value}"',
+            f'extension_id = "{value}"',
+            f'module_name = "{value}"',
+            f'addon_id = "{value}"',
+            f'connector_name = "{value}"',
+            f'gateway_id = "{value}"',
+            f'proxy_name = "{value}"',
+            f'gateway_url = "https://example.com/{value}"',
+            f'proxy_url = "https://example.com/{value}"',
+            'integration_key_path = "/etc/app/integration"',
+            'plugin_key_file = "/etc/app/key"',
+            f'extension_key_count = "{value}"',
+            f'if integration_key == "{value}": pass',
+            'integration_key = "short"',
+            'integration_key = "your-integration-key-here"',
+            "plugin_key = load_plugin_key()",
+            "the integration key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

@@ -682,6 +682,28 @@ def _is_overly_broad(target: str) -> bool:
                 for endpoint in endpoints
             ) and span >= 2**107:
                 return True
+            # A range inside the anycast
+            # name-service prefix names the
+            # same span again: that prefix is
+            # set aside for anycast name
+            # service and holds no owned
+            # host, so a range from
+            # "2001:4:112::" to the top of
+            # the prefix is the whole anycast
+            # space and the
+            # "2001:4:112:8000::" spelling its
+            # half, yet measured against the
+            # IPv6 space each span read as a
+            # tiny owned range. A host-scoped
+            # range such as
+            # "2001:4:112::1-2001:4:112::ff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 80 == 0x200100040112
+                for endpoint in endpoints
+            ) and span >= 2**79:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -1018,6 +1040,33 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 int(network.network_address) & ((1 << 108) - 1) == 0
                 or network.prefixlen <= 21
+            )
+        ):
+            return True
+        # The anycast name-service prefix
+        # is set aside for anycast name
+        # service and holds no owned host,
+        # so "2001:4:112::" is its base
+        # address, "2001:4:112::/48" the
+        # whole anycast space and
+        # "2001:4:112:8000::/49" its half,
+        # yet none read as unspecified or
+        # as a /1 in the IPv6 space, so
+        # each passed as one scoped
+        # target. A host-scoped address or
+        # network ("2001:4:112::1",
+        # "2001:4:112:1::/64"), an ordinary
+        # address under the neighbouring
+        # prefix ("2001:4:113::"), and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if (
+            network.version == 6
+            and int(network.network_address) >> 80
+            == 0x200100040112
+            and (
+                int(network.network_address) & ((1 << 80) - 1) == 0
+                or network.prefixlen <= 49
             )
         ):
             return True

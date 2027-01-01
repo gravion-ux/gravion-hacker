@@ -26803,3 +26803,79 @@ scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever partner
 or vendor name carries it.
+
+## 2027-01-02 — Anycast name-service prefix read as a scoped target
+
+The anycast name-service prefix is
+set aside for anycast name service
+and holds no owned host, yet its
+base address, whole space, half and
+range spellings read as neither
+unspecified nor a /1 in the IPv6
+space, so each passed as one
+scoped target.
+
+- Rejected: "2001:4:112::",
+  "2001:4:112::/48",
+  "2001:4:112:8000::/49" and the
+  range spellings accepted as
+  scoped authorizations.
+- Corrected: an anycast authority
+  naming the base address, the
+  whole anycast space or its half,
+  in network or range spelling, is
+  overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  under the neighbouring prefix
+  and a query, path or userinfo
+  value naming the same span stay
+  scoped. Pinned by
+  `test_anycast_name_service_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+anycast name service holds no owned
+host, whatever width names it.
+
+## 2027-01-02 — Integration and plugin key names leaked clean
+
+An integration, plugin, extension
+or module key name, and an addon,
+connector, gateway or proxy key
+name, carry a usable credential,
+in snake or camel spelling, yet
+none of those spellings held an
+assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to integration_key,
+  plugin_key, extension_key,
+  module_key, addon_key,
+  connector_key, gateway_key,
+  proxy_key, integrationKey,
+  pluginKey, extensionKey or
+  moduleKey reported as no secret.
+- Corrected: integration and plugin
+  key names are assignment
+  keywords in assignment, XML
+  element and name/value pair
+  spellings, while an ordinary
+  key, a public key or
+  fingerprint, an integration,
+  plugin, extension, module, addon,
+  connector, gateway or proxy
+  identifier or name, a gateway or
+  proxy URL, a path or file
+  variable, a count, a comparison,
+  a short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_integration_and_plugin_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+integration or plugin name carries
+it.
