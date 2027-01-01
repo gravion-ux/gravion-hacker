@@ -1421,6 +1421,118 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_link_local_benchmarking_shared_and_protocol_prefixes_do_not_narrow_a_broad_target(self):
+        # The link-local, benchmarking,
+        # shared-address and
+        # protocol-assignment prefixes are
+        # set aside for those uses and hold
+        # no owned host, so "169.254.0.0",
+        # "198.18.0.0", "100.64.0.0" and
+        # "192.0.0.0" are their base
+        # addresses, "169.254.0.0/16",
+        # "198.18.0.0/15", "100.64.0.0/10"
+        # and "192.0.0.0/24" the whole
+        # spaces, the half and wider
+        # spellings the same spans again,
+        # the range spellings the whole and
+        # half spans and the numeric
+        # spellings of their bases the same
+        # addresses again, yet none read as
+        # unspecified or as a /1 in the
+        # IPv4 space, so each passed as one
+        # scoped target. A host-scoped
+        # address, range or network, an
+        # ordinary address outside them,
+        # and a query, path or userinfo
+        # value naming the same span, stay
+        # scoped.
+        for target in (
+            "169.254.0.0",
+            "169.254.0.0/16",
+            "169.254.0.0/15",
+            "169.254.128.0/17",
+            "169.254.0.0-169.254.255.255",
+            "169.254.128.0-169.254.255.255",
+            "0xa9fe0000",
+            "0xa9fe0000/16",
+            "0xa9fe8000/17",
+            "0xa9fe0000-0xa9feffff",
+            "198.18.0.0",
+            "198.18.0.0/15",
+            "198.18.0.0/14",
+            "198.19.0.0/16",
+            "198.18.0.0-198.19.255.255",
+            "198.19.0.0-198.19.255.255",
+            "0xc6120000",
+            "0xc6120000/15",
+            "0xc6130000/16",
+            "0xc6120000-0xc613ffff",
+            "100.64.0.0",
+            "100.64.0.0/10",
+            "100.64.0.0/9",
+            "100.96.0.0/11",
+            "100.64.0.0-100.127.255.255",
+            "100.96.0.0-100.127.255.255",
+            "0x64400000",
+            "0x64400000/10",
+            "0x64600000/11",
+            "0x64400000-0x647fffff",
+            "192.0.0.0",
+            "192.0.0.0/24",
+            "192.0.0.0/23",
+            "192.0.0.128/25",
+            "192.0.0.0-192.0.0.255",
+            "192.0.0.128-192.0.0.255",
+            "0xc0000000",
+            "0xc0000000/24",
+            "0xc0000080/25",
+            "0xc0000000-0xc00000ff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "169.254.0.1",
+            "169.254.1.0/24",
+            "169.254.0.1-169.254.0.255",
+            "0xa9fe0001",
+            "169.253.0.0",
+            "169.255.0.0",
+            "198.18.0.1",
+            "198.18.1.0/24",
+            "198.18.0.1-198.18.0.255",
+            "0xc6120001",
+            "198.17.0.0",
+            "198.20.0.0",
+            "100.64.0.1",
+            "100.65.0.0/24",
+            "100.64.0.1-100.64.0.255",
+            "0x64400001",
+            "100.63.0.0",
+            "100.128.0.0",
+            "192.0.0.1",
+            "192.0.0.192/26",
+            "192.0.0.1-192.0.0.100",
+            "0xc0000001",
+            "192.0.1.0",
+            "191.255.255.0",
+            "10.0.0.0/8",
+            "example.com",
+            "*.example.com",
+            "example.com?next=169.254.0.0/16",
+            "example.com/198.18.0.0/15",
+            "https://100.64.0.0@example.com/",
+            "example.com?next=192.0.0.0/24",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

@@ -3971,6 +3971,91 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_operations_security_and_analytics_key_names(self):
+        # An operations or ops key name, a
+        # security or compliance key name
+        # and an analytics or tracking key
+        # name carry a usable credential,
+        # in snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, an
+        # operations, ops, security,
+        # compliance, analytics or
+        # tracking identifier, name or
+        # number, an operations, analytics
+        # or tracking URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay clean,
+        # and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "operations_key",
+            "ops_key",
+            "security_key",
+            "compliance_key",
+            "analytics_key",
+            "tracking_key",
+            "operationsKey",
+            "opsKey",
+            "securityKey",
+            "complianceKey",
+            "analyticsKey",
+            "trackingKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<operations_key>{value}</operations_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="security_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="analytics_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'operations_id = "{value}"',
+            f'ops_name = "{value}"',
+            f'security_id = "{value}"',
+            f'compliance_name = "{value}"',
+            f'analytics_id = "{value}"',
+            f'tracking_number = "{value}"',
+            f'operations_url = "https://example.com/{value}"',
+            f'analytics_url = "https://example.com/{value}"',
+            f'tracking_url = "https://example.com/{value}"',
+            'operations_key_path = "/etc/app/operations"',
+            'security_key_file = "/etc/app/key"',
+            f'analytics_key_count = "{value}"',
+            f'if operations_key == "{value}": pass',
+            'operations_key = "short"',
+            'operations_key = "your-operations-key-here"',
+            "tracking_key = load_tracking_key()",
+            "the operations key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

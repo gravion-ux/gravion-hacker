@@ -76,13 +76,22 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
     )
 )
 
-# The reserved IPv4 prefix is set aside the
-# same way and holds no owned host at its
-# base, whole or half width, however a
-# host-scoped address inside it stays scoped.
+# The reserved, link-local, benchmarking,
+# shared-address and protocol-assignment
+# IPv4 prefixes are set aside the same way
+# and hold no owned host at their base,
+# whole or half width, however a
+# host-scoped address inside one stays
+# scoped.
 _SPECIAL_USE_IPV4_PREFIXES = tuple(
     (int(ipaddress.IPv4Address(base)), prefixlen)
-    for base, prefixlen in (("240.0.0.0", 4),)
+    for base, prefixlen in (
+        ("240.0.0.0", 4),
+        ("169.254.0.0", 16),
+        ("198.18.0.0", 15),
+        ("100.64.0.0", 10),
+        ("192.0.0.0", 24),
+    )
 )
 
 
@@ -757,18 +766,23 @@ def _is_overly_broad(target: str) -> bool:
                         for endpoint in endpoints
                     ) and span >= size // 2:
                         return True
-            # A range inside the reserved IPv4
-            # prefix names the same span again:
-            # that prefix is set aside and holds
-            # no owned host, so a range from
-            # "240.0.0.0" to the top of the
-            # prefix is the whole reserved space
-            # and the "248.0.0.0" spelling its
-            # half, yet measured against the
-            # IPv4 space each span read as a
-            # tiny owned range. A host-scoped
-            # range such as
-            # "240.0.0.1-240.0.0.255" stays
+            # A range inside a reserved,
+            # link-local, benchmarking,
+            # shared-address or
+            # protocol-assignment IPv4 prefix
+            # names the same span again: those
+            # prefixes are set aside for those
+            # uses and hold no owned host, so a
+            # range covering the whole prefix
+            # or its half is broad, yet
+            # measured against the IPv4 space
+            # each span read as a tiny owned
+            # range. A host-scoped range such
+            # as "240.0.0.1-240.0.0.255",
+            # "169.254.0.1-169.254.0.255",
+            # "198.18.0.1-198.18.0.255",
+            # "100.64.0.1-100.64.0.255" or
+            # "192.0.0.1-192.0.0.100" stays
             # scoped.
             if all(
                 endpoint.version == 4 for endpoint in endpoints
@@ -797,15 +811,21 @@ def _is_overly_broad(target: str) -> bool:
             return True
         if len(segments) >= 2 and segments[1].isdigit() and int(segments[1]) <= 1:
             return True
-        # A numeric spelling of the reserved
-        # prefix base ("0xf0000000") or of a
-        # network at its whole or half width
-        # ("0xf0000000/4", "0xf8000000/5")
-        # names the same span as its dotted
-        # form, yet the network parse below
-        # reads none of them. A host-scoped
-        # numeric address inside the prefix
-        # ("0xf0000001") stays scoped.
+        # A numeric spelling of a reserved,
+        # link-local, benchmarking,
+        # shared-address or
+        # protocol-assignment prefix base
+        # ("0xf0000000", "0xa9fe0000",
+        # "0xc6120000", "0x64400000",
+        # "0xc0000000") or of a network at
+        # its whole or half width names the
+        # same span as its dotted form, yet
+        # the network parse below reads
+        # none of them. A host-scoped
+        # numeric address inside one of
+        # them ("0xf0000001", "0xa9fe0001",
+        # "0xc6120001", "0x64400001",
+        # "0xc0000001") stays scoped.
         for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
             size = 1 << (32 - prefixlen)
             if numeric_address == base or (
@@ -1203,22 +1223,35 @@ def _is_overly_broad(target: str) -> bool:
                     )
                 ):
                     return True
-        # The reserved IPv4 prefix is set
-        # aside the same way and holds no
-        # owned host, so "240.0.0.0" is its
-        # base address, "240.0.0.0/4" the
-        # whole reserved space,
-        # "248.0.0.0/5" its half and a wider
-        # network naming it a span covering
-        # it whole, yet none read as
+        # The reserved, link-local,
+        # benchmarking, shared-address and
+        # protocol-assignment IPv4 prefixes
+        # are set aside the same way and
+        # hold no owned host, so
+        # "240.0.0.0", "169.254.0.0",
+        # "198.18.0.0", "100.64.0.0" and
+        # "192.0.0.0" are their base
+        # addresses, "240.0.0.0/4",
+        # "169.254.0.0/16", "198.18.0.0/15",
+        # "100.64.0.0/10" and
+        # "192.0.0.0/24" the whole spaces,
+        # the one-bit-wider spellings their
+        # halves and a wider network naming
+        # one of them a span covering it
+        # whole, yet none read as
         # unspecified or as a /1 in the IPv4
         # space, so each passed as one
         # scoped target. A host-scoped
         # address or network
-        # ("240.0.0.1", "240.0.1.0/24"), an
-        # ordinary address outside it, and a
-        # query, path or userinfo value
-        # naming the same span stay scoped.
+        # ("240.0.0.1", "240.0.1.0/24",
+        # "169.254.0.1", "169.254.1.0/24",
+        # "198.18.0.1", "198.18.1.0/24",
+        # "100.64.0.1", "100.65.0.0/24",
+        # "192.0.0.1", "192.0.0.192/26"),
+        # an ordinary address outside
+        # them, and a query, path or
+        # userinfo value naming the same
+        # span stay scoped.
         if network.version == 4:
             address = int(network.network_address)
             network_end = address + (1 << (32 - network.prefixlen))
