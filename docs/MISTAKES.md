@@ -26731,3 +26731,75 @@ scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever
 endpoint or client name carries it.
+
+## 2027-01-01 — Second documentation prefix read as a scoped target
+
+The second documentation prefix is
+set aside for documentation examples
+and holds no owned host, yet its
+base address, whole space, half and
+range spellings read as neither
+unspecified nor a /1 in the IPv6
+space, so each passed as one
+scoped target.
+
+- Rejected: "3fff::", "3fff::/20",
+  "3fff:800::/21" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: a second documentation
+  authority naming the base address,
+  the whole documentation space or
+  its half, in network or range
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address under
+  the neighbouring prefix and a
+  query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_second_documentation_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+documentation holds no owned host,
+whatever width names it.
+
+## 2027-01-01 — Partner and vendor key names leaked clean
+
+A partner, vendor, merchant or
+customer key name, and a reseller,
+supplier, affiliate or contractor
+key name, carry a usable credential,
+in snake or camel spelling, yet none
+of those spellings held an
+assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to partner_key,
+  vendor_key, merchant_key,
+  customer_key, reseller_key,
+  supplier_key, affiliate_key,
+  contractor_key, partnerKey,
+  vendorKey, merchantKey or
+  customerKey reported as no secret.
+- Corrected: partner and vendor key
+  names are assignment keywords in
+  assignment, XML element and
+  name/value pair spellings, while
+  an ordinary key, a public key or
+  fingerprint, a partner, vendor,
+  merchant, customer, reseller,
+  supplier, affiliate or contractor
+  identifier or name, a partner URL,
+  a path or file variable, a count,
+  a comparison, a short or
+  placeholder value, a loader call
+  and prose stay clean and no value
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_partner_and_vendor_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever partner
+or vendor name carries it.

@@ -3630,6 +3630,92 @@ class JwtSecretsTests(unittest.TestCase):
             self.assertEqual(scan_secrets(text), [], text)
 
 
+    def test_secret_scan_flags_partner_and_vendor_key_names(self):
+        # A partner, vendor, merchant or
+        # customer key name, and a
+        # reseller, supplier, affiliate or
+        # contractor key name, carry a
+        # usable credential, in snake or
+        # camel spelling, yet none of
+        # those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # partner, vendor, merchant,
+        # customer, reseller, supplier,
+        # affiliate or contractor
+        # identifier or name, a partner
+        # URL, a path or file variable, a
+        # count, a comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "partner_key",
+            "vendor_key",
+            "merchant_key",
+            "customer_key",
+            "reseller_key",
+            "supplier_key",
+            "affiliate_key",
+            "contractor_key",
+            "partnerKey",
+            "vendorKey",
+            "merchantKey",
+            "customerKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<partner_key>{value}</partner_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="vendor_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="merchant_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'partner_id = "{value}"',
+            f'vendor_name = "{value}"',
+            f'merchant_id = "{value}"',
+            f'customer_name = "{value}"',
+            f'reseller_id = "{value}"',
+            f'supplier_name = "{value}"',
+            f'affiliate_id = "{value}"',
+            f'contractor_name = "{value}"',
+            f'partner_url = "https://example.com/{value}"',
+            'partner_key_path = "/etc/app/partner"',
+            'vendor_key_file = "/etc/app/key"',
+            f'merchant_key_count = "{value}"',
+            f'if partner_key == "{value}": pass',
+            'partner_key = "short"',
+            'partner_key = "your-partner-key-here"',
+            "vendor_key = load_vendor_key()",
+            "the partner key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

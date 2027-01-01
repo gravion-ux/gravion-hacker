@@ -1152,6 +1152,57 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_second_documentation_prefix_does_not_narrow_a_broad_target(self):
+        # The second documentation prefix
+        # is set aside for documentation
+        # examples and holds no owned
+        # host, so "3fff::" is its base
+        # address, "3fff::/20" the whole
+        # documentation space,
+        # "3fff:800::/21" its half and the
+        # range spellings the same spans
+        # again, yet none read as
+        # unspecified or as a /1 in the
+        # IPv6 space, so each passed as
+        # one scoped target. A host-scoped
+        # address, range or network, an
+        # ordinary address under the
+        # neighbouring prefix, and a
+        # query, path or userinfo value
+        # naming the same span, stay
+        # scoped.
+        for target in (
+            "3fff::",
+            "3fff:0:0:0:0:0:0:0",
+            "[3fff::]",
+            "3fff::/20",
+            "3fff::/19",
+            "3fff:800::/21",
+            "3fff::-3fff:0fff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "3fff:800::-3fff:0fff:ffff:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "3fff::1",
+            "3fff:0:1::/64",
+            "3fff::1-3fff::ff",
+            "3fff:1000::",
+            "::1",
+            "example.com?next=3fff::/20",
+            "example.com/3fff::/20",
+            "https://3fff::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",
