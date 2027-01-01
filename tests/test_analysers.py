@@ -3104,7 +3104,7 @@ class JwtSecretsTests(unittest.TestCase):
             [],
         )
         self.assertEqual(
-            scan_secrets(f'<add key="token_count" value="123456789012"/>'),
+            scan_secrets('<add key="token_count" value="123456789012"/>'),
             [],
         )
         self.assertEqual(
