@@ -26528,3 +26528,68 @@ secret scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever DSN or
 database name carries it.
+
+## 2027-01-01 — Benchmarking prefix narrowed a broad target
+
+The benchmarking prefix is set aside
+for benchmarking and holds no owned
+host, so its base address, the whole
+benchmarking space and its half
+scope nothing owned, yet none read
+as unspecified or as a /1 in the
+IPv6 space, so each passed as one
+scoped target.
+
+- Rejected: "2001:2::", "2001:2::/48",
+  "2001:2:0:8000::/49" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: a benchmarking
+  authority naming the base address,
+  the whole benchmarking space or
+  its half, in network or range
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address under
+  the neighbouring prefix and a
+  query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_benchmarking_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+benchmarking holds no owned host,
+whatever width names it.
+
+## 2027-01-01 — Entitlement key names leaked clean
+
+An entitlement key name carries a
+usable credential, in snake or
+camel spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to license_key,
+  licence_key, licenseKey,
+  activation_key, activationKey,
+  registration_key or product_key
+  reported as no secret.
+- Corrected: entitlement key names
+  are assignment keywords in
+  assignment, XML element and
+  name/value pair spellings, while
+  an ordinary key, a public key or
+  fingerprint, a license type or
+  activation status, a path or file
+  variable, a short or placeholder
+  value, a loader call and prose
+  stay clean and no value reaches
+  the evidence. Pinned by
+  `test_secret_scan_flags_entitlement_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+entitlement name carries it.

@@ -3413,6 +3413,71 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_entitlement_key_names(self):
+        # An entitlement key name carries a
+        # usable credential, in snake or
+        # camel spelling, yet none of
+        # those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # license type or activation
+        # status, a path or file variable,
+        # a short or placeholder value, a
+        # loader call and prose stay
+        # clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "license_key",
+            "licence_key",
+            "licenseKey",
+            "activation_key",
+            "activationKey",
+            "registration_key",
+            "product_key",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<license_key>{value}</license_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="activation_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="product_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'license_type = "{value}"',
+            f'activation_status = "{value}"',
+            'license_key_path = "/etc/app/license"',
+            'activation_key_file = "/etc/app/key"',
+            'license_key = "short"',
+            'license_key = "your-license-key-here"',
+            "activation_key = load_activation_key()",
+            "the license key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
