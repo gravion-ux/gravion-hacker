@@ -3549,6 +3549,86 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_webhook_and_client_key_names(self):
+        # A webhook, shared, client, server
+        # or device key name, and an app,
+        # application or tenant key name,
+        # carry a usable credential, in
+        # snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # client, server, device, tenant
+        # or app identifier or name, a
+        # webhook URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay
+        # clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "webhook_key",
+            "shared_key",
+            "client_key",
+            "server_key",
+            "device_key",
+            "app_key",
+            "application_key",
+            "tenant_key",
+            "webhookKey",
+            "clientKey",
+            "serverKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<webhook_key>{value}</webhook_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="client_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="server_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'client_id = "{value}"',
+            f'client_name = "{value}"',
+            f'server_name = "{value}"',
+            f'device_id = "{value}"',
+            f'tenant_id = "{value}"',
+            f'webhook_url = "https://example.com/{value}"',
+            f'app_name = "{value}"',
+            'client_key_path = "/etc/app/client"',
+            'server_key_file = "/etc/app/key"',
+            f'client_key_count = "{value}"',
+            f'if client_key == "{value}": pass',
+            'client_key = "short"',
+            'client_key = "your-client-key-here"',
+            "server_key = load_server_key()",
+            "the client key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):

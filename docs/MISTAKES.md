@@ -26661,3 +26661,73 @@ past the secret scan ready to use.
 Rule: a credential is judged by the
 material it carries, whatever account
 or service name carries it.
+
+## 2027-01-01 — Identifier prefix read as a scoped target
+
+The identifier prefix is set aside
+for cryptographic host identifiers
+and holds no owned host, yet its
+base address, whole space, half and
+range spellings read as neither
+unspecified nor a /1 in the IPv6
+space, so each passed as one
+scoped target.
+
+- Rejected: "2001:20::",
+  "2001:20::/28", "2001:28::/29" and
+  the range spellings accepted as
+  scoped authorizations.
+- Corrected: an identifier
+  authority naming the base address,
+  the whole identifier space or its
+  half, in network or range
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address under
+  the neighbouring prefix and a
+  query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_identifier_prefix_does_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+cryptographic identifiers holds no
+owned host, whatever width names it.
+
+## 2027-01-01 — Webhook and client key names leaked clean
+
+A webhook, shared, client, server
+or device key name, and an app,
+application or tenant key name,
+carry a usable credential, in
+snake or camel spelling, yet none
+of those spellings held an
+assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to webhook_key,
+  shared_key, client_key,
+  server_key, device_key, app_key,
+  application_key, tenant_key,
+  webhookKey, clientKey or
+  serverKey reported as no secret.
+- Corrected: webhook and client key
+  names are assignment keywords in
+  assignment, XML element and
+  name/value pair spellings, while
+  an ordinary key, a public key or
+  fingerprint, a client, server,
+  device, tenant or app identifier
+  or name, a webhook URL, a path or
+  file variable, a count, a
+  comparison, a short or
+  placeholder value, a loader call
+  and prose stay clean and no value
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_webhook_and_client_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+endpoint or client name carries it.

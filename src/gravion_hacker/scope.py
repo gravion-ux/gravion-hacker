@@ -642,6 +642,26 @@ def _is_overly_broad(target: str) -> bool:
                 for endpoint in endpoints
             ) and span >= 2**95:
                 return True
+            # A range inside the identifier
+            # prefix names the same span again:
+            # that prefix is set aside for
+            # cryptographic host identifiers
+            # and holds no owned host, so a
+            # range from "2001:20::" to the
+            # top of the prefix is the whole
+            # identifier space and the
+            # "2001:28::" spelling its half,
+            # yet measured against the IPv6
+            # space each span read as a tiny
+            # owned range. A host-scoped range
+            # such as "2001:20::1-2001:20::ff"
+            # stays scoped.
+            if all(
+                endpoint.version == 6
+                and int(endpoint) >> 100 == 0x2001002
+                for endpoint in endpoints
+            ) and span >= 2**99:
+                return True
     # A numeric IPv4 authority carries its span in
     # the same prefix spelling as a dotted network:
     # "0x80000000/1", "2147483648/1", "0200.0.0.0/1"
@@ -924,6 +944,33 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 int(network.network_address) & ((1 << 96) - 1) == 0
                 or network.prefixlen <= 33
+            )
+        ):
+            return True
+        # The identifier prefix is set
+        # aside for cryptographic host
+        # identifiers and holds no owned
+        # host, so "2001:20::" is its base
+        # address, "2001:20::/28" the whole
+        # identifier space and
+        # "2001:28::/29" its half, yet none
+        # read as unspecified or as a /1 in
+        # the IPv6 space, so each passed as
+        # one scoped target. A host-scoped
+        # address or network
+        # ("2001:20::1",
+        # "2001:20:0:1::/64"), an ordinary
+        # address under the neighbouring
+        # prefix ("2001:40::"), and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if (
+            network.version == 6
+            and int(network.network_address) >> 100
+            == 0x2001002
+            and (
+                int(network.network_address) & ((1 << 100) - 1) == 0
+                or network.prefixlen <= 29
             )
         ):
             return True
