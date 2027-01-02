@@ -990,7 +990,7 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "100::1",
             "100:0:0:0:1::/80",
             "100::1-100::ff",
-            "100:0:0:1::",
+            "100:0:0:2::",
             "::1",
             "example.com?next=100::/64",
             "example.com/100::/64",
@@ -1812,6 +1812,86 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "https://192.88.99.0@example.com/",
             "https://2001:3::@example.com/",
             "example.com?next=2620:4f:8000::/48",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+    def test_protocol_pool_entity_tag_and_dummy_prefixes_do_not_narrow_a_broad_target(self):
+        # The protocol-assignment pool, the
+        # entity-tag prefix and the dummy
+        # prefix are set aside for those uses
+        # and hold no owned host, so
+        # "2001::", "2001:30::" and
+        # "100:0:0:1::" are their base
+        # addresses, "2001::/23",
+        # "2001:30::/28" and
+        # "100:0:0:1::/64" the whole spaces,
+        # the half and wider spellings the
+        # same spans again and the range
+        # spellings the whole and half
+        # spans, yet none read as unspecified
+        # or as a /1 in the IPv6 space, so
+        # each passed as one scoped target.
+        # A host-scoped address, range or
+        # network, an ordinary address
+        # outside them, and a query, path or
+        # userinfo value naming the same
+        # span, stay scoped.
+        for target in (
+            "2001::",
+            "2001:0:0:0:0:0:0:0",
+            "[2001::]",
+            "2001::/23",
+            "2001::/22",
+            "2001:100::/24",
+            "2001::-2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:100::-2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:30::",
+            "2001:30:0:0:0:0:0:0",
+            "[2001:30::]",
+            "2001:30::/28",
+            "2001:30::/27",
+            "2001:38::/29",
+            "2001:30::-2001:3f:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:38::-2001:3f:ffff:ffff:ffff:ffff:ffff:ffff",
+            "100:0:0:1::",
+            "100:0:0:1:0:0:0:0",
+            "[100:0:0:1::]",
+            "100:0:0:1::/64",
+            "100:0:0:1::/63",
+            "100:0:0:1:8000::/65",
+            "100:0:0:1::-100:0:0:1:ffff:ffff:ffff:ffff",
+            "100:0:0:1:8000::-100:0:0:1:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "2001:1::1",
+            "2001:1::/48",
+            "2001:1::1-2001:1::ff",
+            "2001:4::",
+            "2001:200::",
+            "2001:30::1",
+            "2001:30:0:1::/64",
+            "2001:30::1-2001:30::ff",
+            "2001:40::",
+            "100:0:0:1::1",
+            "100:0:0:1:1::/80",
+            "100:0:0:1::1-100:0:0:1::ff",
+            "100:0:0:2::",
+            "2001:4860::8888",
+            "example.com",
+            "example.com?next=2001::/23",
+            "example.com/2001:30::/28",
+            "https://100:0:0:1::@example.com/",
+            "example.com?next=100:0:0:1::/64",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

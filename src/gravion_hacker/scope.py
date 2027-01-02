@@ -59,9 +59,10 @@ PUBLIC_SUFFIX_LABELS = frozenset(
 
 
 # Segment-routing, multicast, link-local,
-# unique-local, site-local, multicast-relay
-# and direct-delegation name-service
-# prefixes are set aside for those uses
+# unique-local, site-local, multicast-relay,
+# direct-delegation name-service,
+# protocol-assignment pool, entity-tag and
+# dummy prefixes are set aside for those uses
 # and hold no owned host
 # at their base, whole or half width, however
 # a host-scoped address inside one stays
@@ -77,6 +78,9 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
         ("fec0::", 10),
         ("2001:3::", 32),
         ("2620:4f:8000::", 48),
+        ("2001::", 23),
+        ("2001:30::", 28),
+        ("100:0:0:1::", 64),
     )
 )
 
@@ -756,9 +760,10 @@ def _is_overly_broad(target: str) -> bool:
                 return True
             # A range inside a segment-routing,
             # multicast, link-local, unique-local,
-            # site-local, multicast-relay or
-            # direct-delegation name-service
-            # prefix names the same
+            # site-local, multicast-relay,
+            # direct-delegation name-service,
+            # protocol-assignment pool, entity-tag
+            # or dummy prefix names the same
             # span again: those prefixes are set
             # aside for those uses and hold no
             # owned host, so a range covering the
@@ -771,8 +776,11 @@ def _is_overly_broad(target: str) -> bool:
             # "fe80::1-fe80::ff",
             # "fc00::1-fc00::ff",
             # "fec0::1-fec0::ff",
-            # "2001:3::1-2001:3::ff" or
-            # "2620:4f:8000::1-2620:4f:8000::ff"
+            # "2001:3::1-2001:3::ff",
+            # "2620:4f:8000::1-2620:4f:8000::ff",
+            # "2001:1::1-2001:1::ff",
+            # "2001:30::1-2001:30::ff" or
+            # "100:0:0:1::1-100:0:0:1::ff"
             # stays scoped.
             if all(
                 endpoint.version == 6 for endpoint in endpoints
@@ -1073,7 +1081,7 @@ def _is_overly_broad(target: str) -> bool:
         # ("100::1", "100:0:0:0:1::/80"), an
         # ordinary address under the
         # neighbouring prefix
-        # ("100:0:0:1::"), and a query, path
+        # ("100:0:0:2::"), and a query, path
         # or userinfo value naming the same
         # span stay scoped.
         if (
@@ -1223,18 +1231,21 @@ def _is_overly_broad(target: str) -> bool:
             return True
         # The segment-routing, multicast,
         # link-local, unique-local,
-        # site-local, multicast-relay and
-        # direct-delegation name-service
-        # prefixes are set aside for those
-        # uses and hold no owned host, so
+        # site-local, multicast-relay,
+        # direct-delegation name-service,
+        # protocol-assignment pool, entity-tag
+        # and dummy prefixes are set aside for
+        # those uses and hold no owned host, so
         # "5f00::", "ff00::", "fe80::",
-        # "fc00::", "fec0::", "2001:3::" and
-        # "2620:4f:8000::" are their base
-        # addresses, "5f00::/16",
+        # "fc00::", "fec0::", "2001:3::",
+        # "2620:4f:8000::", "2001::",
+        # "2001:30::" and "100:0:0:1::" are
+        # their base addresses, "5f00::/16",
         # "ff00::/8", "fe80::/10",
         # "fc00::/7", "fec0::/10",
-        # "2001:3::/32" and
-        # "2620:4f:8000::/48" the whole
+        # "2001:3::/32", "2620:4f:8000::/48",
+        # "2001::/23", "2001:30::/28" and
+        # "100:0:0:1::/64" the whole
         # spaces, the
         # one-bit-wider spellings their
         # halves and a wider network naming
@@ -1250,7 +1261,10 @@ def _is_overly_broad(target: str) -> bool:
         # "fec0::1", "fec0:0:0:1::/64",
         # "2001:3::1", "2001:3:1::/64",
         # "2620:4f:8000::1",
-        # "2620:4f:8000:1::/64"), an
+        # "2620:4f:8000:1::/64", "2001:1::1",
+        # "2001:1::/48", "2001:30::1",
+        # "2001:30:0:1::/64", "100:0:0:1::1",
+        # "100:0:0:1:1::/80"), an
         # ordinary address outside them, and
         # a query, path or userinfo value
         # naming the same span stay scoped.

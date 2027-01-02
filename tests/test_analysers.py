@@ -4305,6 +4305,76 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+
+    def test_secret_scan_flags_logistics_shipping_training_learning_and_research_key_names(self):
+        # A logistics or shipping key name,
+        # a training or learning key name
+        # and a research key name carry a
+        # usable credential, in snake or
+        # camel spelling, yet none of those
+        # spellings held an assignment
+        # keyword, so those assignments
+        # carried past the secret scan ready
+        # to use. Only a key name naming
+        # that material counts, so an
+        # ordinary key, a public key or
+        # fingerprint, a logistics,
+        # shipping, training, learning or
+        # research identifier, name or
+        # number, a logistics, shipping,
+        # training or research URL, a path
+        # or file variable, a count, a
+        # comparison, a short or placeholder
+        # value, a loader call and prose
+        # stay clean, and no value reaches
+        # the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "logistics_key",
+            "shipping_key",
+            "training_key",
+            "learning_key",
+            "research_key",
+            "logisticsKey",
+            "shippingKey",
+            "trainingKey",
+            "learningKey",
+            "researchKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'logistics_id = "{value}"',
+            f'shipping_name = "{value}"',
+            f'training_id = "{value}"',
+            f'learning_name = "{value}"',
+            f'research_number = "{value}"',
+            f'logistics_url = "https://example.com/{value}"',
+            f'shipping_url = "https://example.com/{value}"',
+            f'training_url = "https://example.com/{value}"',
+            f'research_url = "https://example.com/{value}"',
+            'logistics_key_path = "/etc/app/logistics"',
+            'research_key_file = "/etc/app/key"',
+            f'training_key_count = "{value}"',
+            f'if shipping_key == "{value}": pass',
+            'learning_key = "short"',
+            'research_key = "your-research-key-here"',
+            "logistics_key = load_logistics_key()",
+            "the training key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

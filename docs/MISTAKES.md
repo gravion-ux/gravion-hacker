@@ -27353,3 +27353,86 @@ Rule: a credential is judged by the
 material it carries, whatever media,
 data, legal, recruiting or payroll
 name carries it.
+
+## 2027-01-02 — Protocol pool, entity-tag and dummy prefixes narrowed a broad target
+
+The protocol-assignment pool, the
+entity-tag prefix and the dummy
+prefix are set aside for those uses
+and hold no owned host, yet an
+authority naming the base address,
+the whole space, its half, a wider
+network covering it or a range
+spanning it, in network or range
+spelling, passed as one scoped
+target. The pool base and whole
+width already read broad through a
+narrower prefix inside it, while its
+upper half and pool-spanning ranges
+did not.
+
+- Rejected: "2001:100::/24", the
+  pool-spanning ranges, "2001:30::",
+  "2001:30::/28", "2001:38::/29",
+  "100:0:0:1::", "100:0:0:1::/64"
+  and "100:0:0:1:8000::/65" reported
+  as scoped targets.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network or range spelling,
+  is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_protocol_pool_entity_tag_and_dummy_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for protocol
+assignment, entity tags or dummy use
+holds no owned host, whatever width
+names it.
+
+## 2027-01-02 — Logistics, shipping, training, learning and research key names leaked clean
+
+A logistics or shipping key name, a
+training or learning key name and a
+research key name carry a usable
+credential, in snake or camel
+spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to logistics_key,
+  shipping_key, training_key,
+  learning_key, research_key,
+  logisticsKey, shippingKey,
+  trainingKey, learningKey or
+  researchKey reported as no secret.
+- Corrected: logistics, shipping,
+  training, learning and research
+  key names are assignment keywords
+  in assignment, XML element and
+  name/value pair spellings, while an
+  ordinary key, a public key or
+  fingerprint, a logistics,
+  shipping, training, learning or
+  research identifier, name or
+  number, a logistics, shipping,
+  training or research URL, a path
+  or file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_logistics_shipping_training_learning_and_research_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+logistics, shipping, training,
+learning or research name carries
+it.
