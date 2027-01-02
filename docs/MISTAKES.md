@@ -27112,3 +27112,81 @@ Rule: a credential is judged by the
 material it carries, whatever
 operations, security or analytics
 name carries it.
+
+## 2027-01-02 — Documentation prefixes read as scoped targets
+
+The documentation prefixes are set
+aside for documentation examples and
+hold no owned host, yet their base
+address, whole space, half, wider,
+range and numeric spellings read as
+neither unspecified nor a /1 in the
+IPv4 space, so each passed as one
+scoped target.
+
+- Rejected: "192.0.2.0",
+  "192.0.2.0/24", "192.0.2.128/25",
+  "198.51.100.0", "198.51.100.0/24",
+  "198.51.100.128/25", "203.0.113.0",
+  "203.0.113.0/24",
+  "203.0.113.128/25", the wider,
+  range and numeric spellings
+  accepted as scoped authorizations.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network, range or numeric
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_documentation_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for
+documentation examples holds no
+owned host, whatever width names it.
+
+## 2027-01-02 — Support, marketing and finance key names leaked clean
+
+A support or helpdesk key name, a
+marketing or sales key name and a
+finance or accounting key name carry
+a usable credential, in snake or
+camel spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to support_key,
+  helpdesk_key, marketing_key,
+  sales_key, finance_key,
+  accounting_key, supportKey,
+  helpdeskKey, marketingKey,
+  salesKey, financeKey or
+  accountingKey reported as no
+  secret.
+- Corrected: support, marketing and
+  finance key names are assignment
+  keywords in assignment, XML
+  element and name/value pair
+  spellings, while an ordinary key,
+  a public key or fingerprint, a
+  support, helpdesk, marketing,
+  sales, finance or accounting
+  identifier, name or number, a
+  support, marketing or sales URL, a
+  path or file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose
+  stay clean and no value reaches
+  the evidence. Pinned by
+  `test_secret_scan_flags_support_marketing_and_finance_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+support, marketing or finance name
+carries it.

@@ -4057,6 +4057,90 @@ class JwtSecretsTests(unittest.TestCase):
             self.assertEqual(scan_secrets(text), [], text)
 
 
+    def test_secret_scan_flags_support_marketing_and_finance_key_names(self):
+        # A support or helpdesk key name, a
+        # marketing or sales key name and a
+        # finance or accounting key name
+        # carry a usable credential, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # support, helpdesk, marketing,
+        # sales, finance or accounting
+        # identifier, name or number, a
+        # support, marketing or sales URL,
+        # a path or file variable, a count,
+        # a comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "support_key",
+            "helpdesk_key",
+            "marketing_key",
+            "sales_key",
+            "finance_key",
+            "accounting_key",
+            "supportKey",
+            "helpdeskKey",
+            "marketingKey",
+            "salesKey",
+            "financeKey",
+            "accountingKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<support_key>{value}</support_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="marketing_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="finance_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'support_id = "{value}"',
+            f'helpdesk_name = "{value}"',
+            f'marketing_id = "{value}"',
+            f'sales_name = "{value}"',
+            f'finance_id = "{value}"',
+            f'accounting_number = "{value}"',
+            f'support_url = "https://example.com/{value}"',
+            f'marketing_url = "https://example.com/{value}"',
+            f'sales_url = "https://example.com/{value}"',
+            'support_key_path = "/etc/app/support"',
+            'finance_key_file = "/etc/app/key"',
+            f'marketing_key_count = "{value}"',
+            f'if support_key == "{value}": pass',
+            'support_key = "short"',
+            'support_key = "your-support-key-here"',
+            "sales_key = load_sales_key()",
+            "the support key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

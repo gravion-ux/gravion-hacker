@@ -77,8 +77,9 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
 )
 
 # The reserved, link-local, benchmarking,
-# shared-address and protocol-assignment
-# IPv4 prefixes are set aside the same way
+# shared-address, protocol-assignment and
+# documentation IPv4 prefixes are set aside
+# the same way
 # and hold no owned host at their base,
 # whole or half width, however a
 # host-scoped address inside one stays
@@ -91,6 +92,9 @@ _SPECIAL_USE_IPV4_PREFIXES = tuple(
         ("198.18.0.0", 15),
         ("100.64.0.0", 10),
         ("192.0.0.0", 24),
+        ("192.0.2.0", 24),
+        ("198.51.100.0", 24),
+        ("203.0.113.0", 24),
     )
 )
 
@@ -768,8 +772,9 @@ def _is_overly_broad(target: str) -> bool:
                         return True
             # A range inside a reserved,
             # link-local, benchmarking,
-            # shared-address or
-            # protocol-assignment IPv4 prefix
+            # shared-address,
+            # protocol-assignment or
+            # documentation IPv4 prefix
             # names the same span again: those
             # prefixes are set aside for those
             # uses and hold no owned host, so a
@@ -781,8 +786,11 @@ def _is_overly_broad(target: str) -> bool:
             # as "240.0.0.1-240.0.0.255",
             # "169.254.0.1-169.254.0.255",
             # "198.18.0.1-198.18.0.255",
-            # "100.64.0.1-100.64.0.255" or
-            # "192.0.0.1-192.0.0.100" stays
+            # "100.64.0.1-100.64.0.255",
+            # "192.0.0.1-192.0.0.100",
+            # "192.0.2.1-192.0.2.100",
+            # "198.51.100.1-198.51.100.100" or
+            # "203.0.113.1-203.0.113.100" stays
             # scoped.
             if all(
                 endpoint.version == 4 for endpoint in endpoints
@@ -813,11 +821,14 @@ def _is_overly_broad(target: str) -> bool:
             return True
         # A numeric spelling of a reserved,
         # link-local, benchmarking,
-        # shared-address or
-        # protocol-assignment prefix base
+        # shared-address,
+        # protocol-assignment or
+        # documentation prefix base
         # ("0xf0000000", "0xa9fe0000",
         # "0xc6120000", "0x64400000",
-        # "0xc0000000") or of a network at
+        # "0xc0000000", "0xc0000200",
+        # "0xc6336400", "0xcb007100") or of
+        # a network at
         # its whole or half width names the
         # same span as its dotted form, yet
         # the network parse below reads
@@ -825,7 +836,9 @@ def _is_overly_broad(target: str) -> bool:
         # numeric address inside one of
         # them ("0xf0000001", "0xa9fe0001",
         # "0xc6120001", "0x64400001",
-        # "0xc0000001") stays scoped.
+        # "0xc0000001", "0xc0000201",
+        # "0xc6336401", "0xcb007101") stays
+        # scoped.
         for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
             size = 1 << (32 - prefixlen)
             if numeric_address == base or (
@@ -1224,17 +1237,21 @@ def _is_overly_broad(target: str) -> bool:
                 ):
                     return True
         # The reserved, link-local,
-        # benchmarking, shared-address and
-        # protocol-assignment IPv4 prefixes
-        # are set aside the same way and
-        # hold no owned host, so
-        # "240.0.0.0", "169.254.0.0",
-        # "198.18.0.0", "100.64.0.0" and
-        # "192.0.0.0" are their base
+        # benchmarking, shared-address,
+        # protocol-assignment and
+        # documentation IPv4 prefixes are
+        # set aside the same way and hold
+        # no owned host, so "240.0.0.0",
+        # "169.254.0.0", "198.18.0.0",
+        # "100.64.0.0", "192.0.0.0",
+        # "192.0.2.0", "198.51.100.0" and
+        # "203.0.113.0" are their base
         # addresses, "240.0.0.0/4",
         # "169.254.0.0/16", "198.18.0.0/15",
-        # "100.64.0.0/10" and
-        # "192.0.0.0/24" the whole spaces,
+        # "100.64.0.0/10", "192.0.0.0/24",
+        # "192.0.2.0/24", "198.51.100.0/24"
+        # and "203.0.113.0/24" the whole
+        # spaces,
         # the one-bit-wider spellings their
         # halves and a wider network naming
         # one of them a span covering it
@@ -1247,7 +1264,12 @@ def _is_overly_broad(target: str) -> bool:
         # "169.254.0.1", "169.254.1.0/24",
         # "198.18.0.1", "198.18.1.0/24",
         # "100.64.0.1", "100.65.0.0/24",
-        # "192.0.0.1", "192.0.0.192/26"),
+        # "192.0.0.1", "192.0.0.192/26",
+        # "192.0.2.1", "192.0.2.192/26",
+        # "198.51.100.1",
+        # "198.51.100.192/26",
+        # "203.0.113.1",
+        # "203.0.113.192/26"),
         # an ordinary address outside
         # them, and a query, path or
         # userinfo value naming the same
