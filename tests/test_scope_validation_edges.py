@@ -1796,7 +1796,6 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "2001:3:1::/64",
             "2001:3::1-2001:3::ff",
             "2001:4::",
-            "2001:1::1",
             "2001:1::/48",
             "2620:4f:8000::1",
             "2620:4f:8000:1::/64",
@@ -1873,7 +1872,6 @@ class ScopeValidationEdgeTests(unittest.TestCase):
                 repr(target),
             )
         for target in (
-            "2001:1::1",
             "2001:1::/48",
             "2001:1::1-2001:1::ff",
             "2001:4::",
@@ -1971,6 +1969,91 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "example.com?next=2001:10::/28",
             "example.com/0.128.0.0/9",
             "https://2001:10::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+    def test_anycast_discovery_and_broadcast_addresses_do_not_narrow_a_broad_target(self):
+        # Single addresses set aside with a
+        # protocol role of their own name no
+        # owned host: the dummy, port-control
+        # anycast, traversal anycast and
+        # name-service discovery addresses
+        # inside the protocol-assignment
+        # prefix, the port-control and
+        # traversal anycast addresses inside
+        # the protocol-assignment pool and
+        # the limited broadcast naming every
+        # host on the link, in address,
+        # network, range, numeric and mapped
+        # spellings, yet each passed as one
+        # scoped target. A wider network or
+        # range that merely contains an
+        # anycast or discovery address among
+        # ordinary addresses, an owned subnet,
+        # the loopback block, which names
+        # the owner's own host, and a query,
+        # path or userinfo value naming the
+        # same span stay scoped.
+        for target in (
+            "192.0.0.8",
+            "192.0.0.9",
+            "192.0.0.10",
+            "192.0.0.170",
+            "192.0.0.171",
+            "192.0.0.170/31",
+            "192.0.0.170-192.0.0.171",
+            "2001:1::1",
+            "2001:1::2",
+            "2001:1::1-2001:1::2",
+            "[2001:1::1]",
+            "https://[2001:1::2]/x",
+            "255.255.255.255",
+            "255.255.255.254/31",
+            "255.255.255.0/24",
+            "255.255.255.254-255.255.255.255",
+            "0xffffffff",
+            "4294967295",
+            "0xc00000aa",
+            "0xc00000aa/31",
+            "0xfffffffe/31",
+            "::ffff:255.255.255.255",
+            "::ffff:192.0.0.170",
+            "::ffff:192.0.0.170-::ffff:192.0.0.171",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "127.0.0.0",
+            "127.0.0.0/8",
+            "127.128.0.0/9",
+            "127.0.0.1",
+            "127.0.0.53",
+            "::1",
+            "2001:1::/48",
+            "2001:1::1-2001:1::ff",
+            "2001:1::3",
+            "192.0.0.1",
+            "192.0.0.192/26",
+            "192.0.0.168/29",
+            "192.0.0.169-192.0.0.171",
+            "255.255.255.254",
+            "10.0.0.255",
+            "10.0.0.0/24",
+            "10.0.0.1-10.0.0.255",
+            "::ffff:10.0.0.1",
+            "0x7f000001",
+            "2001:4860::8888",
+            "example.com?next=255.255.255.255",
+            "example.com/192.0.0.170/31",
+            "https://2001:1::1@example.com/",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

@@ -115,6 +115,42 @@ _SPECIAL_USE_IPV4_PREFIXES = tuple(
     )
 )
 
+# Single addresses set aside with a
+# protocol role of their own name no
+# owned host either, however small the
+# span: the dummy, port-control anycast,
+# traversal anycast and name-service
+# discovery addresses inside the
+# protocol-assignment prefix, the
+# limited broadcast naming every host
+# on the link, and the port-control and
+# traversal anycast addresses inside
+# the protocol-assignment pool. A span
+# made only of those addresses, and any
+# span naming the limited broadcast, is
+# broad; a wider network or range that
+# merely contains an anycast or
+# discovery address among ordinary
+# addresses, and the loopback block,
+# which names the owner's own host,
+# stay scoped.
+_SPECIAL_USE_IPV4_ADDRESSES = frozenset(
+    int(ipaddress.IPv4Address(address))
+    for address in (
+        "192.0.0.8",
+        "192.0.0.9",
+        "192.0.0.10",
+        "192.0.0.170",
+        "192.0.0.171",
+        "255.255.255.255",
+    )
+)
+_SPECIAL_USE_IPV6_ADDRESSES = frozenset(
+    int(ipaddress.IPv6Address(address))
+    for address in ("2001:1::1", "2001:1::2")
+)
+_LIMITED_BROADCAST = int(ipaddress.IPv4Address("255.255.255.255"))
+
 
 def _parse_ipv4_number(part: str) -> int | None:
     # One numeric IPv4 part in the spellings a host
@@ -501,6 +537,52 @@ def _is_overly_broad(target: str) -> bool:
             span = abs(int(endpoints[1]) - int(endpoints[0])) + 1
             if span >= 2 ** (endpoints[0].max_prefixlen - 1):
                 return True
+            # A range made only of dummy,
+            # anycast or discovery addresses
+            # ("192.0.0.170-192.0.0.171",
+            # "2001:1::1-2001:1::2") and a
+            # range naming the limited
+            # broadcast
+            # ("255.255.255.254-255.255.255.255",
+            # also in mapped spelling) name
+            # no owned host, however small the
+            # span, yet each endpoint alone
+            # read as one scoped address. A
+            # range that merely contains an
+            # anycast or discovery address
+            # among ordinary addresses
+            # ("2001:1::1-2001:1::ff",
+            # "192.0.0.169-192.0.0.171"), an
+            # owned subnet range
+            # ("10.0.0.1-10.0.0.255") and the
+            # loopback block stay scoped.
+            low, high = sorted(int(endpoint) for endpoint in endpoints)
+            if endpoints[0].version == 4 and (
+                low <= _LIMITED_BROADCAST <= high
+                or all(
+                    int(endpoint) in _SPECIAL_USE_IPV4_ADDRESSES
+                    for endpoint in endpoints
+                )
+            ):
+                return True
+            if endpoints[0].version == 6 and (
+                all(
+                    int(endpoint) in _SPECIAL_USE_IPV6_ADDRESSES
+                    for endpoint in endpoints
+                )
+                or all(
+                    endpoint.ipv4_mapped is not None
+                    and int(endpoint.ipv4_mapped)
+                    in _SPECIAL_USE_IPV4_ADDRESSES
+                    for endpoint in endpoints
+                )
+                or any(
+                    endpoint.ipv4_mapped is not None
+                    and int(endpoint.ipv4_mapped) == _LIMITED_BROADCAST
+                    for endpoint in endpoints
+                )
+            ):
+                return True
             # An IPv4-mapped IPv6 range names the
             # same span as its dotted range:
             # "::ffff:0.0.0.0-::ffff:255.255.255.255"
@@ -853,6 +935,28 @@ def _is_overly_broad(target: str) -> bool:
             return True
         if len(segments) >= 2 and segments[1].isdigit() and int(segments[1]) <= 1:
             return True
+        # A numeric spelling of a dummy,
+        # anycast, discovery or limited
+        # broadcast address ("0xc00000aa",
+        # "0xffffffff", "4294967295") or of
+        # a network naming the broadcast
+        # ("0xfffffffe/31") names the same
+        # span as its dotted form, yet the
+        # network parse below reads none of
+        # them. A host-scoped numeric
+        # address beside them ("0xc0000001",
+        # "0x7f000001") stays scoped.
+        if numeric_address in _SPECIAL_USE_IPV4_ADDRESSES:
+            return True
+        if (
+            len(segments) >= 2
+            and segments[1].isdigit()
+            and int(segments[1]) <= 32
+            and numeric_address
+            <= _LIMITED_BROADCAST
+            < numeric_address + (1 << (32 - int(segments[1])))
+        ):
+            return True
         # A numeric spelling of a this-network,
         # reserved, link-local, benchmarking,
         # shared-address,
@@ -906,6 +1010,62 @@ def _is_overly_broad(target: str) -> bool:
         # as "10.0.0.0/8" stays scoped.
         if network.prefixlen <= 1 or network.network_address.is_unspecified:
             return True
+        # A network made only of dummy,
+        # anycast or discovery addresses
+        # ("192.0.0.170/31", "192.0.0.9",
+        # "2001:1::1", "2001:1::2", also in
+        # mapped spelling) and a network
+        # naming the limited broadcast
+        # ("255.255.255.255",
+        # "255.255.255.254/31",
+        # "255.255.255.0/24") name no owned
+        # host, however small the span, yet
+        # none read as unspecified or as a
+        # /1, so each passed as one scoped
+        # target. A wider network that
+        # merely contains an anycast or
+        # discovery address among ordinary
+        # addresses ("2001:1::/48",
+        # "192.0.0.168/29"), an owned subnet
+        # ("10.0.0.0/24"), the loopback
+        # block ("127.0.0.0/8", "::1") and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        address = int(network.network_address)
+        size = 1 << (network.max_prefixlen - network.prefixlen)
+        if network.version == 4 and (
+            address <= _LIMITED_BROADCAST < address + size
+            or (
+                size <= len(_SPECIAL_USE_IPV4_ADDRESSES)
+                and all(
+                    address + offset in _SPECIAL_USE_IPV4_ADDRESSES
+                    for offset in range(size)
+                )
+            )
+        ):
+            return True
+        if network.version == 6 and (
+            size <= len(_SPECIAL_USE_IPV6_ADDRESSES)
+            and all(
+                address + offset in _SPECIAL_USE_IPV6_ADDRESSES
+                for offset in range(size)
+            )
+        ):
+            return True
+        if network.version == 6 and network.prefixlen >= 96:
+            mapped = network.network_address.ipv4_mapped
+            if mapped is not None and (
+                int(mapped) <= _LIMITED_BROADCAST < int(mapped) + size
+                or (
+                    size <= len(_SPECIAL_USE_IPV4_ADDRESSES)
+                    and all(
+                        int(mapped) + offset
+                        in _SPECIAL_USE_IPV4_ADDRESSES
+                        for offset in range(size)
+                    )
+                )
+            ):
+                return True
         # An IPv4-mapped IPv6 authority names the
         # same span as its dotted spelling:
         # "::ffff:0.0.0.0" is the unspecified
@@ -1273,7 +1433,7 @@ def _is_overly_broad(target: str) -> bool:
         # "fec0::1", "fec0:0:0:1::/64",
         # "2001:3::1", "2001:3:1::/64",
         # "2620:4f:8000::1",
-        # "2620:4f:8000:1::/64", "2001:1::1",
+        # "2620:4f:8000:1::/64", "2001:1::3",
         # "2001:1::/48", "2001:10::1",
         # "2001:10:0:1::/64", "2001:30::1",
         # "2001:30:0:1::/64", "100:0:0:1::1",

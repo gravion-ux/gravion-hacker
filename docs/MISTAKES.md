@@ -27518,3 +27518,89 @@ material it carries, whatever travel,
 booking, education, admissions,
 manufacturing or factory name
 carries it.
+
+## 2027-01-02 — Anycast, discovery and broadcast addresses narrowed a broad target
+
+Single addresses set aside with a
+protocol role of their own name no
+owned host, yet the dummy, anycast and
+discovery addresses inside the
+protocol-assignment prefix and pool
+and the limited broadcast read as one
+scoped address each, in address,
+network, range, numeric and mapped
+spellings. The loopback block names
+the owner's own host and stays
+scoped, as it was already pinned.
+
+- Rejected: "192.0.0.8", "192.0.0.9",
+  "192.0.0.10", "192.0.0.170/31",
+  "2001:1::1", "2001:1::2",
+  "255.255.255.255",
+  "255.255.255.254/31" and the range,
+  numeric and mapped spellings
+  accepted as scoped authorizations.
+- Corrected: a span made only of
+  dummy, anycast or discovery
+  addresses, and any span naming the
+  limited broadcast, read as broad,
+  while a wider network or range
+  merely containing an anycast or
+  discovery address, an owned subnet,
+  the loopback block and a query, path
+  or userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_anycast_discovery_and_broadcast_addresses_do_not_narrow_a_broad_target`.
+
+Rule: an address with a protocol role
+of its own is no owned host, however
+small the span naming it.
+
+## 2027-01-02 — Hospitality, hotel, insurance, claims, energy, utility, healthcare, medical, property and estate key names leaked clean
+
+A hospitality or hotel key name, an
+insurance or claims key name, an
+energy or utility key name, a
+healthcare or medical key name and a
+property or estate key name carry a
+usable credential, in snake or camel
+spelling, yet none of those spellings
+held an assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to hospitality_key,
+  hotel_key, insurance_key,
+  claims_key, energy_key, utility_key,
+  healthcare_key, medical_key,
+  property_key, estate_key,
+  hospitalityKey, hotelKey,
+  insuranceKey, claimsKey, energyKey,
+  utilityKey, healthcareKey,
+  medicalKey, propertyKey or
+  estateKey reported as no secret.
+- Corrected: hospitality, hotel,
+  insurance, claims, energy, utility,
+  healthcare, medical, property and
+  estate key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings, while
+  an ordinary key, a public key, a
+  hospitality, hotel, insurance,
+  claims, energy, utility, healthcare,
+  medical, property or estate
+  identifier, name or number, a hotel,
+  energy or property URL, a path or
+  file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_hospitality_insurance_energy_healthcare_and_property_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+hospitality, hotel, insurance, claims,
+energy, utility, healthcare, medical,
+property or estate name carries it.

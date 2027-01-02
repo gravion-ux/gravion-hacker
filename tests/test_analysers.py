@@ -4451,6 +4451,91 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_hospitality_insurance_energy_healthcare_and_property_key_names(self):
+        # A hospitality or hotel key name,
+        # an insurance or claims key name,
+        # an energy or utility key name, a
+        # healthcare or medical key name
+        # and a property or estate key name
+        # carry a usable credential, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key, a hospitality, hotel,
+        # insurance, claims, energy,
+        # utility, healthcare, medical,
+        # property or estate identifier,
+        # name or number, a hotel, energy
+        # or property URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay clean,
+        # and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "hospitality_key",
+            "hotel_key",
+            "insurance_key",
+            "claims_key",
+            "energy_key",
+            "utility_key",
+            "healthcare_key",
+            "medical_key",
+            "property_key",
+            "estate_key",
+            "hospitalityKey",
+            "hotelKey",
+            "insuranceKey",
+            "claimsKey",
+            "energyKey",
+            "utilityKey",
+            "healthcareKey",
+            "medicalKey",
+            "propertyKey",
+            "estateKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'public_key = "{value}"',
+            f'hospitality_id = "{value}"',
+            f'hotel_name = "{value}"',
+            f'insurance_number = "{value}"',
+            f'claims_count = "{value}"',
+            f'energy_url = "https://example.com/{value}"',
+            f'utility_bill = "{value}"',
+            f'healthcare_provider = "{value}"',
+            f'medical_record = "{value}"',
+            f'property_address = "{value}"',
+            f'estate_name = "{value}"',
+            f'hotel_url = "https://example.com/{value}"',
+            f'property_url = "https://example.com/{value}"',
+            'hospitality_key_path = "/etc/app/hospitality"',
+            'estate_key_file = "/etc/app/key"',
+            f'insurance_key_count = "{value}"',
+            f'if hotel_key == "{value}": pass',
+            'medical_key = "short"',
+            'energy_key = "your-energy-key-here"',
+            "utility_key = load_utility_key()",
+            "the hotel key rotates yearly.",
+            f"<hotel_id>{value}</hotel_id>",
+            f'<add key="claims_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))
