@@ -27604,3 +27604,100 @@ material it carries, whatever
 hospitality, hotel, insurance, claims,
 energy, utility, healthcare, medical,
 property or estate name carries it.
+
+## 2027-01-02 — Embedded anycast and broadcast addresses narrowed a broad target
+
+The NAT64, 6to4 and Teredo prefixes
+embed an IPv4 address in a fixed field,
+so an embedded dummy, anycast or
+discovery address and the embedded
+limited broadcast name that same
+protocol-role address, yet each read as
+one scoped address in address, network
+and range spellings. The embedded
+loopback names the owner's own host and
+stays scoped, as it was already pinned.
+
+- Rejected: "64:ff9b::c000:aa",
+  "64:ff9b::c000:aa/127",
+  "64:ff9b::ffff:ffff",
+  "64:ff9b:1:c000:aa::",
+  "2002:c000:aa::", "2002:c000:aa::/47",
+  "2002:ffff:ffff::",
+  "2001:0:c000:aa::",
+  "2001:0:c000:aa::/63" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: an embedded-form span made
+  only of dummy, anycast or discovery
+  addresses, and any embedded-form span
+  naming the limited broadcast, read as
+  broad, while a wider network or range
+  merely containing an embedded anycast
+  or discovery address, an owned
+  embedded address or network, the
+  embedded loopback and a query, path or
+  userinfo value naming the same span
+  stay scoped. Pinned by
+  `test_embedded_anycast_and_broadcast_do_not_narrow_a_broad_target`.
+
+Rule: an embedded address with a
+protocol role of its own is no owned
+host, however the prefix wrapping it
+spells it.
+
+## 2027-01-02 — Agriculture, automotive, aviation, construction, entertainment, gaming, government, nonprofit, pharmaceutical, retail, telecom and transportation key names leaked clean
+
+An agriculture, automotive, aviation,
+construction, entertainment, gaming,
+government, nonprofit, pharmaceutical,
+retail, telecom or transportation key
+name carries a usable credential, in
+snake or camel spelling, yet none of
+those spellings held an assignment
+keyword, so those assignments carried
+past the secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to agriculture_key,
+  automotive_key, aviation_key,
+  construction_key, entertainment_key,
+  gaming_key, government_key,
+  nonprofit_key, pharmaceutical_key,
+  retail_key, telecom_key,
+  transportation_key, agricultureKey,
+  automotiveKey, aviationKey,
+  constructionKey, entertainmentKey,
+  gamingKey, governmentKey,
+  nonprofitKey, pharmaceuticalKey,
+  retailKey, telecomKey or
+  transportationKey reported as no
+  secret.
+- Corrected: agriculture, automotive,
+  aviation, construction, entertainment,
+  gaming, government, nonprofit,
+  pharmaceutical, retail, telecom and
+  transportation key names are
+  assignment keywords in assignment,
+  XML element and name/value pair
+  spellings, while an ordinary key, a
+  public key, an agriculture,
+  automotive, aviation, construction,
+  entertainment, gaming, government,
+  nonprofit, pharmaceutical, retail,
+  telecom or transportation identifier,
+  name or number, an aviation, gaming
+  or retail URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a loader
+  call and prose stay clean and no
+  value reaches the evidence. Pinned by
+  `test_secret_scan_flags_agriculture_to_transportation_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+agriculture, automotive, aviation,
+construction, entertainment, gaming,
+government, nonprofit, pharmaceutical,
+retail, telecom or transportation name
+carries it.

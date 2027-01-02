@@ -2060,6 +2060,95 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_embedded_anycast_and_broadcast_do_not_narrow_a_broad_target(self):
+        # The NAT64, 6to4 and Teredo prefixes
+        # embed an IPv4 address in a fixed
+        # field, so an embedded dummy, anycast
+        # or discovery address and the embedded
+        # limited broadcast name that same
+        # protocol-role address, in address,
+        # network and range spellings, yet
+        # each passed as one scoped target. A
+        # wider network or range that merely
+        # contains an embedded anycast or
+        # discovery address among ordinary
+        # addresses, an owned embedded address
+        # or network, the embedded loopback,
+        # which names the owner's own host,
+        # and a query, path or userinfo value
+        # naming the same span stay scoped.
+        for target in (
+            "64:ff9b::c000:aa",
+            "64:ff9b::c000:ab",
+            "64:ff9b::c000:aa/127",
+            "64:ff9b::c000:8",
+            "64:ff9b::c000:9",
+            "64:ff9b::c000:a",
+            "64:ff9b::ffff:ffff",
+            "64:ff9b::ffff:fffe/127",
+            "64:ff9b::ffff:ff00/120",
+            "64:ff9b::c000:aa-64:ff9b::c000:ab",
+            "64:ff9b::ffff:fffe-64:ff9b::ffff:ffff",
+            "[64:ff9b::c000:aa]",
+            "https://[64:ff9b::ffff:ffff]/x",
+            "64:ff9b:1:c000:aa::",
+            "64:ff9b:1:ffff:ffff::",
+            "64:ff9b:1:c000:aa::-64:ff9b:1:c000:ab::",
+            "64:ff9b:1:c000:aa::/79",
+            "2002:c000:aa::",
+            "2002:c000:ab::",
+            "2002:c000:aa::/47",
+            "2002:ffff:ffff::",
+            "2002:ffff:fffe::/47",
+            "2002:c000:aa::-2002:c000:ab::",
+            "2002:ffff:fffe::-2002:ffff:ffff::",
+            "2002:c000:8::",
+            "2001:0:c000:aa::",
+            "2001:0:c000:ab::",
+            "2001:0:ffff:ffff::",
+            "2001:0:c000:aa::-2001:0:c000:ab::",
+            "2001:0:c000:aa::/63",
+            "2001:0:ffff:fffe::/63",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "64:ff9b::a00:1",
+            "64:ff9b::a00:0/104",
+            "64:ff9b::7f00:1",
+            "64:ff9b::7f00:0/104",
+            "64:ff9b::c000:a9-64:ff9b::c000:ab",
+            "64:ff9b::c000:a8/125",
+            "64:ff9b::ffff:fffe",
+            "64:ff9b:1:a00:1::",
+            "64:ff9b:1:7f00:1::",
+            "64:ff9b:1:c000:a8::/77",
+            "2002:a00:1::",
+            "2002:7f00:1::",
+            "2002:c000:a9::-2002:c000:ab::",
+            "2002:c000:a8::/45",
+            "2002:ffff:fffe::",
+            "2001:0:a00:1::",
+            "2001:0:7f00:1::",
+            "2001:0:c000:a9::-2001:0:c000:ab::",
+            "2001:0:c000:a8::/61",
+            "2001:4860::8888",
+            "127.0.0.1",
+            "::1",
+            "example.com?next=64:ff9b::c000:aa",
+            "example.com/2002:c000:aa::",
+            "https://2002:c000:aa::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

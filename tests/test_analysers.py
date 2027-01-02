@@ -4536,6 +4536,96 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_agriculture_to_transportation_key_names(self):
+        # An agriculture, automotive,
+        # aviation, construction,
+        # entertainment, gaming, government,
+        # nonprofit, pharmaceutical, retail,
+        # telecom or transportation key name
+        # carries a usable credential, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key, an agriculture,
+        # automotive, aviation, construction,
+        # entertainment, gaming, government,
+        # nonprofit, pharmaceutical, retail,
+        # telecom or transportation
+        # identifier, name or number, an
+        # aviation, gaming or retail URL, a
+        # path or file variable, a count, a
+        # comparison, a short or placeholder
+        # value, a loader call and prose stay
+        # clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "agriculture_key",
+            "automotive_key",
+            "aviation_key",
+            "construction_key",
+            "entertainment_key",
+            "gaming_key",
+            "government_key",
+            "nonprofit_key",
+            "pharmaceutical_key",
+            "retail_key",
+            "telecom_key",
+            "transportation_key",
+            "agricultureKey",
+            "automotiveKey",
+            "aviationKey",
+            "constructionKey",
+            "entertainmentKey",
+            "gamingKey",
+            "governmentKey",
+            "nonprofitKey",
+            "pharmaceuticalKey",
+            "retailKey",
+            "telecomKey",
+            "transportationKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'public_key = "{value}"',
+            f'agriculture_id = "{value}"',
+            f'automotive_name = "{value}"',
+            f'aviation_number = "{value}"',
+            f'construction_count = "{value}"',
+            f'entertainment_url = "https://example.com/{value}"',
+            f'gaming_url = "https://example.com/{value}"',
+            f'government_agency = "{value}"',
+            f'nonprofit_name = "{value}"',
+            f'pharmaceutical_company = "{value}"',
+            f'retail_url = "https://example.com/{value}"',
+            f'telecom_provider = "{value}"',
+            f'transportation_mode = "{value}"',
+            'agriculture_key_path = "/etc/app/agriculture"',
+            'retail_key_file = "/etc/app/key"',
+            f'gaming_key_count = "{value}"',
+            f'if telecom_key == "{value}": pass',
+            'aviation_key = "short"',
+            'government_key = "your-government-key-here"',
+            "transportation_key = load_transportation_key()",
+            "the gaming key rotates yearly.",
+            f"<retail_id>{value}</retail_id>",
+            f'<add key="gaming_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

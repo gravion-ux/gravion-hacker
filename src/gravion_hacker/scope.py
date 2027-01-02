@@ -152,6 +152,33 @@ _SPECIAL_USE_IPV6_ADDRESSES = frozenset(
 _LIMITED_BROADCAST = int(ipaddress.IPv4Address("255.255.255.255"))
 
 
+def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
+    # The translation and tunnelling prefixes
+    # embed an IPv4 address in a fixed field:
+    # the well-known NAT64 prefix in its last
+    # 32 bits, the local-use NAT64 prefix in
+    # the 32 bits after it, the 6to4 prefix in
+    # the 32 bits after it and the Teredo
+    # prefix in its server-address field.
+    # Each form decodes to exactly the IPv4
+    # address its field carries, so an
+    # embedded dummy, anycast, discovery or
+    # limited-broadcast address names that
+    # same protocol-role address, however the
+    # IPv6 spelling wraps it. Returns the
+    # form, the embedded address and the bit
+    # position where the embedded field ends.
+    if address >> 32 == 0x0064FF9B0000000000000000:
+        return ("nat64", address & 0xFFFFFFFF, 128)
+    if address >> 80 == 0x0064FF9B0001:
+        return ("local-nat64", (address >> 48) & 0xFFFFFFFF, 80)
+    if address >> 112 == 0x2002:
+        return ("6to4", (address >> 80) & 0xFFFFFFFF, 48)
+    if address >> 96 == 0x20010000:
+        return ("teredo", (address >> 64) & 0xFFFFFFFF, 64)
+    return None
+
+
 def _parse_ipv4_number(part: str) -> int | None:
     # One numeric IPv4 part in the spellings a host
     # parser accepts beside plain decimal: a "0x"
@@ -583,6 +610,51 @@ def _is_overly_broad(target: str) -> bool:
                 )
             ):
                 return True
+            # A range inside one embedded form
+            # names the same span as its dotted
+            # range: a NAT64, 6to4 or Teredo
+            # range made only of embedded
+            # dummy, anycast or discovery
+            # addresses
+            # ("64:ff9b::c000:aa-64:ff9b::c000:ab",
+            # "2002:c000:aa::-2002:c000:ab::",
+            # "2001:0:c000:aa::-2001:0:c000:ab::")
+            # and a range naming the embedded
+            # limited broadcast
+            # ("64:ff9b::ffff:fffe-64:ff9b::ffff:ffff")
+            # name no owned host, however small
+            # the span, yet each endpoint alone
+            # read as one scoped address. A
+            # range that merely contains an
+            # embedded anycast or discovery
+            # address among ordinary addresses
+            # ("64:ff9b::c000:a9-64:ff9b::c000:ab"),
+            # an owned embedded range
+            # ("64:ff9b::a00:1-64:ff9b::a00:ff")
+            # and the embedded loopback
+            # ("64:ff9b::7f00:1") stay scoped.
+            embedded_range = [
+                _embedded_ipv4(int(endpoint))
+                if endpoint.version == 6
+                else None
+                for endpoint in endpoints
+            ]
+            if (
+                embedded_range[0] is not None
+                and embedded_range[1] is not None
+                and embedded_range[0][0] == embedded_range[1][0]
+            ):
+                embedded_values = [
+                    embedded_range[0][1],
+                    embedded_range[1][1],
+                ]
+                if min(embedded_values) <= _LIMITED_BROADCAST <= max(
+                    embedded_values
+                ) or all(
+                    value in _SPECIAL_USE_IPV4_ADDRESSES
+                    for value in embedded_values
+                ):
+                    return True
             # An IPv4-mapped IPv6 range names the
             # same span as its dotted range:
             # "::ffff:0.0.0.0-::ffff:255.255.255.255"
@@ -1066,6 +1138,60 @@ def _is_overly_broad(target: str) -> bool:
                 )
             ):
                 return True
+        # An embedded-form authority names the
+        # same span as its dotted spelling: a
+        # NAT64, 6to4 or Teredo address or
+        # network made only of embedded dummy,
+        # anycast or discovery addresses
+        # ("64:ff9b::c000:aa",
+        # "64:ff9b::c000:aa/127",
+        # "2002:c000:aa::/47",
+        # "2001:0:c000:aa::/63") and a network
+        # naming the embedded limited
+        # broadcast ("64:ff9b::ffff:ffff",
+        # "64:ff9b::ffff:ff00/120",
+        # "2002:ffff:ffff::") name no owned
+        # host, however small the span, yet
+        # none read as a special address in
+        # the IPv6 space, so each passed as
+        # one scoped target. A wider network
+        # that merely contains an embedded
+        # anycast or discovery address among
+        # ordinary addresses
+        # ("64:ff9b::c000:a8/125",
+        # "2002:c000:a8::/45"), an owned
+        # embedded address or network
+        # ("64:ff9b::a00:1",
+        # "64:ff9b::a00:0/104"), the embedded
+        # loopback ("64:ff9b::7f00:1") and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if network.version == 6:
+            embedded_network = _embedded_ipv4(address)
+            if embedded_network is not None:
+                _, embedded_base, field_end = embedded_network
+                if network.prefixlen >= field_end - 32:
+                    if network.prefixlen < field_end:
+                        embedded_size = 1 << (
+                            field_end - network.prefixlen
+                        )
+                    else:
+                        embedded_size = 1
+                    if (
+                        embedded_base
+                        <= _LIMITED_BROADCAST
+                        < embedded_base + embedded_size
+                        or (
+                            embedded_size
+                            <= len(_SPECIAL_USE_IPV4_ADDRESSES)
+                            and all(
+                                embedded_base + offset
+                                in _SPECIAL_USE_IPV4_ADDRESSES
+                                for offset in range(embedded_size)
+                            )
+                        )
+                    ):
+                        return True
         # An IPv4-mapped IPv6 authority names the
         # same span as its dotted spelling:
         # "::ffff:0.0.0.0" is the unspecified
