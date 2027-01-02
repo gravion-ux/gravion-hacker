@@ -151,6 +151,37 @@ _SPECIAL_USE_IPV6_ADDRESSES = frozenset(
 )
 _LIMITED_BROADCAST = int(ipaddress.IPv4Address("255.255.255.255"))
 
+# The highest 128 interface identifiers
+# ("fdff:ffff:ffff:ff80" through
+# "fdff:ffff:ffff:ffff") are reserved
+# subnet anycast identifiers under any
+# subnet prefix: each names an anycast
+# service on the subnet, not an owned
+# unicast host, however ordinary the
+# prefix beside it reads. Unlike a bare
+# subnet-router form, whose all-zero
+# identifier also spells an ordinary
+# "::" address and names no subnet
+# boundary without a prefix length,
+# this identifier is reserved for the
+# anycast role alone, so it is rejected
+# on its shape. A wider network or
+# range merely containing those
+# identifiers among ordinary addresses,
+# the identifier just below the
+# reserved span and an ordinary host
+# identifier stay scoped.
+_RESERVED_SUBNET_ANYCAST_IID_BASE = 0xFDFFFFFFFFFFFF80
+_RESERVED_SUBNET_ANYCAST_IID_TOP = 0xFDFFFFFFFFFFFFFF
+
+
+def _is_reserved_subnet_anycast(address: int) -> bool:
+    return (
+        _RESERVED_SUBNET_ANYCAST_IID_BASE
+        <= (address & ((1 << 64) - 1))
+        <= _RESERVED_SUBNET_ANYCAST_IID_TOP
+    )
+
 
 def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
     # The translation and tunnelling prefixes
@@ -724,6 +755,33 @@ def _is_overly_broad(target: str) -> bool:
                 and embedded_range[1][0] == "isatap"
                 and abs(embedded_range[1][1] - embedded_range[0][1]) + 1
                 >= 2**31
+            ):
+                return True
+            # A range made only of reserved
+            # subnet anycast identifiers in
+            # one subnet
+            # ("2001:4860:1234:5678:fdff:ffff:"
+            # "ffff:ff80-2001:4860:1234:5678:"
+            # "fdff:ffff:ffff:ffff") names no
+            # owned host, however small the
+            # span, yet each endpoint alone
+            # read as one scoped address. A
+            # range merely containing a
+            # reserved identifier among
+            # ordinary addresses, a range
+            # crossing into another subnet
+            # and an owned subnet range stay
+            # scoped.
+            if (
+                all(
+                    endpoint.version == 6
+                    and _is_reserved_subnet_anycast(
+                        int(endpoint)
+                    )
+                    for endpoint in endpoints
+                )
+                and int(endpoints[0]) >> 64
+                == int(endpoints[1]) >> 64
             ):
                 return True
             # A Teredo range also names the
@@ -1508,6 +1566,39 @@ def _is_overly_broad(target: str) -> bool:
             and (
                 int(network.network_address) & 0xFFFFFFFF == 0
                 or network.prefixlen <= 97
+            )
+        ):
+            return True
+        # A reserved subnet anycast
+        # identifier names an anycast
+        # service on its subnet, not an
+        # owned host, so an address or a
+        # network made only of those
+        # identifiers
+        # ("2001:4860:1234:5678:fdff:ffff:"
+        # "ffff:ff80",
+        # "2001:4860:1234:5678:fdff:ffff:"
+        # "ffff:ff80/121" and its
+        # "ffff:ff80/122" half) is broad
+        # under any subnet prefix, yet
+        # none read as unspecified or as a
+        # /1 in the IPv6 space, so each
+        # passed as one scoped target. A
+        # wider network merely containing
+        # the reserved identifiers among
+        # ordinary addresses
+        # ("2001:4860:1234:5678::/64",
+        # "2001:4860:1234:5678:fdff:ffff:"
+        # "ffff:ff00/120"), the identifier
+        # just below the reserved span, an
+        # ordinary host identifier and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        if (
+            network.version == 6
+            and network.prefixlen >= 121
+            and _is_reserved_subnet_anycast(
+                int(network.network_address)
             )
         ):
             return True

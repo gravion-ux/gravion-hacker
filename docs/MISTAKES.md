@@ -27885,3 +27885,97 @@ material it carries, whatever
 chemical, semiconductor, software,
 technology, textile or beverage name
 carries it.
+
+## 2027-01-02 — Reserved subnet anycast identifiers narrowed a broad target
+
+The highest 128 interface identifiers
+("fdff:ffff:ffff:ff80" through
+"fdff:ffff:ffff:ffff") are reserved
+subnet anycast identifiers under any
+subnet prefix, so each names an
+anycast service on the subnet, not an
+owned unicast host, yet each read as
+one scoped address in address,
+network and range spellings. Unlike a
+bare subnet-router form, whose
+all-zero identifier also spells an
+ordinary "::" address and names no
+subnet boundary without a prefix
+length, this identifier is reserved
+for the anycast role alone, so it is
+rejected on its shape.
+
+- Rejected:
+  "2001:4860:1234:5678:fdff:ffff:ffff:ff80",
+  "2001:4860:1234:5678:fdff:ffff:ffff:ffff",
+  "2001:4860:1234:5678:fdff:ffff:ffff:ff80/121",
+  "2001:4860:1234:5678:fdff:ffff:ffff:ff80/122",
+  "fe80::fdff:ffff:ffff:ff80" and the
+  range spellings accepted as scoped
+  authorizations.
+- Corrected: an address, a network
+  made only of reserved subnet
+  anycast identifiers and a range
+  made only of them in one subnet
+  read as broad, while a wider
+  network or range merely containing
+  a reserved identifier among
+  ordinary addresses, a range
+  crossing into another subnet, the
+  identifier just below the reserved
+  span, an ordinary host identifier
+  and a query, path or userinfo value
+  naming the same span stay scoped.
+  Pinned by
+  `test_reserved_subnet_anycast_do_not_narrow_a_broad_target`.
+
+Rule: an identifier reserved for an
+anycast role of its own is no owned
+host, however ordinary the subnet
+prefix beside it spells it, and a
+form naming no subnet boundary is
+not rejected on its shape alone.
+
+## 2027-01-02 — Electronics, machinery, furniture, apparel, footwear and cosmetics key names leaked clean
+
+An electronics, machinery,
+furniture, apparel, footwear or
+cosmetics key name carries a usable
+credential, in snake or camel
+spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to electronics_key,
+  machinery_key, furniture_key,
+  apparel_key, footwear_key,
+  cosmetics_key, electronicsKey,
+  machineryKey, furnitureKey,
+  apparelKey, footwearKey or
+  cosmeticsKey reported as no secret.
+- Corrected: electronics, machinery,
+  furniture, apparel, footwear and
+  cosmetics key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings,
+  while an ordinary key, a public
+  key, an electronics, machinery,
+  furniture, apparel, footwear or
+  cosmetics identifier, name or
+  number, an electronics, cosmetics
+  or footwear URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_electronics_to_cosmetics_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+electronics, machinery, furniture,
+apparel, footwear or cosmetics name
+carries it.

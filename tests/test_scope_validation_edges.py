@@ -2334,6 +2334,71 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_reserved_subnet_anycast_do_not_narrow_a_broad_target(self):
+        # The highest 128 interface
+        # identifiers ("fdff:ffff:ffff:ff80"
+        # through "fdff:ffff:ffff:ffff") are
+        # reserved subnet anycast
+        # identifiers under any subnet
+        # prefix, so each names an anycast
+        # service on the subnet, not an
+        # owned unicast host, in address,
+        # network and range spellings, yet
+        # each passed as one scoped target.
+        # Unlike a bare subnet-router form,
+        # whose all-zero identifier also
+        # spells an ordinary "::" address
+        # and names no subnet boundary
+        # without a prefix length, this
+        # identifier is reserved for the
+        # anycast role alone. A wider
+        # network or range merely
+        # containing a reserved identifier
+        # among ordinary addresses, a range
+        # crossing into another subnet, the
+        # identifier just below the
+        # reserved span, an ordinary host
+        # identifier and a query, path or
+        # userinfo value naming the same
+        # span stay scoped.
+        for target in (
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff80",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ffff",
+            "2001:4860:1234:5678:fdff:ffff:ffff:fffe",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff80/121",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff80/122",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ffc0/122",
+            "2001:4860:1234:5678:fdff:ffff:ffff:fffe/127",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff80-2001:4860:1234:5678:fdff:ffff:ffff:ffff",
+            "fe80::fdff:ffff:ffff:ff80",
+            "fd12:3456::fdff:ffff:ffff:ffff",
+            "[2001:4860:1234:5678:fdff:ffff:ffff:ff80]",
+            "https://[2001:4860:1234:5678:fdff:ffff:ffff:ff80]/x",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff7f",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff00/120",
+            "2001:4860:1234:5678::/64",
+            "2001:4860:1234:5678::1",
+            "2001:4860:1234:5678::",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff7f-2001:4860:1234:5678:fdff:ffff:ffff:ff81",
+            "2001:4860:1234:5678:fdff:ffff:ffff:ff80-2001:4860:1234:5679:fdff:ffff:ffff:ffff",
+            "example.com?next=2001:4860:1234:5678:fdff:ffff:ffff:ff80",
+            "example.com/2001:4860:1234:5678:fdff:ffff:ffff:ff80",
+            "https://2001:4860:1234:5678:fdff:ffff:ffff:ff80@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",
