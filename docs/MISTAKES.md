@@ -27701,3 +27701,92 @@ construction, entertainment, gaming,
 government, nonprofit, pharmaceutical,
 retail, telecom or transportation name
 carries it.
+
+## 2027-01-02 — Translated, compatible and Teredo-client embedded addresses narrowed a broad target
+
+The IPv4-translated and deprecated
+IPv4-compatible prefixes embed an IPv4
+address in their last 32 bits, and a
+Teredo address embeds its client
+external address obfuscated in its
+last 32 bits, so an embedded dummy,
+anycast or discovery address and the
+embedded limited broadcast name that
+same protocol-role address, yet each
+read as one scoped address in address,
+network and range spellings. The
+embedded loopback names the owner's
+own host and stays scoped. A wider
+network whose base merely names a
+special address was also read as that
+one address instead of its whole span.
+
+- Rejected: "::ffff:0:c000:aa",
+  "::ffff:0:c000:aa/127",
+  "::ffff:0:ffff:ffff", "::c000:aa",
+  "::c000:aa/127", "::ffff:ffff",
+  "2001:0:a00:1:0:ffff:3fff:ff55",
+  "2001:0:a00:1:0:ffff:3fff:ff54/127",
+  "2001:0:a00:1:0:ffff::" and the range
+  spellings accepted as scoped
+  authorizations.
+- Corrected: a translated, compatible
+  or Teredo-client span made only of
+  dummy, anycast or discovery
+  addresses, and any such span naming
+  the limited broadcast, read as
+  broad, while a wider network or
+  range merely containing an embedded
+  anycast or discovery address, an
+  owned embedded address or network,
+  the embedded loopback and a query,
+  path or userinfo value naming the
+  same span stay scoped. Pinned by
+  `test_translated_compatible_and_teredo_client_do_not_narrow_a_broad_target`.
+
+Rule: an embedded address with a
+protocol role of its own is no owned
+host, however the prefix wrapping it
+spells it, and a network is judged by
+its whole span, not its base alone.
+
+## 2027-01-02 — Aerospace, defense, maritime, mining, petroleum and wholesale key names leaked clean
+
+An aerospace, defense, maritime,
+mining, petroleum or wholesale key
+name carries a usable credential, in
+snake or camel spelling, yet none of
+those spellings held an assignment
+keyword, so those assignments carried
+past the secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to aerospace_key,
+  defense_key, maritime_key,
+  mining_key, petroleum_key,
+  wholesale_key, aerospaceKey,
+  defenseKey, maritimeKey, miningKey,
+  petroleumKey or wholesaleKey
+  reported as no secret.
+- Corrected: aerospace, defense,
+  maritime, mining, petroleum and
+  wholesale key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings, while
+  an ordinary key, a public key, an
+  aerospace, defense, maritime,
+  mining, petroleum or wholesale
+  identifier, name or number, a
+  maritime, mining or wholesale URL,
+  a path or file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_aerospace_to_wholesale_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+aerospace, defense, maritime, mining,
+petroleum or wholesale name carries
+it.

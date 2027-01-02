@@ -891,9 +891,9 @@ class ScopeValidationEdgeTests(unittest.TestCase):
                 repr(target),
             )
         for target in (
-            "2001:0:a00:1::",
+            "2001:0:a00:1:0:ffff:f5ff:fffd",
             "2001:0:a00::/40",
-            "2001:0:a00::-2001:0:a00:ff:ffff:ffff:ffff:ffff",
+            "2001:0:a00:0:0:ffff:f5ff:fffd-2001:0:a00:ff:0:ffff:f5ff:fffd",
             "2001:4860::8888",
             "2001:db8::1",
             "example.com?next=2001::/32",
@@ -2133,9 +2133,9 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "2002:c000:a9::-2002:c000:ab::",
             "2002:c000:a8::/45",
             "2002:ffff:fffe::",
-            "2001:0:a00:1::",
-            "2001:0:7f00:1::",
-            "2001:0:c000:a9::-2001:0:c000:ab::",
+            "2001:0:a00:1:0:ffff:f5ff:fffd",
+            "2001:0:7f00:1:0:ffff:f5ff:fffd",
+            "2001:0:c000:a9:0:ffff:f5ff:fffd-2001:0:c000:ab:0:ffff:f5ff:fffd",
             "2001:0:c000:a8::/61",
             "2001:4860::8888",
             "127.0.0.1",
@@ -2143,6 +2143,103 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "example.com?next=64:ff9b::c000:aa",
             "example.com/2002:c000:aa::",
             "https://2002:c000:aa::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+
+    def test_translated_compatible_and_teredo_client_do_not_narrow_a_broad_target(self):
+        # The IPv4-translated and deprecated
+        # IPv4-compatible prefixes embed an
+        # IPv4 address in their last 32 bits,
+        # and a Teredo address embeds its
+        # client external address obfuscated
+        # in its last 32 bits, so an embedded
+        # dummy, anycast or discovery address
+        # and the embedded limited broadcast
+        # name that same protocol-role
+        # address in address, network and
+        # range spellings, yet each passed as
+        # one scoped target. A wider network
+        # or range that merely contains an
+        # embedded anycast or discovery
+        # address among ordinary addresses,
+        # an owned embedded address or
+        # network, the embedded loopback and
+        # a query, path or userinfo value
+        # naming the same span stay scoped.
+        for target in (
+            "::ffff:0:c000:aa",
+            "::ffff:0:c000:ab",
+            "::ffff:0:c000:aa/127",
+            "::ffff:0:c000:8",
+            "::ffff:0:c000:9",
+            "::ffff:0:c000:a",
+            "::ffff:0:ffff:ffff",
+            "::ffff:0:ffff:fffe/127",
+            "::ffff:0:ffff:ff00/120",
+            "::ffff:0:c000:aa-::ffff:0:c000:ab",
+            "::ffff:0:ffff:fffe-::ffff:0:ffff:ffff",
+            "[::ffff:0:c000:aa]",
+            "https://[::ffff:0:ffff:ffff]/x",
+            "::c000:aa",
+            "::c000:ab",
+            "::c000:aa/127",
+            "::c000:8",
+            "::c000:9",
+            "::c000:a",
+            "::192.0.0.170",
+            "::ffff:ffff",
+            "::ffff:fffe/127",
+            "::ffff:ff00/120",
+            "::c000:aa-::c000:ab",
+            "::ffff:fffe-::ffff:ffff",
+            "2001:0:a00:1:0:ffff:3fff:ff55",
+            "2001:0:a00:1:0:ffff:3fff:ff54",
+            "2001:0:a00:1:0:ffff:3fff:ff54/127",
+            "2001:0:a00:1:0:ffff:3fff:fff7",
+            "2001:0:a00:1:0:ffff:3fff:fff6",
+            "2001:0:a00:1:0:ffff:3fff:fff5",
+            "2001:0:a00:1:0:ffff::",
+            "2001:0:a00:1:0:ffff::/120",
+            "2001:0:a00:1:0:ffff:3fff:ff54-2001:0:a00:1:0:ffff:3fff:ff55",
+            "2001:0:a00:1:0:ffff:0:1-2001:0:a00:1:0:ffff::",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "::ffff:0:a00:1",
+            "::ffff:0:a00:0/104",
+            "::ffff:0:7f00:1",
+            "::ffff:0:c000:a9-::ffff:0:c000:ab",
+            "::ffff:0:c000:a8/125",
+            "::ffff:0:c000:aa/125",
+            "::ffff:0:ffff:fffe",
+            "::a00:1",
+            "::a00:0/104",
+            "::1",
+            "::c000:a9-::c000:ab",
+            "::c000:a8/125",
+            "::c000:aa/125",
+            "::ffff:fffe",
+            "2001:0:a00:1:0:ffff:f5ff:fffd",
+            "2001:0:a00:1:0:ffff:f5ff:0/104",
+            "2001:0:a00:1:0:ffff:80ff:fffe",
+            "2001:0:a00:1:0:ffff:3fff:ff56-2001:0:a00:1:0:ffff:3fff:ff54",
+            "2001:0:a00:1:0:ffff:3fff:ff50/125",
+            "2001:0:a00:1:0:ffff:3fff:ff55/125",
+            "2001:0:a00:1:0:ffff:0:1",
+            "127.0.0.1",
+            "example.com?next=::ffff:0:c000:aa",
+            "example.com/::c000:aa",
+            "https://2001:0:a00:1:0:ffff:3fff:ff55@example.com/",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

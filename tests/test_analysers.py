@@ -4626,6 +4626,75 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+
+    def test_secret_scan_flags_aerospace_to_wholesale_key_names(self):
+        # An aerospace, defense, maritime,
+        # mining, petroleum or wholesale key
+        # name carries a usable credential,
+        # in snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key, an aerospace, defense,
+        # maritime, mining, petroleum or
+        # wholesale identifier, name or
+        # number, a maritime, mining or
+        # wholesale URL, a path or file
+        # variable, a count, a comparison, a
+        # short or placeholder value, a
+        # loader call and prose stay clean,
+        # and no value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "aerospace_key",
+            "defense_key",
+            "maritime_key",
+            "mining_key",
+            "petroleum_key",
+            "wholesale_key",
+            "aerospaceKey",
+            "defenseKey",
+            "maritimeKey",
+            "miningKey",
+            "petroleumKey",
+            "wholesaleKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'public_key = "{value}"',
+            f'aerospace_id = "{value}"',
+            f'defense_name = "{value}"',
+            f'maritime_number = "{value}"',
+            f'mining_count = "{value}"',
+            f'maritime_url = "https://example.com/{value}"',
+            f'mining_url = "https://example.com/{value}"',
+            f'petroleum_company = "{value}"',
+            f'wholesale_url = "https://example.com/{value}"',
+            'aerospace_key_path = "/etc/app/aerospace"',
+            'wholesale_key_file = "/etc/app/key"',
+            f'mining_key_count = "{value}"',
+            f'if defense_key == "{value}": pass',
+            'maritime_key = "short"',
+            'petroleum_key = "your-petroleum-key-here"',
+            "wholesale_key = load_wholesale_key()",
+            "the maritime key rotates yearly.",
+            f"<aerospace_id>{value}</aerospace_id>",
+            f'<add key="mining_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

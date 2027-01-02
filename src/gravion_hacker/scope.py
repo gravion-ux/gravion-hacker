@@ -160,14 +160,24 @@ def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
     # the 32 bits after it, the 6to4 prefix in
     # the 32 bits after it and the Teredo
     # prefix in its server-address field.
-    # Each form decodes to exactly the IPv4
-    # address its field carries, so an
-    # embedded dummy, anycast, discovery or
+    # The IPv4-translated prefix and the
+    # deprecated IPv4-compatible prefix
+    # embed the address in their last 32
+    # bits the same way, so
+    # "::ffff:0:c000:aa" and "::c000:aa"
+    # name the dummy address exactly as
+    # the mapped spelling does, while the
+    # compatible loopback "::1" stays the
+    # owner's own host. Each form decodes
+    # to exactly the IPv4 address its
+    # field carries, so an embedded
+    # dummy, anycast, discovery or
     # limited-broadcast address names that
-    # same protocol-role address, however the
-    # IPv6 spelling wraps it. Returns the
-    # form, the embedded address and the bit
-    # position where the embedded field ends.
+    # same protocol-role address, however
+    # the IPv6 spelling wraps it. Returns
+    # the form, the embedded address and
+    # the bit position where the embedded
+    # field ends.
     if address >> 32 == 0x0064FF9B0000000000000000:
         return ("nat64", address & 0xFFFFFFFF, 128)
     if address >> 80 == 0x0064FF9B0001:
@@ -176,6 +186,30 @@ def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
         return ("6to4", (address >> 80) & 0xFFFFFFFF, 48)
     if address >> 96 == 0x20010000:
         return ("teredo", (address >> 64) & 0xFFFFFFFF, 64)
+    if address >> 32 == 0xFFFF0000:
+        return ("translated", address & 0xFFFFFFFF, 128)
+    if address >> 32 == 0:
+        return ("compatible", address & 0xFFFFFFFF, 128)
+    return None
+
+
+def _teredo_client_ipv4(address: int) -> int | None:
+    # A Teredo address carries a second
+    # embedded IPv4 address in its last
+    # 32 bits: the client's external
+    # address, stored obfuscated as its
+    # one's complement, so a stored field
+    # of "3fff:ff55" names the dummy
+    # address and a stored field of zero
+    # names the limited broadcast. No
+    # client holds a dummy, anycast,
+    # discovery or broadcast address as
+    # its external address, however the
+    # server field beside it reads, while
+    # an owned or loopback external
+    # address stays the owner's host.
+    if address >> 96 == 0x20010000:
+        return (~address) & 0xFFFFFFFF
     return None
 
 
@@ -655,6 +689,36 @@ def _is_overly_broad(target: str) -> bool:
                     for value in embedded_values
                 ):
                     return True
+            # A Teredo range also names the
+            # client external addresses its
+            # obfuscated last field decodes
+            # to: a range made only of dummy,
+            # anycast or discovery clients
+            # ("2001:0:a00:1:0:ffff:3fff:ff54-"
+            # "2001:0:a00:1:0:ffff:3fff:ff55")
+            # and a range naming the broadcast
+            # client ("2001:0:a00:1:0:ffff:0:1-"
+            # "2001:0:a00:1:0:ffff::") name no
+            # owned host, however owned the
+            # server field reads. A range
+            # merely containing a discovery
+            # client among ordinary clients
+            # and an owned client range stay
+            # scoped.
+            client_values = [
+                _teredo_client_ipv4(int(endpoint))
+                if endpoint.version == 6
+                else None
+                for endpoint in endpoints
+            ]
+            if all(value is not None for value in client_values) and (
+                _LIMITED_BROADCAST in client_values
+                or all(
+                    value in _SPECIAL_USE_IPV4_ADDRESSES
+                    for value in client_values
+                )
+            ):
+                return True
             # An IPv4-mapped IPv6 range names the
             # same span as its dotted range:
             # "::ffff:0.0.0.0-::ffff:255.255.255.255"
@@ -757,7 +821,7 @@ def _is_overly_broad(target: str) -> bool:
             # IPv6 space each span read as a
             # tiny owned range. An owned
             # embedded range such as
-            # "2001:0:a00::-2001:0:a00:ff:ffff:ffff:ffff:ffff"
+            # "2001:0:a00:0:0:ffff:f5ff:fffd-2001:0:a00:ff:0:ffff:f5ff:fffd"
             # stays scoped.
             if all(
                 endpoint.version == 6
@@ -1068,7 +1132,23 @@ def _is_overly_broad(target: str) -> bool:
     if authority.startswith("[") and "]" in authority:
         closing = authority.index("]")
         authority = authority[1:closing] + authority[closing + 1 :]
-    for candidate in (cleaned, host, authority):
+    # When the authority carries a numeric
+    # prefix, the network spelling is the
+    # target: judging the bare host beside
+    # it as a single address would read a
+    # wider network whose base happens to
+    # name a special address
+    # ("2001:0:a00::/40", whose base
+    # decodes to a broadcast client) as
+    # that one address, though the span
+    # merely contains it among ordinary
+    # addresses and stays scoped.
+    candidates = (
+        (cleaned, authority)
+        if len(segments) >= 2 and segments[1].isdigit()
+        else (cleaned, host, authority)
+    )
+    for candidate in candidates:
         try:
             network = ipaddress.ip_network(candidate, strict=False)
         except ValueError:
@@ -1188,6 +1268,50 @@ def _is_overly_broad(target: str) -> bool:
                                 embedded_base + offset
                                 in _SPECIAL_USE_IPV4_ADDRESSES
                                 for offset in range(embedded_size)
+                            )
+                        )
+                    ):
+                        return True
+            # The Teredo client field names
+            # the same span again once the
+            # prefix reaches it: an address
+            # or network made only of dummy,
+            # anycast or discovery clients
+            # ("2001:0:a00:1:0:ffff:3fff:ff55",
+            # "2001:0:a00:1:0:ffff:3fff:ff54/127")
+            # and a network naming the
+            # broadcast client
+            # ("2001:0:a00:1:0:ffff::",
+            # "2001:0:a00:1:0:ffff::/120")
+            # name no owned host. The stored
+            # field is the complement of the
+            # client address, so a network
+            # segment decodes in reverse. A
+            # wider network merely containing
+            # a discovery client among
+            # ordinary clients
+            # ("2001:0:a00:1:0:ffff:3fff:ff50/125"),
+            # an owned client address or
+            # network and the loopback client
+            # stay scoped.
+            if network.prefixlen >= 96:
+                client = _teredo_client_ipv4(address)
+                if client is not None:
+                    client_size = 1 << (128 - network.prefixlen)
+                    client_base = (
+                        client - client_size + 1
+                    ) & 0xFFFFFFFF
+                    if (
+                        client_base
+                        <= _LIMITED_BROADCAST
+                        < client_base + client_size
+                        or (
+                            client_size
+                            <= len(_SPECIAL_USE_IPV4_ADDRESSES)
+                            and all(
+                                client_base + offset
+                                in _SPECIAL_USE_IPV4_ADDRESSES
+                                for offset in range(client_size)
                             )
                         )
                     ):
@@ -1321,7 +1445,7 @@ def _is_overly_broad(target: str) -> bool:
         # /1 in the IPv6 space, so each
         # passed as one scoped target. An
         # owned embedded address or network
-        # ("2001:0:a00:1::",
+        # ("2001:0:a00:1:0:ffff:f5ff:fffd",
         # "2001:0:a00::/40"), an ordinary
         # address under the neighbouring
         # prefix ("2001:4860::8888"), and a
