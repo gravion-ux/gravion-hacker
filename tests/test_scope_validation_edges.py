@@ -1783,15 +1783,12 @@ class ScopeValidationEdgeTests(unittest.TestCase):
                 repr(target),
             )
         for target in (
-            "192.88.99.1",
             "192.88.99.192/26",
             "192.88.99.1-192.88.99.100",
-            "0xc0586301",
             "192.88.98.0",
             "192.88.100.0",
             "192.12.109.0",
             "192.12.109.0/24",
-            "::ffff:192.88.99.1",
             "2001:3::1",
             "2001:3:1::/64",
             "2001:3::1-2001:3::ff",
@@ -2393,6 +2390,55 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "example.com?next=2001:4860:1234:5678:fdff:ffff:ffff:ff80",
             "example.com/2001:4860:1234:5678:fdff:ffff:ffff:ff80",
             "https://2001:4860:1234:5678:fdff:ffff:ffff:ff80@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+    def test_deprecated_relay_anycast_host_do_not_narrow_a_broad_target(self):
+        # "192.88.99.1" is the deprecated
+        # relay anycast host: its prefix is
+        # set aside as deprecated relay
+        # anycast and must not be
+        # reassigned, so it names that
+        # relay service, not an owned
+        # unicast host, in address,
+        # network, range, numeric, mapped
+        # and URL spellings, yet each
+        # passed as one scoped target. A
+        # neighbouring host-scoped address
+        # or network, a range merely
+        # containing the relay host among
+        # ordinary addresses, the loopback
+        # and an owned host, and a query,
+        # path or userinfo value naming
+        # the same host stay scoped.
+        for target in (
+            "192.88.99.1",
+            "192.88.99.1/32",
+            "192.88.99.1-192.88.99.1",
+            "0xc0586301",
+            "::ffff:192.88.99.1",
+            "https://192.88.99.1/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "192.88.99.2",
+            "192.88.99.192/26",
+            "192.88.99.1-192.88.99.100",
+            "192.88.99.1-192.88.99.2",
+            "127.0.0.1",
+            "10.0.0.1",
+            "example.com?next=192.88.99.1",
+            "example.com/192.88.99.1",
+            "https://192.88.99.1@example.com/",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True

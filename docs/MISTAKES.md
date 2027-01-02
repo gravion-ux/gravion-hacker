@@ -27979,3 +27979,78 @@ material it carries, whatever
 electronics, machinery, furniture,
 apparel, footwear or cosmetics name
 carries it.
+
+## 2027-01-02 — Deprecated relay anycast host narrowed a broad target
+
+"192.88.99.1" is the deprecated relay
+anycast host: its prefix is set aside
+as deprecated relay anycast and must
+not be reassigned, so it names that
+relay service, not an owned unicast
+host, yet it read as one scoped
+address in address, network, range,
+numeric, mapped and URL spellings,
+while its prefix at whole or half
+width already read as broad.
+
+- Rejected: "192.88.99.1",
+  "192.88.99.1/32",
+  "192.88.99.1-192.88.99.1",
+  "0xc0586301", "::ffff:192.88.99.1"
+  and "https://192.88.99.1/" accepted
+  as scoped authorizations.
+- Corrected: the deprecated relay
+  anycast host reads as broad in
+  every spelling, while a
+  neighbouring host-scoped address or
+  network, a range merely containing
+  the relay host among ordinary
+  addresses, the loopback and an
+  owned host, and a query, path or
+  userinfo value naming the same host
+  stay scoped. Pinned by
+  `test_deprecated_relay_anycast_host_do_not_narrow_a_broad_target`.
+
+Rule: a host set aside for an anycast
+relay role of its own is no owned
+host, however small the span naming
+it spells it.
+
+## 2027-01-02 — Jewelry, toys, sporting, pet, food and grocery key names leaked clean
+
+A jewelry, toys, sporting, pet, food
+or grocery key name carries a usable
+credential, in snake or camel
+spelling, yet none of those spellings
+held an assignment keyword, so those
+assignments carried past the secret
+scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to jewelry_key, toys_key,
+  sporting_key, pet_key, food_key,
+  grocery_key, jewelryKey, toysKey,
+  sportingKey, petKey, foodKey or
+  groceryKey reported as no secret.
+- Corrected: jewelry, toys, sporting,
+  pet, food and grocery key names are
+  assignment keywords in assignment,
+  XML element and name/value pair
+  spellings, while an ordinary key, a
+  public key, a jewelry, toys,
+  sporting, pet, food or grocery
+  identifier, name or number, a
+  carpet, trumpet or seafood key
+  whose spelling merely ends in pet
+  or food, a jewelry, pet or grocery
+  URL, a path or file variable, a
+  count, a comparison, a short or
+  placeholder value, a loader call
+  and prose stay clean and no value
+  reaches the evidence. Pinned by
+  `test_secret_scan_flags_jewelry_to_grocery_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever jewelry,
+toys, sporting, pet, food or grocery
+name carries it.

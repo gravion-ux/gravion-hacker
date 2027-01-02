@@ -125,7 +125,13 @@ _SPECIAL_USE_IPV4_PREFIXES = tuple(
 # limited broadcast naming every host
 # on the link, and the port-control and
 # traversal anycast addresses inside
-# the protocol-assignment pool. A span
+# the protocol-assignment pool, and the
+# deprecated relay anycast host
+# "192.88.99.1", whose prefix is set
+# aside as deprecated relay anycast and
+# must not be reassigned, so it names
+# that relay service, not an owned
+# unicast host. A span
 # made only of those addresses, and any
 # span naming the limited broadcast, is
 # broad; a wider network or range that
@@ -142,6 +148,7 @@ _SPECIAL_USE_IPV4_ADDRESSES = frozenset(
         "192.0.0.10",
         "192.0.0.170",
         "192.0.0.171",
+        "192.88.99.1",
         "255.255.255.255",
     )
 )
@@ -1213,8 +1220,10 @@ def _is_overly_broad(target: str) -> bool:
         # "0xc0000001", "0xc0000201",
         # "0xc6336401", "0xcb007101",
         # "0xc01fc401", "0xc034c101",
-        # "0xc0af3001", "0xc0586301")
-        # stays scoped.
+        # "0xc0af3001")
+        # stays scoped, while "0xc0586301"
+        # names the deprecated relay
+        # anycast host and is broad above.
         for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
             size = 1 << (32 - prefixlen)
             if numeric_address == base or (
@@ -1924,7 +1933,6 @@ def _is_overly_broad(target: str) -> bool:
         # "192.52.193.192/26",
         # "192.175.48.1",
         # "192.175.48.192/26",
-        # "192.88.99.1",
         # "192.88.99.192/26"),
         # an ordinary address outside
         # them, and a query, path or

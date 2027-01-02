@@ -4833,6 +4833,79 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_jewelry_to_grocery_key_names(self):
+        # A jewelry, toys, sporting, pet,
+        # food or grocery key name carries
+        # a usable credential, in snake or
+        # camel spelling, yet none of
+        # those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key, a jewelry, toys,
+        # sporting, pet, food or grocery
+        # identifier, name or number, a
+        # carpet, trumpet or seafood key
+        # whose spelling merely ends in
+        # pet or food, a jewelry, pet or
+        # grocery URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay
+        # clean, and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "jewelry_key",
+            "toys_key",
+            "sporting_key",
+            "pet_key",
+            "food_key",
+            "grocery_key",
+            "jewelryKey",
+            "toysKey",
+            "sportingKey",
+            "petKey",
+            "foodKey",
+            "groceryKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'public_key = "{value}"',
+            f'jewelry_id = "{value}"',
+            f'toys_name = "{value}"',
+            f'sporting_number = "{value}"',
+            f'pet_count = "{value}"',
+            f'carpet_key = "{value}"',
+            f'trumpet_key = "{value}"',
+            f'seafood_key = "{value}"',
+            f'jewelry_url = "https://example.com/{value}"',
+            f'pet_url = "https://example.com/{value}"',
+            f'grocery_url = "https://example.com/{value}"',
+            'food_key_path = "/etc/app/food"',
+            'grocery_key_file = "/etc/app/key"',
+            f'toys_key_count = "{value}"',
+            f'if sporting_key == "{value}": pass',
+            'pet_key = "short"',
+            'food_key = "your-food-key-here"',
+            "grocery_key = load_grocery_key()",
+            "the jewelry key rotates yearly.",
+            f"<jewelry_id>{value}</jewelry_id>",
+            f'<add key="toys_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))
