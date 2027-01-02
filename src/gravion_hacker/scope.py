@@ -59,8 +59,10 @@ PUBLIC_SUFFIX_LABELS = frozenset(
 
 
 # Segment-routing, multicast, link-local,
-# unique-local and site-local prefixes are set
-# aside for those uses and hold no owned host
+# unique-local, site-local, multicast-relay
+# and direct-delegation name-service
+# prefixes are set aside for those uses
+# and hold no owned host
 # at their base, whole or half width, however
 # a host-scoped address inside one stays
 # scoped. Each entry is the prefix base
@@ -73,13 +75,16 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
         ("fe80::", 10),
         ("fc00::", 7),
         ("fec0::", 10),
+        ("2001:3::", 32),
+        ("2620:4f:8000::", 48),
     )
 )
 
 # The reserved, link-local, benchmarking,
 # shared-address, protocol-assignment,
-# documentation and anycast-service IPv4
-# prefixes are set aside the same way
+# documentation, anycast-service and
+# deprecated-relay IPv4 prefixes are set
+# aside the same way
 # and hold no owned host at their base,
 # whole or half width, however a
 # host-scoped address inside one stays
@@ -98,6 +103,7 @@ _SPECIAL_USE_IPV4_PREFIXES = tuple(
         ("192.31.196.0", 24),
         ("192.52.193.0", 24),
         ("192.175.48.0", 24),
+        ("192.88.99.0", 24),
     )
 )
 
@@ -749,8 +755,10 @@ def _is_overly_broad(target: str) -> bool:
             ) and span >= 2**79:
                 return True
             # A range inside a segment-routing,
-            # multicast, link-local, unique-local
-            # or site-local prefix names the same
+            # multicast, link-local, unique-local,
+            # site-local, multicast-relay or
+            # direct-delegation name-service
+            # prefix names the same
             # span again: those prefixes are set
             # aside for those uses and hold no
             # owned host, so a range covering the
@@ -761,8 +769,11 @@ def _is_overly_broad(target: str) -> bool:
             # "5f00::1-5f00::ff",
             # "ff00::1-ff00::ff",
             # "fe80::1-fe80::ff",
-            # "fc00::1-fc00::ff" or
-            # "fec0::1-fec0::ff" stays scoped.
+            # "fc00::1-fc00::ff",
+            # "fec0::1-fec0::ff",
+            # "2001:3::1-2001:3::ff" or
+            # "2620:4f:8000::1-2620:4f:8000::ff"
+            # stays scoped.
             if all(
                 endpoint.version == 6 for endpoint in endpoints
             ):
@@ -777,8 +788,8 @@ def _is_overly_broad(target: str) -> bool:
             # link-local, benchmarking,
             # shared-address,
             # protocol-assignment,
-            # documentation or anycast-service
-            # IPv4 prefix
+            # documentation, anycast-service or
+            # deprecated-relay IPv4 prefix
             # names the same span again: those
             # prefixes are set aside for those
             # uses and hold no owned host, so a
@@ -796,8 +807,9 @@ def _is_overly_broad(target: str) -> bool:
             # "198.51.100.1-198.51.100.100",
             # "203.0.113.1-203.0.113.100",
             # "192.31.196.1-192.31.196.100",
-            # "192.52.193.1-192.52.193.100" or
-            # "192.175.48.1-192.175.48.100"
+            # "192.52.193.1-192.52.193.100",
+            # "192.175.48.1-192.175.48.100" or
+            # "192.88.99.1-192.88.99.100"
             # stays scoped.
             if all(
                 endpoint.version == 4 for endpoint in endpoints
@@ -829,14 +841,15 @@ def _is_overly_broad(target: str) -> bool:
         # A numeric spelling of a reserved,
         # link-local, benchmarking,
         # shared-address,
-        # protocol-assignment, documentation
-        # or anycast-service prefix base
+        # protocol-assignment, documentation,
+        # anycast-service or deprecated-relay
+        # prefix base
         # ("0xf0000000", "0xa9fe0000",
         # "0xc6120000", "0x64400000",
         # "0xc0000000", "0xc0000200",
         # "0xc6336400", "0xcb007100",
         # "0xc01fc400", "0xc034c100",
-        # "0xc0af3000") or of
+        # "0xc0af3000", "0xc0586300") or of
         # a network at
         # its whole or half width names the
         # same span as its dotted form, yet
@@ -848,7 +861,8 @@ def _is_overly_broad(target: str) -> bool:
         # "0xc0000001", "0xc0000201",
         # "0xc6336401", "0xcb007101",
         # "0xc01fc401", "0xc034c101",
-        # "0xc0af3001") stays scoped.
+        # "0xc0af3001", "0xc0586301")
+        # stays scoped.
         for base, prefixlen in _SPECIAL_USE_IPV4_PREFIXES:
             size = 1 << (32 - prefixlen)
             if numeric_address == base or (
@@ -1086,7 +1100,7 @@ def _is_overly_broad(target: str) -> bool:
         # network ("2001:2::1",
         # "2001:2:0:1::/64"), an ordinary
         # address under the neighbouring
-        # prefix ("2001:3::"), and a
+        # prefix ("2001:4860::8888"), and a
         # query, path or userinfo value
         # naming the same span stay scoped.
         if (
@@ -1208,15 +1222,20 @@ def _is_overly_broad(target: str) -> bool:
         ):
             return True
         # The segment-routing, multicast,
-        # link-local, unique-local and
-        # site-local prefixes are set aside
-        # for those uses and hold no owned
-        # host, so "5f00::", "ff00::",
-        # "fe80::", "fc00::" and "fec0::"
-        # are their base addresses,
-        # "5f00::/16", "ff00::/8",
-        # "fe80::/10", "fc00::/7" and
-        # "fec0::/10" the whole spaces, the
+        # link-local, unique-local,
+        # site-local, multicast-relay and
+        # direct-delegation name-service
+        # prefixes are set aside for those
+        # uses and hold no owned host, so
+        # "5f00::", "ff00::", "fe80::",
+        # "fc00::", "fec0::", "2001:3::" and
+        # "2620:4f:8000::" are their base
+        # addresses, "5f00::/16",
+        # "ff00::/8", "fe80::/10",
+        # "fc00::/7", "fec0::/10",
+        # "2001:3::/32" and
+        # "2620:4f:8000::/48" the whole
+        # spaces, the
         # one-bit-wider spellings their
         # halves and a wider network naming
         # one of them a span covering it
@@ -1228,7 +1247,10 @@ def _is_overly_broad(target: str) -> bool:
         # "ff02::1", "ff00:1::/64",
         # "fe80::1", "fe80:0:0:1::/64",
         # "fc00::1", "fd12:3456::/64",
-        # "fec0::1", "fec0:0:0:1::/64"), an
+        # "fec0::1", "fec0:0:0:1::/64",
+        # "2001:3::1", "2001:3:1::/64",
+        # "2620:4f:8000::1",
+        # "2620:4f:8000:1::/64"), an
         # ordinary address outside them, and
         # a query, path or userinfo value
         # naming the same span stay scoped.
@@ -1248,23 +1270,27 @@ def _is_overly_broad(target: str) -> bool:
                     return True
         # The reserved, link-local,
         # benchmarking, shared-address,
-        # protocol-assignment, documentation
-        # and anycast-service IPv4 prefixes
+        # protocol-assignment, documentation,
+        # anycast-service and deprecated-relay
+        # IPv4 prefixes
         # are set aside the same way and
         # hold no owned host, so
         # "240.0.0.0", "169.254.0.0",
         # "198.18.0.0", "100.64.0.0",
         # "192.0.0.0", "192.0.2.0",
         # "198.51.100.0", "203.0.113.0",
-        # "192.31.196.0", "192.52.193.0" and
-        # "192.175.48.0" are their base
+        # "192.31.196.0", "192.52.193.0",
+        # "192.175.48.0" and "192.88.99.0"
+        # are their base
         # addresses, "240.0.0.0/4",
         # "169.254.0.0/16", "198.18.0.0/15",
         # "100.64.0.0/10", "192.0.0.0/24",
         # "192.0.2.0/24", "198.51.100.0/24",
-        # "203.0.113.0/24", "192.31.196.0/24",
-        # "192.52.193.0/24" and
-        # "192.175.48.0/24" the whole
+        # "203.0.113.0/24",
+        # "192.31.196.0/24",
+        # "192.52.193.0/24",
+        # "192.175.48.0/24" and
+        # "192.88.99.0/24" the whole
         # spaces,
         # the one-bit-wider spellings their
         # halves and a wider network naming
@@ -1289,7 +1315,9 @@ def _is_overly_broad(target: str) -> bool:
         # "192.52.193.1",
         # "192.52.193.192/26",
         # "192.175.48.1",
-        # "192.175.48.192/26"),
+        # "192.175.48.192/26",
+        # "192.88.99.1",
+        # "192.88.99.192/26"),
         # an ordinary address outside
         # them, and a query, path or
         # userinfo value naming the same

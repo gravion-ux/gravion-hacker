@@ -27267,3 +27267,89 @@ Rule: a credential is judged by the
 material it carries, whatever hr,
 procurement or design name carries
 it.
+
+## 2027-01-02 — Deprecated-relay and multicast-relay prefixes read as scoped targets
+
+The deprecated-relay prefix, the
+multicast-relay prefix and the
+direct-delegation name-service prefix
+are set aside for those uses and hold
+no owned host, yet their base
+address, whole space, half, wider,
+range and numeric spellings read as
+neither unspecified nor a /1 in
+their address space, so each passed
+as one scoped target. The
+benchmarking guard also named the
+multicast-relay base as an ordinary
+neighbouring address.
+
+- Rejected: "192.88.99.0",
+  "192.88.99.0/24",
+  "192.88.99.128/25", "2001:3::",
+  "2001:3::/32", "2001:3:8000::/33",
+  "2620:4f:8000::",
+  "2620:4f:8000::/48",
+  "2620:4f:8000:8000::/49", the
+  wider, range and numeric spellings
+  accepted as scoped authorizations.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network, range or numeric
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them, a mapped host
+  address and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_deprecated_relay_and_multicast_relay_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for a relay
+or shared name service holds no
+owned host, whatever width names it.
+
+## 2027-01-02 — Media, data, legal, recruiting and payroll key names leaked clean
+
+A media or content key name, a data
+or warehouse key name, a legal key
+name, a recruiting or hiring key
+name and a payroll key name carry a
+usable credential, in snake or camel
+spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to media_key, content_key,
+  data_key, warehouse_key, legal_key,
+  recruiting_key, hiring_key,
+  payroll_key, mediaKey, contentKey,
+  dataKey, warehouseKey, legalKey,
+  recruitingKey, hiringKey or
+  payrollKey reported as no secret.
+- Corrected: media, data, legal,
+  recruiting and payroll key names
+  are assignment keywords in
+  assignment, XML element and
+  name/value pair spellings, while an
+  ordinary key, a public key or
+  fingerprint, a media, content,
+  data, warehouse, legal, recruiting,
+  hiring or payroll identifier, name
+  or number, a media, data, legal or
+  payroll URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_media_data_legal_recruiting_and_payroll_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever media,
+data, legal, recruiting or payroll
+name carries it.

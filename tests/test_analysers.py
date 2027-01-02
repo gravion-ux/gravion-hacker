@@ -4225,6 +4225,86 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_media_data_legal_recruiting_and_payroll_key_names(self):
+        # A media or content key name, a
+        # data or warehouse key name, a
+        # legal key name, a recruiting or
+        # hiring key name and a payroll key
+        # name carry a usable credential,
+        # in snake or camel spelling, yet
+        # none of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # media, content, data, warehouse,
+        # legal, recruiting, hiring or
+        # payroll identifier, name or
+        # number, a media, data, legal or
+        # payroll URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay clean,
+        # and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "media_key",
+            "content_key",
+            "data_key",
+            "warehouse_key",
+            "legal_key",
+            "recruiting_key",
+            "hiring_key",
+            "payroll_key",
+            "mediaKey",
+            "contentKey",
+            "dataKey",
+            "warehouseKey",
+            "legalKey",
+            "recruitingKey",
+            "hiringKey",
+            "payrollKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'media_id = "{value}"',
+            f'content_name = "{value}"',
+            f'data_id = "{value}"',
+            f'warehouse_name = "{value}"',
+            f'legal_id = "{value}"',
+            f'recruiting_name = "{value}"',
+            f'hiring_id = "{value}"',
+            f'payroll_number = "{value}"',
+            f'media_url = "https://example.com/{value}"',
+            f'data_url = "https://example.com/{value}"',
+            f'legal_url = "https://example.com/{value}"',
+            f'payroll_url = "https://example.com/{value}"',
+            'media_key_path = "/etc/app/media"',
+            'payroll_key_file = "/etc/app/key"',
+            f'data_key_count = "{value}"',
+            f'if legal_key == "{value}": pass',
+            'media_key = "short"',
+            'payroll_key = "your-payroll-key-here"',
+            "warehouse_key = load_warehouse_key()",
+            "the hiring key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

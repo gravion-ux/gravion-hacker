@@ -1040,7 +1040,7 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "2001:2::1",
             "2001:2:0:1::/64",
             "2001:2::1-2001:2::ff",
-            "2001:3::",
+            "2001:4860::8888",
             "::1",
             "example.com?next=2001:2::/48",
             "example.com/2001:2::/48",
@@ -1713,6 +1713,105 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             "example.com?next=192.31.196.0/24",
             "example.com/192.52.193.0/24",
             "https://192.175.48.0@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
+    def test_deprecated_relay_and_multicast_relay_prefixes_do_not_narrow_a_broad_target(self):
+        # The deprecated-relay prefix, the
+        # multicast-relay prefix and the
+        # direct-delegation name-service
+        # prefix are set aside for those
+        # uses and hold no owned host, so
+        # "192.88.99.0", "2001:3::" and
+        # "2620:4f:8000::" are their base
+        # addresses, "192.88.99.0/24",
+        # "2001:3::/32" and
+        # "2620:4f:8000::/48" the whole
+        # spaces, the half and wider
+        # spellings the same spans again,
+        # the range spellings the whole and
+        # half spans and the numeric
+        # spellings of the deprecated-relay
+        # base the same address again, yet
+        # none read as unspecified or as a
+        # /1 in its address space, so each
+        # passed as one scoped target. A
+        # host-scoped address, range or
+        # network, an ordinary address
+        # outside them (including the
+        # unregistered neighbouring
+        # spellings), a mapped host address,
+        # and a query, path or userinfo
+        # value naming the same span, stay
+        # scoped.
+        for target in (
+            "192.88.99.0",
+            "192.88.99.0/24",
+            "192.88.99.0/23",
+            "192.88.99.128/25",
+            "192.88.99.0-192.88.99.255",
+            "192.88.99.128-192.88.99.255",
+            "0xc0586300",
+            "0xc0586300/24",
+            "0xc0586380/25",
+            "0xc0586300-0xc05863ff",
+            "2001:3::",
+            "2001:3:0:0:0:0:0:0",
+            "[2001:3::]",
+            "2001:3::/32",
+            "2001:3::/31",
+            "2001:3:8000::/33",
+            "2001:3::-2001:3:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:3:8000::-2001:3:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2620:4f:8000::",
+            "2620:4f:8000:0:0:0:0:0",
+            "[2620:4f:8000::]",
+            "2620:4f:8000::/48",
+            "2620:4f:8000::/47",
+            "2620:4f:8000:8000::/49",
+            "2620:4f:8000::-2620:4f:8000:ffff:ffff:ffff:ffff:ffff",
+            "2620:4f:8000:8000::-2620:4f:8000:ffff:ffff:ffff:ffff:ffff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "192.88.99.1",
+            "192.88.99.192/26",
+            "192.88.99.1-192.88.99.100",
+            "0xc0586301",
+            "192.88.98.0",
+            "192.88.100.0",
+            "192.12.109.0",
+            "192.12.109.0/24",
+            "::ffff:192.88.99.1",
+            "2001:3::1",
+            "2001:3:1::/64",
+            "2001:3::1-2001:3::ff",
+            "2001:4::",
+            "2001:1::1",
+            "2001:1::/48",
+            "2620:4f:8000::1",
+            "2620:4f:8000:1::/64",
+            "2620:4f:8000::1-2620:4f:8000::ff",
+            "2620:4f:8001::",
+            "2620:4f:7fff::",
+            "2001:4860::8888",
+            "10.0.0.0/8",
+            "example.com",
+            "*.example.com",
+            "example.com?next=192.88.99.0/24",
+            "example.com/2001:3::/32",
+            "https://192.88.99.0@example.com/",
+            "https://2001:3::@example.com/",
+            "example.com?next=2620:4f:8000::/48",
         ):
             rec = AuthorizationRecord(
                 scope_name="lab", owner="me", targets=[target], authorized=True
