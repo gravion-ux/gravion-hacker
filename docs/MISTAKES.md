@@ -27790,3 +27790,98 @@ material it carries, whatever
 aerospace, defense, maritime, mining,
 petroleum or wholesale name carries
 it.
+
+## 2027-01-02 — ISATAP embedded addresses narrowed a broad target
+
+An ISATAP interface identifier
+("0000:5efe:" plus an IPv4 address)
+embeds that address in its last 32
+bits under any subnet prefix, so an
+embedded dummy, anycast or discovery
+address, the embedded limited
+broadcast, the unspecified embedded
+address and a whole or half embedded
+space name that same protocol-role
+span, yet each read as one scoped
+address in address, network and range
+spellings. A bare subnet-router form
+names no subnet boundary without a
+prefix length, so an ordinary "::"
+address was guard-pinned scoped
+instead of rejected; only a
+special-prefix base stays broad.
+
+- Rejected:
+  "2001:4860:1234:5678:0:5efe:c000:aa",
+  "2001:4860:1234:5678:0:5efe:c000:aa/127",
+  "2001:4860:1234:5678:0:5efe:ffff:ffff",
+  "fe80::5efe:c000:aa",
+  "2001:4860:1234:5678:0:5efe:0:0",
+  "2001:4860:1234:5678:0:5efe:0:0/96",
+  "2001:4860:1234:5678:0:5efe:0:0/97" and
+  the range spellings accepted as
+  scoped authorizations.
+- Corrected: an ISATAP span made only
+  of dummy, anycast or discovery
+  addresses, any such span naming the
+  limited broadcast, the unspecified
+  embedded address and a whole or
+  half embedded space read as broad,
+  while a wider network or range
+  merely containing an embedded
+  anycast or discovery address, an
+  owned embedded address or network,
+  the embedded loopback, a non-ISATAP
+  identifier, an ordinary
+  subnet-router form and a query,
+  path or userinfo value naming the
+  same span stay scoped. Pinned by
+  `test_isatap_embedded_do_not_narrow_a_broad_target`.
+
+Rule: an embedded address with a
+protocol role of its own is no owned
+host, however the identifier wrapping
+it spells it, and a form naming no
+subnet boundary is not rejected on
+its shape alone.
+
+## 2027-01-02 — Chemical, semiconductor, software, technology, textile and beverage key names leaked clean
+
+A chemical, semiconductor, software,
+technology, textile or beverage key
+name carries a usable credential, in
+snake or camel spelling, yet none of
+those spellings held an assignment
+keyword, so those assignments carried
+past the secret scan ready to use.
+
+- Rejected: a full-length literal
+  assigned to chemical_key,
+  semiconductor_key, software_key,
+  technology_key, textile_key,
+  beverage_key, chemicalKey,
+  semiconductorKey, softwareKey,
+  technologyKey, textileKey or
+  beverageKey reported as no secret.
+- Corrected: chemical, semiconductor,
+  software, technology, textile and
+  beverage key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings, while
+  an ordinary key, a public key, a
+  chemical, semiconductor, software,
+  technology, textile or beverage
+  identifier, name or number, a
+  chemical, software or beverage URL,
+  a path or file variable, a count, a
+  comparison, a short or placeholder
+  value, a loader call and prose stay
+  clean and no value reaches the
+  evidence. Pinned by
+  `test_secret_scan_flags_chemical_to_beverage_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever
+chemical, semiconductor, software,
+technology, textile or beverage name
+carries it.

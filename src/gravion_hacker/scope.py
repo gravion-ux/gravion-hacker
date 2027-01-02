@@ -168,7 +168,17 @@ def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
     # name the dummy address exactly as
     # the mapped spelling does, while the
     # compatible loopback "::1" stays the
-    # owner's own host. Each form decodes
+    # owner's own host. An ISATAP interface
+    # identifier ("0000:5efe:" plus the IPv4
+    # address) embeds the address in its
+    # last 32 bits the same way, under any
+    # subnet prefix, so
+    # "2001:4860:1234:5678:0:5efe:c000:aa"
+    # and "fe80::5efe:c000:aa" name the
+    # dummy address exactly as the mapped
+    # spelling does, while an owned or
+    # loopback embedded address stays the
+    # owner's host. Each form decodes
     # to exactly the IPv4 address its
     # field carries, so an embedded
     # dummy, anycast, discovery or
@@ -186,6 +196,8 @@ def _embedded_ipv4(address: int) -> tuple[str, int, int] | None:
         return ("6to4", (address >> 80) & 0xFFFFFFFF, 48)
     if address >> 96 == 0x20010000:
         return ("teredo", (address >> 64) & 0xFFFFFFFF, 64)
+    if (address >> 32) & 0xFFFFFFFF == 0x00005EFE:
+        return ("isatap", address & 0xFFFFFFFF, 128)
     if address >> 32 == 0xFFFF0000:
         return ("translated", address & 0xFFFFFFFF, 128)
     if address >> 32 == 0:
@@ -689,6 +701,31 @@ def _is_overly_broad(target: str) -> bool:
                     for value in embedded_values
                 ):
                     return True
+            # An ISATAP range names the same
+            # span again: the identifier embeds
+            # the IPv4 space in its last 32
+            # bits, so a range from
+            # "2001:4860:1234:5678:0:5efe:0:0"
+            # to the top of the identifier is
+            # the whole embedded IPv4 space
+            # and the "0:5efe:0:0" to
+            # "0:5efe:7fff:ffff" spelling its
+            # low half, yet measured against
+            # the IPv6 space each span read as
+            # a tiny owned range. An owned
+            # embedded range such as
+            # "2001:4860:1234:5678:0:5efe:a00:0-"
+            # "2001:4860:1234:5678:0:5efe:a00:ff"
+            # stays scoped.
+            if (
+                embedded_range[0] is not None
+                and embedded_range[1] is not None
+                and embedded_range[0][0] == "isatap"
+                and embedded_range[1][0] == "isatap"
+                and abs(embedded_range[1][1] - embedded_range[0][1]) + 1
+                >= 2**31
+            ):
+                return True
             # A Teredo range also names the
             # client external addresses its
             # obfuscated last field decodes
@@ -1429,6 +1466,45 @@ def _is_overly_broad(target: str) -> bool:
             network.version == 6
             and network.prefixlen >= 96
             and int(network.network_address) >> 32 == 0
+            and (
+                int(network.network_address) & 0xFFFFFFFF == 0
+                or network.prefixlen <= 97
+            )
+        ):
+            return True
+        # The ISATAP identifier embeds the
+        # IPv4 space in its last 32 bits the
+        # same way, so
+        # "2001:4860:1234:5678:0:5efe:0:0" is
+        # the unspecified embedded address,
+        # "2001:4860:1234:5678:0:5efe:0:0/96"
+        # the whole embedded IPv4 space and
+        # "2001:4860:1234:5678:0:5efe:0:0/97"
+        # its low half, yet none read as
+        # unspecified or as a /1 in the IPv6
+        # space, so each passed as one scoped
+        # target. An owned embedded address
+        # or network
+        # ("2001:4860:1234:5678:0:5efe:a00:1",
+        # "2001:4860:1234:5678:0:5efe:a00:0/104"),
+        # the embedded loopback, a wider
+        # network merely containing the
+        # identifier
+        # ("2001:4860:1234:5678::/64") and a
+        # query, path or userinfo value
+        # naming the same span stay scoped.
+        # A bare subnet-router form
+        # ("2001:4860:1234:5678::") names no
+        # subnet boundary without a prefix
+        # length, so it stays scoped like
+        # the other ordinary "::" guards;
+        # only a special-prefix base
+        # ("fe80::", "fc00::") is broad.
+        if (
+            network.version == 6
+            and network.prefixlen >= 96
+            and (int(network.network_address) >> 32) & 0xFFFFFFFF
+            == 0x00005EFE
             and (
                 int(network.network_address) & 0xFFFFFFFF == 0
                 or network.prefixlen <= 97

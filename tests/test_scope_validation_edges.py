@@ -2246,6 +2246,94 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_isatap_embedded_do_not_narrow_a_broad_target(self):
+        # An ISATAP interface identifier
+        # ("0000:5efe:" plus an IPv4 address)
+        # embeds that address in its last 32
+        # bits under any subnet prefix, so an
+        # embedded dummy, anycast or
+        # discovery address, the embedded
+        # limited broadcast, the unspecified
+        # embedded address and a whole or
+        # half embedded space name that same
+        # protocol-role span in address,
+        # network and range spellings, yet
+        # each passed as one scoped target.
+        # A wider network or range that
+        # merely contains an embedded
+        # anycast or discovery address among
+        # ordinary addresses, an owned
+        # embedded address or network, the
+        # embedded loopback, a non-ISATAP
+        # identifier beside it and a query,
+        # path or userinfo value naming the
+        # same span stay scoped. A bare
+        # subnet-router form names no subnet
+        # boundary without a prefix length,
+        # so an ordinary "::" address stays
+        # scoped; only a special-prefix base
+        # is broad.
+        for target in (
+            "2001:4860:1234:5678:0:5efe:c000:aa",
+            "2001:4860:1234:5678::5efe:c000:ab",
+            "2001:4860:1234:5678:0:5efe:192.0.0.170",
+            "2001:4860:1234:5678:0:5efe:c000:aa/127",
+            "2001:4860:1234:5678:0:5efe:c000:8",
+            "2001:4860:1234:5678:0:5efe:c000:9",
+            "2001:4860:1234:5678:0:5efe:c000:a",
+            "2001:4860:1234:5678:0:5efe:ffff:ffff",
+            "2001:4860:1234:5678:0:5efe:ffff:fffe/127",
+            "2001:4860:1234:5678:0:5efe:ffff:ff00/120",
+            "2001:4860:1234:5678:0:5efe:c000:aa-2001:4860:1234:5678:0:5efe:c000:ab",
+            "2001:4860:1234:5678:0:5efe:ffff:fffe-2001:4860:1234:5678:0:5efe:ffff:ffff",
+            "fe80::5efe:c000:aa",
+            "fd12:3456::5efe:ffff:ffff",
+            "::5efe:c000:aa",
+            "2001:4860:1234:5678:0:5efe:0:0",
+            "2001:4860:1234:5678:0:5efe:0:0/96",
+            "2001:4860:1234:5678:0:5efe:0:0/97",
+            "2001:4860:1234:5678:0:5efe:8000:0/97",
+            "2001:4860:1234:5678:0:5efe:0:0-2001:4860:1234:5678:0:5efe:ffff:ffff",
+            "2001:4860:1234:5678:0:5efe:0:0-2001:4860:1234:5678:0:5efe:7fff:ffff",
+            "2001:4860:1234:5678:0:5efe:8000:0-2001:4860:1234:5678:0:5efe:ffff:ffff",
+            "[2001:4860:1234:5678:0:5efe:c000:aa]",
+            "https://[2001:4860:1234:5678:0:5efe:ffff:ffff]/x",
+            "fe80::",
+            "fc00::",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "2001:4860:1234:5678:0:5efe:a00:1",
+            "2001:4860:1234:5678:0:5efe:a00:0/104",
+            "2001:4860:1234:5678:0:5efe:7f00:1",
+            "2001:4860:1234:5678:0:5efe:ffff:fffe",
+            "2001:4860:1234:5678:0:5efe:c000:a9-2001:4860:1234:5678:0:5efe:c000:ab",
+            "2001:4860:1234:5678:0:5efe:c000:a8/125",
+            "2001:4860:1234:5678:0:5efe:c000:aa/125",
+            "2001:4860:1234:5678::/64",
+            "2001:4860:1234:5678:1:5efe:c000:aa",
+            "2001:4860:1234:5678:0:5eff:c000:aa",
+            "2001:4860:1234:5678::",
+            "2001:4860::",
+            "2001:db8:1::",
+            "fd12:3456::",
+            "2001:40::",
+            "64:ff9b:2::",
+            "example.com?next=2001:4860:1234:5678:0:5efe:c000:aa",
+            "example.com/2001:4860:1234:5678:0:5efe:c000:aa",
+            "https://2001:4860:1234:5678:0:5efe:c000:aa@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

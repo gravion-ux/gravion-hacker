@@ -4695,6 +4695,75 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_chemical_to_beverage_key_names(self):
+        # A chemical, semiconductor,
+        # software, technology, textile or
+        # beverage key name carries a usable
+        # credential, in snake or camel
+        # spelling, yet none of those
+        # spellings held an assignment
+        # keyword, so those assignments
+        # carried past the secret scan ready
+        # to use. Only a key name naming
+        # that material counts, so an
+        # ordinary key, a public key, a
+        # chemical, semiconductor, software,
+        # technology, textile or beverage
+        # identifier, name or number, a
+        # chemical, software or beverage
+        # URL, a path or file variable, a
+        # count, a comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no value
+        # reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "chemical_key",
+            "semiconductor_key",
+            "software_key",
+            "technology_key",
+            "textile_key",
+            "beverage_key",
+            "chemicalKey",
+            "semiconductorKey",
+            "softwareKey",
+            "technologyKey",
+            "textileKey",
+            "beverageKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'public_key = "{value}"',
+            f'chemical_id = "{value}"',
+            f'semiconductor_name = "{value}"',
+            f'software_number = "{value}"',
+            f'technology_count = "{value}"',
+            f'chemical_url = "https://example.com/{value}"',
+            f'software_url = "https://example.com/{value}"',
+            f'textile_company = "{value}"',
+            f'beverage_url = "https://example.com/{value}"',
+            'chemical_key_path = "/etc/app/chemical"',
+            'beverage_key_file = "/etc/app/key"',
+            f'software_key_count = "{value}"',
+            f'if semiconductor_key == "{value}": pass',
+            'technology_key = "short"',
+            'textile_key = "your-textile-key-here"',
+            "beverage_key = load_beverage_key()",
+            "the chemical key rotates yearly.",
+            f"<chemical_id>{value}</chemical_id>",
+            f'<add key="software_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))
