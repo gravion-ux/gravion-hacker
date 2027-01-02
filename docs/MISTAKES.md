@@ -27190,3 +27190,80 @@ Rule: a credential is judged by the
 material it carries, whatever
 support, marketing or finance name
 carries it.
+
+## 2027-01-02 — Anycast-service prefixes read as scoped targets
+
+The anycast-service prefixes are set
+aside for shared anycast service and
+hold no owned host, yet their base
+address, whole space, half, wider,
+range and numeric spellings read as
+neither unspecified nor a /1 in the
+IPv4 space, so each passed as one
+scoped target.
+
+- Rejected: "192.31.196.0",
+  "192.31.196.0/24",
+  "192.31.196.128/25", "192.52.193.0",
+  "192.52.193.0/24",
+  "192.52.193.128/25", "192.175.48.0",
+  "192.175.48.0/24",
+  "192.175.48.128/25", the wider,
+  range and numeric spellings
+  accepted as scoped authorizations.
+- Corrected: an authority naming the
+  base address, the whole space, its
+  half or a wider network covering
+  it, in network, range or numeric
+  spelling, is overly broad, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them and a query, path or
+  userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_anycast_service_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside for shared
+anycast service holds no owned host,
+whatever width names it.
+
+## 2027-01-02 — HR, procurement and design key names leaked clean
+
+An hr or people key name, a
+procurement or supply key name and a
+design or creative key name carry a
+usable credential, in snake or camel
+spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to hr_key, people_key,
+  procurement_key, supply_key,
+  design_key, creative_key, hrKey,
+  peopleKey, procurementKey,
+  supplyKey, designKey or
+  creativeKey reported as no secret.
+- Corrected: hr, procurement and
+  design key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings,
+  while an ordinary key, a public key
+  or fingerprint, an hr, people,
+  procurement, supply, design or
+  creative identifier, name or
+  number, an hr, procurement or
+  design URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a
+  loader call and prose stay clean
+  and no value reaches the evidence.
+  Pinned by
+  `test_secret_scan_flags_hr_procurement_and_design_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever hr,
+procurement or design name carries
+it.

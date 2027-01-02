@@ -1626,6 +1626,99 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_anycast_service_prefixes_do_not_narrow_a_broad_target(self):
+        # The anycast-service prefixes are
+        # set aside for shared anycast
+        # service and hold no owned host,
+        # so "192.31.196.0", "192.52.193.0"
+        # and "192.175.48.0" are their base
+        # addresses, "192.31.196.0/24",
+        # "192.52.193.0/24" and
+        # "192.175.48.0/24" the whole
+        # spaces, the half and wider
+        # spellings the same spans again,
+        # the range spellings the whole and
+        # half spans and the numeric
+        # spellings of their bases the same
+        # addresses again, yet none read as
+        # unspecified or as a /1 in the
+        # IPv4 space, so each passed as one
+        # scoped target. A host-scoped
+        # address, range or network, an
+        # ordinary address outside them,
+        # and a query, path or userinfo
+        # value naming the same span, stay
+        # scoped.
+        for target in (
+            "192.31.196.0",
+            "192.31.196.0/24",
+            "192.31.196.0/23",
+            "192.31.196.128/25",
+            "192.31.196.0-192.31.196.255",
+            "192.31.196.128-192.31.196.255",
+            "0xc01fc400",
+            "0xc01fc400/24",
+            "0xc01fc480/25",
+            "0xc01fc400-0xc01fc4ff",
+            "192.52.193.0",
+            "192.52.193.0/24",
+            "192.52.193.0/23",
+            "192.52.193.128/25",
+            "192.52.193.0-192.52.193.255",
+            "192.52.193.128-192.52.193.255",
+            "0xc034c100",
+            "0xc034c100/24",
+            "0xc034c180/25",
+            "0xc034c100-0xc034c1ff",
+            "192.175.48.0",
+            "192.175.48.0/24",
+            "192.175.48.0/23",
+            "192.175.48.128/25",
+            "192.175.48.0-192.175.48.255",
+            "192.175.48.128-192.175.48.255",
+            "0xc0af3000",
+            "0xc0af3000/24",
+            "0xc0af3080/25",
+            "0xc0af3000-0xc0af30ff",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "192.31.196.1",
+            "192.31.196.192/26",
+            "192.31.196.1-192.31.196.100",
+            "0xc01fc401",
+            "192.31.195.0",
+            "192.31.197.0",
+            "192.52.193.1",
+            "192.52.193.192/26",
+            "192.52.193.1-192.52.193.100",
+            "0xc034c101",
+            "192.52.192.0",
+            "192.52.194.0",
+            "192.175.48.1",
+            "192.175.48.192/26",
+            "192.175.48.1-192.175.48.100",
+            "0xc0af3001",
+            "192.175.47.0",
+            "192.175.49.0",
+            "10.0.0.0/8",
+            "example.com",
+            "*.example.com",
+            "example.com?next=192.31.196.0/24",
+            "example.com/192.52.193.0/24",
+            "https://192.175.48.0@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

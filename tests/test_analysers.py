@@ -4141,6 +4141,90 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_hr_procurement_and_design_key_names(self):
+        # An hr or people key name, a
+        # procurement or supply key name
+        # and a design or creative key name
+        # carry a usable credential, in
+        # snake or camel spelling, yet none
+        # of those spellings held an
+        # assignment keyword, so those
+        # assignments carried past the
+        # secret scan ready to use. Only a
+        # key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, an hr,
+        # people, procurement, supply,
+        # design or creative identifier,
+        # name or number, an hr,
+        # procurement or design URL, a path
+        # or file variable, a count, a
+        # comparison, a short or
+        # placeholder value, a loader call
+        # and prose stay clean, and no
+        # value reaches the evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "hr_key",
+            "people_key",
+            "procurement_key",
+            "supply_key",
+            "design_key",
+            "creative_key",
+            "hrKey",
+            "peopleKey",
+            "procurementKey",
+            "supplyKey",
+            "designKey",
+            "creativeKey",
+        ):
+            findings = scan_secrets(f'{name} = "{value}"')
+            self.assertEqual(len(findings), 1, name)
+            self.assertNotIn(value, findings[0].evidence)
+        self.assertEqual(
+            len(scan_secrets(f"<hr_key>{value}</hr_key>")), 1
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add key="procurement_key" value="{value}"/>'
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                scan_secrets(
+                    f'<add value="{value}" key="design_key"/>'
+                )
+            ),
+            1,
+        )
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'hr_id = "{value}"',
+            f'people_name = "{value}"',
+            f'procurement_id = "{value}"',
+            f'supply_name = "{value}"',
+            f'design_id = "{value}"',
+            f'creative_number = "{value}"',
+            f'hr_url = "https://example.com/{value}"',
+            f'procurement_url = "https://example.com/{value}"',
+            f'design_url = "https://example.com/{value}"',
+            'hr_key_path = "/etc/app/hr"',
+            'design_key_file = "/etc/app/key"',
+            f'procurement_key_count = "{value}"',
+            f'if hr_key == "{value}": pass',
+            'hr_key = "short"',
+            'hr_key = "your-hr-key-here"',
+            "supply_key = load_supply_key()",
+            "the design key rotates yearly.",
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))
