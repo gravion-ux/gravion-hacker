@@ -4375,6 +4375,82 @@ class JwtSecretsTests(unittest.TestCase):
         ):
             self.assertEqual(scan_secrets(text), [], text)
 
+    def test_secret_scan_flags_travel_booking_education_admissions_manufacturing_and_factory_key_names(self):
+        # A travel or booking key name, an
+        # education or admissions key name
+        # and a manufacturing or factory
+        # key name carry a usable
+        # credential, in snake or camel
+        # spelling, yet none of those
+        # spellings held an assignment
+        # keyword, so those assignments
+        # carried past the secret scan
+        # ready to use. Only a key name
+        # naming that material counts, so
+        # an ordinary key, a public key or
+        # fingerprint, a travel, booking,
+        # education, admissions,
+        # manufacturing or factory
+        # identifier, name or number, a
+        # travel, booking, education or
+        # factory URL, a path or file
+        # variable, a count, a comparison,
+        # a short or placeholder value, a
+        # loader call and prose stay clean,
+        # and no value reaches the
+        # evidence.
+        value = "Ab3dEf6hIjKlMnOpQrStUvWx"
+        for name in (
+            "travel_key",
+            "booking_key",
+            "education_key",
+            "admissions_key",
+            "manufacturing_key",
+            "factory_key",
+            "travelKey",
+            "bookingKey",
+            "educationKey",
+            "admissionsKey",
+            "manufacturingKey",
+            "factoryKey",
+        ):
+            for text in (
+                f'{name} = "{value}"',
+                f"<{name}>{value}</{name}>",
+                f'<add key="{name}" value="{value}"/>',
+                f'<add value="{value}" key="{name}"/>',
+            ):
+                findings = scan_secrets(text)
+                self.assertEqual(len(findings), 1, text)
+                self.assertNotIn(value, findings[0].evidence)
+        for text in (
+            f'primary_key = "{value}"',
+            f'cache_key = "{value}"',
+            f'public_key = "{value}"',
+            f'fingerprint = "{value}"',
+            f'travel_id = "{value}"',
+            f'booking_name = "{value}"',
+            f'education_id = "{value}"',
+            f'admissions_number = "{value}"',
+            f'manufacturing_name = "{value}"',
+            f'factory_id = "{value}"',
+            f'travel_url = "https://example.com/{value}"',
+            f'booking_url = "https://example.com/{value}"',
+            f'education_url = "https://example.com/{value}"',
+            f'factory_url = "https://example.com/{value}"',
+            'travel_key_path = "/etc/app/travel"',
+            'factory_key_file = "/etc/app/key"',
+            f'booking_key_count = "{value}"',
+            f'if travel_key == "{value}": pass',
+            'education_key = "short"',
+            'admissions_key = "your-admissions-key-here"',
+            "manufacturing_key = load_manufacturing_key()",
+            "the travel key rotates yearly.",
+            f"<travel_id>{value}</travel_id>",
+            f'<add key="booking_id" value="{value}"/>',
+        ):
+            self.assertEqual(scan_secrets(text), [], text)
+
 class ManifestSourcePolicyTests(unittest.TestCase):
     def test_package_json_unpinned(self):
         findings = audit_manifest("package.json", json.dumps({"dependencies": {"demo": "*"}}))

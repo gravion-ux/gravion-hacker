@@ -562,11 +562,32 @@ _PATTERNS = [
         # comparison, a short or placeholder
         # value, a loader call and prose
         # stay clean.
+        # A travel or booking key name, an
+        # education or admissions key name
+        # and a manufacturing or factory key
+        # name carry the same usable
+        # credential again ("travel_key",
+        # "booking_key", "education_key",
+        # "admissions_key",
+        # "manufacturing_key", "factory_key"),
+        # yet none of those spellings held a
+        # keyword, so each leaked clean. Only
+        # a key name naming that material
+        # counts, so an ordinary key, a
+        # public key or fingerprint, a
+        # travel, booking, education,
+        # admissions, manufacturing or
+        # factory identifier, name or number,
+        # a travel, booking, education or
+        # factory URL, a path or file
+        # variable, a count, a comparison, a
+        # short or placeholder value, a
+        # loader call and prose stay clean.
         re.compile(
             r"(?i)(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research|travel|booking|education|admissions|manufacturing|factory)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?['\"]?\s*\]?"
             r"(?:\s*:\s*(?:&(?:'static\s+)?)?"
             r"(?:str|string|bytes|bytearray)"
@@ -602,7 +623,7 @@ _PATTERNS = [
             r"(?P<xml_name>(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research|travel|booking|education|admissions|manufacturing|factory)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?)"
             r"(?:\s[^>]*)?>\s*(?:<!\[CDATA\[)?\s*"
             r"(?P<quoted>[^<\s]{8,}?)\s*(?:\]\]>)?\s*"
@@ -637,7 +658,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research|travel|booking|education|admissions|manufacturing|factory)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
             r"(?:(?![\"']?(?:name|key|value)[\"']?\s*[:=])[^<>{}]){0,120}?"
@@ -664,7 +685,7 @@ _PATTERNS = [
             r"(?:api[_-]?key|secret|token|password|passwd"
             r"|pass[_-]?phrase|private[_-]?key|access[_-]?key"
             r"|credentials?|session[_-]?key|session[_-]?id|session[_-]?cookie|connection[_-]?string|dsn|(?:database|db|connection)[_-]?(?:url|uri)|seed[_-]?phrase|mnemonic"
-            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
+            r"|(?:encryption|decryption|signing|master|recovery|hmac|consumer|jwt|auth|ssh|gpg|pgp|tls|ssl|host|deploy|license|licence|activation|registration|product|account|storage|service|vault|admin|root|webhook|shared|client|server|device|app|application|tenant|partner|vendor|merchant|customer|reseller|supplier|affiliate|contractor|integration|plugin|extension|module|addon|connector|gateway|proxy|employee|staff|production|staging|payment|checkout|internal|external|billing|invoice|sandbox|live|operations|ops|security|compliance|analytics|tracking|support|helpdesk|marketing|sales|finance|accounting|hr|people|procurement|supply|design|creative|media|content|data|warehouse|legal|recruiting|hiring|payroll|logistics|shipping|training|learning|research|travel|booking|education|admissions|manufacturing|factory)[_-]?key|(?:recovery|backup|access|auth|verification|secret)[_-]?code)"
             r"(?:[_-]?(?:key|value|hash))?(?:e?s)?"
             r"[\"']?(?=[\s,}\]>/]|$)"
         ),

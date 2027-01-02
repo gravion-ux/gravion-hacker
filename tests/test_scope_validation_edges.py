@@ -1898,6 +1898,85 @@ class ScopeValidationEdgeTests(unittest.TestCase):
             )
             self.assertEqual(rec.validate(), [], repr(target))
 
+    def test_withdrawn_identifier_and_this_network_prefixes_do_not_narrow_a_broad_target(self):
+        # The withdrawn host-identifier
+        # prefix sits inside the
+        # protocol-assignment pool yet is no
+        # named exception to it, and the
+        # this-network prefix is set aside
+        # the same way, so "2001:10::" and
+        # "0.0.0.0" are their base
+        # addresses, "2001:10::/28" and
+        # "0.0.0.0/8" the whole spaces, the
+        # half and wider spellings the same
+        # spans again and the range and
+        # numeric spellings the whole and
+        # half spans, yet none read as
+        # unspecified or as a /1, so each
+        # passed as one scoped target. A
+        # host-scoped address, range or
+        # network, an ordinary address
+        # outside them, the unverified
+        # "3ffe::/16" space, which no local
+        # record sets aside, and a query,
+        # path or userinfo value naming the
+        # same span, stay scoped.
+        for target in (
+            "2001:10::",
+            "2001:10:0:0:0:0:0:0",
+            "[2001:10::]",
+            "https://[2001:10::]/x",
+            "2001:10::/28",
+            "2001:10::/27",
+            "2001:18::/29",
+            "2001:10::-2001:1f:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:18::-2001:1f:ffff:ffff:ffff:ffff:ffff:ffff",
+            "0.0.0.0",
+            "0.0.0.0/8",
+            "0.0.0.0/7",
+            "0.128.0.0/9",
+            "0.128.0.0/9?x=1",
+            "0.0.0.0-0.255.255.255",
+            "0.128.0.0-0.255.255.255",
+            "0x00000000",
+            "0x00800000/9",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertTrue(
+                any("overly broad" in problem for problem in rec.validate()),
+                repr(target),
+            )
+        for target in (
+            "2001:10::1",
+            "2001:10:0:1::/64",
+            "2001:10::1-2001:10::ff",
+            "2001:40::",
+            "2001:4860::8888",
+            "3ffe::",
+            "3ffe::/16",
+            "3ffe:8000::/17",
+            "3ffe::1",
+            "3ffe:0:1::/64",
+            "3ffe::-3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "0.0.0.1",
+            "0.0.1.0/24",
+            "0.0.0.1-0.0.0.255",
+            "0x00000001",
+            "10.0.0.0/8",
+            "127.0.0.1",
+            "127.0.0.0/8",
+            "example.com",
+            "example.com?next=2001:10::/28",
+            "example.com/0.128.0.0/9",
+            "https://2001:10::@example.com/",
+        ):
+            rec = AuthorizationRecord(
+                scope_name="lab", owner="me", targets=[target], authorized=True
+            )
+            self.assertEqual(rec.validate(), [], repr(target))
+
     def test_non_string_notes_are_flagged(self):
         rec = AuthorizationRecord(
             scope_name="lab",

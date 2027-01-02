@@ -27436,3 +27436,85 @@ material it carries, whatever
 logistics, shipping, training,
 learning or research name carries
 it.
+
+## 2027-01-02 — Withdrawn identifier and this-network prefixes narrowed a broad target
+
+The withdrawn host-identifier prefix
+sits inside the protocol-assignment
+pool yet is no named exception to it,
+and the this-network prefix is set
+aside the same way, so their base,
+whole, half, range and numeric
+spellings read neither as unspecified
+nor as a /1, so each passed as one
+scoped target. The "3ffe::/16" space
+holds no such local record and stays
+ordinary scoped space.
+
+- Rejected: "2001:10::",
+  "2001:10::/28", "2001:18::/29",
+  "0.128.0.0/9", the whole and half
+  range spellings and "0x00800000/9"
+  accepted as scoped authorizations.
+- Corrected: the withdrawn
+  host-identifier and this-network
+  prefixes are special-use prefixes
+  whose base, whole and half spans
+  read as broad in network, range and
+  numeric spellings, while a
+  host-scoped address, range or
+  network, an ordinary address
+  outside them, the unverified
+  "3ffe::/16" space and a query, path
+  or userinfo value naming the same
+  span stay scoped. Pinned by
+  `test_withdrawn_identifier_and_this_network_prefixes_do_not_narrow_a_broad_target`.
+
+Rule: a prefix set aside inside a
+wider special pool still names its
+own whole span, and a prefix with no
+verified record is not set aside by
+guesswork.
+
+## 2027-01-02 — Travel, booking, education, admissions, manufacturing and factory key names leaked clean
+
+A travel or booking key name, an
+education or admissions key name and
+a manufacturing or factory key name
+carry a usable credential, in snake
+or camel spelling, yet none of those
+spellings held an assignment
+keyword, so those assignments
+carried past the secret scan ready
+to use.
+
+- Rejected: a full-length literal
+  assigned to travel_key, booking_key,
+  education_key, admissions_key,
+  manufacturing_key, factory_key,
+  travelKey, bookingKey, educationKey,
+  admissionsKey, manufacturingKey or
+  factoryKey reported as no secret.
+- Corrected: travel, booking,
+  education, admissions, manufacturing
+  and factory key names are assignment
+  keywords in assignment, XML element
+  and name/value pair spellings, while
+  an ordinary key, a public key or
+  fingerprint, a travel, booking,
+  education, admissions, manufacturing
+  or factory identifier, name or
+  number, a travel, booking, education
+  or factory URL, a path or file
+  variable, a count, a comparison, a
+  short or placeholder value, a loader
+  call and prose stay clean and no
+  value reaches the evidence. Pinned
+  by
+  `test_secret_scan_flags_travel_booking_education_admissions_manufacturing_and_factory_key_names`.
+
+Rule: a credential is judged by the
+material it carries, whatever travel,
+booking, education, admissions,
+manufacturing or factory name
+carries it.

@@ -61,8 +61,9 @@ PUBLIC_SUFFIX_LABELS = frozenset(
 # Segment-routing, multicast, link-local,
 # unique-local, site-local, multicast-relay,
 # direct-delegation name-service,
-# protocol-assignment pool, entity-tag and
-# dummy prefixes are set aside for those uses
+# protocol-assignment pool, withdrawn
+# host-identifier, entity-tag and dummy
+# prefixes are set aside for those uses
 # and hold no owned host
 # at their base, whole or half width, however
 # a host-scoped address inside one stays
@@ -79,12 +80,14 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
         ("2001:3::", 32),
         ("2620:4f:8000::", 48),
         ("2001::", 23),
+        ("2001:10::", 28),
         ("2001:30::", 28),
         ("100:0:0:1::", 64),
     )
 )
 
-# The reserved, link-local, benchmarking,
+# The this-network, reserved, link-local,
+# benchmarking,
 # shared-address, protocol-assignment,
 # documentation, anycast-service and
 # deprecated-relay IPv4 prefixes are set
@@ -96,6 +99,7 @@ _SPECIAL_USE_IPV6_PREFIXES = tuple(
 _SPECIAL_USE_IPV4_PREFIXES = tuple(
     (int(ipaddress.IPv4Address(base)), prefixlen)
     for base, prefixlen in (
+        ("0.0.0.0", 8),
         ("240.0.0.0", 4),
         ("169.254.0.0", 16),
         ("198.18.0.0", 15),
@@ -762,8 +766,9 @@ def _is_overly_broad(target: str) -> bool:
             # multicast, link-local, unique-local,
             # site-local, multicast-relay,
             # direct-delegation name-service,
-            # protocol-assignment pool, entity-tag
-            # or dummy prefix names the same
+            # protocol-assignment pool, withdrawn
+            # host-identifier, entity-tag or
+            # dummy prefix names the same
             # span again: those prefixes are set
             # aside for those uses and hold no
             # owned host, so a range covering the
@@ -779,6 +784,7 @@ def _is_overly_broad(target: str) -> bool:
             # "2001:3::1-2001:3::ff",
             # "2620:4f:8000::1-2620:4f:8000::ff",
             # "2001:1::1-2001:1::ff",
+            # "2001:10::1-2001:10::ff",
             # "2001:30::1-2001:30::ff" or
             # "100:0:0:1::1-100:0:0:1::ff"
             # stays scoped.
@@ -792,8 +798,8 @@ def _is_overly_broad(target: str) -> bool:
                         for endpoint in endpoints
                     ) and span >= size // 2:
                         return True
-            # A range inside a reserved,
-            # link-local, benchmarking,
+            # A range inside a this-network,
+            # reserved, link-local, benchmarking,
             # shared-address,
             # protocol-assignment,
             # documentation, anycast-service or
@@ -806,7 +812,8 @@ def _is_overly_broad(target: str) -> bool:
             # measured against the IPv4 space
             # each span read as a tiny owned
             # range. A host-scoped range such
-            # as "240.0.0.1-240.0.0.255",
+            # as "0.0.0.1-0.0.0.255",
+            # "240.0.0.1-240.0.0.255",
             # "169.254.0.1-169.254.0.255",
             # "198.18.0.1-198.18.0.255",
             # "100.64.0.1-100.64.0.255",
@@ -846,13 +853,14 @@ def _is_overly_broad(target: str) -> bool:
             return True
         if len(segments) >= 2 and segments[1].isdigit() and int(segments[1]) <= 1:
             return True
-        # A numeric spelling of a reserved,
-        # link-local, benchmarking,
+        # A numeric spelling of a this-network,
+        # reserved, link-local, benchmarking,
         # shared-address,
         # protocol-assignment, documentation,
         # anycast-service or deprecated-relay
         # prefix base
-        # ("0xf0000000", "0xa9fe0000",
+        # ("0x00000000", "0xf0000000",
+        # "0xa9fe0000",
         # "0xc6120000", "0x64400000",
         # "0xc0000000", "0xc0000200",
         # "0xc6336400", "0xcb007100",
@@ -864,7 +872,8 @@ def _is_overly_broad(target: str) -> bool:
         # the network parse below reads
         # none of them. A host-scoped
         # numeric address inside one of
-        # them ("0xf0000001", "0xa9fe0001",
+        # them ("0x00000001", "0xf0000001",
+        # "0xa9fe0001",
         # "0xc6120001", "0x64400001",
         # "0xc0000001", "0xc0000201",
         # "0xc6336401", "0xcb007101",
@@ -1233,18 +1242,21 @@ def _is_overly_broad(target: str) -> bool:
         # link-local, unique-local,
         # site-local, multicast-relay,
         # direct-delegation name-service,
-        # protocol-assignment pool, entity-tag
-        # and dummy prefixes are set aside for
+        # protocol-assignment pool, withdrawn
+        # host-identifier, entity-tag and
+        # dummy prefixes are set aside for
         # those uses and hold no owned host, so
         # "5f00::", "ff00::", "fe80::",
         # "fc00::", "fec0::", "2001:3::",
         # "2620:4f:8000::", "2001::",
-        # "2001:30::" and "100:0:0:1::" are
-        # their base addresses, "5f00::/16",
+        # "2001:10::", "2001:30::" and
+        # "100:0:0:1::" are their base
+        # addresses, "5f00::/16",
         # "ff00::/8", "fe80::/10",
         # "fc00::/7", "fec0::/10",
         # "2001:3::/32", "2620:4f:8000::/48",
-        # "2001::/23", "2001:30::/28" and
+        # "2001::/23", "2001:10::/28",
+        # "2001:30::/28" and
         # "100:0:0:1::/64" the whole
         # spaces, the
         # one-bit-wider spellings their
@@ -1262,7 +1274,8 @@ def _is_overly_broad(target: str) -> bool:
         # "2001:3::1", "2001:3:1::/64",
         # "2620:4f:8000::1",
         # "2620:4f:8000:1::/64", "2001:1::1",
-        # "2001:1::/48", "2001:30::1",
+        # "2001:1::/48", "2001:10::1",
+        # "2001:10:0:1::/64", "2001:30::1",
         # "2001:30:0:1::/64", "100:0:0:1::1",
         # "100:0:0:1:1::/80"), an
         # ordinary address outside them, and
@@ -1282,21 +1295,24 @@ def _is_overly_broad(target: str) -> bool:
                     )
                 ):
                     return True
-        # The reserved, link-local,
-        # benchmarking, shared-address,
+        # The this-network, reserved,
+        # link-local, benchmarking,
+        # shared-address,
         # protocol-assignment, documentation,
         # anycast-service and deprecated-relay
         # IPv4 prefixes
         # are set aside the same way and
         # hold no owned host, so
-        # "240.0.0.0", "169.254.0.0",
+        # "0.0.0.0", "240.0.0.0",
+        # "169.254.0.0",
         # "198.18.0.0", "100.64.0.0",
         # "192.0.0.0", "192.0.2.0",
         # "198.51.100.0", "203.0.113.0",
         # "192.31.196.0", "192.52.193.0",
         # "192.175.48.0" and "192.88.99.0"
         # are their base
-        # addresses, "240.0.0.0/4",
+        # addresses, "0.0.0.0/8",
+        # "240.0.0.0/4",
         # "169.254.0.0/16", "198.18.0.0/15",
         # "100.64.0.0/10", "192.0.0.0/24",
         # "192.0.2.0/24", "198.51.100.0/24",
@@ -1314,7 +1330,8 @@ def _is_overly_broad(target: str) -> bool:
         # space, so each passed as one
         # scoped target. A host-scoped
         # address or network
-        # ("240.0.0.1", "240.0.1.0/24",
+        # ("0.0.0.1", "0.0.1.0/24",
+        # "240.0.0.1", "240.0.1.0/24",
         # "169.254.0.1", "169.254.1.0/24",
         # "198.18.0.1", "198.18.1.0/24",
         # "100.64.0.1", "100.65.0.0/24",
